@@ -32,6 +32,7 @@ import {
   useLeaving,
   usePresence,
 } from '../../ui'
+import { useListGlide } from '../../ui/glide'
 import type { AccessFocus } from '../bots/accessScope'
 import { useBotDialog } from '../bots/dialogStore'
 import { useSettings } from '../settings/store'
@@ -244,6 +245,12 @@ function Panel({
   useEscape(onClose, state === 'open')
   useFocusTrap(panelRef, state === 'open')
   const { leaving, leave } = useLeaving()
+  // Rows below a deleted one close the gap by gliding up instead of jumping when it unmounts.
+  const glide = useListGlide<HTMLDivElement>(
+    items?.map((n) => n.id).join() ?? '',
+    '.notif__row[data-id]',
+    '.notif__list',
+  )
   const [deleting, setDeleting] = useState<ReadonlySet<string>>(() => new Set())
   const deletingRef = useRef<Set<string>>(new Set())
   const [bulkClearing, setBulkClearing] = useState<ReadonlySet<string>>(() => new Set())
@@ -380,7 +387,7 @@ function Panel({
             {t('清除已读')}
           </Button>
         </div>
-        <div className="notif__list" data-testid="notification-list">
+        <div className="notif__list" data-testid="notification-list" ref={glide}>
           {failed ? (
             <div className="notif__empty">
               <Alert variant="error" title={t('通知加载失败')} onRetry={load} />
@@ -405,6 +412,7 @@ function Panel({
                 return (
                   <div
                     key={n.id}
+                    data-id={n.id}
                     className={cx(
                       'notif__row',
                       leaving.has(n.id) && 'ui-leaving',

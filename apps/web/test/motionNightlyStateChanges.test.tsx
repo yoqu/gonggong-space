@@ -137,4 +137,18 @@ describe('ReadyChecklist: a step done ticks off in place, then leaves', () => {
     expect(row('secret')?.classList.contains('mkt-check-item--done')).toBe(false)
     expect(row('secret')?.classList.contains('ui-leaving')).toBe(false)
   })
+
+  it('done, back to pending, done again: the first timer does not cut the second tick short', () => {
+    const { rerender } = render(list([entry('secret'), entry('trusts')]))
+    rerender(list([entry('trusts')]))
+    act(() => vi.advanceTimersByTime(400))
+    rerender(list([entry('secret'), entry('trusts')]))
+    rerender(list([entry('trusts')]))
+    // 700ms after the first drop-out, only 300ms into the second tick: it still shows, not leaving.
+    act(() => vi.advanceTimersByTime(300))
+    expect(row('secret')?.classList.contains('mkt-check-item--done')).toBe(true)
+    expect(row('secret')?.classList.contains('ui-leaving')).toBe(false)
+    act(() => vi.advanceTimersByTime(400))
+    expect(row('secret')?.classList.contains('ui-leaving')).toBe(true)
+  })
 })
