@@ -107,7 +107,9 @@ function At() {
   return <div data-testid="at">{useLocation().pathname}</div>
 }
 
-const routes = (o: { guide?: 'done' | 'skipped'; team?: TeamOnboardingDto; linked?: boolean } = {}) => ({
+const routes = (
+  o: { guide?: 'done' | 'skipped'; team?: TeamOnboardingDto; linked?: boolean; feishu?: boolean } = {},
+) => ({
   'GET /groups': () => [starter],
   'GET /bots': () => [bot],
   'GET /machines': () => [],
@@ -116,6 +118,7 @@ const routes = (o: { guide?: 'done' | 'skipped'; team?: TeamOnboardingDto; linke
   'GET /me/onboarding': () => (o.guide ? { guide: o.guide, at: '2026-11-01T00:00:00.000Z' } : {}),
   'PATCH /me/onboarding': (body: unknown) => ({ ...(body as object), at: '2026-11-07T00:00:00.000Z' }),
   'GET /teams/t1/onboarding': () => o.team ?? onboarding(),
+  'GET /auth/options': () => ({ registrationOpen: false, feishuLogin: o.feishu ?? true }),
   'GET /me/feishu': () => ({
     identity: o.linked ? { name: '小李', avatar: null, email: null, boundAt: '', notify: false } : null,
   }),
@@ -283,13 +286,59 @@ describe('使用者首次登录引导', () => {
     expect(await guide()).toBeTruthy()
   })
 
-  it('asks for an admin to add them when the team has no 新手群', async () => {
-    mockApi(routes({ team: onboarding({ groupId: null, groupName: null, botId: null, botName: null }) }))
+  it('sends them to a group they are in when the team has no 新手群, instead of asking for an admin', async () => {
+    const calls = mockApi(
+      routes({ team: onboarding({ groupId: null, groupName: null, botId: null, botName: null }) }),
+    )
     renderApp()
     const dialog = await guide()
     fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }))
-    expect(await within(dialog).findByText('请管理员把你拉进群')).toBeTruthy()
+    expect(within(dialog).queryByText('请管理员把你拉进群')).toBeNull()
     expect(within(dialog).queryByRole('button', { name: '帮我写周报' })).toBeNull()
+    fireEvent.click(await within(dialog).findByRole('button', { name: '去「新手群」试试' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新手指引' })).toBeNull())
+    expect(screen.getByTestId('at').textContent).toBe('/g/g1')
+    expect(calls.find((c) => c.method === 'PATCH' && c.path === '/me/onboarding')?.body).toEqual({
+      guide: 'done',
+    })
+  })
+
+  it('leaves out the Feishu step when this space has no Feishu', async () => {
+    mockApi(routes({ feishu: false }))
+    renderApp()
+    const dialog = await guide()
+    await within(dialog).findByText('第 1/2 步')
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }))
+    expect(within(dialog).getByText('第 2/2 步')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: '完成' })).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: '下一步' })).toBeNull()
+  })
+
+  it('clamps the step when the Feishu step drops out after they already reached it', async () => {
+    let release: (v: unknown) => void = () => {}
+    const held = new Promise((r) => (release = r))
+    mockApi({ ...routes(), 'GET /auth/options': () => held })
+    renderApp()
+    const dialog = await guide()
+    await within(dialog).findByText('第 1/3 步')
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }))
+    expect(within(dialog).getByText('第 3/3 步')).toBeTruthy()
+    release({ registrationOpen: false, feishuLogin: false })
+    await within(dialog).findByText('第 2/2 步')
+    expect(within(dialog).getByRole('button', { name: '完成' })).toBeTruthy()
+  })
+
+  it('says the group has no Bot yet when none of their groups has one', async () => {
+    mockApi({
+      ...routes({ team: onboarding({ groupId: null, groupName: null, botId: null, botName: null }) }),
+      'GET /groups': () => [{ ...starter, botIds: [] }],
+    })
+    renderApp()
+    const dialog = await guide()
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }))
+    expect(await within(dialog).findByText('群里还没有 Bot，请管理员添加后再 @ 它提问')).toBeTruthy()
+    expect(within(dialog).queryByText('请管理员把你拉进群')).toBeNull()
   })
 
   it('does not pop up before they are in any group, where every step would only say wait', async () => {

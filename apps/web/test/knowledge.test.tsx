@@ -165,6 +165,21 @@ describe('knowledge editor', () => {
     expect((screen.getByLabelText('正文') as HTMLTextAreaElement).value).toBe('写到一半')
   })
 
+  it('offers a retry when an entry fails to open', async () => {
+    let fail = true
+    mockApi({
+      'GET /groups/g1/knowledge': kb([entry()]),
+      'GET /knowledge/k1': () => (fail ? apiError(500, 'internal', '服务器出错了') : detail()),
+    })
+    render(<KnowledgeView groupId="g1" />)
+    fireEvent.click(await screen.findByText('发布流程'))
+    const dialog = await screen.findByRole('dialog', { name: '知识库' })
+    await within(dialog).findByText('服务器出错了')
+    fail = false
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试' }))
+    expect(await within(dialog).findByText('先打 tag 再部署')).toBeTruthy()
+  })
+
   it('edits against the version it loaded', async () => {
     const calls = mockApi({
       'GET /groups/g1/knowledge': kb([entry()]),

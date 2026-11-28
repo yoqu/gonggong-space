@@ -108,6 +108,53 @@ function VideoTile({ a, onOpen }: { a: Attachment; onOpen: () => void }) {
   )
 }
 
+/** An image thumbnail that zooms on a click; one that cannot load names itself and offers a retry and the download. */
+function ImageTile({
+  a,
+  tileRef,
+  onZoom,
+}: {
+  a: Attachment
+  tileRef: (el: HTMLElement | null) => void
+  onZoom: () => void
+}) {
+  const [failed, setFailed] = useState(false)
+  const url = attachmentUrl(a.id)
+  return (
+    <figure ref={tileRef} className="pn-image att-tile">
+      {failed ? (
+        <div className="att-tile__failed att-tile__failed--image">
+          <span className="att-tile__name">{a.name}</span>
+          <span>{t('图片加载失败')}</span>
+          <span className="att-tile__actions">
+            <button type="button" className="ui-btn ui-btn--small" onClick={() => setFailed(false)}>
+              {t('重试')}
+            </button>
+            <a className="ui-btn ui-btn--small" href={url} download={a.name}>
+              {t('下载')}
+            </a>
+          </span>
+        </div>
+      ) : (
+        <>
+          <img src={url} alt={a.name} loading="lazy" onError={() => setFailed(true)} />
+          <figcaption className="att-tile__bar">
+            <span className="att-tile__name">{a.name}</span>
+            <span>{fmtSize(a.size)}</span>
+          </figcaption>
+          <button
+            type="button"
+            className="att-tile__open"
+            title={t('查看大图')}
+            aria-label={`${t('查看大图')} ${a.name}`}
+            onClick={onZoom}
+          />
+        </>
+      )}
+    </figure>
+  )
+}
+
 /** Audio plays right in the message (like a voice note); the workbench shows where it lives. */
 function AudioCard({ a, onOpen }: { a: Attachment; onOpen: () => void }) {
   const [failed, setFailed] = useState(false)
@@ -167,27 +214,15 @@ export function MessageAttachments({ list, from }: { list: Attachment[]; from: s
             kindOf(a) === 'video' ? (
               <VideoTile key={a.id} a={a} onOpen={() => open(a)} />
             ) : (
-              <figure
+              <ImageTile
                 key={a.id}
-                ref={(el) => {
+                a={a}
+                tileRef={(el) => {
                   if (el) tiles.current.set(a.id, el)
                   else tiles.current.delete(a.id)
                 }}
-                className="pn-image att-tile"
-              >
-                <img src={attachmentUrl(a.id)} alt={a.name} loading="lazy" />
-                <figcaption className="att-tile__bar">
-                  <span className="att-tile__name">{a.name}</span>
-                  <span>{fmtSize(a.size)}</span>
-                </figcaption>
-                <button
-                  type="button"
-                  className="att-tile__open"
-                  title={t('查看大图')}
-                  aria-label={`${t('查看大图')} ${a.name}`}
-                  onClick={() => setZoomed(a)}
-                />
-              </figure>
+                onZoom={() => setZoomed(a)}
+              />
             ),
           )}
         </div>

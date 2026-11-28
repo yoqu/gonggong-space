@@ -312,6 +312,8 @@ describe('UserGuide UX', () => {
     const calls = mockApi({
       'GET /teams/t1/onboarding': () => onboardingDto,
       'GET /me/feishu': () => ({ identity: null }),
+      // With Feishu the guide has a third step, so 跳过 and 下一步 stay on the second.
+      'GET /auth/options': () => ({ registrationOpen: false, feishuLogin: true }),
       'PATCH /me/onboarding': (body: unknown) => ({ ...(body as object), at: '2026-11-24T00:00:00Z' }),
       'POST /groups/g1/messages': async (body: unknown) => {
         await new Promise<void>((r) => {

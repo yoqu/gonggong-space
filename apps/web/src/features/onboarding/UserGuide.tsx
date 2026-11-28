@@ -10,6 +10,7 @@ import { toastError } from '../../lib/errors'
 import { storedTeam } from '../../lib/team'
 import { useGet } from '../../lib/useGet'
 import { Alert, Button, Dialog, GroupBox, GroupRow, Presence, ProgressIndicator, Spinner } from '../../ui'
+import { useAuthOptions } from '../auth/options'
 import { uuid } from '../chat/MessageComposer'
 import { postMessage } from '../chat/pending'
 import { feishuStartUrl } from '../feishu/login'
@@ -67,6 +68,14 @@ function GuideDialog() {
   // The example being sent: it alone spins, the others wait.
   const [asking, setAsking] = useState<string | null>(null)
   const hide = useGuide((s) => s.hide)
+  const options = useAuthOptions()
+  // Until the options load, assume Feishu so the step count does not grow under the reader.
+  const feishuStep = !!starter?.feishuUrl || options?.feishuLogin !== false
+  const total = feishuStep ? STEPS.length : STEPS.length - 1
+  // The Feishu step can drop out once options load, after the reader already reached it.
+  if (step > total - 1) setStep(total - 1)
+  /** Where to try a question when the team set no 新手群 (or I am not in it): my first group with a bot. */
+  const tryGroup = groups.find((g) => g.botIds.length > 0)
 
   const leave = (guide: 'done' | 'skipped') => {
     void record(guide)
@@ -94,7 +103,7 @@ function GuideDialog() {
   }
 
   const sending = asking !== null
-  const last = step === STEPS.length - 1
+  const last = step >= total - 1
   return (
     <Dialog
       open
@@ -106,8 +115,8 @@ function GuideDialog() {
       }}
       footer={
         <span className="guide__progress">
-          <span>{t('第 {n}/3 步', { n: step + 1 })}</span>
-          <ProgressIndicator value={((step + 1) / STEPS.length) * 100} aria-label={t('引导进度')} />
+          <span>{t('第 {n}/{total} 步', { n: step + 1, total })}</span>
+          <ProgressIndicator value={((step + 1) / total) * 100} aria-label={t('引导进度')} />
         </span>
       }
       actions={[
@@ -152,9 +161,9 @@ function GuideDialog() {
               retrying={starterLoading}
               retryLabel={t('重试')}
             />
-          ) : !starter ? (
+          ) : teamId && !starter ? (
             <Spinner />
-          ) : joined && starter.botName ? (
+          ) : joined && starter?.botName ? (
             <>
               <p className="guide__lead">
                 {t('点一个问题，会以你的名义发到「{group}」，{bot} 会在群里回复。', {
@@ -175,6 +184,22 @@ function GuideDialog() {
                 ))}
               </div>
             </>
+          ) : tryGroup ? (
+            <>
+              <p className="guide__lead">{t('在群的输入框里 @ Bot 再写问题，Bot 就会在群里回复你。')}</p>
+              <div className="guide__examples">
+                <Button
+                  onClick={() => {
+                    leave('done')
+                    navigate(`/g/${tryGroup.id}`)
+                  }}
+                >
+                  {t('去「{group}」试试', { group: tryGroup.name })}
+                </Button>
+              </div>
+            </>
+          ) : groups.length ? (
+            <p className="guide__lead">{t('群里还没有 Bot，请管理员添加后再 @ 它提问')}</p>
           ) : (
             <p className="guide__lead">
               <strong>{t('请管理员把你拉进群')}</strong>

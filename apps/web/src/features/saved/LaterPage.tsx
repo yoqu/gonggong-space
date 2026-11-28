@@ -102,7 +102,7 @@ function Item({
                 else updateRemind(remindPresets().find((p) => p.value === v)?.at ?? null)
               }}
             >
-              {t('改提醒')}
+              {t('修改提醒')}
             </MenuButton>
           </>
         ) : (

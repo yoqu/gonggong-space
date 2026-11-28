@@ -68,6 +68,13 @@ describe('mermaid', () => {
     expect(mermaid.render.mock.calls[0]?.[1]).toBe('graph TD\nA-->B')
   })
 
+  it('shows it is drawing while the renderer loads, instead of an empty gap', async () => {
+    mermaid.parse.mockResolvedValue({})
+    mermaid.render.mockReturnValue(new Promise(() => {}))
+    render(<Markdown text={fence('mermaid', 'graph TD\nA-->B')} />)
+    expect(screen.getByRole('status', { name: '正在绘制图表' })).toBeTruthy()
+  })
+
   it('shows the source with a hint when it cannot render', async () => {
     mermaid.parse.mockRejectedValue(new Error('Parse error'))
     render(<Markdown text={fence('mermaid', 'graph ??')} />)

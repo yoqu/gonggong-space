@@ -25,6 +25,7 @@ export default {
   '：': ': ',
   在工作台查看: 'Open in workbench',
   查看大图: 'View full size',
+  图片加载失败: "Couldn't load the image",
   下载: 'Download',
   ' · 点击预览': ' · click to preview',
   上传失败: 'Upload failed',

@@ -1,5 +1,5 @@
 import type { MeDto } from '@gonggong/protocol'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, type RefObject, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
@@ -22,6 +22,10 @@ export function RegisterPage() {
   const [error, setError] = useState('')
   const [errorKey, setErrorKey] = useState(0)
   const [phase, setPhase] = useState<SubmitPhase>('idle')
+  const accountRef = useRef<HTMLInputElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const passwordRef = useRef<HTMLInputElement>(null)
+  const confirmRef = useRef<HTMLInputElement>(null)
 
   if (user && phase !== 'done') {
     return <Navigate to={invite ? `/join/${encodeURIComponent(invite)}` : '/'} replace />
@@ -31,19 +35,21 @@ export function RegisterPage() {
     setForm((f) => ({ ...f, [k]: e.target.value }))
     setError('')
   }
-  const fail = (message: string) => {
+  const fail = (message: string, field?: RefObject<HTMLInputElement | null>) => {
     setError(message)
     setErrorKey((k) => k + 1)
+    field?.current?.focus()
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (phase !== 'idle') return
-    const account = form.account.trim()
-    if (!ACCOUNT_RE.test(account)) return fail(t('账号需为 2–32 位小写字母、数字或 . _ -'))
-    if (!form.name.trim()) return fail(t('请填写姓名'))
-    if (form.password.length < MIN_PASSWORD) return fail(t('密码至少 {n} 位', { n: MIN_PASSWORD }))
-    if (form.password !== form.confirm) return fail(t('两次输入的密码不一致'))
+    const account = form.account.trim().toLowerCase()
+    if (!ACCOUNT_RE.test(account)) return fail(t('账号需为 2–32 位小写字母、数字或 . _ -'), accountRef)
+    if (!form.name.trim()) return fail(t('请填写姓名'), nameRef)
+    if (form.password.length < MIN_PASSWORD)
+      return fail(t('密码至少 {n} 位', { n: MIN_PASSWORD }), passwordRef)
+    if (form.password !== form.confirm) return fail(t('两次输入的密码不一致'), confirmRef)
     setPhase('busy')
     try {
       const me = await api.post<MeDto>('/auth/register', {
@@ -101,7 +107,11 @@ export function RegisterPage() {
                 <TextField
                   label={t('账号')}
                   size="large"
+                  ref={accountRef}
                   autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   placeholder={t('登录用，如 wanglei')}
                   value={form.account}
                   onChange={set('account')}
@@ -110,6 +120,7 @@ export function RegisterPage() {
                 <TextField
                   label={t('姓名')}
                   size="large"
+                  ref={nameRef}
                   autoComplete="name"
                   placeholder={t('群里显示的名字')}
                   value={form.name}
@@ -118,6 +129,7 @@ export function RegisterPage() {
                 <SecureField
                   label={t('密码')}
                   size="large"
+                  ref={passwordRef}
                   autoComplete="new-password"
                   placeholder={t('至少 {n} 位', { n: MIN_PASSWORD })}
                   value={form.password}
@@ -126,6 +138,7 @@ export function RegisterPage() {
                 <SecureField
                   label={t('确认密码')}
                   size="large"
+                  ref={confirmRef}
                   autoComplete="new-password"
                   value={form.confirm}
                   onChange={set('confirm')}

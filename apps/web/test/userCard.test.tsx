@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BotReply, UserMessage } from '../src/features/chat/TimelineItems'
 import { UserCardTrigger } from '../src/features/users'
-import { mockApi } from './mockApi'
+import { apiError, mockApi } from './mockApi'
 
 /** Message rows open the chat's router (branch navigation), so every render gets one. */
 const render = (ui: ReactElement) => renderBare(<MemoryRouter>{ui}</MemoryRouter>)
@@ -133,6 +133,30 @@ describe('UserCardTrigger', () => {
     await tick(300)
     expect(dialog()!.textContent).toContain('wanglei')
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe('UserCardTrigger load failure', () => {
+  it('tries again the next time the card opens instead of keeping the error', async () => {
+    let fail = true
+    const calls = mockApi({
+      [`GET ${path()}`]: () => (fail ? apiError(500, 'internal', '服务器出错了') : card()),
+    })
+    render(
+      <UserCardTrigger userId={id} groupId="g1">
+        王磊
+      </UserCardTrigger>,
+    )
+    fireEvent.mouseEnter(trigger())
+    await tick(300)
+    expect(dialog()!.textContent).toContain('服务器出错了')
+    fireEvent.mouseLeave(trigger())
+    await tick(600)
+    fail = false
+    fireEvent.mouseEnter(trigger())
+    await tick(300)
+    expect(dialog()!.textContent).toContain('wanglei')
+    expect(calls).toHaveLength(2)
   })
 })
 

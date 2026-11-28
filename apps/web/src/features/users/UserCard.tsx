@@ -152,9 +152,8 @@ export function UserCardTrigger({
   const hover = useHoverCard()
   const scope = useContext(ThreadScope)
   const me = useSession((s) => s.user?.id)
-  const [wanted, setWanted] = useState(false)
-  if (hover.open && !wanted) setWanted(true)
-  const { card, error } = useCard(userId, groupId, wanted)
+  // Fetched on each opening until it loads, so a failed load is retried rather than kept.
+  const { card, error } = useCard(userId, groupId, hover.open)
   return (
     <HoverCardTrigger
       label={t('用户名片')}

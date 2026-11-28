@@ -77,7 +77,15 @@ export function KnowledgeHistory({
         onClose={onClose}
         actions={[{ label: t('完成'), variant: 'primary', onClick: onClose }]}
       >
-        {error || versions.error ? <Alert variant="error" title={error || versions.error} /> : null}
+        {error ? <Alert variant="error" title={error} /> : null}
+        {versions.error ? (
+          <Alert
+            variant="error"
+            title={versions.error}
+            onRetry={versions.reload}
+            retrying={versions.loading}
+          />
+        ) : null}
         <GroupBox>
           {list.map((v) => (
             <div key={v.version} className="kb-version">

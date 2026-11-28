@@ -144,7 +144,10 @@ export function KnowledgeEditor({
             </div>
           </Alert>
         ) : null}
-        {error || detail.error ? <Alert variant="error" title={error || detail.error} /> : null}
+        {error ? <Alert variant="error" title={error} /> : null}
+        {detail.error ? (
+          <Alert variant="error" title={detail.error} onRetry={detail.reload} retrying={detail.loading} />
+        ) : null}
         <div className="kb-form" inert={busy || (!!entryId && !base)}>
           <TextField
             label={t('标题')}

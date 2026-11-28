@@ -2,7 +2,7 @@ import type { MessageDto } from '@gonggong/protocol'
 import { useState } from 'react'
 import { t } from '../../i18n'
 import { pad } from '../../lib/time'
-import { Button, Dialog, Input, type MenuItem, Presence, toast } from '../../ui'
+import { Button, Dialog, type MenuItem, Presence, TextField, toast } from '../../ui'
 import { remindLabel, remindPresets, savedApi, useSaved } from './store'
 
 const local = (d: Date) =>
@@ -12,7 +12,8 @@ const local = (d: Date) =>
 export function RemindDialog({ onPick, onClose }: { onPick: (at: Date) => void; onClose: () => void }) {
   const [value, setValue] = useState(() => local(new Date(Date.now() + 60 * 60_000)))
   const at = value ? new Date(value) : null
-  const valid = !!at && !Number.isNaN(at.getTime()) && at.getTime() > Date.now()
+  const parsed = !!at && !Number.isNaN(at.getTime())
+  const valid = parsed && at.getTime() > Date.now()
   return (
     <Dialog
       open
@@ -35,10 +36,11 @@ export function RemindDialog({ onPick, onClose }: { onPick: (at: Date) => void; 
         </>
       }
     >
-      <Input
+      <TextField
         aria-label={t('提醒时间')}
         type="datetime-local"
         value={value}
+        error={parsed && !valid ? t('提醒时间需晚于现在') : undefined}
         onChange={(e) => setValue(e.target.value)}
       />
     </Dialog>

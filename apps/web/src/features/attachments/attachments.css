@@ -369,6 +369,20 @@
   color: var(--on-accent);
   font-size: var(--text-subheadline-size);
 }
+/* An image tile keeps its light background, unlike a started video's black one. */
+.att-tile__failed--image {
+  padding: var(--space-12);
+  color: var(--label-secondary);
+}
+.att-tile__failed--image .att-tile__name {
+  flex: none;
+  max-width: 100%;
+  color: var(--label);
+}
+.att-tile__actions {
+  display: flex;
+  gap: var(--space-8);
+}
 
 /* Message audio: a card with its own player */
 .att-audio {

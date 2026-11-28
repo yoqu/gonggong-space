@@ -407,3 +407,19 @@ describe('reminder presets', () => {
     expect(remindLabel(new Date(2026, 10, 12, 9, 0).toISOString(), now)).toBe('11-12 09:00')
   })
 })
+
+describe('稍后处理 reminder wording and custom time', () => {
+  it('calls the reminder action 修改提醒 on the page as in the message menu, and says why a past time is refused', async () => {
+    renderAt('/later', {
+      'GET /saved?state=open': { items: [saved({ remindAt: '2026-11-09T01:00:00.000Z' })] },
+    })
+    const item = await screen.findByTestId('later-m1')
+    expect(within(item).queryByRole('button', { name: '改提醒' })).toBeNull()
+    fireEvent.click(within(item).getByRole('button', { name: '修改提醒' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '自定义…' }))
+    const dialog = await screen.findByRole('dialog', { name: '设置提醒时间' })
+    fireEvent.change(within(dialog).getByLabelText('提醒时间'), { target: { value: '2020-01-01T09:00' } })
+    expect(within(dialog).getByText('提醒时间需晚于现在')).toBeTruthy()
+    expect((within(dialog).getByRole('button', { name: '确定' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+})

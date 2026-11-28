@@ -18,7 +18,7 @@ export default {
   '{n} 条进行中': '{n} in progress',
   收藏的消息与提醒: 'Saved messages and reminders',
   提醒已到期: 'Reminder due',
-  改提醒: 'Change reminder',
+  提醒时间需晚于现在: 'Pick a time later than now',
   移回进行中: 'Move back to in progress',
   '跳到原消息#later': 'Go to message',
   稍后处理加载失败: "Couldn't load Later",

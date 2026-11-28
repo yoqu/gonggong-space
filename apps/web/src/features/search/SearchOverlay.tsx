@@ -31,6 +31,8 @@ const TABS: { value: Tab; label: string }[] = [
   { value: 'run', label: t('运行') },
 ]
 const ICON: Record<Tab, IconName> = { msg: 'bubble', file: 'doc-code', run: 'play' }
+/** The server's note on a purged run, in the reader's language. */
+const EXPIRED = t('运行过程已过期，仅保留卡片摘要')
 const DEBOUNCE_MS = 200
 const MAX_CONVERSATIONS = 5
 const TABBABLE =
@@ -106,7 +108,9 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
   const trimmed = q.trim()
   const key = trimmed && `${tab}:${trimmed}:${attempt}`
   const settled = !!key && found.key === key
-  const results = settled ? found.list : []
+  // While the next keystroke is searched, the last results of this tab stay (dimmed) instead of blanking.
+  const stale = !!key && !settled && !found.failed && found.key.startsWith(`${tab}:`) && found.list.length > 0
+  const results = settled || stale ? found.list : []
   const groups = useWorkspace((s) => s.groups)
   const convs = !trimmed || tab === 'msg' ? matchConversations(groups, q, pathname) : []
   const count = convs.length + results.length
@@ -185,13 +189,14 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
     onClose()
     navigate(href)
   }
+  // Stale remote rows answer the previous query, so they can't be opened; local conversations always can.
   const hrefAt = (i: number) => {
     const g = convs[i]
-    const r = results[i - convs.length]
+    const r = stale ? undefined : results[i - convs.length]
     return g ? `/g/${g.id}` : r && hrefOf(r)
   }
   const optionId = (i: number) => `${listId}-${i}`
-  const row = (key: string, i: number, href: string, children: ReactNode) => (
+  const row = (key: string, i: number, href: string | undefined, children: ReactNode) => (
     <button
       key={key}
       id={optionId(i)}
@@ -200,9 +205,10 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
       role="option"
       tabIndex={-1}
       aria-selected={i === safeActive}
+      aria-disabled={!href || undefined}
       className={cx('search__row', i === safeActive && 'search__row--active')}
       onMouseMove={() => setActive(i)}
-      onClick={() => go(href)}
+      onClick={() => href && go(href)}
     >
       {children}
     </button>
@@ -268,6 +274,7 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
             }}
             onKeyDown={onKeyDown}
           />
+          {stale ? <Spinner size={14} /> : null}
           <button type="button" className="search__esc" aria-label={t('关闭搜索')} onClick={onClose}>
             <span className="search__esc-key">{t('esc 关闭')}</span>
             <span className="search__esc-tap">{t('取消')}</span>
@@ -278,7 +285,13 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
         </div>
         <div className="search__results" data-testid="search-results">
           {count ? (
-            <div id={listId} role="listbox" aria-label={t('搜索结果')} className="search__list">
+            <div
+              id={listId}
+              role="listbox"
+              aria-label={t('搜索结果')}
+              aria-busy={stale || undefined}
+              className="search__list"
+            >
               {convs.length ? (
                 <div className="search__section" role="presentation">
                   {trimmed ? t('会话#conversations') : t('最近')}
@@ -300,37 +313,43 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
                   </>,
                 ),
               )}
-              {convs.length && results.length ? (
-                <div className="search__section" role="presentation">
-                  {TABS.find((x) => x.value === tab)?.label}
-                </div>
-              ) : null}
-              {results.map((r, j) => {
-                const icon = r.kind === 'run' && r.sub.includes('运行过程已过期') ? 'archive' : ICON[r.kind]
-                const title = r.kind === 'file' ? r.title : plainText(r.title)
-                return row(
-                  `${r.groupId}:${r.messageId ?? r.runId}:${r.title}`,
-                  convs.length + j,
-                  hrefOf(r),
-                  <>
-                    {r.kind === 'file' ? (
-                      <FileIcon name={r.title} size={18} />
-                    ) : (
-                      <Icon name={icon} size={15} className="search__icon" />
-                    )}
-                    <div className="search__text">
-                      <div className={cx('search__title', r.kind === 'file' && 'search__title--mono')}>
-                        <Highlight text={title} query={trimmed} />
+              <div
+                role="presentation"
+                data-testid="search-remote"
+                className={cx('search__list', stale && 'search__remote--stale')}
+              >
+                {convs.length && results.length ? (
+                  <div className="search__section" role="presentation">
+                    {TABS.find((x) => x.value === tab)?.label}
+                  </div>
+                ) : null}
+                {results.map((r, j) => {
+                  const icon = r.kind === 'run' && r.sub.includes(EXPIRED) ? 'archive' : ICON[r.kind]
+                  const title = r.kind === 'file' ? r.title : plainText(r.title)
+                  return row(
+                    `${r.groupId}:${r.messageId ?? r.runId}:${r.title}`,
+                    convs.length + j,
+                    stale ? undefined : hrefOf(r),
+                    <>
+                      {r.kind === 'file' ? (
+                        <FileIcon name={r.title} size={18} />
+                      ) : (
+                        <Icon name={icon} size={15} className="search__icon" />
+                      )}
+                      <div className="search__text">
+                        <div className={cx('search__title', r.kind === 'file' && 'search__title--mono')}>
+                          <Highlight text={title} query={trimmed} />
+                        </div>
+                        <div className="search__sub">{r.sub}</div>
                       </div>
-                      <div className="search__sub">{r.sub}</div>
-                    </div>
-                    {r.at ? <span className="search__time">{listTime(r.at)}</span> : null}
-                  </>,
-                )
-              })}
+                      {r.at ? <span className="search__time">{listTime(r.at)}</span> : null}
+                    </>,
+                  )
+                })}
+              </div>
             </div>
           ) : null}
-          {key && !settled ? (
+          {key && !settled && !stale ? (
             <div className="search__empty">
               <Spinner />
             </div>

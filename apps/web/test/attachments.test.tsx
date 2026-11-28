@@ -604,6 +604,21 @@ describe('message attachments and preview', () => {
     expect(pane.textContent).toContain('Bot 会打开文件读取')
   })
 
+  it('says an image could not load, with a download, instead of a broken picture', async () => {
+    mockApi()
+    renderChat()
+    const main = screen.getByRole('main')
+    const img = await within(main).findByRole('img', { name: 'shot.png' })
+    fireEvent.error(img)
+    expect(within(main).queryByRole('img', { name: 'shot.png' })).toBeNull()
+    const tile = within(main).getByText('图片加载失败').closest('figure') as HTMLElement
+    expect(within(tile).getByRole('link', { name: '下载' }).getAttribute('href')).toBe('/api/attachments/a1')
+    expect(within(tile).getByText('shot.png')).toBeTruthy()
+    fireEvent.click(within(tile).getByRole('button', { name: '重试' }))
+    expect(within(main).getByRole('img', { name: 'shot.png' })).toBeTruthy()
+    expect(within(main).queryByText('图片加载失败')).toBeNull()
+  })
+
   it('plays a video in its tile, falling back to a download when the browser cannot', async () => {
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (
       this: HTMLMediaElement,

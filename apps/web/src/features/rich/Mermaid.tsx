@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { t } from '../../i18n'
+import { Spinner } from '../../ui'
 import { useDark } from './theme'
 
 let seq = 0
@@ -32,11 +33,17 @@ export function Mermaid({ source, fallback }: { source: string; fallback: ReactN
         <span className="rich-failed__hint">{t('图表渲染失败，已显示源码')}</span>
       </div>
     )
+  if (svg === null)
+    return (
+      <div className="rich-mermaid rich-mermaid--loading" role="status" aria-label={t('正在绘制图表')}>
+        <Spinner />
+      </div>
+    )
   return (
     <div
       className="rich-mermaid"
       // biome-ignore lint/security/noDangerouslySetInnerHtml: mermaid's strict mode sanitizes its SVG (DOMPurify)
-      dangerouslySetInnerHTML={{ __html: svg ?? '' }}
+      dangerouslySetInnerHTML={{ __html: svg }}
     />
   )
 }

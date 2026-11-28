@@ -116,7 +116,7 @@ export function useUploads(groupId: string) {
         type: 'warning',
         message: t('每条消息最多 {n} 个附件，{names} 没有放回', {
           n: MAX_ATTACHMENTS,
-          names: left.join('、'),
+          names: left.join(t('、')),
         }),
       })
     live.current = [...live.current, ...back]

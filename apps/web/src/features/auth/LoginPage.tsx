@@ -67,9 +67,11 @@ export function LoginPage() {
     }
     setPhase('busy')
     setError('')
+    // Accounts are lowercase; phones capitalise the first letter on their own.
+    const name = account.trim().toLowerCase()
     try {
-      const me = await api.post<MeDto>('/auth/login', { account: account.trim(), password })
-      remember(keep ? account.trim() : null)
+      const me = await api.post<MeDto>('/auth/login', { account: name, password })
+      remember(keep ? name : null)
       setPhase('done')
       // Let the success check land crisply before navigating into the app.
       setTimeout(() => {
@@ -120,6 +122,9 @@ export function LoginPage() {
           size="large"
           ref={accountRef}
           autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           value={account}
           onChange={(e) => {
             setAccount(e.target.value)

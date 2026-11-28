@@ -105,6 +105,21 @@ describe('login page', () => {
     expect(localStorage.getItem('gonggong.lastAccount')).toBe('wanglei')
   })
 
+  it('accepts the account in any case, since every account is lowercase', async () => {
+    const calls = mockApi({ 'GET /me': () => apiError(401, 'unauthorized'), 'POST /auth/login': me })
+    renderAt('/login')
+    await screen.findByTestId('login-page')
+    expect(screen.getByLabelText('账号').getAttribute('autocapitalize')).toBe('none')
+    fill('账号', ' WangLei ')
+    fill('密码', 'password123')
+    fireEvent.click(screen.getByRole('button', { name: '登录' }))
+    await screen.findByRole('navigation', { name: '会话列表' })
+    expect(calls.find((c) => c.path === '/auth/login')?.body).toEqual({
+      account: 'wanglei',
+      password: 'password123',
+    })
+  })
+
   it('shows the server error', async () => {
     mockApi({ 'POST /auth/login': () => apiError(401, 'unauthorized', '账号或密码错误') })
     renderAt('/login')
@@ -180,6 +195,31 @@ describe('self sign-up', () => {
       name: '王磊',
       password: 'password123',
     })
+  })
+
+  it('lowercases the account itself and puts the caret on the field that needs fixing', async () => {
+    const calls = mockApi({
+      'GET /me': () => apiError(401, 'unauthorized'),
+      'GET /auth/options': { registrationOpen: true },
+      'POST /auth/register': { ...me, mustChangePassword: false },
+    })
+    renderAt('/register')
+    await screen.findByRole('heading', { name: '注册' })
+    expect(screen.getByLabelText('账号').getAttribute('autocapitalize')).toBe('none')
+    fill('账号', 'WangLei')
+    fill('密码', 'password123')
+    fill('确认密码', 'password123')
+    fireEvent.click(screen.getByRole('button', { name: '注册并进入' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('请填写姓名')
+    expect(document.activeElement).toBe(screen.getByLabelText('姓名'))
+    fill('姓名', '王磊')
+    fill('确认密码', 'password124')
+    fireEvent.click(screen.getByRole('button', { name: '注册并进入' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('确认密码')))
+    fill('确认密码', 'password123')
+    fireEvent.click(screen.getByRole('button', { name: '注册并进入' }))
+    await screen.findByRole('navigation', { name: '会话列表' })
+    expect(calls.find((c) => c.path === '/auth/register')?.body).toMatchObject({ account: 'wanglei' })
   })
 
   it('goes straight in after signing up with an invite, which already joined the team', async () => {
