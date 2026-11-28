@@ -179,7 +179,7 @@ describe('commands in a thread', () => {
         body: '/cd 需要 @ 一个 Bot，如 /cd @小王的 Claude /本机/绝对路径，或 /cd @小王的 Claude --reset 回到托管',
         threadRootId: root.id,
       },
-      { body: '已请求 小王的 Claude 绑定到 /tmp/x，等待本机校验…', threadRootId: root.id },
+      { body: '已请求 小王的 Claude 绑定到 /tmp/x，等待所在电脑校验…', threadRootId: root.id },
       { body: '王磊 /stop · 停止 小王的 Claude 的 1 个轮次', threadRootId: root.id },
     ])
     const after = await w.allRuns()
@@ -255,8 +255,8 @@ describe('/cd', () => {
       expect.objectContaining({ t: 'workspace.cd', path: null }),
     ])
     expect(await w.eventsText()).toEqual([
-      '已请求 小王的 Claude 绑定到 /Users/wang/code/pay api，等待本机校验…',
-      '已请求 小王的 Claude 使用托管工作区，等待本机确认…',
+      '已请求 小王的 Claude 绑定到 /Users/wang/code/pay api，等待所在电脑校验…',
+      '已请求 小王的 Claude 使用托管工作区，等待所在电脑确认…',
     ])
     expect(await t.db.select().from(auditLogs)).toHaveLength(2)
   })

@@ -71,6 +71,20 @@ impl Trust {
     }
 }
 
+/// How to (re)bind this computer; names the Web address when this computer already knows it.
+pub fn bind_hint(server: Option<&str>) -> String {
+    match server {
+        Some(url) => {
+            crate::t!("打开 {url}，在「电脑与 Bot → 绑定新电脑」复制接入链接，再执行 gg login '<接入链接>'", url = url)
+        }
+        None => crate::t!("在 Web 端「电脑与 Bot → 绑定新电脑」复制接入链接，再执行 gg login '<接入链接>'").into(),
+    }
+}
+
+pub fn unbound_hint() -> String {
+    crate::t!("尚未绑定：请{hint}", hint = bind_hint(None))
+}
+
 impl Config {
     fn path() -> PathBuf {
         home().join("config.json")

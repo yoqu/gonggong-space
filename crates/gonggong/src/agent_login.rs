@@ -206,7 +206,7 @@ where
             }));
             let Some(chosen) = choose_method(kind, requested_method.as_deref(), &methods) else {
                 return Err(agent_client_protocol::Error::invalid_params()
-                    .data(t!("该 Agent 不支持通过 ACP 登录").to_string()));
+                    .data(t!("该 Agent 不支持在网页上登录，请在电脑终端中登录").to_string()));
             };
             *chosen_shared.lock().unwrap() = Some(chosen.clone());
             emit_run(DaemonToServer::AgentLoginProgress(AgentLoginProgress {
@@ -327,7 +327,7 @@ pub(crate) fn session_open_error(
     if is_auth_error(e) {
         (auth_error_message(kind), Some(RunErrorKind::Auth))
     } else {
-        (t!("无法建立 agent 会话：{e}", e = described), None)
+        (t!("无法建立 Agent 会话：{e}", e = described), None)
     }
 }
 

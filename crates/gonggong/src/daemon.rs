@@ -114,7 +114,7 @@ impl Daemon {
         let (home, m) = (opts.home, monitor.clone());
         let task = tokio::spawn(async move {
             let fatal = service.run().await;
-            let Fatal::Rejected { reason, message } = &fatal;
+            let Fatal::Rejected { reason, message, .. } = &fatal;
             let wiped = if *reason == RejectReason::Revoked { crate::revoke::wipe(&home) } else { vec![] };
             m.rejected(*reason, message.clone(), &wiped);
             Stopped { fatal, wiped }

@@ -475,7 +475,7 @@ async fn cd_validates_directory_repo_and_remote() {
     let cases: [(PathBuf, String); 4] = [
         (plain.path().join("missing"), "目录不存在".into()),
         (PathBuf::from("relative/dir"), "需要本机绝对路径".into()),
-        (plain.path().to_path_buf(), "不是 git 仓库".into()),
+        (plain.path().to_path_buf(), "不是 Git 仓库".into()),
         (foreign.clone_to("other"), format!("remote 与群仓库不一致（{}）", foreign.bare().display())),
     ];
     for (i, (path, error)) in cases.iter().enumerate() {

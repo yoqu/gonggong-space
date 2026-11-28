@@ -204,7 +204,7 @@ export async function expireQuestions(ctx: Ctx) {
     await syncRun(
       ctx,
       settled.runId,
-      sent ? runStep('无人回答，agent 按推荐项继续') : runStep('提问超时，等待 Bot 电脑重连后继续…'),
+      sent ? runStep('无人回答，Agent 按推荐项继续') : runStep('提问超时，等待 Bot 电脑重连后继续…'),
       { whenClear: true },
     )
   }

@@ -48,7 +48,7 @@ export function daemonGateway(ctx: Ctx) {
           send(ws, {
             t: 'reject',
             reason: 'protocol',
-            message: `daemon protocol ${hello.protocol} < required ${PROTOCOL_VERSION}, please upgrade`,
+            message: `${hello.protocol} < ${PROTOCOL_VERSION}`,
             minProtocol: PROTOCOL_VERSION,
             ...(upgrade && { upgrade }),
           })

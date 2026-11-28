@@ -656,7 +656,7 @@ async fn check_cd(dir: &Path, repo: Option<&RepoSpec>) -> Result<(), String> {
     }
     let Some(repo) = repo else { return Ok(()) };
     if !git(dir, &["rev-parse", "--is-inside-work-tree"]).await.is_ok_and(|s| s.trim() == "true") {
-        return Err(t!("不是 git 仓库").into());
+        return Err(t!("不是 Git 仓库").into());
     }
     let urls = remotes(dir).await;
     let want = normalize_remote(&repo.url);

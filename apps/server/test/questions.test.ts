@@ -388,6 +388,7 @@ describe('questions', () => {
     })
     const back = await w.viewerWeb.run((r) => r.id === runId && r.questions[0]?.status === 'expired')
     expect(back.status).toBe('running')
+    expect(back.step).toBe('无人回答，Agent 按推荐项继续')
     expect((await w.answer(w.triggers, q)).status).toBe(409)
     expect(await w.audit()).toMatchObject([{ category: 'question', action: 'expired', actorUserId: null }])
   })

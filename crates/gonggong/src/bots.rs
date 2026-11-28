@@ -134,7 +134,7 @@ pub fn state_label(bot: &Bot) -> String {
 pub async fn list(config: &Config) -> Result<()> {
     let bots = Client::new(config)?.list().await?;
     if bots.is_empty() {
-        println!("{}", t!("这台电脑还没有 Bot"));
+        println!("{}", t!("这台电脑还没有 Bot，可在 Web 端新建"));
     }
     let rows: Vec<_> = bots
         .iter()

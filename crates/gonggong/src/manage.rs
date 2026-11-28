@@ -404,7 +404,7 @@ fn providers_change(home: &Path, cmd: ProvidersCmd, agents: &[AgentState]) -> Re
             r.catalog = endpoint_catalog(home, p, e, agents);
         }
         ProvidersAction::BotCatalog => {
-            let agent = cmd.agent.context(t!("缺少 agent"))?;
+            let agent = cmd.agent.context(t!("缺少 Agent"))?;
             let store = Store::load(home)?;
             let selection = match &cmd.bot_id {
                 Some(bot) => store.effective(agent, bot)?,
@@ -422,7 +422,7 @@ fn providers_change(home: &Path, cmd: ProvidersCmd, agents: &[AgentState]) -> Re
         ProvidersAction::Save => {
             let input = cmd.provider.context(t!("缺少供应商内容"))?;
             let default = match cmd.set_default {
-                Some(true) => Some(cmd.agent.context(t!("缺少 agent"))?),
+                Some(true) => Some(cmd.agent.context(t!("缺少 Agent"))?),
                 _ => None,
             };
             let (id, view) = Store::update(home, |s| {
@@ -444,7 +444,7 @@ fn providers_change(home: &Path, cmd: ProvidersCmd, agents: &[AgentState]) -> Re
             r.view = Some(store.view());
         }
         ProvidersAction::Use => {
-            let (agent, choice) = cmd.agent.zip(cmd.choice).context(t!("缺少 agent 或要使用的供应商"))?;
+            let (agent, choice) = cmd.agent.zip(cmd.choice).context(t!("缺少 Agent 或要使用的供应商"))?;
             r.view = Some(Store::update(home, |s| {
                 match &cmd.bot_id {
                     Some(bot) => s.use_bot(bot, agent, &choice)?,
@@ -455,7 +455,7 @@ fn providers_change(home: &Path, cmd: ProvidersCmd, agents: &[AgentState]) -> Re
             })?);
         }
         ProvidersAction::Official => {
-            let agent = cmd.agent.context(t!("缺少 agent"))?;
+            let agent = cmd.agent.context(t!("缺少 Agent"))?;
             let input = cmd.official.context(t!("缺少官方登录设置"))?;
             r.view = Some(Store::update(home, |s| {
                 let mut o = s.official(agent);
@@ -473,7 +473,7 @@ fn providers_change(home: &Path, cmd: ProvidersCmd, agents: &[AgentState]) -> Re
             })?);
         }
         ProvidersAction::AgentSettings => {
-            let agent = cmd.agent.context(t!("缺少 agent"))?;
+            let agent = cmd.agent.context(t!("缺少 Agent"))?;
             let settings = cmd.agent_settings.context(t!("缺少 Agent 设置"))?;
             r.view = Some(Store::update(home, |s| {
                 s.set_agent_settings(agent, settings)?;

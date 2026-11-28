@@ -22,7 +22,7 @@ pub fn patch_truncated() -> &'static str {
 }
 
 pub fn not_git() -> &'static str {
-    t!("工作区不是 git 仓库")
+    t!("工作区不是 Git 仓库")
 }
 
 /// Only a workspace root counts: a managed `_empty` dir nested in some other checkout is not a repo.

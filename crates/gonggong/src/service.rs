@@ -164,19 +164,23 @@ pub trait Handler: Send + Sync + 'static {
     fn report(&self, _out: &Outbox) {}
 }
 
-fn format_rejected(reason: RejectReason, message: &str) -> String {
-    let label = match reason {
-        RejectReason::Protocol => crate::t!("协议版本不兼容"),
-        RejectReason::Revoked => crate::t!("登录已失效"),
-        RejectReason::Unauthorized => crate::t!("未授权"),
+/// The server's `message` is internal English (`unknown machine token`, …); the reason alone says what to do.
+fn format_rejected(reason: RejectReason, server: &str) -> String {
+    let rebind = crate::config::bind_hint(Some(server));
+    let hint = match reason {
+        RejectReason::Protocol => crate::t!("客户端版本过旧，与服务器不兼容；请安装新版 gg 后重新运行 gg run").into(),
+        RejectReason::Revoked => crate::t!("这台电脑已被解绑或账号已停用；如需继续使用，请{hint}", hint = rebind),
+        RejectReason::Unauthorized => {
+            crate::t!("服务器已不认识这台电脑（可能已在 Web 端移除）；请{hint}", hint = rebind)
+        }
     };
-    crate::t!("服务器拒绝连接（{reason}）：{message}", reason = label, message = message)
+    crate::t!("服务器拒绝连接：{hint}", hint = hint)
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum Fatal {
-    #[error("{}", format_rejected(*reason, message))]
-    Rejected { reason: RejectReason, message: String },
+    #[error("{}", format_rejected(*reason, server))]
+    Rejected { reason: RejectReason, message: String, server: String },
 }
 
 /// Unsent daemon → server messages, kept across reconnects and flushed in order after the next welcome (spec §14).
@@ -410,7 +414,7 @@ impl<H: Handler> Service<H> {
                 if let (Some(up), Some(info), RejectReason::Protocol) = (&self.upgrader, upgrade, reason) {
                     up.apply_now(info).await;
                 }
-                return Ok(Some(Fatal::Rejected { reason, message }));
+                return Ok(Some(Fatal::Rejected { reason, message, server: self.config.server.clone() }));
             }
             other => {
                 tracing::warn!("unexpected first message {other:?}");
@@ -559,12 +563,22 @@ mod tests {
     }
 
     #[test]
-    fn fatal_rejected_display_has_no_raw_debug_or_daemon_jargon() {
-        let err = Fatal::Rejected { reason: RejectReason::Revoked, message: "电脑登录已失效".into() };
-        let msg = err.to_string();
-        assert!(!msg.contains("daemon"), "contains daemon jargon: {msg}");
-        assert!(!msg.contains("Revoked"), "contains raw Debug enum: {msg}");
-        assert!(msg.contains("电脑登录已失效"), "{msg}");
+    fn fatal_rejected_display_explains_the_next_step_without_server_jargon() {
+        // The server's messages are internal English (gateway.ts); the user sees what to do instead.
+        let rebind = "打开 https://gg.example，在「电脑与 Bot → 绑定新电脑」复制接入链接，再执行 gg login '<接入链接>'";
+        let cases = [
+            (RejectReason::Protocol, "daemon protocol 3 < required 4, please upgrade", "新版 gg"),
+            (RejectReason::Revoked, "machine token revoked", rebind),
+            (RejectReason::Unauthorized, "unknown machine token", rebind),
+        ];
+        for (reason, message, next) in cases {
+            let server = "https://gg.example".into();
+            let msg = Fatal::Rejected { reason, message: message.into(), server }.to_string();
+            for jargon in ["daemon", "token", "protocol", "Revoked", "Unauthorized"] {
+                assert!(!msg.contains(jargon), "leaks {jargon}: {msg}");
+            }
+            assert!(msg.contains(next), "{msg}");
+        }
     }
 
     /// A run.event that alone weighs about `bytes`.

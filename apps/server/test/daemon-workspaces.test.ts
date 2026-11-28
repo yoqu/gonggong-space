@@ -127,7 +127,7 @@ describe('POST /api/daemon/workspaces/:groupId/:botId/reset-cd', () => {
       .from(messages)
       .where(and(eq(messages.groupId, w.data.id), eq(messages.kind, 'event')))
       .orderBy(asc(messages.seq))
-    expect(events.map((e) => e.body)).toEqual(['已请求 小王的 Claude 使用托管工作区，等待本机确认…'])
+    expect(events.map((e) => e.body)).toEqual(['已请求 小王的 Claude 使用托管工作区，等待所在电脑确认…'])
     const [log] = await t.db.select().from(auditLogs).where(eq(auditLogs.action, 'command.cd'))
     expect(log).toMatchObject({
       actorUserId: w.wang.id,

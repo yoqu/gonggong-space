@@ -243,7 +243,7 @@ async fn a_repo_skill_of_the_same_name_wins_and_the_run_says_so() {
     echo(&done);
     assert!(events.contains(&RunEvent::Status {
         status: RunStatus::Running,
-        step: "已跳过团队 skill review：仓库里已有同名 skill".into()
+        step: "已跳过团队 Skill review：仓库里已有同名 Skill".into()
     }));
     assert!(r.set().join("skills/lint").is_dir());
     assert!(!r.set().join("skills/review").exists());

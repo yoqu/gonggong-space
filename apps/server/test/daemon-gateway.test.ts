@@ -56,7 +56,10 @@ describe('daemon gateway', () => {
 
   it('rejects an outdated protocol', async () => {
     const { box } = await connect(hello('x', PROTOCOL_VERSION - 1))
-    expect(await box.next()).toMatchObject({ t: 'reject', reason: 'protocol', minProtocol: PROTOCOL_VERSION })
+    const reject = await box.next()
+    expect(reject).toMatchObject({ t: 'reject', reason: 'protocol', minProtocol: PROTOCOL_VERSION })
+    // The desktop app shows this message to the user as is.
+    expect(reject.message).toBe(`${PROTOCOL_VERSION - 1} < ${PROTOCOL_VERSION}`)
     expect(await box.closed).toBe(4001)
   })
 

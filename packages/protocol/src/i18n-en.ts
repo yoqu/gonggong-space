@@ -189,13 +189,21 @@ export const protocolEn = {
   '{bot} 绑定工作区失败：{error}': '{bot} failed to bind the workspace: {error}',
   '✓ {bot} 已使用托管工作区': '✓ {bot} now uses the managed workspace',
   '✓ {bot} 已绑定到 {path}（本机目录）': '✓ {bot} is bound to {path} (local folder)',
+  '已请求 {bot} 使用托管工作区，等待所在电脑确认…':
+    'Asked {bot} to use the managed workspace; waiting for its computer to confirm…',
   '已请求 {bot} 使用托管工作区，等待本机确认…':
     'Asked {bot} to use the managed workspace; waiting for this computer to confirm…',
+  '已请求 {bot} 绑定到 {path}，等待所在电脑校验…':
+    'Asked {bot} to bind to {path}; waiting for its computer to check…',
   '已请求 {bot} 绑定到 {path}，等待本机校验…':
     'Asked {bot} to bind to {path}; waiting for this computer to check…',
   '{bot} 加入': '{bot} joined',
+  '{bot} · 使用托管工作区，等待所在电脑克隆…':
+    '{bot} · using a managed workspace; waiting for its computer to clone…',
   '{bot} · 使用托管工作区，等待本机克隆…':
     '{bot} · using a managed workspace; waiting for this computer to clone…',
+  '{bot} · 所在电脑离线，上线后克隆托管工作区':
+    "{bot} · its computer is offline; the managed workspace will be cloned once it's back",
   '{bot} · 客户端离线，上线后克隆托管工作区':
     '{bot} · client offline; the managed workspace will be cloned once it is back',
   '{bot} · daemon 离线，上线后克隆托管工作区':
@@ -207,6 +215,8 @@ export const protocolEn = {
     '{bot} · waiting for {owner} to choose a workspace: an automatic clone or an existing local folder',
   '{bot} 等待 {owner} 确认工作区，本次未执行；确认后重新发起即可':
     '{bot} is waiting for {owner} to choose a workspace, so this did not run; resend once it is chosen',
+  '{bot} · 所在电脑离线，上线后使用默认工作区':
+    "{bot} · its computer is offline; the default workspace will be used once it's back",
   '{bot} · 客户端离线，上线后使用默认工作区':
     '{bot} · client offline; the default workspace will be used once it is back',
   '{bot} · daemon 离线，上线后使用默认工作区':
@@ -215,6 +225,7 @@ export const protocolEn = {
     '{bot} default workspace unavailable: {error}; waiting for {owner} to bind a workspace',
   '{bot} · 使用默认工作区 {path}（主人可改绑）':
     '{bot} · using the default workspace {path} (the owner can rebind it)',
+  '{bot} · 已克隆到托管工作区': '{bot} · cloned into the managed workspace',
   '{bot} · 客户端已克隆到托管工作区': '{bot} · client cloned into the managed workspace',
   '{bot} · daemon 已 clone 到托管工作区': '{bot} · client cloned into the managed workspace',
   '{bot} 工作区创建失败：{error}': '{bot} failed to create the workspace: {error}',
@@ -251,6 +262,7 @@ export const protocolEn = {
   '消息已编辑，已重新运行': 'Message edited; run again',
   '等待回答：{n} 个问题': 'Awaiting answers: {n} {n:question|questions}',
   '{who} 已回答': '{who} answered',
+  '无人回答，Agent 按推荐项继续': 'No answer; the Agent continues with the recommended options',
   '无人回答，agent 按推荐项继续': 'No answer; the agent continues with the recommended options',
   '已回答，等待 Bot 电脑重连后继续…': "Answered; waiting for the Bot's computer to reconnect…",
   '提问超时，等待 Bot 电脑重连后继续…': "Question timed out; waiting for the Bot's computer to reconnect…",

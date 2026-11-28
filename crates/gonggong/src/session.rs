@@ -163,7 +163,7 @@ async fn ready(engine: &Inner, shared: &Shared, mut turn: Planned) -> Option<Pla
     match installed.await {
         Ok((skills, plugins)) => {
             if !skills.skipped.is_empty() {
-                let step = t!("已跳过团队 skill {names}：仓库里已有同名 skill", names = skills.skipped.join("、"));
+                let step = t!("已跳过团队 Skill {names}：仓库里已有同名 Skill", names = skills.skipped.join("、"));
                 let event = RunEvent::Status { status: RunStatus::Running, step };
                 turn.req.out.send(DaemonToServer::RunEvent { run_id: s.run_id.clone(), event });
             }
@@ -536,10 +536,10 @@ impl Shared {
         let who = answered_by.unwrap_or(t!("群成员"));
         let step = match (&q.reply, answers) {
             (Reply::Agent(_), Some(_)) => t!("{who} 已回答", who = who),
-            (Reply::Agent(_), None) => t!("无人回答，agent 按推荐项继续").into(),
-            (Reply::Dir(_), Some(a)) if workspace::parallel(a) => t!("{who} 确认并行运行", who = who),
-            (Reply::Dir(_), Some(_)) => t!("{who} 选择排队，等待工作区空闲", who = who),
-            (Reply::Dir(_), None) => t!("无人确认，等待工作区空闲").into(),
+            (Reply::Agent(_), None) => t!("无人回答，Agent 按推荐项继续").into(),
+            (Reply::Dir(_), Some(a)) if workspace::parallel(a) => t!("{who} 选择现在就开始", who = who),
+            (Reply::Dir(_), Some(_)) => t!("{who} 选择等运行结束再开始", who = who),
+            (Reply::Dir(_), None) => t!("无人确认，等运行结束再开始").into(),
         };
         let event = RunEvent::Status { status: RunStatus::Running, step };
         out.send(DaemonToServer::RunEvent { run_id: run_id.into(), event });
@@ -927,7 +927,7 @@ impl Shared {
             let a = s.active.as_ref().filter(|a| a.run_id == run_id)?;
             (a.git.as_ref().map(|g| g.tracked.clone()), a.gate.as_ref().is_none_or(|g| g.open))
         };
-        let Some(tracked) = git else { return Some(Err(t!("本轮改动仅支持 git 工作区").into())) };
+        let Some(tracked) = git else { return Some(Err(t!("本轮改动仅支持 Git 工作区").into())) };
         // Only others changed files so far.
         if !open {
             return Some(Ok(git::Diff { patch: None, repos: vec![] }));
@@ -1602,7 +1602,7 @@ pub(crate) async fn run(
                 next = Some(turn);
                 continue;
             }
-            Ok(None) => t!("agent 进程意外退出").into(),
+            Ok(None) => t!("Agent 进程意外退出").into(),
             Err(e) => e,
         };
         if shared.0.lock().unwrap().active.is_some() {
@@ -1920,7 +1920,7 @@ impl Conversation<'_> {
                 result = self.cx.send_request(prompt).block_task() => result,
                 () = cut_off(self.shared, &s.run_id, self.cancel_grace) => Err(
                     agent_client_protocol::Error::internal_error()
-                        .data(serde_json::Value::from(t!("agent 停止后没有响应，已结束其进程").to_string())),
+                        .data(serde_json::Value::from(t!("Agent 停止后没有响应，已结束其进程").to_string())),
                 ),
             }
             .map(|mut resp| {

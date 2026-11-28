@@ -1243,12 +1243,12 @@ impl Inner {
             let log = |line: &str| tracing::info!("{line}");
             tokio::fs::create_dir_all(&dir).await?;
             tracing::info!("installing {npm}@{version} into {} from {registry}", dir.display());
-            let mut cmd = node.npm().context(t!("无法安装 ACP 适配器"))?;
+            let mut cmd = node.npm().context(t!("无法安装 Agent 适配器"))?;
             cmd.args(["install", "--no-audit", "--no-fund", "--registry", registry, "--prefix"])
                 .arg(&dir)
                 .arg(format!("{npm}@{version}"))
                 .envs(settings.child_env());
-            tools::run(cmd, &log).await.context(t!("安装 ACP 适配器失败"))?;
+            tools::run(cmd, &log).await.context(t!("安装 Agent 适配器失败"))?;
         }
         Ok((node, pkg.join(entry)))
     }
@@ -1294,12 +1294,12 @@ impl Inner {
             let registry = settings.mirror.registry();
             tokio::fs::create_dir_all(&dir).await?;
             tracing::info!("installing ACP adapters into {} from {registry}", dir.display());
-            let mut npm = node.npm().context(t!("无法安装 ACP 适配器"))?;
+            let mut npm = node.npm().context(t!("无法安装 Agent 适配器"))?;
             npm.args(["install", "--no-audit", "--no-fund", "--registry", registry, "--prefix"])
                 .arg(&dir)
                 .args(ADAPTERS.iter().map(|(_, name, ver)| format!("{name}@{ver}")))
                 .envs(settings.child_env());
-            tools::run(npm, &log).await.context(t!("安装 ACP 适配器失败"))?;
+            tools::run(npm, &log).await.context(t!("安装 Agent 适配器失败"))?;
         }
         let h = home.clone();
         let key = tokio::task::spawn_blocking(move || tools::runtime_bin(&h)).await?;

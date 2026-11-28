@@ -66,7 +66,7 @@ pub async fn install(
     hidden: &[String],
 ) -> Result<Installed, String> {
     let own = builtins(refs, hidden);
-    let e = |e: std::io::Error| t!("无法安装团队 skill：{e}", e = e);
+    let e = |e: std::io::Error| t!("无法安装团队 Skill：{e}", e = e);
     let skills = dir.join("skills");
     tokio::fs::create_dir_all(&skills).await.map_err(e)?;
     let mut state: State =
@@ -169,7 +169,7 @@ fn baseline(root: &Path, kind: AgentKind, name: &str) -> Option<PathBuf> {
 async fn fetch(api: &Config, r: &SkillRef, dir: &Path) -> Result<(), String> {
     download(api, &format!("skills/{}", r.version_id), dir)
         .await
-        .map_err(|e| t!("无法下载团队 skill {name}：{e}", name = r.name, e = e))
+        .map_err(|e| t!("无法下载团队 Skill {name}：{e}", name = r.name, e = e))
 }
 
 /// Writes the files of `GET /api/daemon/<path>` into `dir`, replacing it.

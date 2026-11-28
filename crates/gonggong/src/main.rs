@@ -138,7 +138,20 @@ enum ConfigCmd {
 }
 
 fn config() -> anyhow::Result<Config> {
-    Config::load()?.context(t!("尚未绑定，请先执行 gg login"))
+    Config::load()?.context(config::unbound_hint())
+}
+
+/// The first line of `gg status`: the computer by the name it shows on the Web, not its ID.
+fn status_text(bound: Option<&Config>, machine_name: &str) -> String {
+    match bound {
+        Some(c) => t!(
+            "已绑定：{server} · 电脑主人 {owner} · 电脑 {machine}",
+            server = c.server,
+            owner = c.owner_name,
+            machine = machine_name
+        ),
+        None => config::unbound_hint(),
+    }
 }
 
 fn workspaces(entries: &[Entry], backups: &[gonggong::workspace::Backup]) {
@@ -310,18 +323,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Status => {
             let bound = Config::load()?;
-            match &bound {
-                Some(c) => println!(
-                    "{}",
-                    t!(
-                        "已绑定：{server} · 主人 {owner} · 电脑 {machine}",
-                        server = c.server,
-                        owner = c.owner_name,
-                        machine = c.machine_id
-                    )
-                ),
-                None => println!("{}", t!("未绑定")),
-            }
+            println!("{}", status_text(bound.as_ref(), &machine_info().name));
             // Stable lines for scripts and agents (install.md checks them).
             println!("bound: {}", if bound.is_some() { "yes" } else { "no" });
             let spec = gonggong::autostart::Spec::current()?;
@@ -354,14 +356,13 @@ async fn main() -> anyhow::Result<()> {
                     std::process::exit(0)
                 }
             };
-            let Fatal::Rejected { reason, message } = &stopped.fatal;
+            eprintln!("{}", stopped.fatal);
+            let Fatal::Rejected { reason, .. } = &stopped.fatal;
             if *reason == RejectReason::Revoked {
-                eprintln!("{}", t!("这台电脑已被解绑或账号已停用，正在清理托管工作区和本机凭据："));
-                for path in stopped.wiped {
+                eprintln!("{}", t!("已清理托管工作区和本机凭据："));
+                for path in &stopped.wiped {
                     eprintln!("  {}", t!("已删除 {path}", path = path.display()));
                 }
-            } else {
-                eprintln!("{}", t!("服务器拒绝连接：{message}", message = message));
             }
             std::process::exit(1);
         }
@@ -473,10 +474,9 @@ fn confirm_workspace_delete<R: std::io::BufRead, W: std::io::Write>(
     for (e, ch) in items {
         let size = e.size.map(|s| format!(" ({})", human_size(s))).unwrap_or_default();
         let note = match ch {
-            Ok(Some(c)) if c.uncommitted > 0 || c.unpushed > 0 => format!(
-                " — {}",
-                t!("有 {u} 处未提交改动、{p} 个未推送提交", u = c.uncommitted, p = c.unpushed)
-            ),
+            Ok(Some(c)) if c.uncommitted > 0 || c.unpushed > 0 => {
+                format!(" — {}", t!("有 {u} 处未提交改动、{p} 个未推送提交", u = c.uncommitted, p = c.unpushed))
+            }
             Err(_) => format!(" — {}", t!("无法检查 Git 状态")),
             _ => String::new(),
         };
@@ -515,6 +515,25 @@ mod tests {
             last_used_at: None,
             changes: None,
         }
+    }
+
+    #[test]
+    fn status_names_the_computer_and_says_how_to_bind() {
+        let c = Config {
+            server: "https://gg.example".into(),
+            token: "t".into(),
+            machine_id: "8f2c0d6e-uuid".into(),
+            owner_name: "王磊".into(),
+            tls_trust: None,
+        };
+        let bound = status_text(Some(&c), "wl-mbp");
+        assert!(bound.contains("电脑 wl-mbp") && bound.contains("电脑主人 王磊"), "{bound}");
+        assert!(!bound.contains("8f2c0d6e"), "{bound}");
+        let unbound = status_text(None, "wl-mbp");
+        assert_eq!(
+            unbound,
+            "尚未绑定：请在 Web 端「电脑与 Bot → 绑定新电脑」复制接入链接，再执行 gg login '<接入链接>'"
+        );
     }
 
     #[test]

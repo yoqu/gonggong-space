@@ -859,7 +859,7 @@ async fn the_injected_ask_tool_waits_for_the_answer_without_an_approval() {
     let (events, done) = r.finish("r2").await;
     assert_eq!(
         events.first(),
-        Some(&RunEvent::Status { status: RunStatus::Running, step: "无人回答，agent 按推荐项继续".into() })
+        Some(&RunEvent::Status { status: RunStatus::Running, step: "无人回答，Agent 按推荐项继续".into() })
     );
     assert_eq!(done.reply, gonggong::ask::NO_ANSWER);
 }
@@ -1667,7 +1667,7 @@ async fn a_change_beside_a_writer_waits_for_it_unless_confirmed() {
     assert_eq!((done.outcome, done.reply.as_str()), (RunOutcome::Completed, "ran"));
     assert!(
         seen.iter()
-            .any(|m| matches!(m, DaemonToServer::RunEvent { event, .. } if *event == running("王磊 确认并行运行")))
+            .any(|m| matches!(m, DaemonToServer::RunEvent { event, .. } if *event == running("王磊 选择现在就开始")))
     );
 
     // Waiting holds the change until the writer ends.
@@ -1893,7 +1893,7 @@ async fn cancelling_a_turn_waiting_to_change_files_interrupts_it_while_the_write
     until_of(
         &mut r,
         "r2",
-        |m| matches!(m, DaemonToServer::RunEvent { event, .. } if *event == running("王磊 选择排队，等待工作区空闲")),
+        |m| matches!(m, DaemonToServer::RunEvent { event, .. } if *event == running("王磊 选择等运行结束再开始")),
     )
     .await;
 

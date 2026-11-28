@@ -50,7 +50,7 @@ fn check(kind: CheckKind, status: Status, detail: impl Into<String>) -> Check {
     let label = match kind {
         CheckKind::Server => t!("服务器连接"),
         CheckKind::Agent => "Agent",
-        CheckKind::Git => t!("git 凭据"),
+        CheckKind::Git => t!("Git 凭据"),
         CheckKind::Disk => t!("磁盘"),
         CheckKind::Eol => t!("换行符"),
     };
@@ -78,7 +78,7 @@ pub async fn run(home: &Path, config: Option<&Config>) -> Vec<Check> {
 /// Reaches the server with the machine token (the same transport as the daemon WebSocket).
 pub async fn server(config: Option<&Config>) -> Check {
     let Some(config) = config else {
-        return check(CheckKind::Server, Status::Error, t!("未绑定，请先执行 gg login"));
+        return check(CheckKind::Server, Status::Error, crate::config::unbound_hint());
     };
     let result = async { crate::bots::Client::new(config)?.list().await }.await;
     match result {
