@@ -107,6 +107,8 @@ export default {
   回复风格: 'Reply style',
   技术: 'Technical',
   业务: 'Business',
+  'Bot 按默认方式回复，可直接写代码、表名、文件路径和 SQL':
+    'Bots reply as usual, with code, table names, file paths and SQL as needed',
   '先写结论、口语化，不贴表名、代码和 SQL，依据放在末尾':
     'Conclusion first, in plain words; no table names, code or SQL; the basis goes at the end',
   'Bot 在功能分支上提交，推送到基准分支需要 Bot 主人审批':
@@ -287,4 +289,6 @@ export default {
   '本群当前插件无需额外凭据或账号授权。': 'Plugins in this group do not need extra credentials or accounts.',
   '高级：底层环境变量明细（含自定义密钥与冲突沿用）':
     'Advanced: raw environment variables (custom secrets & reuse records)',
+  凭据加载失败: 'Failed to load credentials',
+  市场插件加载失败: 'Failed to load market plugins',
 } satisfies Record<string, string>

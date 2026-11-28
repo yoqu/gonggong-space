@@ -3,7 +3,18 @@ import { useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { attempt } from '../../lib/errors'
-import { Alert, Button, EmptyState, GroupBox, NoSchedulesArt, Presence, Spinner, Switch, Tag } from '../../ui'
+import {
+  Alert,
+  Button,
+  EmptyState,
+  GroupBox,
+  NoSchedulesArt,
+  Presence,
+  Spinner,
+  Switch,
+  Tag,
+  toast,
+} from '../../ui'
 import { botsText, useBotNames } from '../bots/model'
 import '../groups/groups.css'
 import { lastTextFor, stateText } from './model'
@@ -21,8 +32,10 @@ function Row({ s, onEdit }: { s: ScheduleDto; onEdit: () => void }) {
   }
   const [running, setRunning] = useState(false)
   const run = async () => {
+    if (running) return
     setRunning(true)
-    await attempt(() => schedulesApi.run(s))
+    if (await attempt(() => schedulesApi.run(s)))
+      toast({ type: 'success', message: t('已触发「{name}」，结果会发到群里', { name: s.name }) })
     setRunning(false)
   }
   const last = lastTextFor(s, bots)
@@ -47,7 +60,7 @@ function Row({ s, onEdit }: { s: ScheduleDto; onEdit: () => void }) {
             variant="plain"
             size="small"
             aria-label={t('立即执行「{name}」', { name: s.name })}
-            disabled={running}
+            loading={running}
             onClick={() => void run()}
           >
             {t('立即执行')}

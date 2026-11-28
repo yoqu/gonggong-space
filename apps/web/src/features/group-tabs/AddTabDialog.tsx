@@ -47,8 +47,11 @@ export function AddTabDialog({ group, onClose }: { group: GroupDto; onClose: () 
   const [error, setError] = useState('')
   const kb = useKnowledge(group.id, '')
 
-  const parsedLink = parseHttpUrl(url, false)
+  const parsedLink = parseHttpUrl(url, true)
   const link = parsedLink?.url ?? ''
+  const badLink = !!url.trim() && !parsedLink
+  // Flag a bad address only after blur or 添加, then clear it live as the user fixes it.
+  const [urlTouched, setUrlTouched] = useState(false)
   useEffect(() => {
     if (kind !== 'link' || !link) return
     let live = true
@@ -89,6 +92,10 @@ export function AddTabDialog({ group, onClose }: { group: GroupDto; onClose: () 
             : { kind, entry }
 
   const submit = async () => {
+    if (kind === 'link' && badLink) {
+      setUrlTouched(true)
+      return
+    }
     if (!target || busy) return
     setBusy(true)
     setError('')
@@ -129,7 +136,7 @@ export function AddTabDialog({ group, onClose }: { group: GroupDto; onClose: () 
           variant: 'primary',
           type: 'submit',
           form: FORM,
-          disabled: !target || busy,
+          disabled: (kind === 'link' ? !url.trim() : !target) || busy,
           loading: busy,
         },
       ]}
@@ -149,9 +156,11 @@ export function AddTabDialog({ group, onClose }: { group: GroupDto; onClose: () 
             <TextField
               autoFocus
               aria-label={t('链接地址')}
-              placeholder="https://"
+              placeholder="example.com"
               value={url}
+              error={urlTouched && badLink ? t('请输入有效的网址，如 example.com') : undefined}
               onChange={(e) => setUrl(e.target.value)}
+              onBlur={() => url.trim() && setUrlTouched(true)}
               suffix={fetching ? <Spinner size={12} /> : undefined}
             />
           </FormRow>

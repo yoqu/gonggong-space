@@ -16,6 +16,7 @@ export default {
   '标签显示在群顶部，所有成员都能看到和打开。':
     'Tabs show at the top of the group; every member can see and open them.',
   链接地址: 'URL',
+  '请输入有效的网址，如 example.com': 'Enter a valid URL, e.g. example.com',
   知识库条目: 'Knowledge entry',
   知识库还没有条目: 'No knowledge entries yet',
   文件路径: 'File path',

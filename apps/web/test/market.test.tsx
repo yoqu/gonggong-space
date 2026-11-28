@@ -221,7 +221,7 @@ describe('InstallList', () => {
       'GET /groups/g1/installs': [],
       'GET /groups/g1/installable': [{ ...installable[0]!, nameTaken: true }, installable[1]!],
     })
-    const onLeave = vi.fn()
+    const onLeave = vi.fn((go: () => void) => go())
     function At() {
       const l = useLocation()
       return <div data-testid="at">{l.pathname + l.search}</div>

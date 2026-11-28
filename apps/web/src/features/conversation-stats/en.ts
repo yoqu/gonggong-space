@@ -43,4 +43,7 @@ export default {
   '使用者 {u} 人 {ur} 轮 · 搭建者 {b} 人 {br} 轮':
     'Users: {u} {u:person|people}, {ur} {ur:run|runs} · Builders: {b} {b:person|people}, {br} {br:run|runs}',
   失败原因: 'Failure reasons',
+  '近 {n} 天没有活跃成员': 'No active members in the last {n} days',
+  '近 {n} 天没有 Bot 活跃': 'No active Bots in the last {n} days',
+  '近 {n} 天没有团队活跃': 'No active teams in the last {n} days',
 } satisfies Record<string, string>

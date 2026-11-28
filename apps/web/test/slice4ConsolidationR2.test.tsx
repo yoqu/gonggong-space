@@ -59,7 +59,8 @@ describe('Slice 4 Round 2 consolidation', () => {
     const add = render(<AddTabDialog group={group} onClose={() => {}} />)
     const urlInput = screen.getByRole('textbox', { name: '链接地址' })
     fireEvent.change(urlInput, { target: { value: 'https://[bad' } })
-    expect((screen.getByRole('button', { name: '添加' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    expect(screen.getByText('请输入有效的网址，如 example.com')).toBeTruthy()
     add.unmount()
 
     const { container } = render(

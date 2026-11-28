@@ -1,6 +1,6 @@
 import type { FeishuAppView, TeamDto, TeamOnboardingDto, TeamParamsDto, UserDto } from '@gonggong/protocol'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { FeishuAppForm } from '../src/features/feishu/FeishuAppForm'
@@ -175,5 +175,43 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '参数' }))
     expect(await screen.findByRole('alertdialog')).toBeTruthy()
+  })
+  it('L-2: 打开市场 asks before dropping an unsaved team MCP draft; 继续编辑 stays put', async () => {
+    mockApi({
+      'GET /teams/t1/mcp': [
+        {
+          id: 'm1',
+          enabled: true,
+          config: { transport: 'http', name: 'wiki', url: 'https://wiki.test', headers: {} },
+        },
+      ],
+      'GET /teams/t1/installs': [],
+      'GET /teams/t1/members': [],
+    })
+    const onClose = vi.fn()
+    const Where = () => <span data-testid="where">{useLocation().pathname}</span>
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <TeamSettingsDialog team={team} tab="mcp" onClose={onClose} />
+        <Where />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('switch', { name: '启用 wiki' }))
+
+    fireEvent.click(await screen.findByRole('button', { name: '打开市场' }))
+    const alert1 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(alert1).getByRole('button', { name: '继续编辑' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByTestId('where').textContent).toBe('/')
+    expect(
+      (screen.getByRole('switch', { name: '启用 wiki' }) as HTMLInputElement).getAttribute('aria-checked'),
+    ).toBe('false')
+
+    fireEvent.click(screen.getByRole('button', { name: '打开市场' }))
+    const alert2 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(alert2).getByRole('button', { name: '放弃更改' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('where').textContent).toBe('/market')
   })
 })

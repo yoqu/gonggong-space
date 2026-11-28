@@ -23,7 +23,17 @@ function lastCallText(w: WebhookDto) {
   return status ? t('最近调用 {at}（{status}）', { at: when, status }) : t('最近调用 {at}', { at: when })
 }
 
-function Row({ w, onEdit, onRotate }: { w: WebhookDto; onEdit: () => void; onRotate: () => void }) {
+function Row({
+  w,
+  rotating,
+  onEdit,
+  onRotate,
+}: {
+  w: WebhookDto
+  rotating: boolean
+  onEdit: () => void
+  onRotate: () => void
+}) {
   const names = useBotNames(w.botIds)
   const [pending, setPending] = useState<boolean | null>(null)
   const toggle = async (enabled: boolean) => {
@@ -49,7 +59,7 @@ function Row({ w, onEdit, onRotate }: { w: WebhookDto; onEdit: () => void; onRot
       </span>
       {w.canManage ? (
         <span className="gs-row__ops">
-          <Button variant="plain" size="small" onClick={onRotate}>
+          <Button variant="plain" size="small" loading={rotating} onClick={onRotate}>
             {w.hasToken ? t('重置令牌') : t('生成令牌')}
           </Button>
           <Button variant="plain" size="small" onClick={onEdit}>
@@ -73,12 +83,13 @@ export function WebhooksView({ group, readOnly }: { group: GroupDto; readOnly: b
   const error = useWebhooks.useError(group.id)
   const [editing, setEditing] = useState<WebhookDto | 'new' | null>(null)
   const [confirmRotate, setConfirmRotate] = useState<WebhookDto | null>(null)
-  const [rotating, setRotating] = useState(false)
+  const [rotating, setRotating] = useState<string | null>(null)
   const [revealed, setRevealed] = useState<WebhookTokenDto | null>(null)
   const botIds = useWorkspace((s) => s.groups.find((g) => g.id === group.id)?.botIds) ?? group.botIds
 
   const doRotate = async (w: WebhookDto) => {
-    setRotating(true)
+    if (rotating) return
+    setRotating(w.id)
     try {
       const res = await webhooksApi.rotate(w.id)
       setConfirmRotate(null)
@@ -86,7 +97,7 @@ export function WebhooksView({ group, readOnly }: { group: GroupDto; readOnly: b
     } catch (e) {
       toastError(e)
     } finally {
-      setRotating(false)
+      setRotating(null)
     }
   }
 
@@ -123,6 +134,7 @@ export function WebhooksView({ group, readOnly }: { group: GroupDto; readOnly: b
               <Row
                 key={w.id}
                 w={w}
+                rotating={rotating === w.id && !confirmRotate}
                 onEdit={() => setEditing(w)}
                 onRotate={() => (w.hasToken ? setConfirmRotate(w) : void doRotate(w))}
               />
@@ -163,12 +175,12 @@ export function WebhooksView({ group, readOnly }: { group: GroupDto; readOnly: b
             if (!rotating) setConfirmRotate(null)
           }}
           actions={[
-            { label: t('取消'), disabled: rotating, onClick: () => setConfirmRotate(null) },
+            { label: t('取消'), disabled: !!rotating, onClick: () => setConfirmRotate(null) },
             {
               label: t('确认重置'),
               variant: 'destructive',
-              disabled: rotating,
-              loading: rotating,
+              disabled: !!rotating,
+              loading: !!rotating,
               onClick: () => void doRotate(confirmRotate),
             },
           ]}

@@ -512,11 +512,12 @@ describe('group settings inspector', () => {
     const dlg = await screen.findByRole('dialog', { name: '基本信息 · 支付服务重构' })
     const style = within(dlg).getByRole('radiogroup', { name: '回复风格' })
     expect(within(style).getByRole('radio', { name: '技术' }).getAttribute('aria-checked')).toBe('true')
-    expect(within(dlg).getByText('先写结论、口语化，不贴表名、代码和 SQL，依据放在末尾')).toBeTruthy()
+    expect(within(dlg).getByText(/Bot 按默认方式回复/)).toBeTruthy()
     fireEvent.click(within(style).getByRole('radio', { name: '业务' }))
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ replyStyle: 'business' }),
     )
+    expect(await within(dlg).findByText('先写结论、口语化，不贴表名、代码和 SQL，依据放在末尾')).toBeTruthy()
   })
 
   it('lets an admin put bot replies into threads in both 群设置 drawer and 基本信息 (plan 话题)', async () => {

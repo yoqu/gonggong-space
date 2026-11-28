@@ -41,6 +41,7 @@ export function BotPicker({
   trigger,
   bots,
   isOn,
+  busy,
   onPick,
   note,
   placement,
@@ -49,6 +50,8 @@ export function BotPicker({
   trigger: ReactElement
   bots: BotDto[]
   isOn: (id: string) => boolean
+  /** A Bot whose toggle is in flight: its row spins and is locked. */
+  busy?: (id: string) => boolean
   onPick: (bot: BotDto, close: () => void) => void
   note?: (bot: BotDto) => string
   placement?: Placement
@@ -62,13 +65,15 @@ export function BotPicker({
   const { mine, others } = groupBots(shown, meId, recent.data ?? [])
   const row = (b: BotDto, close: () => void) => {
     const on = isOn(b.id)
+    const pending = !!busy?.(b.id)
     return (
       <button
         key={b.id}
         type="button"
         role="menuitemcheckbox"
         aria-checked={on}
-        disabled={b.binding !== 'bound'}
+        aria-busy={pending || undefined}
+        disabled={b.binding !== 'bound' || pending}
         title={
           b.binding === 'bound' ? undefined : t('{state}，暂不能拉入', { state: BINDING_LABEL[b.binding] })
         }
@@ -76,7 +81,11 @@ export function BotPicker({
         onClick={() => onPick(b, close)}
       >
         <span className="pick__check">
-          {on ? <Icon name="check" size={12} weight={2} className="ui-pop-in" /> : null}
+          {pending ? (
+            <Spinner size={12} />
+          ) : on ? (
+            <Icon name="check" size={12} weight={2} className="ui-pop-in" />
+          ) : null}
         </span>
         <BotAvatar id={b.id} name={b.name} size={20} />
         <span className="pick__main">

@@ -37,7 +37,11 @@ export function RepoDialog({
     draft.check && draft.check !== 'checking' ? draft.check.results.map((r) => [r.botId, r]) : [],
   )
 
+  const close = () => {
+    if (!saving) onClose()
+  }
   const save = async () => {
+    if (saving) return
     const body = repoBody(draft)
     setSaving(true)
     try {
@@ -78,15 +82,19 @@ export function RepoDialog({
             ? t('更改仓库 {repo}', { repo: repoPath(old.url) })
             : t('添加仓库')
       }
-      onClose={onClose}
+      closeOnBackdrop={false}
+      onClose={close}
       footer={
         <>
           <span className="gs-desc">{main && group.repo ? t('各 Bot 的自动克隆将重建') : ''}</span>
           <span className="spacer" />
-          <Button onClick={onClose}>{t('取消')}</Button>
+          <Button disabled={saving} onClick={close}>
+            {t('取消')}
+          </Button>
           <Button
             variant="primary"
-            disabled={!draft.url || !repoValidated(draft) || saving}
+            disabled={!draft.url || !repoValidated(draft)}
+            loading={saving}
             onClick={() => void save()}
           >
             {draft.check === 'checking'

@@ -43,36 +43,29 @@ import { PluginTile, pluginIcon } from '../plugins/PluginTile'
 import { loadPlugins, togglePlugin, usePluginStore } from '../plugins/store'
 import { actionable, NeedsDialog } from '../secrets/SecretNeeds'
 
-function RouterNavButton({ to, onBefore, ...props }: { to: string; onBefore?: () => void } & ButtonProps) {
+type NavProps = {
+  to: string
+  onBefore?: () => void
+  /** Asked before leaving (e.g. to confirm dropping a draft); calls `go` to navigate. */
+  onLeave?: (go: () => void) => void
+} & ButtonProps
+
+const navClick = (go: () => void, onBefore?: () => void, onLeave?: (go: () => void) => void) => () => {
+  if (onLeave) return onLeave(go)
+  onBefore?.()
+  go()
+}
+
+function RouterNavButton({ to, onBefore, onLeave, ...props }: NavProps) {
   const navigate = useNavigate()
-  return (
-    <Button
-      {...props}
-      onClick={() => {
-        onBefore?.()
-        navigate(to)
-      }}
-    />
-  )
+  return <Button {...props} onClick={navClick(() => navigate(to), onBefore, onLeave)} />
 }
 
 /** Navigates inside React Router when mounted under a Router, or falls back safely in isolated renders. */
-export function SafeNavButton({
-  to,
-  onBefore,
-  ...props
-}: { to: string; onBefore?: () => void } & ButtonProps) {
+export function SafeNavButton({ to, onBefore, onLeave, ...props }: NavProps) {
   const inRouter = useInRouterContext()
-  if (inRouter) return <RouterNavButton to={to} onBefore={onBefore} {...props} />
-  return (
-    <Button
-      {...props}
-      onClick={() => {
-        onBefore?.()
-        window.location.assign(to)
-      }}
-    />
-  )
+  if (inRouter) return <RouterNavButton to={to} onBefore={onBefore} onLeave={onLeave} {...props} />
+  return <Button {...props} onClick={navClick(() => window.location.assign(to), onBefore, onLeave)} />
 }
 
 const sourceLabel = (p: GroupPluginDto) => {
@@ -146,7 +139,7 @@ export function GroupPluginsPanel({
   onSavingChange,
   onOpenCredentials,
   onOpenBots,
-  onClose,
+  onLeave,
 }: {
   group: GroupDto
   readOnly: boolean
@@ -155,7 +148,8 @@ export function GroupPluginsPanel({
   onSavingChange?: (saving: boolean) => void
   onOpenCredentials: () => void
   onOpenBots: () => void
-  onClose: () => void
+  /** Leaves the dialog for another page: `go` runs once any unsaved draft is confirmed dropped. */
+  onLeave: (go: () => void) => void
 }) {
   const dm = group.kind === 'dm'
   const pluginsOn = useSession((s) => !!s.tenancy?.pluginsEnabled)
@@ -251,7 +245,15 @@ export function GroupPluginsPanel({
   const inRouter = useInRouterContext()
   const firstBot = bots[0]
   const marketUrl = `/market?fromGroup=${encodeURIComponent(group.id)}`
+  const extrasError = installs.error || inheritedSkills.error
+  const loadingExtras = !dm && !extrasError && (!installs.data || !inheritedSkills.data)
+  // Market installs and inherited Skills are secondary: they load and fail in their own block, never holding the list.
   const loadingPrimary = pluginsOn && pluginList === undefined && !pluginError
+  const bothFailed = pluginsOn && !!pluginError && !!extrasError
+  const retryExtras = () => {
+    if (installs.error) installs.reload()
+    if (inheritedSkills.error) inheritedSkills.reload()
+  }
   const hasAny =
     connectorPlugins.length > 0 ||
     capabilityPlugins.length > 0 ||
@@ -283,7 +285,7 @@ export function GroupPluginsPanel({
                   size="small"
                   className="gs-inline-link"
                   to={`/bot/${firstBot.id}?groupId=${encodeURIComponent(group.id)}`}
-                  onBefore={onClose}
+                  onLeave={onLeave}
                 >
                   {t('查看各 Bot 可用状态')}
                 </SafeNavButton>
@@ -303,31 +305,50 @@ export function GroupPluginsPanel({
           size="small"
           icon="plus"
           to={marketUrl}
-          onBefore={onClose}
+          onLeave={onLeave}
         >
           {readOnly ? t('去市场申请') : t('从市场添加')}
         </SafeNavButton>
       </div>
 
-      {pluginsOn && pluginError ? (
+      {bothFailed ? (
+        <Alert
+          variant="error"
+          title={t('插件加载失败')}
+          description={pluginError}
+          retrying={installs.loading || inheritedSkills.loading}
+          onRetry={() => {
+            loadPlugins(group.id)
+            retryExtras()
+          }}
+        />
+      ) : pluginsOn && pluginError ? (
         <Alert
           variant="error"
           title={t('插件加载失败')}
           description={pluginError}
           onRetry={() => loadPlugins(group.id)}
         />
+      ) : extrasError ? (
+        <Alert
+          variant="error"
+          title={t('市场插件加载失败')}
+          description={extrasError}
+          retrying={installs.loading || inheritedSkills.loading}
+          onRetry={retryExtras}
+        />
       ) : null}
 
-      {loadingPrimary ? (
+      {loadingPrimary || (!hasAny && loadingExtras) ? (
         <Spinner />
-      ) : !hasAny && !pluginError ? (
+      ) : !hasAny && !pluginError && !extrasError ? (
         <EmptyState
           compact
           illustration={<NoPluginsArt />}
           title={t('还没有可用插件')}
           description={t('去插件市场挑选外部连接、专业创作或快捷指令插件。')}
           action={
-            <SafeNavButton size="small" to={marketUrl} onBefore={onClose}>
+            <SafeNavButton size="small" to={marketUrl} onLeave={onLeave}>
               {readOnly ? t('去市场申请') : t('从市场添加')}
             </SafeNavButton>
           }
@@ -389,148 +410,154 @@ export function GroupPluginsPanel({
             </section>
           ) : null}
 
-          {capabilityPlugins.length > 0 || extraInstalls.length > 0 || extraInherited.length > 0 ? (
+          {capabilityPlugins.length > 0 ||
+          extraInstalls.length > 0 ||
+          extraInherited.length > 0 ||
+          loadingExtras ? (
             <section className="gs-cap-sec" aria-label={t('专业创作与专项能力')}>
               <h3 className="gs-section-title">{t('专业创作与专项能力')}</h3>
-              <GroupBox>
-                {capabilityPlugins.map((p) => {
-                  const health = pluginHealth(p)
-                  const needsSecret = p.enabledInGroup && p.bots.some((b) => b.blocker === 'secret')
-                  const desc =
-                    p.manifest.description ||
-                    (createsArtifacts(p.manifest)
-                      ? t('出现在输入框「创作」与 / 菜单')
-                      : t('启用后在群聊里即可直接让 Bot 使用'))
-                  return (
-                    <GroupRow
-                      key={p.id}
-                      className="cfg__item"
-                      label={
-                        <div className="gs-cap-row">
-                          <PluginTile m={p.manifest} size={32} src={pluginIcon(p)} />
-                          <div className="gs-cap-row__text">
-                            <span className="gs-cap-row__title">
-                              <strong>{p.manifest.title}</strong>
-                              <Tag tone="gray">{sourceLabel(p)}</Tag>
-                              <Tag tone={health.tone}>{health.label}</Tag>
-                            </span>
-                            <span className="gs-desc">{desc}</span>
+              {capabilityPlugins.length + extraInstalls.length + extraInherited.length ? (
+                <GroupBox>
+                  {capabilityPlugins.map((p) => {
+                    const health = pluginHealth(p)
+                    const needsSecret = p.enabledInGroup && p.bots.some((b) => b.blocker === 'secret')
+                    const desc =
+                      p.manifest.description ||
+                      (createsArtifacts(p.manifest)
+                        ? t('出现在输入框「创作」与 / 菜单')
+                        : t('启用后在群聊里即可直接让 Bot 使用'))
+                    return (
+                      <GroupRow
+                        key={p.id}
+                        className="cfg__item"
+                        label={
+                          <div className="gs-cap-row">
+                            <PluginTile m={p.manifest} size={32} src={pluginIcon(p)} />
+                            <div className="gs-cap-row__text">
+                              <span className="gs-cap-row__title">
+                                <strong>{p.manifest.title}</strong>
+                                <Tag tone="gray">{sourceLabel(p)}</Tag>
+                                <Tag tone={health.tone}>{health.label}</Tag>
+                              </span>
+                              <span className="gs-desc">{desc}</span>
+                            </div>
                           </div>
-                        </div>
-                      }
-                    >
-                      <span className="cfg__controls">
-                        {needsSecret ? (
-                          <Button
-                            size="small"
-                            onClick={() =>
-                              secretNeeds.data?.length ? setOpenNeeds(true) : onOpenCredentials()
-                            }
-                          >
-                            {t('去填写')}
-                          </Button>
-                        ) : null}
-                        {readOnly ? null : (
-                          <Switch
-                            disabled={toggling === `p:${p.id}`}
-                            ariaLabel={t('在本群启用 {name}', { name: p.manifest.title })}
-                            checked={p.enabledInGroup}
-                            onChange={(on) => flipPlugin(p, on)}
-                          />
-                        )}
-                      </span>
-                    </GroupRow>
-                  )
-                })}
-                {extraInstalls.map((i) => {
-                  const banned = i.listing.status === 'banned'
-                  const needsSecret = i.enabled && !banned && actionableNeedSkills.has(i.listing.name)
-                  const health: { label: string; tone: 'red' | 'orange' | 'green' | 'gray' } = banned
-                    ? { label: t('已封禁'), tone: 'red' }
-                    : !i.enabled
-                      ? { label: t('已停用'), tone: 'gray' }
-                      : needsSecret
-                        ? { label: t('待填凭据'), tone: 'orange' }
-                        : { label: t('已就绪'), tone: 'green' }
-                  return (
-                    <GroupRow
-                      key={`inst:${i.listing.id}`}
-                      className="cfg__item"
-                      label={
-                        <div className="gs-cap-row">
-                          <span className="gs-cap-tile" aria-hidden="true">
-                            <Icon name="sparkle" size={15} />
-                          </span>
-                          <div className="gs-cap-row__text">
-                            <span className="gs-cap-row__title">
-                              <strong>{i.listing.title}</strong>
-                              <Tag tone="gray">{t('本群')}</Tag>
-                              <Tag tone={health.tone}>{health.label}</Tag>
-                            </span>
-                            <span className="gs-desc">
-                              {i.listing.description || t('通过 / 快捷指令或在对话中触发')}
-                            </span>
-                          </div>
-                        </div>
-                      }
-                    >
-                      {needsSecret || !readOnly ? (
+                        }
+                      >
                         <span className="cfg__controls">
                           {needsSecret ? (
-                            <Button size="small" onClick={() => setOpenNeeds(true)}>
+                            <Button
+                              size="small"
+                              onClick={() =>
+                                secretNeeds.data?.length ? setOpenNeeds(true) : onOpenCredentials()
+                              }
+                            >
                               {t('去填写')}
                             </Button>
                           ) : null}
                           {readOnly ? null : (
                             <Switch
-                              disabled={toggling === `i:${i.listing.id}`}
-                              ariaLabel={t('在本群启用 {name}', { name: i.listing.title })}
-                              checked={i.enabled}
-                              onChange={(on) => flipInstall(i, on)}
+                              disabled={toggling === `p:${p.id}`}
+                              ariaLabel={t('在本群启用 {name}', { name: p.manifest.title })}
+                              checked={p.enabledInGroup}
+                              onChange={(on) => flipPlugin(p, on)}
                             />
                           )}
                         </span>
-                      ) : null}
-                    </GroupRow>
-                  )
-                })}
-                {extraInherited.map((s) => (
-                  <GroupRow
-                    key={`inh:${s.name}`}
-                    className="cfg__item"
-                    label={
-                      <div className="gs-cap-row">
-                        <span className="gs-cap-tile" aria-hidden="true">
-                          <Icon name="star" size={15} />
-                        </span>
-                        <div className="gs-cap-row__text">
-                          <span className="gs-cap-row__title">
-                            <strong>{s.name}</strong>
-                            <Tag tone="gray">{s.scope === 'team' ? t('团队统一继承') : t('平台统一')}</Tag>
-                            <Tag tone={s.enabledInGroup ? 'green' : 'gray'}>
-                              {s.enabledInGroup ? t('已就绪') : t('已停用')}
-                            </Tag>
+                      </GroupRow>
+                    )
+                  })}
+                  {extraInstalls.map((i) => {
+                    const banned = i.listing.status === 'banned'
+                    const needsSecret = i.enabled && !banned && actionableNeedSkills.has(i.listing.name)
+                    const health: { label: string; tone: 'red' | 'orange' | 'green' | 'gray' } = banned
+                      ? { label: t('已封禁'), tone: 'red' }
+                      : !i.enabled
+                        ? { label: t('已停用'), tone: 'gray' }
+                        : needsSecret
+                          ? { label: t('待填凭据'), tone: 'orange' }
+                          : { label: t('已就绪'), tone: 'green' }
+                    return (
+                      <GroupRow
+                        key={`inst:${i.listing.id}`}
+                        className="cfg__item"
+                        label={
+                          <div className="gs-cap-row">
+                            <span className="gs-cap-tile" aria-hidden="true">
+                              <Icon name="sparkle" size={15} />
+                            </span>
+                            <div className="gs-cap-row__text">
+                              <span className="gs-cap-row__title">
+                                <strong>{i.listing.title}</strong>
+                                <Tag tone="gray">{t('本群')}</Tag>
+                                <Tag tone={health.tone}>{health.label}</Tag>
+                              </span>
+                              <span className="gs-desc">
+                                {i.listing.description || t('通过 / 快捷指令或在对话中触发')}
+                              </span>
+                            </div>
+                          </div>
+                        }
+                      >
+                        {needsSecret || !readOnly ? (
+                          <span className="cfg__controls">
+                            {needsSecret ? (
+                              <Button size="small" onClick={() => setOpenNeeds(true)}>
+                                {t('去填写')}
+                              </Button>
+                            ) : null}
+                            {readOnly ? null : (
+                              <Switch
+                                disabled={toggling === `i:${i.listing.id}`}
+                                ariaLabel={t('在本群启用 {name}', { name: i.listing.title })}
+                                checked={i.enabled}
+                                onChange={(on) => flipInstall(i, on)}
+                              />
+                            )}
                           </span>
-                          <span className="gs-desc">
-                            {s.description || t('团队管理员统一开启，本群可单独关闭')}
+                        ) : null}
+                      </GroupRow>
+                    )
+                  })}
+                  {extraInherited.map((s) => (
+                    <GroupRow
+                      key={`inh:${s.name}`}
+                      className="cfg__item"
+                      label={
+                        <div className="gs-cap-row">
+                          <span className="gs-cap-tile" aria-hidden="true">
+                            <Icon name="star" size={15} />
                           </span>
+                          <div className="gs-cap-row__text">
+                            <span className="gs-cap-row__title">
+                              <strong>{s.name}</strong>
+                              <Tag tone="gray">{s.scope === 'team' ? t('团队统一继承') : t('平台统一')}</Tag>
+                              <Tag tone={s.enabledInGroup ? 'green' : 'gray'}>
+                                {s.enabledInGroup ? t('已就绪') : t('已停用')}
+                              </Tag>
+                            </span>
+                            <span className="gs-desc">
+                              {s.description || t('团队管理员统一开启，本群可单独关闭')}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    }
-                  >
-                    {readOnly ? null : (
-                      <span className="cfg__controls">
-                        <Switch
-                          disabled={toggling === `s:${s.name}`}
-                          ariaLabel={t('在本群启用 {name}', { name: s.name })}
-                          checked={s.enabledInGroup}
-                          onChange={(on) => flipInherited(s, on)}
-                        />
-                      </span>
-                    )}
-                  </GroupRow>
-                ))}
-              </GroupBox>
+                      }
+                    >
+                      {readOnly ? null : (
+                        <span className="cfg__controls">
+                          <Switch
+                            disabled={toggling === `s:${s.name}`}
+                            ariaLabel={t('在本群启用 {name}', { name: s.name })}
+                            checked={s.enabledInGroup}
+                            onChange={(on) => flipInherited(s, on)}
+                          />
+                        </span>
+                      )}
+                    </GroupRow>
+                  ))}
+                </GroupBox>
+              ) : null}
+              {loadingExtras ? <Spinner size={14} /> : null}
             </section>
           ) : null}
         </>
@@ -567,7 +594,7 @@ export function GroupPluginsPanel({
                   <div className="gs-note">{t('只对本群生效；与团队层、平台层同名时以群层为准。')}</div>
                   <SkillLayerList base={`/groups/${group.id}/skills`} tag={t('群层')} />
                   <InheritedSkillList groupId={group.id} />
-                  <InstalledSection base={`/groups/${group.id}`} onLeave={inRouter ? onClose : undefined} />
+                  <InstalledSection base={`/groups/${group.id}`} onLeave={inRouter ? onLeave : undefined} />
                 </div>
               </>
             )}

@@ -547,6 +547,6 @@ describe('Slice B Chat, UI, Shell & Schedules TDD', () => {
     fireEvent.click(runBtn)
     await waitFor(() => expect(runBtn.getAttribute('aria-busy')).toBe('true'))
     await act(async () => finishRun(s))
-    expect(await screen.findByText('已触发「日报」，结果见群里')).toBeTruthy()
+    expect(await screen.findByText('已触发「日报」，结果会发到群里')).toBeTruthy()
   })
 })

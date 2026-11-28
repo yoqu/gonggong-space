@@ -2,7 +2,6 @@ import {
   AGENT_META,
   type BotDto,
   type GroupDto,
-  type GroupNoticeDto,
   type GroupParams,
   type Tier,
   type UserBriefDto,
@@ -16,7 +15,6 @@ import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { attempt } from '../../lib/errors'
 import { matchAny } from '../../lib/match'
-import { localDateTime } from '../../lib/time'
 import { useGet } from '../../lib/useGet'
 import {
   Alert,
@@ -27,6 +25,7 @@ import {
   type ChatInfoDanger,
   type ChatInfoRow,
   Dialog,
+  DiscardChangesDialog,
   EmptyState,
   GroupBox,
   Icon,
@@ -61,7 +60,7 @@ import { openSyncPanel, useSyncStatus } from '../sync/store'
 import { WorkspacePicker } from '../workspaces/WorkspacePicker'
 import { groupsApi, paramsSummary } from './api'
 import { GroupAvatar } from './GroupAvatar'
-import { hideNotice, RemoveNoticeDialog } from './GroupNotice'
+import { LoadError, NoticeForm, NoticesView } from './GroupNoticeViews'
 import { NOTIFY_LEVELS } from './notify'
 import { BotPicker, MemberPicker } from './pickers'
 import './groups.css'
@@ -90,18 +89,6 @@ export type InfoView =
   | 'knowledge'
 
 type GroupPrefs = Partial<Pick<GroupDto, 'pinned' | 'foldRuns'>>
-
-/** Inline replacement for a failed load: one line plus 重试. */
-function LoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
-  return (
-    <span className="gs-error">
-      {text}
-      <Button size="small" onClick={onRetry}>
-        {t('重试')}
-      </Button>
-    </span>
-  )
-}
 
 /** Confirms a removal; the dialog stays locked while the request is in flight. */
 function ConfirmRemove({
@@ -184,7 +171,18 @@ export function GroupInfo({
   const isAdmin = !readOnly && group.members.some((m) => m.userId === me?.id && m.isAdmin)
   const canInvite = !readOnly && !dm && (isAdmin || !group.adminOnlyInvite)
   const label = dm ? t('私聊设置') : t('群设置')
-  useEscape(onClose)
+  // An unsaved notice draft is only dropped after confirming.
+  const [noticeDirty, setNoticeDirty] = useState(false)
+  // A notice being saved holds the panel: back, close and Escape wait for the server.
+  const [noticeSaving, setNoticeSaving] = useState(false)
+  const [leaving, setLeaving] = useState<(() => void) | null>(null)
+  const guarded = (fn: () => void) => () => {
+    if (view === 'info' && noticeSaving) return
+    if (view === 'info' && noticeDirty) setLeaving(() => fn)
+    else fn()
+  }
+  const close = guarded(onClose)
+  useEscape(close, !leaving)
   const title = {
     main: label,
     members: t('群成员 · {n}', { n: group.members.length }),
@@ -200,8 +198,8 @@ export function GroupInfo({
       title={title}
       label={label}
       className="gs-panel"
-      onBack={view === 'main' || readOnly ? undefined : () => setView('main')}
-      onClose={onClose}
+      onBack={view === 'main' || readOnly ? undefined : guarded(() => setView('main'))}
+      onClose={close}
     >
       {view === 'main' ? (
         <MainView
@@ -228,8 +226,22 @@ export function GroupInfo({
       ) : view === 'knowledge' ? (
         <KnowledgeView groupId={group.id} />
       ) : (
-        <NoticeForm group={group} onSaved={() => setView('main')} />
+        <NoticeForm
+          group={group}
+          onDirtyChange={setNoticeDirty}
+          onSavingChange={setNoticeSaving}
+          onSaved={() => setView('main')}
+        />
       )}
+      <DiscardChangesDialog
+        open={!!leaving}
+        onCancel={() => setLeaving(null)}
+        onDiscard={() => {
+          const fn = leaving
+          setLeaving(null)
+          fn?.()
+        }}
+      />
     </InspectorPanel>
   )
 }
@@ -539,6 +551,7 @@ function MainView({
                       label: confirm === 'leave' ? t('退出群') : dm ? t('删除私聊') : t('解散群'),
                       variant: 'destructive',
                       disabled: busy,
+                      loading: busy,
                       onClick: confirmAction,
                     },
                   ]
@@ -689,6 +702,18 @@ export function BotsView({ group, isAdmin, member }: { group: GroupDto; isAdmin:
     const why = blocker(states?.[b.id])
     return why ? [`${b.name} · ${why}`] : []
   })
+  // A double click must not send a second add while the first is in flight; the row spins meanwhile.
+  const [addingBots, setAddingBots] = useState<ReadonlySet<string>>(new Set())
+  const addBot = async (botId: string) => {
+    if (addingBots.has(botId)) return
+    setAddingBots((s) => new Set(s).add(botId))
+    await attempt(() => groupsApi.addBot(group.id, botId))
+    setAddingBots((s) => {
+      const next = new Set(s)
+      next.delete(botId)
+      return next
+    })
+  }
   const recheck = (bot: BotDto) =>
     attempt(() => groupsApi.recheckBot(group.id, bot.id)).then(
       (ok) => ok && toast({ type: 'info', message: t('正在让 {name} 的电脑重新克隆…', { name: bot.name }) }),
@@ -717,8 +742,9 @@ export function BotsView({ group, isAdmin, member }: { group: GroupDto; isAdmin:
             trigger={<Button size="small">{t('拉入 Bot')}</Button>}
             bots={choices}
             isOn={(id) => group.botIds.includes(id)}
+            busy={(id) => addingBots.has(id)}
             onPick={(b, close) => {
-              if (!group.botIds.includes(b.id)) return void attempt(() => groupsApi.addBot(group.id, b.id))
+              if (!group.botIds.includes(b.id)) return void addBot(b.id)
               if (!isAdmin) return
               close()
               setRemoving(b)
@@ -883,108 +909,5 @@ export function BotsView({ group, isAdmin, member }: { group: GroupDto; isAdmin:
   )
 }
 
-/** Every published notice, newest first; the current one can be hidden (members) or removed (admins). */
-function NoticesView({ group, isAdmin, onEdit }: { group: GroupDto; isAdmin: boolean; onEdit: () => void }) {
-  const [list, setList] = useState<GroupNoticeDto[] | null>(null)
-  const [failed, setFailed] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  const load = useCallback(() => {
-    setFailed(false)
-    groupsApi.notices(group.id).then(setList, () => setFailed(true))
-  }, [group.id])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reload when the current notice changes
-  useEffect(load, [load, group.notice])
-  return (
-    <>
-      {isAdmin ? (
-        <div className="gs-toolbar">
-          <span className="spacer" />
-          <Button size="small" onClick={onEdit}>
-            {group.notice ? t('编辑公告') : t('发布公告')}
-          </Button>
-        </div>
-      ) : null}
-      {failed ? <LoadError text={t('群公告加载失败')} onRetry={load} /> : null}
-      {list && !list.length ? <EmptyState compact title={t('暂无群公告')} /> : null}
-      {list?.length ? (
-        <GroupBox>
-          {list.map((n) => {
-            const current = !n.removedAt
-            return (
-              <div key={n.id} className="gs-notice">
-                <p className="gs-notice__body">{n.body}</p>
-                <div className="gs-bot__meta gs-notice__meta">
-                  <span>
-                    {n.authorName} · {localDateTime(n.createdAt)}
-                  </span>
-                  {current ? (
-                    <Tag tone="blue">{group.noticeHidden ? t('当前 · 已隐藏') : t('当前')}</Tag>
-                  ) : null}
-                  <span className="spacer" />
-                  {current ? (
-                    <Button
-                      variant="plain"
-                      size="small"
-                      onClick={() => void hideNotice(group.id, !group.noticeHidden)}
-                    >
-                      {group.noticeHidden ? t('在对话顶部显示') : t('不再显示')}
-                    </Button>
-                  ) : null}
-                  {current && isAdmin ? (
-                    <Button variant="plain" size="small" onClick={() => setRemoving(true)}>
-                      {t('移除群公告')}
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            )
-          })}
-        </GroupBox>
-      ) : null}
-      <div className="gs-foot">
-        {t('群管理员移除的公告对所有人隐藏；「不再显示」只对自己生效，发布新公告后重新显示。')}
-      </div>
-      <Presence>
-        {removing ? <RemoveNoticeDialog groupId={group.id} onClose={() => setRemoving(false)} /> : null}
-      </Presence>
-    </>
-  )
-}
-
 const FOLLOW = 'follow'
 const TIER_PREFIX = 'tier:'
-
-function NoticeForm({ group, onSaved }: { group: GroupDto; onSaved: () => void }) {
-  const [notice, setNotice] = useState(group.notice)
-  const [saving, setSaving] = useState(false)
-  const unchanged = notice.trim() === group.notice.trim()
-  const save = async () => {
-    setSaving(true)
-    if (await attempt(() => groupsApi.update(group.id, { notice }))) {
-      toast({ type: 'success', message: notice.trim() ? t('群公告已发布') : t('群公告已清空') })
-      onSaved()
-    }
-    setSaving(false)
-  }
-  return (
-    <div className="gs-form">
-      <TextField
-        multiline
-        label={t('群公告 · 置顶展示在对话顶部')}
-        rows={4}
-        value={notice}
-        maxLength={500}
-        placeholder={t('如：每个 Bot 独立分支，走 PR；退款 v1 下周一下线')}
-        onChange={(e) => setNotice(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !saving && !unchanged) void save()
-        }}
-      />
-      <div className="gs-form__foot">
-        <Button variant="primary" disabled={unchanged} loading={saving} onClick={() => void save()}>
-          {t('保存')}
-        </Button>
-      </div>
-    </div>
-  )
-}

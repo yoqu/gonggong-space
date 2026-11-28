@@ -17,6 +17,13 @@ export function RepoSettings({ group, isAdmin }: { group: GroupDto; isAdmin: boo
   const [editing, setEditing] = useState<RepoTarget | null>(null)
   const [removing, setRemoving] = useState<Extra | null>(null)
   const [unbinding, setUnbinding] = useState(false)
+  const [protecting, setProtecting] = useState(false)
+  const setProtectBase = async (v: boolean) => {
+    if (protecting) return
+    setProtecting(true)
+    await attempt(() => groupsApi.update(group.id, { protectBase: v }))
+    setProtecting(false)
+  }
   const extras = group.extraRepos ?? []
   const canUnbind = group.mode === 'partition' && !extras.length
 
@@ -121,7 +128,8 @@ export function RepoSettings({ group, isAdmin }: { group: GroupDto; isAdmin: boo
                 aria-label={t('禁止直推基准分支')}
                 disabled={!isAdmin}
                 checked={group.protectBase}
-                onChange={(v) => void attempt(() => groupsApi.update(group.id, { protectBase: v }))}
+                loading={protecting}
+                onChange={(v) => void setProtectBase(v)}
               />
             </GroupRow>
           </GroupBox>

@@ -287,33 +287,42 @@ const COLUMNS: Record<string, TableColumn<Row>> = {
   },
 }
 
-const TABS: { value: ConversationStatsBy; label: string; name: string; columns: (keyof typeof COLUMNS)[] }[] =
-  [
-    {
-      value: 'conversation',
-      label: t('按会话'),
-      name: t('会话#conversation'),
-      columns: ['team', 'owner', 'userMessages', 'botMessages', 'activeUsers', 'runs', 'rate', 'last'],
-    },
-    {
-      value: 'user',
-      label: t('按成员'),
-      name: t('成员'),
-      columns: ['userMessages', 'conversations', 'runs', 'rate', 'last'],
-    },
-    {
-      value: 'bot',
-      label: t('按 Bot'),
-      name: 'Bot',
-      columns: ['team', 'botOwner', 'botMessages', 'conversations', 'botUsers', 'runs', 'rate', 'last'],
-    },
-    {
-      value: 'team',
-      label: t('按团队'),
-      name: t('团队'),
-      columns: ['activeConversations', 'userMessages', 'botMessages', 'activeUsers', 'runs', 'rate', 'last'],
-    },
-  ]
+const TABS: {
+  value: ConversationStatsBy
+  label: string
+  name: string
+  empty: (n: number) => string
+  columns: (keyof typeof COLUMNS)[]
+}[] = [
+  {
+    value: 'conversation',
+    empty: (n) => t('近 {n} 天没有会话', { n }),
+    label: t('按会话'),
+    name: t('会话#conversation'),
+    columns: ['team', 'owner', 'userMessages', 'botMessages', 'activeUsers', 'runs', 'rate', 'last'],
+  },
+  {
+    value: 'user',
+    empty: (n) => t('近 {n} 天没有活跃成员', { n }),
+    label: t('按成员'),
+    name: t('成员'),
+    columns: ['userMessages', 'conversations', 'runs', 'rate', 'last'],
+  },
+  {
+    value: 'bot',
+    empty: (n) => t('近 {n} 天没有 Bot 活跃', { n }),
+    label: t('按 Bot'),
+    name: 'Bot',
+    columns: ['team', 'botOwner', 'botMessages', 'conversations', 'botUsers', 'runs', 'rate', 'last'],
+  },
+  {
+    value: 'team',
+    empty: (n) => t('近 {n} 天没有团队活跃', { n }),
+    label: t('按团队'),
+    name: t('团队'),
+    columns: ['activeConversations', 'userMessages', 'botMessages', 'activeUsers', 'runs', 'rate', 'last'],
+  },
+]
 
 function Details({
   path,
@@ -368,12 +377,7 @@ function Details({
           ]}
         />
       ) : (
-        <EmptyState
-          compact
-          className="cstats-in"
-          illustration={<NoDataArt />}
-          title={t('近 {n} 天没有会话', { n: days })}
-        />
+        <EmptyState compact className="cstats-in" illustration={<NoDataArt />} title={tab.empty(days)} />
       )}
     </>
   )

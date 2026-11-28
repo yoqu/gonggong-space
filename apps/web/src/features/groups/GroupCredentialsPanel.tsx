@@ -3,10 +3,10 @@ import { useState } from 'react'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { useGet } from '../../lib/useGet'
-import { Button, Disclosure, GroupBox, GroupRow, Icon, Presence, Tag } from '../../ui'
+import { Alert, Button, Disclosure, GroupBox, GroupRow, Icon, Presence, Spinner, Tag } from '../../ui'
 import { ConnectorDialog } from '../connectors/ConnectorDialog'
 import { connectorStatus, needsConnect } from '../connectors/ConnectorStatus'
-import { loadConnectors, useConnectors } from '../connectors/store'
+import { loadConnectors, useConnectorStore, useConnectors } from '../connectors/store'
 import { PluginTile, pluginIcon } from '../plugins/PluginTile'
 import { loadPlugins } from '../plugins/store'
 import { GroupSecrets } from '../secrets/GroupSecrets'
@@ -66,8 +66,10 @@ export function GroupCredentialsPanel({
   const pluginsOn = useSession((s) => !!s.tenancy?.pluginsEnabled)
   const connectors = useConnectors(group.id, pluginsOn)
   const needs = useGet<SecretNeedDto[]>(`/groups/${group.id}/secret-needs`)
+  const connectorsError = useConnectorStore((s) => (pluginsOn ? (s.errors[group.id] ?? null) : null))
   const [openConnectorId, setOpenConnectorId] = useState<string | null>(null)
   const [openNeeds, setOpenNeeds] = useState(false)
+  const [connectorsRetrying, setConnectorsRetrying] = useState(false)
 
   const enabledConnectors = (connectors ?? []).filter((c) => c.enabledInGroup)
   const coveredSecrets = new Set(
@@ -85,6 +87,8 @@ export function GroupCredentialsPanel({
   })
 
   const hasItems = enabledConnectors.length > 0 || extraNeeds.length > 0
+  const loadError = needs.error || connectorsError
+  const loading = !loadError && (!needs.data || (pluginsOn && connectors === undefined))
 
   return (
     <div className="gs-cap">
@@ -96,7 +100,23 @@ export function GroupCredentialsPanel({
 
       <section className="gs-cap-sec" aria-label={t('本群插件用到的凭据与账号')}>
         <h3 className="gs-section-title">{t('本群插件用到的凭据与账号')}</h3>
-        {hasItems ? (
+        {loadError ? (
+          <Alert
+            variant="error"
+            title={t('凭据加载失败')}
+            description={loadError}
+            retrying={needs.loading || connectorsRetrying}
+            onRetry={() => {
+              if (needs.error) needs.reload()
+              if (connectorsError) {
+                setConnectorsRetrying(true)
+                void loadConnectors(group.id).finally(() => setConnectorsRetrying(false))
+              }
+            }}
+          />
+        ) : loading ? (
+          <Spinner />
+        ) : hasItems ? (
           <GroupBox>
             {enabledConnectors.map((c) => {
               const badge = connectorBadge(c)

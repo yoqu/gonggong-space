@@ -84,9 +84,9 @@ function PluginInfo({ p, extra }: { p: PluginDto; extra?: ReactNode }) {
 function PluginUpload({ base, onDone }: { base: string; onDone: () => void }) {
   const folder = useRef<HTMLInputElement>(null)
   const zip = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
-  const upload = async (read: Promise<SkillFile[]>) => {
-    setBusy(true)
+  const [busy, setBusy] = useState<'folder' | 'zip' | null>(null)
+  const upload = async (from: 'folder' | 'zip', read: Promise<SkillFile[]>) => {
+    setBusy(from)
     try {
       const files = await read
       if (!files.length) throw new Error(t('没有读到文件'))
@@ -102,20 +102,20 @@ function PluginUpload({ base, onDone }: { base: string; onDone: () => void }) {
     } catch (e) {
       toastError(e, t('上传失败'))
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
   return (
     <span className="plg-upload">
-      <Button disabled={busy} onClick={() => folder.current?.click()}>
+      <Button disabled={!!busy} loading={busy === 'folder'} onClick={() => folder.current?.click()}>
         {t('上传文件夹…')}
       </Button>
       <FolderInput
         inputRef={folder}
         label={t('上传文件夹')}
-        onFiles={(fs) => void upload(folderSkillFiles(fs))}
+        onFiles={(fs) => void upload('folder', folderSkillFiles(fs))}
       />
-      <Button disabled={busy} onClick={() => zip.current?.click()}>
+      <Button disabled={!!busy} loading={busy === 'zip'} onClick={() => zip.current?.click()}>
         {t('上传 zip…')}
       </Button>
       <input
@@ -126,7 +126,7 @@ function PluginUpload({ base, onDone }: { base: string; onDone: () => void }) {
         aria-label={t('上传 zip')}
         onChange={(e) => {
           const f = e.target.files?.[0]
-          if (f) void upload(zipSkillFiles(f))
+          if (f) void upload('zip', zipSkillFiles(f))
           e.target.value = ''
         }}
       />

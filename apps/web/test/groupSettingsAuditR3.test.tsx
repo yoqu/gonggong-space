@@ -10,7 +10,7 @@ import type {
 } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createRoot } from 'react-dom/client'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
@@ -286,6 +286,39 @@ describe('R3B P1-2: GroupSettingsDialog dirty-state protection', () => {
     const alert2 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
     fireEvent.click(within(alert2).getByRole('button', { name: '放弃更改' }))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('R2: leaving 插件与能力 for the market keeps an unsaved MCP draft until confirmed', () => {
+  it('asks before 从市场添加 drops the draft, then closes and navigates', async () => {
+    mockApi({
+      'GET /groups/g1/params': params,
+      'GET /groups/g1/mcp': [wiki],
+      'GET /groups/g1/inherited-mcp': [],
+    })
+    const onClose = vi.fn()
+    let where = ''
+    function Where() {
+      where = useLocation().pathname
+      return null
+    }
+    render(
+      <MemoryRouter initialEntries={['/g/g1']}>
+        <GroupSettingsDialog group={group()} tab="mcp" onClose={onClose} />
+        <Where />
+      </MemoryRouter>,
+    )
+    const dlg = screen.getByRole('dialog', { name: '插件与能力 · 支付服务重构' })
+    await within(dlg).findByText('wiki-search')
+    fireEvent.click(within(dlg).getByRole('switch', { name: '启用 wiki-search' }))
+
+    fireEvent.click(within(dlg).getAllByRole('button', { name: '从市场添加' })[0]!)
+    const alert = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(where).toBe('/g/g1')
+    fireEvent.click(within(alert).getByRole('button', { name: '放弃更改' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(where).toBe('/market')
   })
 })
 

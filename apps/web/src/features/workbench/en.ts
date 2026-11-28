@@ -158,8 +158,13 @@ export default {
   选择终端目录: 'Choose the terminal directory',
   '终端会作为一个会话出现在左侧，只有你能打开；Shell 闲置 24 小时后结束，再次打开会新开一个。':
     'The terminal appears as a conversation on the left that only you can open; its shell ends after 24 idle hours and opening it again starts a new one.',
-  '没有可用的电脑：需要你的一台在线的 macOS 或 Linux 电脑，且共工客户端已升级到最新版本。':
-    'No computer available: you need one of your computers online, on macOS or Linux, with the latest Gonggong client.',
+  '终端运行在你自己的 macOS 或 Linux 电脑上，先绑定一台。':
+    'Terminals run on your own macOS or Linux computer. Bind one first.',
+  去绑定新电脑: 'Bind a computer',
+  '你的电脑都不在线：打开电脑上的共工客户端后再试。':
+    'None of your computers is online. Open the Gonggong client on one and try again.',
+  '你在线的电脑都不支持终端：需要 macOS 或 Linux，且共工客户端已升级到最新版本。':
+    'None of your online computers supports terminals: they need macOS or Linux and the latest Gonggong client.',
   '这次运行的 Agent 没有上报上下文用量': 'The agent did not report context usage for this run',
   还没有工作区: 'No workspace yet',
   '请输入以 http:// 或 https:// 开头的有效网址': 'Enter a valid URL starting with http:// or https://',

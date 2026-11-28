@@ -67,7 +67,7 @@ type ActiveTab =
 
 type Tab = ActiveTab | 'mcp' | 'skill'
 
-type PendingAction = { kind: 'close' } | { kind: 'tab'; tab: ActiveTab }
+type PendingAction = { kind: 'close' } | { kind: 'tab'; tab: ActiveTab } | { kind: 'leave'; go: () => void }
 
 const normalizeTeamTab = (x: Tab): ActiveTab => (x === 'mcp' || x === 'skill' ? 'plugins' : x)
 
@@ -100,6 +100,14 @@ export function TeamSettingsDialog({
     if (dirty) setPendingAction({ kind: 'close' })
     else onClose()
   }
+  const requestLeave = (go: () => void) => {
+    if (saving) return
+    if (dirty) setPendingAction({ kind: 'leave', go })
+    else {
+      onClose()
+      go()
+    }
+  }
   const selectTab = (next: ActiveTab) => {
     if (saving || next === tab) return
     if (dirty) setPendingAction({ kind: 'tab', tab: next })
@@ -115,7 +123,10 @@ export function TeamSettingsDialog({
     setDirty(false)
     if (!action) return
     if (action.kind === 'close') onClose()
-    else {
+    else if (action.kind === 'leave') {
+      onClose()
+      action.go()
+    } else {
       setInitialAdvanced(false)
       setTab(action.tab)
     }
@@ -154,7 +165,7 @@ export function TeamSettingsDialog({
                 initialAdvanced={initialAdvanced}
                 onDirtyChange={setDirty}
                 onSavingChange={setSaving}
-                onClose={onClose}
+                onLeave={requestLeave}
               />
             ),
           },
@@ -186,7 +197,7 @@ export function TeamSettingsDialog({
                 team={team}
                 admin={false}
                 initialAdvanced={initialAdvanced}
-                onClose={onClose}
+                onLeave={requestLeave}
               />
             ),
           },
@@ -247,14 +258,14 @@ function TeamCapabilitiesTab({
   initialAdvanced,
   onDirtyChange,
   onSavingChange,
-  onClose,
+  onLeave,
 }: {
   team: TeamDto
   admin: boolean
   initialAdvanced: boolean
   onDirtyChange?: (dirty: boolean) => void
   onSavingChange?: (saving: boolean) => void
-  onClose: () => void
+  onLeave: (go: () => void) => void
 }) {
   const inRouter = useInRouterContext()
   return (
@@ -269,7 +280,7 @@ function TeamCapabilitiesTab({
         <InstallList
           base={`/teams/${team.id}`}
           readOnly={!admin}
-          onLeave={admin && inRouter ? onClose : undefined}
+          onLeave={admin && inRouter ? onLeave : undefined}
         />
       </section>
       <Disclosure

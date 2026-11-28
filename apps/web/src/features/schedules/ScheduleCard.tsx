@@ -83,7 +83,10 @@ export function ScheduleCard({
                 'run',
                 () => schedulesApi.run(s),
                 () =>
-                  toast({ type: 'success', message: t('已触发「{name}」，结果见群里', { name: s.name }) }),
+                  toast({
+                    type: 'success',
+                    message: t('已触发「{name}」，结果会发到群里', { name: s.name }),
+                  }),
               )
             }
           >

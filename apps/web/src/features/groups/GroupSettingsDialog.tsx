@@ -1,4 +1,10 @@
-import { type GroupDto, GroupParams, type JoinRequestDto } from '@gonggong/protocol'
+import {
+  type GroupDto,
+  GroupParams,
+  type JoinRequestDto,
+  type ReplyStyle,
+  type UpdateGroupReq,
+} from '@gonggong/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
@@ -53,7 +59,7 @@ type ActiveTab =
   | 'credentials'
   | 'webhooks'
   | 'feishu'
-type PendingAction = { kind: 'close' } | { kind: 'tab'; tab: ActiveTab }
+type PendingAction = { kind: 'close' } | { kind: 'tab'; tab: ActiveTab } | { kind: 'leave'; go: () => void }
 
 const normalizeTab = (x: SettingsTab): ActiveTab =>
   x === 'mcp' || x === 'skill' ? 'plugins' : x === 'secrets' ? 'credentials' : x
@@ -162,6 +168,14 @@ export function GroupSettingsDialog({
     if (hasDirty) setPendingAction({ kind: 'close' })
     else onClose()
   }
+  const requestLeave = (go: () => void) => {
+    if (anySaving) return
+    if (hasDirty) setPendingAction({ kind: 'leave', go })
+    else {
+      onClose()
+      go()
+    }
+  }
   const selectTab = (next: ActiveTab) => {
     if (anySaving || next === activeTab) return
     if (hasDirty) setPendingAction({ kind: 'tab', tab: next })
@@ -179,7 +193,10 @@ export function GroupSettingsDialog({
     if (activeTab === 'params' && savedParams) setParams(savedParams)
     if (!action) return
     if (action.kind === 'close') onClose()
-    else {
+    else if (action.kind === 'leave') {
+      onClose()
+      action.go()
+    } else {
       setInitialAdvanced(false)
       setInitialRawSecrets(false)
       setTab(action.tab)
@@ -283,7 +300,7 @@ export function GroupSettingsDialog({
                 onSavingChange={setTabSaving}
                 onOpenCredentials={() => selectTab('credentials')}
                 onOpenBots={() => selectTab('bots')}
-                onClose={onClose}
+                onLeave={requestLeave}
               />
             ) : activeTab === 'credentials' ? (
               <GroupCredentialsPanel
@@ -334,6 +351,11 @@ export function GroupSettingsDialog({
   )
 }
 
+const REPLY_STYLE_HINT: Record<ReplyStyle, string> = {
+  tech: t('Bot 按默认方式回复，可直接写代码、表名、文件路径和 SQL'),
+  business: t('先写结论、口语化，不贴表名、代码和 SQL，依据放在末尾'),
+}
+
 function BasicTab({
   group,
   readOnly,
@@ -350,6 +372,9 @@ function BasicTab({
   const [name, setName] = useState(group.name)
   const [saving, setSaving] = useState(false)
   const [threadBusy, setThreadBusy] = useState(false)
+  // The style being saved shows at once and locks the control until the server answers.
+  const [stylePending, setStylePending] = useState<ReplyStyle | null>(null)
+  const style = stylePending ?? group.replyStyle ?? 'tech'
   const changed = !!name.trim() && name.trim() !== group.name
   const dirty = !readOnly && changed
   useEffect(() => {
@@ -377,7 +402,7 @@ function BasicTab({
             readOnly={readOnly}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save()
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) void save()
             }}
           />
           {readOnly ? null : (
@@ -403,20 +428,28 @@ function BasicTab({
           )}
         </GroupRow>
       )}
-      <GroupRow label={t('回复风格')} description={t('先写结论、口语化，不贴表名、代码和 SQL，依据放在末尾')}>
+      <GroupRow label={t('回复风格')} description={REPLY_STYLE_HINT[style]}>
         {readOnly ? (
-          <span className="gs-value">{group.replyStyle === 'business' ? t('业务') : t('技术')}</span>
+          <span className="gs-value">{style === 'business' ? t('业务') : t('技术')}</span>
         ) : (
-          <SegmentedControl
-            aria-label={t('回复风格')}
-            size="small"
-            items={[
-              { value: 'tech', label: t('技术') },
-              { value: 'business', label: t('业务') },
-            ]}
-            value={group.replyStyle ?? 'tech'}
-            onChange={(replyStyle) => void attempt(() => groupsApi.update(group.id, { replyStyle }))}
-          />
+          <>
+            {stylePending ? <Spinner size={12} /> : null}
+            <SegmentedControl
+              aria-label={t('回复风格')}
+              size="small"
+              items={[
+                { value: 'tech', label: t('技术'), disabled: !!stylePending },
+                { value: 'business', label: t('业务'), disabled: !!stylePending },
+              ]}
+              value={style}
+              onChange={async (replyStyle) => {
+                if (stylePending || replyStyle === style) return
+                setStylePending(replyStyle)
+                await attempt(() => groupsApi.update(group.id, { replyStyle }))
+                setStylePending(null)
+              }}
+            />
+          </>
         )}
       </GroupRow>
       <GroupRow
@@ -520,6 +553,13 @@ function JoinRequests({ groupId }: { groupId: string }) {
 /** 成员: who may invite and the people; the Bots live with the workspaces. */
 function MembersTab({ group, readOnly }: { group: GroupDto; readOnly: boolean }) {
   const teamSections = useTeamSections((s) => s.sections)
+  const [busy, setBusy] = useState<'invite' | 'visibility' | null>(null)
+  const update = async (key: 'invite' | 'visibility', body: UpdateGroupReq) => {
+    if (busy) return
+    setBusy(key)
+    await attempt(() => groupsApi.update(group.id, body))
+    setBusy(null)
+  }
   return (
     <>
       <GroupBox>
@@ -531,7 +571,8 @@ function MembersTab({ group, readOnly }: { group: GroupDto; readOnly: boolean })
             aria-label={t('仅群管理员可拉人')}
             disabled={readOnly}
             checked={group.adminOnlyInvite}
-            onChange={(v) => void attempt(() => groupsApi.update(group.id, { adminOnlyInvite: v }))}
+            loading={busy === 'invite'}
+            onChange={(v) => void update('invite', { adminOnlyInvite: v })}
           />
         </GroupRow>
         <GroupRow label={t('公开频道')} description={t('团队成员可在「浏览频道」中找到并自行加入')}>
@@ -539,9 +580,8 @@ function MembersTab({ group, readOnly }: { group: GroupDto; readOnly: boolean })
             aria-label={t('公开频道')}
             disabled={readOnly}
             checked={group.visibility === 'public'}
-            onChange={(v) =>
-              void attempt(() => groupsApi.update(group.id, { visibility: v ? 'public' : 'private' }))
-            }
+            loading={busy === 'visibility'}
+            onChange={(v) => void update('visibility', { visibility: v ? 'public' : 'private' })}
           />
         </GroupRow>
         {teamSections.length ? (

@@ -50,7 +50,7 @@ export function InstallList({
   /** Render the full illustrated EmptyState when empty (used on My Skills). */
   emptyArt?: boolean
   /** Offers 打开市场 to browse for more, closing the caller's dialog on the way. */
-  onLeave?: () => void
+  onLeave?: (go: () => void) => void
 }) {
   const { data, error, loading, reload } = useGet<InstallDto[]>(`${base}/installs`)
   const [importing, setImporting] = useState(false)
@@ -228,17 +228,17 @@ function UpgradeSecrets({ install: i }: { install: InstallDto }) {
   ) : null
 }
 
-/** Opens the market, or one listing's detail there (`?listing=`), after closing the caller's dialog. */
-function OpenMarket({ onLeave, listingId }: { onLeave: () => void; listingId?: string }) {
+/**
+ * Opens the market, or one listing's detail there (`?listing=`). `onLeave` closes the caller's dialog and then calls
+ * `go` — or not, when the user keeps an unsaved draft.
+ */
+function OpenMarket({ onLeave, listingId }: { onLeave: (go: () => void) => void; listingId?: string }) {
   const navigate = useNavigate()
   return (
     <Button
       variant="plain"
       icon="tag"
-      onClick={() => {
-        onLeave()
-        navigate(listingId ? `/market?listing=${listingId}` : '/market')
-      }}
+      onClick={() => onLeave(() => navigate(listingId ? `/market?listing=${listingId}` : '/market'))}
     >
       {listingId ? t('在市场中查看详情') : t('打开市场')}
     </Button>
@@ -253,7 +253,7 @@ export function InstalledSection({
 }: {
   base: string
   readOnly?: boolean
-  onLeave?: () => void
+  onLeave?: (go: () => void) => void
 }) {
   return (
     <>
@@ -304,7 +304,7 @@ function ImportDialog({
   onDone,
 }: {
   base: string
-  onLeave?: () => void
+  onLeave?: (go: () => void) => void
   onClose: () => void
   onDone: () => void
 }) {

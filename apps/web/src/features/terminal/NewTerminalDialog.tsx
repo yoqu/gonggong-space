@@ -1,11 +1,12 @@
 import { TERMINAL_DIR_FEATURE, TERMINAL_SPACE_NAME_MAX } from '@gonggong/protocol'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, Suspense, useId, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { toastError } from '../../lib/errors'
-import { Button, Dialog, GroupBox, Input, Select } from '../../ui'
+import { Button, Dialog, GroupBox, Input, Presence, Select } from '../../ui'
+import { BindMachineDialog } from '../machines/lazy'
 import { DirPicker } from '../workspaces/DirPicker'
 import { createTerminalSpace, machineSupportsTerminal } from './spaces'
 import './terminal.css'
@@ -17,7 +18,16 @@ export function useTerminalForm({ machine, onClose }: { machine?: string; onClos
   const me = useSession((s) => s.user?.id)
   const navigate = useNavigate()
   const machines = useWorkspace((s) => s.machines)
-  const usable = machines.filter((m) => m.ownerId === me && machineSupportsTerminal(m, TERMINAL_DIR_FEATURE))
+  const mine = machines.filter((m) => m.ownerId === me)
+  const usable = mine.filter((m) => machineSupportsTerminal(m, TERMINAL_DIR_FEATURE))
+  /** Why none is usable, each with its own way out. */
+  const unusable = usable.length
+    ? null
+    : !mine.length
+      ? 'none'
+      : mine.some((m) => m.online)
+        ? 'unsupported'
+        : 'offline'
   const [machineId, setMachineId] = useState<string | null>(
     machine ?? (usable.length === 1 ? (usable[0]?.id ?? null) : null),
   )
@@ -58,8 +68,14 @@ export function useTerminalForm({ machine, onClose }: { machine?: string; onClos
       setCreating(false)
     }
   }
+  const showMachines = () => {
+    onClose()
+    navigate('/machines')
+  }
   return {
     usable,
+    unusable,
+    showMachines,
     machineId: effectiveMachineId,
     setMachineId,
     cwd,
@@ -79,6 +95,7 @@ export function useTerminalForm({ machine, onClose }: { machine?: string; onClos
 export type TerminalForm = ReturnType<typeof useTerminalForm>
 
 export function TerminalFormBody({ form }: { form: TerminalForm }) {
+  const [binding, setBinding] = useState(false)
   return (
     <>
       {form.usable.length ? (
@@ -129,11 +146,35 @@ export function TerminalFormBody({ form }: { form: TerminalForm }) {
             {t('终端会作为一个会话出现在左侧，只有你能打开；Shell 闲置 24 小时后结束，再次打开会新开一个。')}
           </p>
         </>
+      ) : form.unusable === 'none' ? (
+        <section className="nt-section">
+          <h3 className="nt-section__title">{t('还没有绑定电脑')}</h3>
+          <p className="nt-hint">{t('终端运行在你自己的 macOS 或 Linux 电脑上，先绑定一台。')}</p>
+          <div>
+            <Button variant="primary" icon="plus" onClick={() => setBinding(true)}>
+              {t('去绑定新电脑')}
+            </Button>
+          </div>
+        </section>
       ) : (
-        <p className="nt-hint">
-          {t('没有可用的电脑：需要你的一台在线的 macOS 或 Linux 电脑，且共工客户端已升级到最新版本。')}
-        </p>
+        <section className="nt-section">
+          <p className="nt-hint">
+            {form.unusable === 'offline'
+              ? t('你的电脑都不在线：打开电脑上的共工客户端后再试。')
+              : t('你在线的电脑都不支持终端：需要 macOS 或 Linux，且共工客户端已升级到最新版本。')}
+          </p>
+          <div>
+            <Button onClick={form.showMachines}>{t('查看我的电脑')}</Button>
+          </div>
+        </section>
       )}
+      <Presence>
+        {binding ? (
+          <Suspense fallback={null}>
+            <BindMachineDialog open onClose={() => setBinding(false)} />
+          </Suspense>
+        ) : null}
+      </Presence>
       {form.browsing && form.machineId ? (
         <DirPicker
           machineId={form.machineId}
