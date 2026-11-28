@@ -195,7 +195,7 @@ export async function copyScreensCode(
   if (!screens.length) return false
   try {
     await copyText(await screensCode(screens, readFile))
-    done(t('已复制 {n} 个屏幕的代码', { n: screens.length }))
+    done(t('已复制 {n} 个页面的代码', { n: screens.length }))
     return true
   } catch (e) {
     toastError(e)

@@ -353,7 +353,7 @@ function DesignSystemPanel({
       }
       if (andApply && bot) {
         await applyDesignSystem(artifactId, bot.id)
-        notify(t('已让 {bot} 按设计系统统一所有屏幕', { bot: bot.name }))
+        notify(t('已让 {bot} 按设计系统统一所有页面', { bot: bot.name }))
       } else notify(t('设计系统已保存'))
     } catch (e) {
       fail(e)
@@ -398,7 +398,7 @@ function DesignSystemPanel({
                       label: d.title,
                       value: `${GROUP}${d.id}`,
                       title: bot
-                        ? t('让 {bot} 按它重写设计系统并统一所有屏幕', { bot: bot.name })
+                        ? t('让 {bot} 按它重写设计系统并统一所有页面', { bot: bot.name })
                         : t('暂无可用 Bot'),
                       disabled: !bot,
                       icon: <Chips colors={d.swatches} />,
@@ -665,7 +665,7 @@ function DesignSystemPanel({
             variant="primary"
             icon="sparkle"
             disabled={locked || !bot || !!invalid.length}
-            title={bot ? t('保存后让 {bot} 按设计系统统一所有屏幕', { bot: bot.name }) : t('暂无可用 Bot')}
+            title={bot ? t('保存后让 {bot} 按设计系统统一所有页面', { bot: bot.name }) : t('暂无可用 Bot')}
             onClick={() => void save(true)}
           >
             {t('保存并让 AI 统一')}
@@ -700,7 +700,7 @@ function DesignSystemPanel({
       {importedPick && bot ? (
         <ConfirmActionDialog
           title={t('让 {bot} 套用「{name}」？', { bot: bot.name, name: importedPick.title })}
-          message={t('AI 按它重写 DESIGN.md 和 tokens.css，再统一所有屏幕的视觉')}
+          message={t('AI 按它重写 DESIGN.md 和 tokens.css，再统一所有页面的视觉')}
           consequences={[t('会覆盖当前主题，完成后生成新版本'), t('可以用撤销恢复')]}
           label={t('交给 AI')}
           done={t('已交给 AI')}

@@ -1,4 +1,4 @@
-// The prototype preview's 标注 mode: page rules as marks over the screen and a side panel.
+// The prototype preview's 标注 mode: page rules as marks over the page and a side panel.
 export default {
   标注: 'Annotations',
   显示页面规则标注: 'Show page rule annotations',
@@ -6,7 +6,7 @@ export default {
   适应宽度: 'Fit width',
   '缩放：{name}': 'Zoom: {name}',
   '规则 {n}：{label}': 'Rule {n}: {label}',
-  这屏还没有规则: 'No rules on this screen yet',
+  这页还没有规则: 'No rules on this page yet',
   '页面规则在画布上添加：选中元素，写一句规则':
     'Page rules are added on the canvas: pick an element, write a rule',
   回画布添加规则: 'Add rules on the canvas',

@@ -101,10 +101,10 @@ export function ToolButton({
 
 /** The canvas's tips (bottom left), one at a time; closing them is remembered. */
 const TIPS = [
-  t('双击屏幕放大查看'),
-  t('选中屏幕后在左侧对话里描述修改，不用 @'),
-  t('可以说「点 X 时打开下一屏」，AI 会连好跳转'),
-  t('按 ⌘K 搜索所有命令，⇧ 拖动框选多个屏幕'),
+  t('双击页面放大查看'),
+  t('选中页面后在左侧对话里描述修改，不用 @'),
+  t('可以说「点 X 时打开下一个页面」，AI 会连好跳转'),
+  t('按 ⌘K 搜索所有命令，⇧ 拖动框选多个页面'),
 ]
 const TIPS_KEY = 'gg.art.tips'
 const TIP_MS = 8000

@@ -299,7 +299,7 @@ describe('prototype preview annotations (标注)', () => {
     press('n')
     fromScreen({ type: 'nav', screen: 'detail' })
     expect(within(panel()).getByText('书籍详情')).toBeTruthy()
-    expect(within(panel()).getByText('这屏还没有规则')).toBeTruthy()
+    expect(within(panel()).getByText('这页还没有规则')).toBeTruthy()
     expect(screen.queryByTestId('proto-mark-1')).toBeNull()
     expect(screen.queryByRole('button', { name: /^规则 \d/ })).toBeNull()
   })
@@ -920,7 +920,7 @@ describe('标注 round 6', () => {
     })
     await openPreview()
     press('n')
-    expect(screen.queryByRole('complementary', { name: '原型中的屏幕' })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: '原型中的页面' })).toBeNull()
     const scale = Number.parseFloat(screen.getByTestId('proto-device').style.transform.slice(6))
     // The stage less the folded list's 12 and the panel's 380, over the 1440 + 20 device.
     expect(scale).toBeCloseTo((925 - 12 - 380) / 1460)

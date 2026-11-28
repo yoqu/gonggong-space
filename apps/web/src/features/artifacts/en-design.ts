@@ -34,9 +34,9 @@ export default {
   这个产物没有设计系统: 'This artifact has no design system',
   '套用插件的设计系统，或让 AI 生成 tokens.css': 'Apply a preset, or ask the AI to generate tokens.css',
   '保存并让 AI 统一': 'Save & apply with AI',
-  '保存后让 {bot} 按设计系统统一所有屏幕': 'Save, then have {bot} restyle every screen to the design system',
+  '保存后让 {bot} 按设计系统统一所有页面': 'Save, then have {bot} restyle every page to the design system',
   '暂无可用 Bot': 'No Bot available',
-  '已让 {bot} 按设计系统统一所有屏幕': '{bot} is restyling every screen to the design system',
+  '已让 {bot} 按设计系统统一所有页面': '{bot} is restyling every page to the design system',
   设计系统已保存: 'Design system saved',
   '产物已有新版本，和你的改动冲突，改动没有保存。可以放弃改动后重新编辑。':
     'A newer version changed the same files, so your changes were not saved. Discard them and edit again.',
@@ -51,11 +51,11 @@ export default {
   套用: 'Apply',
   已套用预设: 'Preset applied',
   本群导入: 'Imported to this group',
-  '让 {bot} 按它重写设计系统并统一所有屏幕':
-    '{bot} rewrites the design system from it and restyles every screen',
+  '让 {bot} 按它重写设计系统并统一所有页面':
+    '{bot} rewrites the design system from it and restyles every page',
   '让 {bot} 套用「{name}」？': 'Have {bot} apply "{name}"?',
-  'AI 按它重写 DESIGN.md 和 tokens.css，再统一所有屏幕的视觉':
-    'The AI rewrites DESIGN.md and tokens.css from it, then restyles every screen',
+  'AI 按它重写 DESIGN.md 和 tokens.css，再统一所有页面的视觉':
+    'The AI rewrites DESIGN.md and tokens.css from it, then restyles every page',
   '会覆盖当前主题，完成后生成新版本': 'It replaces the current theme as a new version',
   '已交给 AI': 'Handed to the AI',
   '已让 {bot} 套用「{name}」': '{bot} is applying "{name}"',

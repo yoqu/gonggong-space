@@ -531,7 +531,7 @@ describe('context menu and screen operations', () => {
     const calls = mockApi(routes())
     await renderTab()
     fireEvent.click(item(openContext('detail'), /删除/))
-    const dialog = await screen.findByRole('alertdialog', { name: '删除 1 个屏幕？' })
+    const dialog = await screen.findByRole('alertdialog', { name: '删除 1 个页面？' })
     expect(edits(calls)).toEqual([])
     fireEvent.click(within(dialog).getByRole('button', { name: '删除' }))
     await waitFor(() => expect(edits(calls)).toEqual([manifestOp('delete', 'detail')]))
@@ -558,7 +558,7 @@ describe('context menu and screen operations', () => {
     await renderTab()
     fireEvent.click(item(openContext('home'), /查看详情/))
     const panel = screen.getByRole('complementary', { name: '首页' })
-    expect(within(panel).getByText('设计屏幕')).toBeTruthy()
+    expect(within(panel).getByText('设计页面')).toBeTruthy()
     expect(within(panel).getByTestId('art-details-size').textContent).toBe('390 x 844')
     fireEvent.click(within(panel).getByRole('button', { name: '查看代码' }))
     expect(await screen.findByTestId('art-code')).toBeTruthy()
@@ -653,7 +653,7 @@ describe('shortcuts', () => {
     key('ArrowLeft', { metaKey: true })
     expect(screen.getByTestId('art-select-home')).toBeTruthy()
     key('Backspace')
-    expect(await screen.findByRole('alertdialog', { name: '删除 1 个屏幕？' })).toBeTruthy()
+    expect(await screen.findByRole('alertdialog', { name: '删除 1 个页面？' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
     key('i')
     expect(screen.getByRole('complementary', { name: '首页' })).toBeTruthy()
@@ -679,7 +679,7 @@ describe('shortcuts', () => {
     key('?')
     const dialog = await screen.findByRole('dialog', { name: '快捷键' })
     const row = (name: string) => within(dialog).getByText(name).closest('.art-keys__row') as HTMLElement
-    for (const name of ['聚焦所选', '下一屏', '创建副本', '显示连线', '下载所选'])
+    for (const name of ['聚焦所选', '下一个页面', '创建副本', '显示连线', '下载所选'])
       expect(row(name).classList.contains('art-keys__row--soon')).toBe(false)
     // Every change is a version at once: there is no ⌘S. ⌘K, hold Z and ⇧ drag are in the sheet and work.
     expect(within(dialog).queryByText('保存')).toBeNull()
@@ -806,7 +806,7 @@ describe('Stitch round 1 fixes', () => {
     mockApi(routes())
     await renderTab()
     fireEvent.click(node('home'))
-    expect(screen.queryByRole('toolbar', { name: '所选屏幕' })).toBeNull()
+    expect(screen.queryByRole('toolbar', { name: '所选页面' })).toBeNull()
     const inspector = screen.getByTestId('art-inspector')
     const actions = within(inspector).getByTestId('art-selection-actions')
     for (const name of ['生成', '新标签页打开', '显示二维码', '查看详情', '下载', '删除'])
@@ -1148,7 +1148,7 @@ describe('G03 command menu and deep links', () => {
     fireEvent.change(input, { target: { value: '重新生成' } })
     const regen = within(menu).getByRole('option', { name: /重新生成/ })
     expect(regen.getAttribute('aria-disabled')).toBe('true')
-    expect(regen.textContent).toContain('先选中屏幕')
+    expect(regen.textContent).toContain('先选中页面')
     // A screen jumps there.
     fireEvent.change(input, { target: { value: '书籍' } })
     expect(within(menu).getAllByRole('option')[0]?.textContent).toContain('书籍详情')
@@ -1171,6 +1171,18 @@ describe('G03 command menu and deep links', () => {
     fireEvent.change(within(again).getByRole('combobox'), { target: { value: '缩放到 100%' } })
     fireEvent.keyDown(within(again).getByRole('combobox'), { key: 'Enter' })
     await waitFor(() => expect(zoomText()).toBe('100%'))
+  })
+
+  it('takes ⌘K on the canvas page even when focus is outside the canvas, so the app search stays shut', async () => {
+    mockApi(routes())
+    await renderTab()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const appSearch = vi.fn()
+    document.addEventListener('keydown', appSearch)
+    fireEvent.keyDown(document.body, { key: 'k', metaKey: true })
+    document.removeEventListener('keydown', appSearch)
+    expect(appSearch).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('art-command-menu')).toBeTruthy()
   })
 
   it('opens from the artifact menu in the tab bar', async () => {

@@ -180,7 +180,7 @@ describe('direct edit (E)', () => {
         .map((b) => b.textContent)
     expect(names()).toEqual(['编辑文字', '用 AI 修改', '删除'])
     fireEvent.click(within(inspector).getByRole('tab', { name: '交互' }))
-    expect(names()).toEqual(['构想新屏', '添加规则'])
+    expect(names()).toEqual(['构想新页面', '添加规则'])
     // Panning the canvas leaves them where they are.
     for (let i = 0; i < 4; i++) key('ArrowLeft', { shiftKey: true })
     expect(popover()).toBeTruthy()
@@ -401,8 +401,8 @@ describe('direct edit (E)', () => {
     key('e')
     select()
     fireEvent.click(screen.getByRole('tab', { name: '交互' }))
-    fireEvent.click(action(/构想新屏/))
-    fireEvent.change(within(popover()).getByRole('textbox', { name: '新屏描述' }), {
+    fireEvent.click(action(/构想新页面/))
+    fireEvent.change(within(popover()).getByRole('textbox', { name: '新页面描述' }), {
       target: { value: '书评列表' },
     })
     fireEvent.click(within(popover()).getByRole('button', { name: '交给' }))

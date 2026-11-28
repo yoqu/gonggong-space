@@ -268,7 +268,7 @@ export const MessageComposer = memo(function MessageComposer({
           icon: 'grid',
           label: `/${c.label}`,
           mono: false,
-          hint: off ? t('先在画布上选屏') : c.hint,
+          hint: off ? t('先在画布上选中页面') : c.hint,
           insert: `/${c.label}`,
           ...(off ? { disabled: true } : {}),
         }

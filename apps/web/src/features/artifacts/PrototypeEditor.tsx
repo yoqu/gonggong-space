@@ -329,7 +329,7 @@ export function PrototypeEditor({
       if (edit) return
       if (guide) closeGuide()
       if (!screens.some((s) => s.id === m.screen))
-        return toast({ type: 'warning', message: t('没有屏幕「{id}」', { id: m.screen }) })
+        return toast({ type: 'warning', message: t('没有页面「{id}」', { id: m.screen }) })
       states.choose(m.screen, m.set)
       go({
         type: 'go',
@@ -564,9 +564,9 @@ export function PrototypeEditor({
 
       <div className="proto-body">
         {listOpen ? (
-          <aside className="proto-screens" aria-label={t('原型中的屏幕')}>
+          <aside className="proto-screens" aria-label={t('原型中的页面')}>
             <header className="proto-screens__head">
-              <h3>{t('原型中的屏幕')}</h3>
+              <h3>{t('原型中的页面')}</h3>
               <IconButton size="small" title={t('收起')} onClick={() => setListOpen(false)}>
                 {'minus' as const}
               </IconButton>
@@ -584,8 +584,8 @@ export function PrototypeEditor({
                 <MenuButton
                   className="ui-btn ui-btn--small proto-screens__add"
                   items={[
-                    { label: t('用 AI 新建屏'), value: 'ai', icon: 'sparkle', disabled: !bot },
-                    { label: t('复制当前屏'), value: 'dup', icon: 'copy', disabled: readOnly },
+                    { label: t('用 AI 新建页面'), value: 'ai', icon: 'sparkle', disabled: !bot },
+                    { label: t('复制当前页面'), value: 'dup', icon: 'copy', disabled: readOnly },
                   ]}
                   onSelect={(v) => {
                     if (v === 'ai') setImagine(true)
@@ -593,12 +593,14 @@ export function PrototypeEditor({
                   }}
                 >
                   <Icon name="plus" size={13} />
-                  {t('添加屏幕')}
+                  {t('添加页面')}
                 </MenuButton>
                 {imagine ? (
                   <AskForm
-                    label={t('新屏描述')}
-                    placeholder={located && edit ? t('描述点所选元素后打开的新屏…') : t('描述要新建的屏幕…')}
+                    label={t('新页面描述')}
+                    placeholder={
+                      located && edit ? t('描述点所选元素后打开的新页面…') : t('描述要新建的页面…')
+                    }
                     bots={bots}
                     bot={bot}
                     onPickBot={pickBot}
@@ -614,7 +616,7 @@ export function PrototypeEditor({
                     onClick={() => setImagine(true)}
                   >
                     <Icon name="sparkle" size={14} />
-                    {t('构想新屏')}
+                    {t('构想新页面')}
                   </button>
                 )}
               </footer>
@@ -623,7 +625,7 @@ export function PrototypeEditor({
         ) : (
           <button type="button" className="proto-screens-pill" onClick={() => setListOpen(true)}>
             <Icon name="list" size={14} />
-            {t('原型中的屏幕')}
+            {t('原型中的页面')}
             <span>{screens.length}</span>
           </button>
         )}
@@ -733,7 +735,7 @@ export function PrototypeEditor({
                                   key={`b${i}`}
                                   rect={inView(h.rect)}
                                   tag={tagged(h.rect) ? `← ${t('返回')}` : null}
-                                  title={t('返回上一屏')}
+                                  title={t('返回上一个页面')}
                                 />
                               ))
                             : null}
@@ -784,7 +786,7 @@ export function PrototypeEditor({
               aria-label={t('原型预览引导')}
             >
               <Icon name="play" size={14} />
-              <span>{t('点屏幕里的按钮就能跳转体验；切到「编辑」可连线、改字或让 AI 改')}</span>
+              <span>{t('点页面里的按钮就能跳转体验；切到「编辑」可连线、改字或让 AI 改')}</span>
               <IconButton size="small" title={t('知道了')} onClick={closeGuide}>
                 {'xmark' as const}
               </IconButton>
@@ -852,7 +854,7 @@ export function PrototypeEditor({
             />
           ) : (
             <div className={cx('proto-pencil', bottomRail && 'proto-pencil--raised')}>
-              <Tooltip content={bot ? t('描述要怎么改这屏') : t('暂无可用 Bot')}>
+              <Tooltip content={bot ? t('描述要怎么改这页') : t('暂无可用 Bot')}>
                 <button
                   type="button"
                   className="proto-pencil__btn"
@@ -860,7 +862,7 @@ export function PrototypeEditor({
                   onClick={() => setChange(true)}
                 >
                   <Icon name="sparkle" size={14} />
-                  {t('AI 改这屏')}
+                  {t('AI 改当前页面')}
                 </button>
               </Tooltip>
             </div>

@@ -45,7 +45,8 @@ describe('UsagePanel & ConversationStatsPanel UX', () => {
     fireEvent.click(screen.getByRole('tab', { name: '按触发人' }))
     // While the new dimension is still loading, Trend and stats should remain mounted without collapsing.
     expect(screen.getByText('每日趋势')).toBeTruthy()
-    expect(screen.getByText('token 合计')).toBeTruthy()
+    expect(screen.getByText('Token 合计')).toBeTruthy()
+    expect(screen.queryAllByText(/^token$/)).toEqual([])
     resolveUser([{ key: 'u1', name: '张三', totalTokens: 1200, runs: 3, unreported: 0 }])
     await waitFor(() => expect(screen.getAllByText('张三').length).toBeGreaterThan(0))
   })

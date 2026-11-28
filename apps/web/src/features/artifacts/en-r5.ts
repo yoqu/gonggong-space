@@ -1,6 +1,6 @@
-// Canvas round 5 (Stitch comparison round 4 fixes): folded screen chips, sent annotations, issues, node menus.
+// Canvas round 5 (Stitch comparison round 4 fixes): folded page chips, sent annotations, issues, node menus.
 export default {
-  '{n} 个屏幕': '{n} {n:screen|screens}',
+  '{n} 个页面': '{n} {n:page|pages}',
   'v{n} 上发给 AI 的 {k} 条批注，看看新版本改好了没有':
     '{k} {k:note|notes} sent to the AI on v{n}: check whether the new version took care of them',
   标为已解决: 'Mark resolved',
@@ -16,7 +16,7 @@ export default {
   // Round 5 acceptance fixes: connected elements, the run line.
   编辑连接: 'Edit connection',
   移除连接: 'Remove connection',
-  '改了 {n} 屏': 'changed {n} {n:screen|screens}',
+  '改了 {n} 页': 'changed {n} {n:page|pages}',
   // Moving an artifact to another group.
   '移动到群…': 'Move to group…',
   '移动「{title}」到群': 'Move "{title}" to a group',

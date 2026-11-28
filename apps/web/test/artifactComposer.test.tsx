@@ -381,7 +381,7 @@ describe('/ artifact commands (G07)', () => {
     type('/动')
     const option = await screen.findByRole('option', { name: /动效/ })
     expect(option.getAttribute('aria-disabled')).toBe('true')
-    expect(option.textContent).toContain('先在画布上选屏')
+    expect(option.textContent).toContain('先在画布上选中页面')
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(input().value).toBe('/动')
   })

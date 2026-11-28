@@ -116,7 +116,7 @@ export function ChangeBar({
 }) {
   return (
     <div className={cx('proto-change', beside && 'proto-change--beside', raised && 'proto-change--raised')}>
-      <AskForm label={t('修改要求')} placeholder={t('描述要怎么改这屏…')} {...props}>
+      <AskForm label={t('修改要求')} placeholder={t('描述要怎么改这页…')} {...props}>
         <small className="proto-change__hint">{t('Esc 关闭')}</small>
       </AskForm>
     </div>
@@ -223,7 +223,7 @@ export function ElementMenu({
       </header>
       {step === 'menu' ? (
         <div className="art-pop__actions">
-          {action('link', el.link ? t('编辑连接') : t('连到屏幕'), ro ?? noSource, onConnect)}
+          {action('link', el.link ? t('编辑连接') : t('连到页面'), ro ?? noSource, onConnect)}
           {isImage(el) ? (
             <>
               {action('globe', t('输入图片地址'), ro ?? noSource, () => setStep('image'))}
@@ -252,7 +252,7 @@ export function ElementMenu({
             </p>
           ) : null}
           {action('sparkle', t('用 AI 修改'), noSource ?? noBot, () => setStep('ai'), offline)}
-          {action('plus', t('构想新屏'), noSource ?? noBot, () => setStep('imagine'), offline)}
+          {action('plus', t('构想新页面'), noSource ?? noBot, () => setStep('imagine'), offline)}
           {el.link
             ? action(
                 'xmark-circle',
@@ -273,8 +273,8 @@ export function ElementMenu({
         <ImageUrlForm el={el} readOnly={readOnly} onApply={apply} onBack={() => setStep('menu')} />
       ) : (
         <AskForm
-          label={step === 'ai' ? t('修改要求') : t('新屏描述')}
-          placeholder={step === 'ai' ? t('描述要怎么改这个元素…') : t('描述点它之后打开的新屏…')}
+          label={step === 'ai' ? t('修改要求') : t('新页面描述')}
+          placeholder={step === 'ai' ? t('描述要怎么改这个元素…') : t('描述点它之后打开的新页面…')}
           bots={bots}
           bot={bot}
           onPickBot={onPickBot}
@@ -322,13 +322,13 @@ export function ConnectPanel({
           <code className="art-el__tag">{`<${el.tag}>`}</code>
           <span>{el.text.slice(0, 40)}</span>
         </p>
-        <h4 className="art-panel__label">{t('连到屏幕')}</h4>
+        <h4 className="art-panel__label">{t('连到页面')}</h4>
         <PopUpButton
-          aria-label={t('连到屏幕')}
+          aria-label={t('连到页面')}
           size="small"
           disabled={readOnly}
           value={to}
-          placeholder={t('选择屏幕')}
+          placeholder={t('选择页面')}
           onChange={setTo}
           options={screens.map((s) => ({ value: s.id, label: s.title }))}
         />

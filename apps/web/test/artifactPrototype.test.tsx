@@ -231,7 +231,7 @@ describe('prototype editor', () => {
     // A link to a screen that is not there stays put and says so.
     fromScreen({ type: 'nav', screen: 'nope' })
     expect(shown().dataset.screen).toBe('home')
-    expect(useToasts.getState().items.at(-1)?.message).toBe('没有屏幕「nope」')
+    expect(useToasts.getState().items.at(-1)?.message).toBe('没有页面「nope」')
     // The list jumps; the current screen is marked.
     fireEvent.click(screen.getByRole('button', { name: /书架/ }))
     expect(shown().dataset.screen).toBe('shelf')
@@ -256,7 +256,7 @@ describe('prototype editor', () => {
     const hint = () => screen.queryByRole('status', { name: '原型预览引导' })
     // Inside the stage, above the device, not a dialog over it.
     expect(screen.getByTestId('proto-stage').contains(hint())).toBe(true)
-    expect(hint()?.textContent).toMatch(/点屏幕里的按钮就能跳转体验/)
+    expect(hint()?.textContent).toMatch(/点页面里的按钮就能跳转体验/)
     fromScreen({ type: 'nav', screen: 'detail' })
     expect(hint()).toBeNull()
     expect(localStorage.getItem(GUIDE_KEY)).toBe('1')
@@ -365,13 +365,13 @@ describe('prototype editor', () => {
     select()
     const menu = screen.getByRole('dialog', { name: '编辑元素' })
     expect(within(screen.getByTestId('proto-hots')).getByText('已选中')).toBeTruthy()
-    fireEvent.click(within(menu).getByRole('button', { name: /连到屏幕/ }))
+    fireEvent.click(within(menu).getByRole('button', { name: /连到页面/ }))
     const panel = screen.getByTestId('proto-connect')
     const apply = screen.getByRole('button', { name: '应用连接' })
     expect(apply.hasAttribute('disabled')).toBe(true)
     expect(screen.queryByRole('button', { name: '断开连接' })).toBeNull()
     // The current screen is not a target.
-    fireEvent.click(within(panel).getByRole('button', { name: '连到屏幕' }))
+    fireEvent.click(within(panel).getByRole('button', { name: '连到页面' }))
     expect(screen.queryByRole('menuitemcheckbox', { name: '首页' })).toBeNull()
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '书籍详情' }))
     pick('转场', '上滑')
@@ -420,14 +420,14 @@ describe('prototype editor', () => {
     editMode()
     select()
     fireEvent.click(
-      within(screen.getByRole('dialog', { name: '编辑元素' })).getByRole('button', { name: /连到屏幕/ }),
+      within(screen.getByRole('dialog', { name: '编辑元素' })).getByRole('button', { name: /连到页面/ }),
     )
     expect(screen.getByTestId('proto-connect')).toBeTruthy()
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(screen.queryByTestId('proto-connect')).toBeNull()
     const stage = screen.getByTestId('proto-device').closest('.proto-stage') as HTMLElement
     expect(stage.style.paddingBottom).toBe('')
-    fireEvent.click(screen.getByRole('button', { name: 'AI 改这屏' }))
+    fireEvent.click(screen.getByRole('button', { name: 'AI 改当前页面' }))
     expect(stage.style.paddingBottom).toBe('200px')
   })
 
@@ -459,8 +459,8 @@ describe('prototype editor', () => {
     )
 
     select()
-    fireEvent.click(within(menu()).getByRole('button', { name: /构想新屏/ }))
-    fireEvent.change(within(menu()).getByRole('textbox', { name: '新屏描述' }), {
+    fireEvent.click(within(menu()).getByRole('button', { name: /构想新页面/ }))
+    fireEvent.change(within(menu()).getByRole('textbox', { name: '新页面描述' }), {
       target: { value: '报名成功页' },
     })
     fireEvent.click(within(menu()).getByRole('button', { name: '发给 @设计助手' }))
@@ -476,7 +476,7 @@ describe('prototype editor', () => {
     )
 
     // The pencil: Edit With AI on the whole screen.
-    fireEvent.click(screen.getByRole('button', { name: 'AI 改这屏' }))
+    fireEvent.click(screen.getByRole('button', { name: 'AI 改当前页面' }))
     fireEvent.change(screen.getByRole('textbox', { name: '修改要求' }), { target: { value: '整体换成深色' } })
     fireEvent.click(screen.getByRole('button', { name: '发给 @设计助手' }))
     await waitFor(() => expect(bodies(calls, 'POST', '/artifacts/a1/commands')).toHaveLength(2))
@@ -493,8 +493,8 @@ describe('prototype editor', () => {
     const calls = mockApi(routes())
     await openEditor()
     editMode()
-    fireEvent.click(screen.getByRole('button', { name: /构想新屏/ }))
-    fireEvent.change(screen.getByRole('textbox', { name: '新屏描述' }), { target: { value: '个人中心' } })
+    fireEvent.click(screen.getByRole('button', { name: /构想新页面/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: '新页面描述' }), { target: { value: '个人中心' } })
     fireEvent.click(screen.getByRole('button', { name: '发给 @设计助手' }))
     await waitFor(() =>
       expect(bodies(calls, 'POST', '/artifacts/a1/commands')).toEqual([
@@ -598,7 +598,7 @@ describe('prototype editor', () => {
     expect(picked.style.top).toBe('280px')
     expect(picked.style.height).toBe('120px')
     const m = screen.getByRole('dialog', { name: '编辑元素' })
-    expect(within(m).queryByRole('button', { name: /连到屏幕/ })).toBeNull()
+    expect(within(m).queryByRole('button', { name: /连到页面/ })).toBeNull()
     fireEvent.click(within(m).getByRole('button', { name: /编辑连接/ }))
     expect(
       within(screen.getByTestId('proto-connect')).getByRole('button', { name: '转场' }).textContent,
@@ -626,7 +626,7 @@ describe('prototype editor', () => {
     // Elements outside any link connect as before.
     select({ rect: { x: 10, y: 600, w: 100, h: 20 } })
     expect(
-      within(screen.getByRole('dialog', { name: '编辑元素' })).getByRole('button', { name: /连到屏幕/ }),
+      within(screen.getByRole('dialog', { name: '编辑元素' })).getByRole('button', { name: /连到页面/ }),
     ).toBeTruthy()
   })
 })
@@ -646,7 +646,7 @@ describe('export', () => {
     fireEvent.click(screen.getByRole('button', { name: '导出' }))
     const panel = screen.getByTestId('art-export')
     // Nothing selected: the whole artifact.
-    expect(panel.textContent).toMatch('未选择屏幕时导出整个产物（全部 3 个屏幕）')
+    expect(panel.textContent).toMatch('未选择页面时导出整个产物（全部 3 个页面）')
     // The zip plays from file:// (P2-13): no server needed.
     expect(panel.textContent).toMatch('解压后双击 index.html 即可演示')
     // The panel's primary button is the last 导出.
@@ -660,13 +660,13 @@ describe('export', () => {
     // Copy code takes the selected screens.
     fireEvent.click(screen.getByTestId('art-node-home'))
     // The zip is the whole version whatever is selected.
-    expect(screen.getByTestId('art-export').textContent).toMatch('导出整个版本（全部 3 个屏幕），与选中无关')
+    expect(screen.getByTestId('art-export').textContent).toMatch('导出整个版本（全部 3 个页面），与选中无关')
     fireEvent.click(screen.getByRole('radio', { name: '复制代码' }))
-    expect(screen.getByTestId('art-export').textContent).toMatch('所选的 1 个屏幕')
+    expect(screen.getByTestId('art-export').textContent).toMatch('所选的 1 个页面')
     fireEvent.click(screen.getByRole('button', { name: '复制' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('<!-- screens/home.html -->\n<h1>首页</h1>'))
     // Said over the canvas, like the canvas's own copies (P2-18).
-    expect((await screen.findByTestId('art-notice')).textContent).toBe('已复制 1 个屏幕的代码')
+    expect((await screen.findByTestId('art-notice')).textContent).toBe('已复制 1 个页面的代码')
 
     fireEvent.click(screen.getByRole('radio', { name: '项目简报' }))
     fireEvent.click(screen.getByRole('button', { name: '生成项目简报' }))
@@ -986,7 +986,7 @@ describe('Stitch round 4 fixes (prototype)', () => {
     editMode()
     select()
     fireEvent.click(
-      within(screen.getByRole('dialog', { name: '编辑元素' })).getByRole('button', { name: /连到屏幕/ }),
+      within(screen.getByRole('dialog', { name: '编辑元素' })).getByRole('button', { name: /连到页面/ }),
     )
     expect(screen.getByTestId('proto-connect')).toBeTruthy()
     expect(stage.style.paddingRight).toBe('380px')
@@ -1044,8 +1044,8 @@ describe('Stitch round 4 fixes (prototype)', () => {
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(900)
     mockApi(routes())
     await openEditor()
-    expect(screen.queryByRole('complementary', { name: '原型中的屏幕' })).toBeNull()
-    expect(screen.getByRole('button', { name: /原型中的屏幕/ })).toBeTruthy()
+    expect(screen.queryByRole('complementary', { name: '原型中的页面' })).toBeNull()
+    expect(screen.getByRole('button', { name: /原型中的页面/ })).toBeTruthy()
     const stage = screen.getByTestId('proto-stage')
     expect(stage.style.paddingLeft).toBe('12px')
     expect(stage.style.paddingRight).toBe('12px')
@@ -1061,9 +1061,11 @@ describe('Stitch round 4 fixes (prototype)', () => {
     const left = Number.parseFloat(screen.getByRole('dialog', { name: '编辑元素' }).style.left)
     expect(left).toBeCloseTo(12 + (660 - 12 - 12 - 410 * scale) / 2 + 10 * scale)
     // The AI pill sits above the rail.
-    expect(screen.getByRole('button', { name: 'AI 改这屏' }).closest('.proto-pencil--raised')).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: 'AI 改当前页面' }).closest('.proto-pencil--raised'),
+    ).toBeTruthy()
     // Opening the list makes room for it on the left.
-    fireEvent.click(screen.getByRole('button', { name: /原型中的屏幕/ }))
+    fireEvent.click(screen.getByRole('button', { name: /原型中的页面/ }))
     expect(stage.style.paddingLeft).toBe('236px')
   })
 
@@ -1093,14 +1095,14 @@ describe('prototype preview walkthrough fixes (2026-11-09)', () => {
   it('keeps edit entries out of preview: add screen, imagine and the AI pill show in edit mode only', async () => {
     mockApi(routes())
     await openEditor()
-    expect(screen.queryByRole('button', { name: /添加屏幕/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /构想新屏/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'AI 改这屏' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /添加页面/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /构想新页面/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'AI 改当前页面' })).toBeNull()
     editMode()
-    expect(screen.getByRole('button', { name: /添加屏幕/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /构想新屏/ })).toBeTruthy()
-    const pill = screen.getByRole('button', { name: 'AI 改这屏' })
-    expect(pill.textContent).toBe('AI 改这屏')
+    expect(screen.getByRole('button', { name: /添加页面/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /构想新页面/ })).toBeTruthy()
+    const pill = screen.getByRole('button', { name: 'AI 改当前页面' })
+    expect(pill.textContent).toBe('AI 改当前页面')
     // Back to preview closes the open request bar too.
     fireEvent.click(pill)
     expect(screen.getByRole('textbox', { name: '修改要求' })).toBeTruthy()
@@ -1173,7 +1175,7 @@ describe('prototype preview walkthrough fixes (2026-11-09)', () => {
       }),
     )
     await openEditor()
-    const list = screen.getByRole('complementary', { name: '原型中的屏幕' })
+    const list = screen.getByRole('complementary', { name: '原型中的页面' })
     const shot = await within(list).findByRole('img', { name: '首页 缩略图' })
     expect(shot.getAttribute('src')).toBe('/api/artifacts/a1/versions/v2/screens/home/thumbnail')
     expect(within(list).queryByTitle('首页 缩略图')).toBe(null)

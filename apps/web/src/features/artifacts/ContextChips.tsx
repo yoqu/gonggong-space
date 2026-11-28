@@ -8,7 +8,7 @@ import './chips.css'
 
 const VARIATION_COUNTS = [1, 2, 3, 4, 5]
 const DEFAULT_VARIATIONS = 3
-/** More whole screens than this fold into one 「N 个屏幕」 chip: a marquee of many screens keeps the input in view. */
+/** More whole screens than this fold into one 「N 个页面」 chip: a marquee of many screens keeps the input in view. */
 const SCREEN_CHIPS_MAX = 2
 
 /** An @Bot message without a canvas selection names the artifact open in front: a hint the member may remove. */
@@ -199,11 +199,11 @@ export function ContextChips({
             data-testid="art-context-screens"
           >
             <Icon name="smartphone" size={13} className="art-chip__icon" />
-            <span className="art-chip__text">{t('{n} 个屏幕', { n: screens.length })}</span>
+            <span className="art-chip__text">{t('{n} 个页面', { n: screens.length })}</span>
             <button
               type="button"
               className="art-chip__x"
-              aria-label={t('移除 {name}', { name: t('{n} 个屏幕', { n: screens.length }) })}
+              aria-label={t('移除 {name}', { name: t('{n} 个页面', { n: screens.length }) })}
               onClick={() => {
                 for (const i of screens) removeContextItem(i.key)
               }}
@@ -240,7 +240,7 @@ export function ContextChips({
               className="art-var__toggle"
               aria-pressed={!!variations}
               disabled={noScreens}
-              title={noScreens ? t('先在画布上选屏') : t('开启后，发送的描述会生成所选屏幕的变体')}
+              title={noScreens ? t('先在画布上选中页面') : t('开启后，发送的描述会生成所选页面的变体')}
               onClick={() => onVariations(variations ? null : count)}
             >
               <Icon name="sparkle" size={12} />

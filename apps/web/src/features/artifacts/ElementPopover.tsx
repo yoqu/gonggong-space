@@ -151,7 +151,7 @@ function Action({
  * Stitch's Edit Element (Direct Edit, capability list §4), in the 属性面板 under the tab it belongs to: 外观 edits the
  * text in place in the screen (or picks a text inside the element), replaces an image by its address or a file, has
  * the AI change the element, or deletes it; 交互 has the AI imagine the screen it opens, or adds a page rule on it.
- * Where it leads (连到屏幕) is the 交互 tab's own 点击跳转到.
+ * Where it leads (连到页面) is the 交互 tab's own 点击跳转到.
  */
 export function ElementActions({
   group,
@@ -276,7 +276,7 @@ export function ElementActions({
             <>
               <Action
                 icon="plus"
-                label={t('构想新屏')}
+                label={t('构想新页面')}
                 hint={aiHint}
                 disabled={!located || !bot}
                 onClick={() => setStep('connect')}
@@ -301,8 +301,8 @@ export function ElementActions({
           }}
         >
           <Textarea
-            aria-label={step === 'ai' ? t('修改要求') : t('新屏描述')}
-            placeholder={step === 'ai' ? t('描述要怎么改这个元素…') : t('描述点它之后打开的新屏…')}
+            aria-label={step === 'ai' ? t('修改要求') : t('新页面描述')}
+            placeholder={step === 'ai' ? t('描述要怎么改这个元素…') : t('描述点它之后打开的新页面…')}
             value={request}
             rows={3}
             maxLength={2000}

@@ -87,7 +87,7 @@ const sumOf = (xs: { [k in Metric]: number }[], k: Metric) => xs.reduce((n, x) =
 
 function Stats({ rows, by, daily }: { rows: UsageRowDto[]; by: By; daily: UsageDayDto[] | null }) {
   const tiles: { label: string; value: string; metric?: Metric }[] = [
-    { label: t('token 合计'), value: fmtTokens(sumOf(rows, 'totalTokens')), metric: 'totalTokens' },
+    { label: t('Token 合计'), value: fmtTokens(sumOf(rows, 'totalTokens')), metric: 'totalTokens' },
     { label: t('运行轮次'), value: String(sumOf(rows, 'runs')), metric: 'runs' },
     { label: t('未上报轮次'), value: String(sumOf(rows, 'unreported')), metric: 'unreported' },
     { label: t('参与统计'), value: COUNT[by](rows.length) },
@@ -123,10 +123,10 @@ export function Trend({ daily }: { daily: UsageDayDto[] }) {
   const [metric, setMetric] = useState<'totalTokens' | 'runs'>('totalTokens')
   const days = daily.slice(-WINDOW)
   const tokens = metric === 'totalTokens'
-  const fmt = (n: number) => (tokens ? `${fmtTokens(n)} tokens` : t('{n} 轮', { n }))
+  const fmt = (n: number) => (tokens ? t('{n} Token', { n: fmtTokens(n) }) : t('{n} 轮', { n }))
   const points = days.map((d) => {
     const { label, tick } = dayLabel(d.day)
-    const lines = [`${fmtTokens(d.totalTokens)} tokens`, t('{n} 轮', { n: d.runs })]
+    const lines = [t('{n} Token', { n: fmtTokens(d.totalTokens) }), t('{n} 轮', { n: d.runs })]
     return {
       label,
       tick,
@@ -139,7 +139,7 @@ export function Trend({ daily }: { daily: UsageDayDto[] }) {
   })
   const peak = peakOf(points)
   const summary =
-    t(tokens ? '近 {n} 天每日 token：合计 {total}' : '近 {n} 天每日运行轮次：合计 {total}', {
+    t(tokens ? '近 {n} 天每日 Token：合计 {total}' : '近 {n} 天每日运行轮次：合计 {total}', {
       n: WINDOW,
       total: fmt(sumOf(days, metric)),
     }) + (peak.value ? t('，峰值 {day} {value}', { day: peak.label, value: fmt(peak.value) }) : '')
@@ -153,7 +153,7 @@ export function Trend({ daily }: { daily: UsageDayDto[] }) {
           value={metric}
           onChange={setMetric}
           items={[
-            { value: 'totalTokens', label: 'token' },
+            { value: 'totalTokens', label: 'Token' },
             { value: 'runs', label: t('轮次') },
           ]}
         />
@@ -181,12 +181,12 @@ function Share({ rows, colors }: { rows: UsageRowDto[]; colors: Map<string, stri
   ]
   return (
     <ShareCard
-      title={t('token 分布')}
-      meta={t('合计 {total} tokens', { total: fmtTokens(total) })}
-      barLabel={t('token 分布：{parts}', {
+      title={t('Token 分布')}
+      meta={t('合计 {total} Token', { total: fmtTokens(total) })}
+      barLabel={t('Token 分布：{parts}', {
         parts: parts.map((p) => `${p.name} ${sharePct(p.value, total)}`).join(t('，')),
       })}
-      legendLabel={t('token 分布图例')}
+      legendLabel={t('Token 分布图例')}
       parts={parts}
       total={total}
     />
@@ -259,7 +259,7 @@ export function UsagePanel({ base = '/usage', teamId = '' }: { base?: string; te
               },
               {
                 key: 'totalTokens',
-                title: 'token',
+                title: 'Token',
                 width: 96,
                 align: 'right',
                 sortable: true,
@@ -281,7 +281,7 @@ export function UsagePanel({ base = '/usage', teamId = '' }: { base?: string; te
         <EmptyState compact illustration={<NoDataArt />} title={t('近 30 天没有运行')} />
       )}
       <p className="usage-note">
-        {t('近 30 天 · 不做配额限制 · Codex 适配器未上报的轮次计为「未上报」，不计入 token 合计。')}
+        {t('近 30 天 · 不做配额限制 · Codex 未上报用量的轮次计为「未上报」，不计入 Token 合计。')}
       </p>
     </>
   )

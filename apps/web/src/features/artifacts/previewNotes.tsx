@@ -182,7 +182,7 @@ export function NotesPanel({
           <EmptyState
             compact
             icon="checklist"
-            title={t('这屏还没有规则')}
+            title={t('这页还没有规则')}
             description={t('页面规则在画布上添加：选中元素，写一句规则')}
             action={
               <Button size="small" icon="arrow-left" onClick={onCanvas}>

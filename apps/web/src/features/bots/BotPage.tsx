@@ -172,7 +172,7 @@ function Usage({ botId, groupCount, mine }: { botId: string; groupCount: number;
   const daily = useGet<UsageDayDto[]>(`/usage/daily?${q}&tz=${encodeURIComponent(browserTimeZone)}`).data
   const sum = (k: 'runs' | 'totalTokens' | 'unreported') => (byUser ?? []).reduce((n, r) => n + r[k], 0)
   const tiles = [
-    { label: t('token 合计'), value: byUser ? fmtTokens(sum('totalTokens')) : '--' },
+    { label: t('Token 合计'), value: byUser ? fmtTokens(sum('totalTokens')) : '--' },
     { label: t('运行轮次'), value: byUser ? String(sum('runs')) : '--' },
     { label: t('未上报轮次'), value: byUser ? String(sum('unreported')) : '--' },
     ...(mine ? [] : [{ label: t('所在群'), value: String(groupCount) }]),

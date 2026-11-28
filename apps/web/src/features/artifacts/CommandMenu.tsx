@@ -96,7 +96,7 @@ export function CommandMenu({
             aria-expanded
             aria-controls={id}
             aria-activedescendant={at >= 0 ? `${id}-${at}` : undefined}
-            placeholder={t('搜索命令、屏幕、工具…')}
+            placeholder={t('搜索命令、页面、工具…')}
             value={query}
             // biome-ignore lint/a11y/noAutofocus: the menu opens to be typed in
             autoFocus

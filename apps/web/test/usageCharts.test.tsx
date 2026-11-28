@@ -42,7 +42,7 @@ describe('usage charts', () => {
   it('shows stat tiles with the change against the prior 30 days', async () => {
     setup()
     render(<UsageDialog onClose={() => {}} />)
-    const tokens = (await screen.findByText('token 合计')).closest('.usage-stat') as HTMLElement
+    const tokens = (await screen.findByText('Token 合计')).closest('.usage-stat') as HTMLElement
     expect(await within(tokens).findByText('↑ 95%')).toBeTruthy()
     expect(within(tokens).getByText('较前 30 天')).toBeTruthy()
     const runs = screen.getByText('运行轮次').closest('.usage-stat') as HTMLElement
@@ -54,14 +54,14 @@ describe('usage charts', () => {
   it('draws a 30-day trend that can be read with the keyboard', async () => {
     setup()
     render(<UsageDialog onClose={() => {}} />)
-    const chart = await screen.findByRole('group', { name: /^近 30 天每日 token/ })
+    const chart = await screen.findByRole('group', { name: /^近 30 天每日 Token/ })
     expect(chart.getAttribute('aria-label')).toMatch(/峰值 9月25日/)
     expect(chart.querySelectorAll('.ui-trend__bar')).toHaveLength(30)
     fireEvent.keyDown(chart, { key: 'End' })
     const status = within(chart.parentElement as HTMLElement).getByRole('status')
-    expect(status.textContent).toBe('9月25日 · 2k tokens · 5 轮 · 1 轮未上报')
+    expect(status.textContent).toBe('9月25日 · 2k Token · 5 轮 · 1 轮未上报')
     fireEvent.keyDown(chart, { key: 'ArrowLeft' })
-    expect(status.textContent).toBe('9月24日 · 150 tokens · 2 轮')
+    expect(status.textContent).toBe('9月24日 · 150 Token · 2 轮')
     fireEvent.keyDown(chart, { key: 'Home' })
     expect(status.textContent).toMatch(/^8月27日/)
 
@@ -72,9 +72,9 @@ describe('usage charts', () => {
   it('labels the token share of each bot', async () => {
     setup()
     render(<UsageDialog onClose={() => {}} />)
-    const share = await screen.findByRole('img', { name: /^token 分布/ })
-    expect(share.getAttribute('aria-label')).toBe('token 分布：小王的 Claude 80%，老李的 Codex 20%')
-    const legend = screen.getByRole('list', { name: 'token 分布图例' })
+    const share = await screen.findByRole('img', { name: /^Token 分布/ })
+    expect(share.getAttribute('aria-label')).toBe('Token 分布：小王的 Claude 80%，老李的 Codex 20%')
+    const legend = screen.getByRole('list', { name: 'Token 分布图例' })
     expect(
       within(legend)
         .getAllByRole('listitem')

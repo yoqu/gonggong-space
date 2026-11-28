@@ -186,7 +186,7 @@ describe('chat column chips (P1-05, P2-01, P2-02, P2-16)', () => {
     expect(rule(chips, '.art-chip__text')).toContain('max-width: min(320px, 100%)')
   })
 
-  it('folds a long run line to 改了 N 屏 within the column, the names on hover (P1-05)', () => {
+  it('folds a long run line to 改了 N 页 within the column, the names on hover (P1-05)', () => {
     render(
       <RunArtifactsLine
         artifacts={[
@@ -205,7 +205,7 @@ describe('chat column chips (P1-05, P2-01, P2-02, P2-16)', () => {
     )
     const line = screen.getByTestId('run-artifact')
     const text = line.querySelector('.art-run__text') as HTMLElement
-    expect(text.textContent).toBe('麓客+ 探索生活 · v1 · 改了 5 屏')
+    expect(text.textContent).toBe('麓客+ 探索生活 · v1 · 改了 5 页')
     expect(text.title).toBe('麓客+ 探索生活 · v1 · 改了 活动详情、探索生活、发现体验、我的、设置')
     expect(within(line).getByRole('button', { name: '在画布中查看' })).toBeTruthy()
     // The facts row is as wide as the message column at most, so the line shrinks instead of overflowing it.
@@ -254,7 +254,7 @@ describe('chat column chips (P1-05, P2-01, P2-02, P2-16)', () => {
     expect(error.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false)
   })
 
-  it('folds more than two selected screens into one 「N 个屏幕」 chip, removable at once', () => {
+  it('folds more than two selected screens into one 「N 个页面」 chip, removable at once', () => {
     const screens = ['home', 'detail', 'shelf'].map((id, i) => ({
       key: `screen:${id}`,
       screenId: id,
@@ -289,10 +289,10 @@ describe('chat column chips (P1-05, P2-01, P2-02, P2-16)', () => {
       />,
     )
     const folded = screen.getByTestId('art-context-screens')
-    expect(folded.textContent).toBe('3 个屏幕')
+    expect(folded.textContent).toBe('3 个页面')
     expect(folded.title).toBe('读书会小程序 · 首页、书籍详情、书架')
     expect(screen.getByTitle('参考 · 竞品首页.png')).toBeTruthy()
-    fireEvent.click(within(folded).getByRole('button', { name: '移除 3 个屏幕' }))
+    fireEvent.click(within(folded).getByRole('button', { name: '移除 3 个页面' }))
     const left = useCanvasContext.getState().context
     expect(left?.items.map((i) => i.key)).toEqual(['ref:r1'])
     rerender(

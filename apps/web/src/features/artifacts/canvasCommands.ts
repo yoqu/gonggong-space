@@ -74,14 +74,14 @@ export function canvasCommandEntries(o: {
 }): CommandEntry[] {
   const { picked, pickedRefs, one, preview, screens, refs, links, canEdit, clip, hasThumb } = o
   const { botState, pluginCommands, sharedFrame, device, selected, noEditReason, designMd } = o
-  const none = { disabled: true, title: t('先选中屏幕') }
+  const none = { disabled: true, title: t('先选中页面') }
   const gate = (e: CommandEntry): CommandEntry =>
     !picked.length && needsSelection(e.value) && !(pickedRefs.length && REF_COMMANDS.includes(e.value))
       ? { ...e, ...none }
       : e
   const single = !!one && !!preview
   const all: CommandEntry[] = [
-    ...screens.map((n) => ({ group: t('屏幕'), label: n.title, value: `${RUN.screen}${n.id}` })),
+    ...screens.map((n) => ({ group: t('页面'), label: n.title, value: `${RUN.screen}${n.id}` })),
     ...refs.map((r) => ({
       group: t('参考文件'),
       label: r.title,

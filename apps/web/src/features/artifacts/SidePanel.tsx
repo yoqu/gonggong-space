@@ -87,7 +87,7 @@ export function DetailsPanel({
       <h4 className="art-panel__label">{t('属性')}</h4>
       <dl className="art-props">
         <dt>{t('类型')}</dt>
-        <dd>{t('设计屏幕')}</dd>
+        <dd>{t('设计页面')}</dd>
         <dt>{t('尺寸')}</dt>
         <dd data-testid="art-details-size">{`${node.w} x ${node.h}`}</dd>
         <dt>{t('设计系统')}</dt>

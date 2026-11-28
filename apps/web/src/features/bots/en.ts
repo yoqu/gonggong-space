@@ -49,7 +49,6 @@ export default {
   私聊: 'Direct',
   尚未运行: 'Not run yet',
   工作区未就绪: 'Workspace not ready',
-  'token 合计': 'Total tokens',
   运行轮次: 'Runs',
   未上报轮次: 'Unreported runs',
   所在群: 'Groups',

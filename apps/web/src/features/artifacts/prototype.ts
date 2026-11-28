@@ -6,6 +6,7 @@ import type {
   BridgeLinkRect,
   Rect,
 } from '@gonggong/protocol'
+import { type RefObject, useEffect } from 'react'
 
 // The prototype editor (Stitch capability list §7): playing the screens' links with transitions, and editing them.
 
@@ -160,6 +161,36 @@ export const notOurKey = (e: KeyboardEvent, root: Element | null) =>
   // Shift+← is not ← (selecting, in a field or the page): only plain arrows and Esc are shortcuts.
   (e.shiftKey && e.key.length > 1) ||
   !!root?.closest('[hidden]')
+
+/**
+ * ⌘K anywhere on the canvas page toggles its command menu, not the app's search (that stays in the sidebar), even
+ * with focus outside the canvas; a dialog of the app's own (search, settings) keeps its ⌘K.
+ */
+export function useCanvasCommandKey(
+  root: RefObject<HTMLElement | null>,
+  open: boolean,
+  setOpen: (v: boolean) => void,
+) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k') return
+      const el = root.current
+      if (!el || el.closest('[hidden]')) return
+      if (
+        !open &&
+        e.target instanceof Element &&
+        !el.contains(e.target) &&
+        e.target.closest('[role="dialog"]')
+      )
+        return
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(!open)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [root, open, setOpen])
+}
 
 const POP_GAP = 8
 

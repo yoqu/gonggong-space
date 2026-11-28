@@ -1,4 +1,4 @@
-// In-place editing aligned with Stitch: text typed in the screen, images by address or file.
+// In-place editing aligned with Stitch: text typed in the page, images by address or file.
 export default {
   编辑图片: 'Edit image',
   '历史版本只读，回到当前版本再改': 'Past versions are read-only: go back to the current version to edit',

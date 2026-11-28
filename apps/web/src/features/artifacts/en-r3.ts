@@ -5,10 +5,9 @@ export default {
   '复制（含代码）': 'Copy (with code)',
   命令菜单: 'Command menu',
   搜索命令: 'Search commands',
-  '搜索命令、屏幕、工具…': 'Search commands, screens, tools…',
+  '搜索命令、页面、工具…': 'Search commands, pages, tools…',
   没有匹配的命令: 'No matching commands',
-  先选中屏幕: 'Select a screen first',
-  屏幕: 'Screens',
+  先选中页面: 'Select a page first',
   面板: 'Panels',
   框选: 'Marquee select',
   拖动: 'Drag',
@@ -20,9 +19,9 @@ export default {
   功能色: 'Semantic',
   实现提示词: 'Implementation prompt',
   实现提示词已复制: 'Implementation prompt copied',
-  '一段可以直接交给编码 Agent 的实现说明：产物目录、每屏说明、跳转关系和设计系统要点。':
-    'A brief to hand straight to a coding agent: the artifact folder, each screen, the flows and the design system.',
-  双击屏幕放大查看: 'Double-click a screen to zoom in',
+  '一段可以直接交给编码 Agent 的实现说明：产物目录、每个页面的说明、跳转关系和设计系统要点。':
+    'A brief to hand straight to a coding agent: the artifact folder, each page, the flows and the design system.',
+  双击页面放大查看: 'Double-click a page to zoom in',
   '按住 ⌥/Alt 点击可操作页面': 'Hold ⌥/Alt and click to use the page',
   '按住 ⌥/Alt 点击或切到交互工具（P）可操作页面，再点选其中的元素':
     'Hold ⌥/Alt and click, or switch to Interact (P), to use the page, then pick what it shows',
@@ -34,12 +33,12 @@ export default {
   关闭模式提示: 'Dismiss mode hint',
   交互: 'Interact',
   单页产物不支持画布编辑: 'Canvas editing is not available for single-page artifacts',
-  '选中屏幕后在左侧对话里描述修改，不用 @':
-    'Select screens, then describe changes in the chat on the left — no @ needed',
-  '可以说「点 X 时打开下一屏」，AI 会连好跳转':
-    'Say "tapping X opens the next screen" and the AI wires up the link',
-  '按 ⌘K 搜索所有命令，⇧ 拖动框选多个屏幕':
-    'Press ⌘K to search every command; ⇧-drag to select several screens',
+  '选中页面后在左侧对话里描述修改，不用 @':
+    'Select pages, then describe changes in the chat on the left — no @ needed',
+  '可以说「点 X 时打开下一个页面」，AI 会连好跳转':
+    'Say "tapping X opens the next page" and the AI wires up the link',
+  '按 ⌘K 搜索所有命令，⇧ 拖动框选多个页面':
+    'Press ⌘K to search every command; ⇧-drag to select several pages',
   下一条: 'Next',
   不再显示提示: "Don't show tips",
   产物菜单: 'Artifact menu',

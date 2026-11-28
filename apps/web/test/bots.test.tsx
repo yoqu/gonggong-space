@@ -1140,7 +1140,7 @@ describe('bot page', () => {
     expect(within(places).getByText('官网改版')).toBeTruthy()
 
     const tile = (label: string) => within(page).getByText(label).closest('.usage-stat')?.textContent
-    await waitFor(() => expect(tile('token 合计')).toBe('token 合计256k'))
+    await waitFor(() => expect(tile('Token 合计')).toBe('Token 合计256k'))
     expect(tile('运行轮次')).toBe('运行轮次4')
     expect(tile('所在群')).toBe('所在群2')
 
@@ -1349,7 +1349,7 @@ describe('bot page profile', () => {
     expect(within(page).queryByRole('button', { name: '编辑 Bot' })).toBeNull()
     expect(within(page).getByRole('heading', { name: '我的近 30 天用量' })).toBeTruthy()
     const tile = (label: string) => within(page).getByText(label).closest('.usage-stat')?.textContent
-    await waitFor(() => expect(tile('token 合计')).toBe('token 合计12k'))
+    await waitFor(() => expect(tile('Token 合计')).toBe('Token 合计12k'))
     expect(calls.some((c) => c.key === 'GET /api/bots/b1/activity')).toBe(false)
 
     fireEvent.click(within(page).getByRole('button', { name: '私聊' }))

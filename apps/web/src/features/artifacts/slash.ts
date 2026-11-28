@@ -13,10 +13,10 @@ export interface ArtifactSlash {
 
 /** The platform's own; the artifact's plugin adds its commands (artifactSlash). */
 const ARTIFACT_SLASH: ArtifactSlash[] = [
-  { command: 'image', label: t('图片'), hint: t('绘制插图并用在选中的屏幕里'), needsScreen: false },
+  { command: 'image', label: t('图片'), hint: t('绘制插图并用在选中的页面里'), needsScreen: false },
   { command: 'logo', label: 'Logo', hint: t('设计几个 logo 方案'), needsScreen: false },
-  { command: 'diagram', label: t('图表'), hint: t('画图表或流程图，作为新屏'), needsScreen: false },
-  { command: 'animate', label: t('动效'), hint: t('给选中的屏幕加入场动效'), needsScreen: true },
+  { command: 'diagram', label: t('图表'), hint: t('画图表或流程图，作为新页面'), needsScreen: false },
+  { command: 'animate', label: t('动效'), hint: t('给选中的页面加入场动效'), needsScreen: true },
 ]
 
 /** The `/` commands of an artifact: the platform's, then its plugin's. */

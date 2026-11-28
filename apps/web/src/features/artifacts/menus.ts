@@ -85,7 +85,7 @@ const gen = (label: string, command: string, bot: BotState, shortcut?: string): 
 })
 
 /**
- * The selection toolbar's 生成 menu (Stitch capability list §3, 选中屏幕): the platform's commands, then those the
+ * The selection toolbar's 生成 menu (Stitch capability list §3, 选中页面): the platform's commands, then those the
  * artifact's plugin adds (`plugin`, GET …/commands); each item becomes an @bot message.
  */
 export const generateItems = (bot: BotState, plugin: ArtifactPluginCommandDto[] = []): MenuItem[] => [
@@ -150,7 +150,7 @@ export const previewItems = (
     value: CMD.newTab,
     shortcut: '⇧P',
     disabled: !single,
-    ...(single ? {} : { title: t('选中一个屏幕') }),
+    ...(single ? {} : { title: t('选中一个页面') }),
   },
   { label: t('显示二维码'), value: CMD.qr },
   { separator: true },
@@ -357,10 +357,10 @@ export const SHORTCUTS: { title: string; items: { label: string; keys: string[];
     title: t('导航'),
     items: [
       { label: t('聚焦所选'), keys: ['F'] },
-      { label: t('下一屏'), keys: ['⌘', '→'] },
-      { label: t('上一屏'), keys: ['⌘', '←'] },
-      { label: t('上方的屏'), keys: ['⌘', '↑'] },
-      { label: t('下方的屏'), keys: ['⌘', '↓'] },
+      { label: t('下一个页面'), keys: ['⌘', '→'] },
+      { label: t('上一个页面'), keys: ['⌘', '←'] },
+      { label: t('上方的页面'), keys: ['⌘', '↑'] },
+      { label: t('下方的页面'), keys: ['⌘', '↓'] },
     ],
   },
 ]

@@ -118,7 +118,7 @@ const runText = (a: RunArtifact, short = false) =>
     !a.changedScreens.length
       ? ''
       : short && a.changedScreens.length > NAMED_SCREENS
-        ? t('改了 {n} 屏', { n: a.changedScreens.length })
+        ? t('改了 {n} 页', { n: a.changedScreens.length })
         : t('改了 {screens}', { screens: a.changedScreens.map((s) => s.title).join('、') }),
   ]
     .filter(Boolean)

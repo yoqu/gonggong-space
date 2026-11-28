@@ -385,9 +385,9 @@ describe('design-system panel', () => {
     expect(posts[1]?.body).toEqual({ command: 'apply-design-system', botId: 'b1' })
     // Over the canvas where it was done, not in the app's corner over the chat (P2-18).
     await waitFor(() =>
-      expect(screen.getByTestId('art-notice').textContent).toBe('已让 设计助手 按设计系统统一所有屏幕'),
+      expect(screen.getByTestId('art-notice').textContent).toBe('已让 设计助手 按设计系统统一所有页面'),
     )
-    expect(toasts()).not.toContain('已让 设计助手 按设计系统统一所有屏幕')
+    expect(toasts()).not.toContain('已让 设计助手 按设计系统统一所有页面')
   })
 
   it('keeps the draft on a 409 and lets the member discard it', async () => {

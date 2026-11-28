@@ -163,7 +163,7 @@ import { usePageDocLayer } from './pageDoc'
 import { contextTarget, PageFrames } from './pageFrames'
 import { usePlaneGestures } from './planeGestures'
 import { useArtifactCommands } from './pluginCommands'
-import { typing } from './prototype'
+import { typing, useCanvasCommandKey } from './prototype'
 import { RefNode } from './RefNode'
 import { removal } from './removal'
 import { ShortcutsDialog } from './ShortcutsDialog'
@@ -374,6 +374,7 @@ export function Canvas({
   const [docH, setDocH] = useState(DOC_HEIGHT)
   const [designTab, setDesignTab] = useState<DesignTab>('theme')
   const [cmdk, setCmdk] = useState(false)
+  useCanvasCommandKey(root, cmdk, setCmdk)
   /** Z held: clicks zoom in (with ⌥ out). */
   const [zoomHold, setZoomHold] = useState<'in' | 'out' | null>(null)
   /** ⇧ drag: the marquee in plane pixels, and the selection it adds to. */
@@ -1143,11 +1144,6 @@ export function Canvas({
       f()
     }
     if (mod) {
-      // ⌘K on the canvas is its command menu, not the app's search.
-      if (key === 'k') {
-        e.stopPropagation()
-        return run(() => setCmdk(true))
-      }
       if (key === '=' || key === '+') run(() => zoom(ZOOM_IN))
       else if (key === '-') run(() => zoom(ZOOM_OUT))
       else if (key === 'a') run(() => command(CMD.selectAll))

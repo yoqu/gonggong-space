@@ -213,7 +213,7 @@ function PrototypeArtifactTab({
     if (!was || h?.id !== head || h.parentVersionId !== was || h.source !== 'run') return
     toast({
       type: 'info',
-      message: t('{name} 更新到 v{n}，改动的屏已标出', { name: h.authorName ?? 'AI', n: h.n }),
+      message: t('{name} 更新到 v{n}，改动的页面已标出', { name: h.authorName ?? 'AI', n: h.n }),
     })
   }, [head, a?.head])
 

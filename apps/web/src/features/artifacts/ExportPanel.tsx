@@ -54,8 +54,8 @@ export function ExportPanel({
   const { share, busy: sharing, set } = useArtifactShare(artifactId)
   const picked = selected.length ? screens.filter((s) => selected.includes(s.id)) : screens
   const scope = selected.length
-    ? t('所选的 {n} 个屏幕', { n: picked.length })
-    : t('全部 {n} 个屏幕', { n: screens.length })
+    ? t('所选的 {n} 个页面', { n: picked.length })
+    : t('全部 {n} 个页面', { n: screens.length })
 
   const copyCode = async () => {
     setBusy(true)
@@ -97,13 +97,13 @@ export function ExportPanel({
     },
     prompt: {
       label: t('实现提示词'),
-      note: t('一段可以直接交给编码 Agent 的实现说明：产物目录、每屏说明、跳转关系和设计系统要点。'),
+      note: t('一段可以直接交给编码 Agent 的实现说明：产物目录、每个页面的说明、跳转关系和设计系统要点。'),
       action: t('复制'),
     },
     brief: {
       label: t('项目简报'),
       note: bot
-        ? t('让 @{name} 根据产物写一份产品需求文档（PRD），保存为 brief.md，屏幕详情里的设计说明也会读它。', {
+        ? t('让 @{name} 根据产物写一份产品需求文档（PRD），保存为 brief.md，页面详情里的设计说明也会读它。', {
             name: bot.name,
           })
         : t('暂无可用 Bot'),
@@ -131,10 +131,10 @@ export function ExportPanel({
         <p className="art-export__scope">
           <Icon name={selected.length && format === 'code' ? 'checkmark-circle' : 'grid'} size={14} />
           {!selected.length
-            ? t('未选择屏幕时导出整个产物（{scope}）', { scope })
+            ? t('未选择页面时导出整个产物（{scope}）', { scope })
             : format === 'code'
               ? scope
-              : t('导出整个版本（全部 {n} 个屏幕），与选中无关', { n: screens.length })}
+              : t('导出整个版本（全部 {n} 个页面），与选中无关', { n: screens.length })}
         </p>
         <h4 className="art-panel__label">{t('格式')}</h4>
         <RadioGroup<Format>
