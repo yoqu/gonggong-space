@@ -40,6 +40,8 @@
 - 协议变化：先改 `packages/protocol`，daemon 消息同步加 fixture 并更新 `crates/gonggong/src/protocol/`。
 - 代码、注释、标识符用英文；界面文案用中文，与原型一致。注释非必要不写，只解释「为什么」。
 - 保持精简：不引入未使用的抽象、不加兜底分支掩盖错误、不改与需求无关的代码。
+- 界面不写标语、辅助说明和次要标签；界面离开它们就看不懂时，改布局而不是补文字。
+- 每个决定都选能同时提升用户体验（UX）、开发体验（DX）和 Agent 体验（AX）的方案，且不破坏现有功能。
 - 引入新依赖前用 `npm view` / `cargo search` 核实最新版本并查官方文档，禁止凭记忆写 API。
 - 文档站：`website/en/` 是中文站的英文镜像，已被 `.ignore` 排除在搜索外；改 `website/<路径>` 时同步改 `website/en/<同路径>`。
 - 文档：方案做完即 `git mv` 到 `docs/archive/<年月>/` 并更新 `docs/README.md`；仍有效的结论写进 `docs/domains/`，过程留在提交记录。
