@@ -73,6 +73,16 @@
   font: inherit;
   text-align: left;
   cursor: default;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+:is(a, button).ui-sidebar__item:hover:not([aria-current], :disabled) {
+  background: var(--control-track);
+}
+:is(a, button).ui-sidebar__item:active:not(:disabled) {
+  scale: var(--press-button);
 }
 .ui-sidebar__item[aria-current] {
   background: var(--selection-fill);

@@ -54,6 +54,17 @@
     transform: translateX(24px) scale(0.98);
   }
 }
+/* A chip/tag on its way out (useLeaving): shrinks in place, mirroring .ui-pop-in, so it never slides over its neighbours. */
+.ui-pop-out {
+  pointer-events: none;
+  animation: ui-pop-out var(--fade-out) forwards;
+}
+@keyframes ui-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   @keyframes ui-enter {
     from {
@@ -67,6 +78,12 @@
     }
   }
   @keyframes ui-leave {
+    to {
+      opacity: 0;
+      transform: none;
+    }
+  }
+  @keyframes ui-pop-out {
     to {
       opacity: 0;
       transform: none;

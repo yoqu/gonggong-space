@@ -49,7 +49,9 @@
   user-select: none;
   transition:
     background var(--fade-fast),
+    color var(--fade-fast),
     filter var(--fade-fast),
+    opacity var(--fade-fast),
     scale var(--spring-interactive);
 }
 .ui-btn:active {

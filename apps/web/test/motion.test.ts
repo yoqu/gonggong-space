@@ -166,6 +166,16 @@ describe('motion and touch CSS contract', () => {
     expect(ruleOf(m, '.ui-pop-in')).toContain('var(--spring-snappy) ui-enter')
     expect(ruleOf(m, '.ui-pop-in')).toContain('var(--fade-in) ui-fade-in')
     expect(ruleOf(m, '.ui-check-pop')).toContain('var(--spring-bouncy) ui-enter')
+    // Feature-level hover colours on buttons (e.g. a stop icon turning red) ease instead of jumping.
+    expect(ruleOf(read('ui/controls.css'), '.ui-btn')).toContain('color var(--fade-fast)')
+    // Disabled ↔ enabled (dimmed .45) eases, e.g. a create button that unlocks once a Bot is ready.
+    expect(ruleOf(read('ui/controls.css'), '.ui-btn')).toContain('opacity var(--fade-fast)')
+    // Chips leave by shrinking in place (mirror of pop-in), not by sliding over their neighbours.
+    expect(ruleOf(m, '.ui-pop-out')).toContain('ui-pop-out var(--fade-out) forwards')
+    expect(m).toMatch(/@keyframes ui-pop-out \{\s*to \{\s*opacity: 0;\s*transform: scale\(0\.92\);/)
+    expect(m).toMatch(
+      /prefers-reduced-motion[\s\S]*@keyframes ui-pop-out \{\s*to \{\s*opacity: 0;\s*transform: none;/,
+    )
     const chip = ruleOf(read('features/chat/run-config.css'), '.run-config__chip')
     expect(chip).toContain('background-color var(--fade-fast)')
     expect(chip).toContain('scale var(--spring-interactive)')
