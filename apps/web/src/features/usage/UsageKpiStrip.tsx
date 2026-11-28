@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { type CSSProperties, createContext, type ReactNode, useContext, useEffect, useState } from 'react'
 import { cx } from '../../lib/cx'
 import { RollingNumber } from '../../ui'
 
@@ -22,6 +22,9 @@ export interface UsageKpiCell {
   delta?: { label: string; dir: 'up' | 'down' | 'flat' } | null
 }
 
+/** Shared by one usage workspace so the KPI cascade plays on the first data only, not on every tab return. */
+export const UsageKpiIntro = createContext<{ played: boolean } | null>(null)
+
 /**
  * Magpie-inspired unified single-frame KPI strip with hairline dividers.
  * Keeps balanced grid columns across desktop (4-6 cols), tablet (2-3 cols), and mobile (2 cols, no orphan gaps).
@@ -36,9 +39,14 @@ export function UsageKpiStrip({
   'aria-label'?: string
 }) {
   const count = Math.max(1, cells.length)
+  const intro = useContext(UsageKpiIntro)
+  const [cascade] = useState(() => !intro?.played)
+  useEffect(() => {
+    if (intro) intro.played = true
+  }, [intro])
   return (
     <section
-      className={cx('usage-kpi-strip', stale && 'usage-stale')}
+      className={cx('usage-kpi-strip', !cascade && 'usage-kpi-strip--settled', stale && 'usage-stale')}
       data-cols={count}
       aria-label={ariaLabel}
       data-testid="usage-kpi-strip"

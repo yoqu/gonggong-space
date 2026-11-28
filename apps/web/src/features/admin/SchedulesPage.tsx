@@ -10,6 +10,7 @@ import {
   Button,
   EmptyState,
   Presence,
+  RollingNumber,
   SearchField,
   SegmentedControl,
   Spinner,
@@ -89,14 +90,18 @@ export function SchedulesPage() {
       {error ? <Alert variant="error" description={error} retrying={loading} onRetry={reload} /> : null}
       {data ? (
         <div className="sc-stats">
-          {[
-            [data.stats.enabled, t('启用中')],
-            [data.stats.fired24h, t('24 小时内触发')],
-            [data.stats.failed24h, t('24 小时内失败')],
-            [data.stats.autoPaused, t('已自动停用')],
-          ].map(([n, label]) => (
+          {(
+            [
+              [data.stats.enabled, t('启用中')],
+              [data.stats.fired24h, t('24 小时内触发')],
+              [data.stats.failed24h, t('24 小时内失败')],
+              [data.stats.autoPaused, t('已自动停用')],
+            ] as const
+          ).map(([n, label]) => (
             <div key={label} className="sc-stat">
-              <span className="sc-stat__value">{n}</span>
+              <span className="sc-stat__value">
+                <RollingNumber value={n} />
+              </span>
               <span className="gs-muted">{label}</span>
             </div>
           ))}

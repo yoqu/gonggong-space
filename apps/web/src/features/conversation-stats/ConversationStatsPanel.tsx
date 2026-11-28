@@ -94,7 +94,7 @@ function Tiles({ o, days }: { o: ConversationOverviewDto; days: number }) {
     },
   ]
   return (
-    <div className="usage-stats">
+    <div className="usage-stats cstats-in">
       {tiles.map((tile) => (
         <div key={tile.label} className="usage-stat">
           <span className="usage-stat__label">{tile.label}</span>
@@ -130,7 +130,7 @@ function Trend({ daily, days }: { daily: ConversationDayDto[]; days: number }) {
     t('近 {n} 天每日{metric}：合计 {total}', { n: days, metric: label, total }) +
     (peak.value ? t('，峰值 {day} {value}', { day: peak.label, value: peak.value }) : '')
   return (
-    <section className="usage-card">
+    <section className="usage-card cstats-in">
       <div className="usage-card__head">
         <span className="usage-card__title">{t('每日趋势')}</span>
         <SegmentedControl
@@ -169,6 +169,7 @@ function Statuses({ statuses }: { statuses: ConversationOverviewDto['statuses'] 
   }))
   return (
     <ShareCard
+      className="cstats-in"
       title={t('运行状态分布')}
       meta={t('{n} 轮', { n: total })}
       barLabel={t('运行状态：{parts}', {
@@ -216,7 +217,7 @@ function Ops({ ops, days }: { ops: ConversationOpsDto; days: number }) {
     },
   ]
   return (
-    <section className="cstats-ops" aria-labelledby="cstats-ops-title">
+    <section className="cstats-ops cstats-in" aria-labelledby="cstats-ops-title">
       <span id="cstats-ops-title" className="usage-card__title">
         {t('运营')}
       </span>
@@ -346,6 +347,7 @@ function Details({
         )
       ) : rows.length ? (
         <Table<Row>
+          className="cstats-in"
           aria-label={t('会话明细')}
           rows={rows.map((r) => ({ ...r, id: r.key }))}
           multiple={false}
@@ -366,7 +368,12 @@ function Details({
           ]}
         />
       ) : (
-        <EmptyState compact illustration={<NoDataArt />} title={t('近 {n} 天没有会话', { n: days })} />
+        <EmptyState
+          compact
+          className="cstats-in"
+          illustration={<NoDataArt />}
+          title={t('近 {n} 天没有会话', { n: days })}
+        />
       )}
     </>
   )

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { t } from '../../i18n'
+import { cx } from '../../lib/cx'
 import { Button, EmptyState, NoDataArt } from '../../ui'
 import { fmtDelta, isSmallSample } from './formatters'
 import './usage.css'
@@ -32,6 +33,7 @@ export function UsageEmpty({
   return (
     <EmptyState
       compact
+      className="usage-empty"
       illustration={<NoDataArt />}
       title={EMPTY_TITLE[what][onClearFilters ? 1 : 0]}
       action={onClearFilters ? <Button onClick={onClearFilters}>{t('清除筛选')}</Button> : undefined}
@@ -62,7 +64,9 @@ export function ShareCard({
   legendLabel,
   parts,
   total,
+  className,
 }: {
+  className?: string
   title: string
   meta: string
   barLabel: string
@@ -71,7 +75,7 @@ export function ShareCard({
   total: number
 }) {
   return (
-    <section className="usage-card">
+    <section className={cx('usage-card', className)}>
       <div className="usage-card__head">
         <span className="usage-card__title">{title}</span>
         <span className="usage-card__meta">{meta}</span>

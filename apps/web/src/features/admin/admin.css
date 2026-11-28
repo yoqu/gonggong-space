@@ -36,9 +36,6 @@ a.ui-sidebar__item {
   color: var(--label);
   text-decoration: none;
 }
-a.ui-sidebar__item:hover:not([aria-current]) {
-  background: var(--control-track);
-}
 .admin__main {
   position: relative;
   flex: 1;
@@ -79,6 +76,8 @@ a.ui-sidebar__item:hover:not([aria-current]) {
   flex-direction: column;
   gap: var(--space-16);
   padding: 0 var(--space-20) var(--space-32);
+  /* Switching admin pages: the new page fades in under the unchanged sidebar; no shift, so sticky bars and menus stay put. */
+  animation: ui-fade-in var(--fade-in);
 }
 .admin__desc,
 .admin__foot {
@@ -172,6 +171,8 @@ a.ui-sidebar__item:hover:not([aria-current]) {
 /* Data tables: Pane Table; row actions live in its trailing「操作」menu. */
 .admin-grid {
   min-width: 0;
+  /* Replaces the loading spinner. */
+  animation: ui-fade-in var(--fade-in);
 }
 .admin-grid:not(.ui-table--cards) .ui-table__head,
 .admin-grid:not(.ui-table--cards) .ui-table__row {
@@ -238,6 +239,7 @@ a.ui-sidebar__item:hover:not([aria-current]) {
   flex: none;
   border-radius: var(--radius-capsule);
   background: var(--system-gray);
+  transition: background-color var(--fade-fast);
 }
 .admin-dot--on {
   background: var(--system-green);
@@ -271,6 +273,8 @@ a.ui-sidebar__item:hover:not([aria-current]) {
   flex-direction: column;
   gap: var(--space-6);
   max-width: 720px;
+  /* Settings groups arrive with their data, after the spinner. */
+  animation: ui-fade-in var(--fade-in);
 }
 .admin-params__title {
   margin: 0;
@@ -290,6 +294,7 @@ a.ui-sidebar__item:hover:not([aria-current]) {
   flex: none;
   border-radius: var(--radius-capsule);
   background: var(--accent);
+  animation: ui-fade-in var(--fade-in);
 }
 /* Floating save bar: a glass layer over the content. */
 .admin-savebar {
@@ -306,6 +311,11 @@ a.ui-sidebar__item:hover:not([aria-current]) {
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-glass);
+  /* Rises from the bottom edge it is pinned to once the first value changes. */
+  --enter-y: 8px;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-smooth) ui-enter;
 }
 .admin-param.is-dirty .ui-stepper__input {
   box-shadow: inset 0 0 0 1.5px var(--accent);

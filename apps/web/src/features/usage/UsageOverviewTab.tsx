@@ -234,14 +234,19 @@ export function UsageOverviewTab({
 
   if (isEmpty) {
     return (
-      <div className="usage-tab-stack" data-testid="usage-overview-empty">
+      <div key="empty" className="usage-tab-stack" data-testid="usage-overview-empty">
         <UsageEmpty what="runs" onClearFilters={onClearFilters} />
       </div>
     )
   }
 
   return (
-    <div className={cx('usage-tab-stack', stale && 'usage-stale')} data-testid="usage-overview-tab">
+    <div
+      key="results"
+      className={cx('usage-tab-stack', stale && 'usage-stale')}
+      aria-busy={stale || undefined}
+      data-testid="usage-overview-tab"
+    >
       {kpiCells.length > 0 ? <UsageKpiStrip cells={kpiCells} aria-label={t('核心用量指标')} /> : null}
 
       <UsageTrendPanel

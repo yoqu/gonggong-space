@@ -226,7 +226,7 @@ export function FeishuAdminPage() {
         </section>
       ) : null}
       {autoSignup !== null && mainAppId && publicUrl ? (
-        <section className="admin-params">
+        <section className="admin-params feishu-webapp">
           <h2 className="admin-params__title">{t('飞书网页应用')}</h2>
           <GroupBox>
             <GroupRow
@@ -245,6 +245,7 @@ export function FeishuAdminPage() {
             </GroupRow>
             {webApp ? (
               <GroupRow
+                className="feishu-webapp__applink"
                 label="AppLink"
                 description={t(
                   '在飞书开发者后台「网页应用 › 搜索结果快捷入口」填写此链接，成员在飞书里搜索快捷入口的完整名称即可打开共工（仅电脑端）。',

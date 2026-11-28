@@ -342,7 +342,7 @@ export function ConfigPage() {
         <Tabs items={CTYPES} value={ctype} onChange={setCtype} />
       </div>
       <div className="cfg">
-        <div className="cfg__list">
+        <div key={ctype} className="cfg__list ui-panel-swap">
           {ctype === 'skill' ? (
             <SkillLayerList base="/admin/skills" tag={t('平台层')} />
           ) : ctype === 'plugin' ? (

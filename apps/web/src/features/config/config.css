@@ -144,6 +144,7 @@
   gap: var(--space-4);
 }
 .skill-ed__path {
+  transition: background-color var(--fade-fast);
   flex: 1;
   min-width: 0;
   overflow: hidden;

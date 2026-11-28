@@ -39,6 +39,17 @@
   max-width: 100%;
   min-width: 0;
 }
+/* 在飞书内打开 turned on: the AppLink row fades in where it lands (mid-form, so no shift); the hand-setup warning
+   that answers the toggle rises in like other banners. */
+.feishu-webapp__applink {
+  animation: ui-fade-in var(--fade-in);
+}
+.feishu-webapp > .ui-alert {
+  --enter-y: 4px;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
+}
 .feishu-url-line--copy {
   flex-wrap: nowrap;
 }
@@ -96,9 +107,15 @@
   height: 22px;
   border-radius: var(--radius-capsule);
   color: #3370ff;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .feishu-chat-link:hover {
   background: var(--selection-fill);
+}
+.feishu-chat-link:active {
+  scale: var(--press-icon);
 }
 .feishu-chat-link:focus-visible {
   outline: 3px solid var(--focus-ring);

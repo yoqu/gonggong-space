@@ -24,6 +24,12 @@
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.sync-bar__btn:active {
+  scale: var(--press-button);
 }
 .sync-bar__btn:hover {
   background: var(--selection-fill);

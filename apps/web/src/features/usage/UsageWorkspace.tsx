@@ -40,6 +40,7 @@ import {
   usageEndpoint,
 } from './types'
 import { UsageFilterBar } from './UsageFilterBar'
+import { UsageKpiIntro } from './UsageKpiStrip'
 import { UsageOverviewTab } from './UsageOverviewTab'
 import { UsageRequestsTab } from './UsageRequestsTab'
 import { UsageSessionsTab } from './UsageSessionsTab'
@@ -69,6 +70,7 @@ export function UsageWorkspace({
   const [syncPricingDone, flashSyncPricingDone] = useFlash()
   const [refreshSec, setRefreshSec] = useState(0)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [kpiIntro] = useState(() => ({ played: false }))
 
   const isSysadmin = useSession((s) => s.user?.role === 'sysadmin')
   const canSyncPricing = isSysadmin && base === '/admin/usage'
@@ -326,114 +328,116 @@ export function UsageWorkspace({
     (isSessions && insightsQ.initialLoading)
 
   return (
-    <div className="usage-ws" data-testid="usage-workspace">
-      <div className="usage-ws__nav">
-        <Tabs value={tab} onChange={setTab} items={WORKSPACE_TABS} aria-label={t('用量分析视图')} />
-      </div>
-
-      <UsageFilterBar
-        filters={filters}
-        onChange={updateFilters}
-        onResetFilters={resetFilters}
-        facets={facetsQ.data}
-        teams={teams}
-        kpi={overviewQ.data?.kpi ?? null}
-        hasCost={capabilities.hasCost}
-        costFormat={costFormat}
-        onCurrencyChange={handleCurrencyChange}
-        pricing={pricing}
-        canSyncPricing={canSyncPricing}
-        syncingPricing={syncingPricing}
-        syncPricingDone={syncPricingDone}
-        syncPricingError={syncPricingError}
-        onSyncPricing={handleSyncPricing}
-        refreshSec={refreshSec}
-        onRefreshSecChange={setRefreshSec}
-        onManualRefresh={triggerRefresh}
-        refreshing={activeLoading}
-        onExport={handleExport}
-        showTeamFilter={showTeamFilter}
-      />
-
-      {activeError ? (
-        <Alert variant="error" description={activeError} retrying={activeLoading} onRetry={retryActive} />
-      ) : null}
-
-      {initialSkeleton && !activeError ? (
-        <div className="usage-skeleton" aria-busy="true">
-          <Skeleton width="100%" height={84} />
-          <Skeleton width="100%" height={240} />
-          <Skeleton width="100%" height={180} />
+    <UsageKpiIntro.Provider value={kpiIntro}>
+      <div className="usage-ws" data-testid="usage-workspace">
+        <div className="usage-ws__nav">
+          <Tabs value={tab} onChange={setTab} items={WORKSPACE_TABS} aria-label={t('用量分析视图')} />
         </div>
-      ) : (
-        <div key={tab} className="ui-panel-swap">
-          {isOverview ? (
-            <UsageOverviewTab
-              overview={overviewQ.data}
-              capabilities={capabilities}
-              timeseries={timeseriesQ.data}
-              metric={effectiveMetric}
-              onMetricChange={setMetric}
-              breakdown={effectiveBreakdown}
-              onBreakdownChange={setBreakdown}
-              chartMode={chartMode}
-              onChartModeChange={setChartMode}
-              agentRank={agentRankQ.data}
-              modelRank={modelRankQ.data}
-              botRank={botRankQ.data}
-              userRank={userRankQ.data}
-              groupRank={groupRankQ.data}
-              speedBy={effectiveSpeedBy}
-              onSpeedByChange={setSpeedBy}
-              speedRows={speedRows}
-              calendarHeatmap={calendarHeatmapQ.data}
-              heatmapMetric={effectiveHeatmapMetric}
-              onHeatmapMetricChange={setHeatmapMetric}
-              onFilterJump={updateFilters}
-              costFormat={costFormat}
-              stale={overviewQ.stale || timeseriesQ.stale}
-              onClearFilters={filtered ? resetFilters : undefined}
-            />
-          ) : null}
 
-          {isRuns ? (
-            <UsageRequestsTab
-              data={runsQ.data}
-              capabilities={capabilities}
-              options={runsOpt}
-              onOptionsChange={(patch) => setRunsOpt((prev) => ({ ...prev, ...patch }))}
-              onFilterJump={updateFilters}
-              costFormat={costFormat}
-              stale={runsQ.stale}
-              onClearFilters={runsFiltered ? resetFilters : undefined}
-            />
-          ) : null}
+        <UsageFilterBar
+          filters={filters}
+          onChange={updateFilters}
+          onResetFilters={resetFilters}
+          facets={facetsQ.data}
+          teams={teams}
+          kpi={overviewQ.data?.kpi ?? null}
+          hasCost={capabilities.hasCost}
+          costFormat={costFormat}
+          onCurrencyChange={handleCurrencyChange}
+          pricing={pricing}
+          canSyncPricing={canSyncPricing}
+          syncingPricing={syncingPricing}
+          syncPricingDone={syncPricingDone}
+          syncPricingError={syncPricingError}
+          onSyncPricing={handleSyncPricing}
+          refreshSec={refreshSec}
+          onRefreshSecChange={setRefreshSec}
+          onManualRefresh={triggerRefresh}
+          refreshing={activeLoading}
+          onExport={handleExport}
+          showTeamFilter={showTeamFilter}
+        />
 
-          {isSessions ? (
-            <UsageSessionsTab
-              insights={insightsQ.data}
-              heatmap={weekHourQ.data}
-              groupBreakdown={groupRankQ.data}
-              secondaryBreakdown={capabilities.hasModels ? modelRankQ.data : userRankQ.data}
-              secondaryTitle={capabilities.hasModels ? t('按模型') : t('按触发人')}
-              secondaryKind={capabilities.hasModels ? 'model' : 'user'}
-              capabilities={capabilities}
-              sessionSort={sessionSort}
-              onSessionSortChange={setSessionSort}
-              costFormat={costFormat}
-              stale={insightsQ.stale || weekHourQ.stale}
-              onClearFilters={filtered ? resetFilters : undefined}
-            />
-          ) : null}
-        </div>
-      )}
+        {activeError ? (
+          <Alert variant="error" description={activeError} retrying={activeLoading} onRetry={retryActive} />
+        ) : null}
 
-      <p className="usage-note">
-        {t(
-          '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用优先采用适配器回报，未回报时按 models.dev 公开单价估算 · 缓存与工具调用明细按 {days} 天事件保留期统计。',
-          { days: capabilities.retentionDays },
+        {initialSkeleton && !activeError ? (
+          <div className="usage-skeleton" aria-busy="true">
+            <Skeleton width="100%" height={84} />
+            <Skeleton width="100%" height={240} />
+            <Skeleton width="100%" height={180} />
+          </div>
+        ) : (
+          <div key={tab} className="ui-panel-swap">
+            {isOverview ? (
+              <UsageOverviewTab
+                overview={overviewQ.data}
+                capabilities={capabilities}
+                timeseries={timeseriesQ.data}
+                metric={effectiveMetric}
+                onMetricChange={setMetric}
+                breakdown={effectiveBreakdown}
+                onBreakdownChange={setBreakdown}
+                chartMode={chartMode}
+                onChartModeChange={setChartMode}
+                agentRank={agentRankQ.data}
+                modelRank={modelRankQ.data}
+                botRank={botRankQ.data}
+                userRank={userRankQ.data}
+                groupRank={groupRankQ.data}
+                speedBy={effectiveSpeedBy}
+                onSpeedByChange={setSpeedBy}
+                speedRows={speedRows}
+                calendarHeatmap={calendarHeatmapQ.data}
+                heatmapMetric={effectiveHeatmapMetric}
+                onHeatmapMetricChange={setHeatmapMetric}
+                onFilterJump={updateFilters}
+                costFormat={costFormat}
+                stale={overviewQ.stale || timeseriesQ.stale}
+                onClearFilters={filtered ? resetFilters : undefined}
+              />
+            ) : null}
+
+            {isRuns ? (
+              <UsageRequestsTab
+                data={runsQ.data}
+                capabilities={capabilities}
+                options={runsOpt}
+                onOptionsChange={(patch) => setRunsOpt((prev) => ({ ...prev, ...patch }))}
+                onFilterJump={updateFilters}
+                costFormat={costFormat}
+                stale={runsQ.stale}
+                onClearFilters={runsFiltered ? resetFilters : undefined}
+              />
+            ) : null}
+
+            {isSessions ? (
+              <UsageSessionsTab
+                insights={insightsQ.data}
+                heatmap={weekHourQ.data}
+                groupBreakdown={groupRankQ.data}
+                secondaryBreakdown={capabilities.hasModels ? modelRankQ.data : userRankQ.data}
+                secondaryTitle={capabilities.hasModels ? t('按模型') : t('按触发人')}
+                secondaryKind={capabilities.hasModels ? 'model' : 'user'}
+                capabilities={capabilities}
+                sessionSort={sessionSort}
+                onSessionSortChange={setSessionSort}
+                costFormat={costFormat}
+                stale={insightsQ.stale || weekHourQ.stale}
+                onClearFilters={filtered ? resetFilters : undefined}
+              />
+            ) : null}
+          </div>
         )}
-      </p>
-    </div>
+
+        <p className="usage-note">
+          {t(
+            '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用优先采用适配器回报，未回报时按 models.dev 公开单价估算 · 缓存与工具调用明细按 {days} 天事件保留期统计。',
+            { days: capabilities.retentionDays },
+          )}
+        </p>
+      </div>
+    </UsageKpiIntro.Provider>
   )
 }

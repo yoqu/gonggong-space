@@ -243,7 +243,11 @@ export function UsageRequestsTab({
   }
 
   return (
-    <div className={cx('usage-tab-stack', stale && 'usage-stale')} data-testid="usage-runs-tab">
+    <div
+      className={cx('usage-tab-stack', stale && 'usage-stale')}
+      aria-busy={stale || undefined}
+      data-testid="usage-runs-tab"
+    >
       <div className="usage-runs-bar">
         <div className="usage-runs-bar__summary">
           {summary ? (

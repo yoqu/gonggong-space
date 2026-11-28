@@ -34,6 +34,9 @@
 .sc-preview--error {
   color: var(--system-red);
 }
+.sc-preview {
+  transition: color var(--fade-fast);
+}
 
 .sc-card {
   display: flex;
@@ -86,6 +89,7 @@
 }
 
 .sc-stats {
+  animation: ui-fade-in var(--fade-in);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-8);
@@ -142,6 +146,12 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition:
+    border-color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.sc-tag:active {
+  scale: var(--press-button);
 }
 .sc-tag:hover,
 .sc-tag[aria-expanded="true"] {

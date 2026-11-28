@@ -475,7 +475,7 @@ export function UsageFilterBar({
             className="usage-filterbar__search"
           />
           {hasSecondary ? (
-            <Button size="small" variant="plain" onClick={onResetFilters}>
+            <Button size="small" variant="plain" className="usage-filterbar__clear" onClick={onResetFilters}>
               <Icon name="xmark" size={12} />
               {t('清除筛选')}
             </Button>

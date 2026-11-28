@@ -6,3 +6,7 @@
   flex-direction: column;
   gap: var(--space-12);
 }
+/* Each window or tab change refetches from empty: the new figures fade in over the spinner they replace. */
+.cstats-in {
+  animation: ui-fade-in var(--fade-in);
+}

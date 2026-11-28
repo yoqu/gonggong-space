@@ -252,7 +252,11 @@ export function UsageSessionsTab({
   const maxWeekly = Math.max(1, ...(toolUsage?.weeklyByKind ?? []).map((w) => w.total))
 
   return (
-    <div className={cx('usage-tab-stack', stale && 'usage-stale')} data-testid="usage-sessions-tab">
+    <div
+      className={cx('usage-tab-stack', stale && 'usage-stale')}
+      aria-busy={stale || undefined}
+      data-testid="usage-sessions-tab"
+    >
       {kpiCells.length > 0 ? <UsageKpiStrip cells={kpiCells} aria-label={t('会话核心指标')} /> : null}
 
       <div className="usage-two-col">

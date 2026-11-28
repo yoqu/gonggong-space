@@ -199,6 +199,18 @@
   gap: var(--space-12);
   min-width: 0;
   transition: opacity var(--fade-in);
+  /* Results replacing an empty view (filters cleared) fade in rather than cut. */
+  animation: ui-fade-in var(--fade-in);
+}
+/* An empty view that a filter or range just produced, and the 清除筛选 that just became available. */
+.usage-empty {
+  animation: ui-fade-in var(--fade-in);
+}
+.usage-filterbar__clear {
+  --enter-scale: 0.92;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
 }
 .usage-stale {
   opacity: 0.68;
@@ -420,6 +432,10 @@
   margin: 0;
   font-size: var(--text-footnote-size);
   color: var(--tint-red-text);
+  --enter-y: 4px;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
 }
 .usage-pricing-pop__actions {
   display: flex;
@@ -454,6 +470,11 @@
     ui-enter var(--spring-smooth) backwards;
   animation-delay: calc(min(var(--i, 0), 6) * var(--stagger-step));
   --enter-y: 6px;
+}
+/* The cascade plays once per visit; tab returns and filter changes only fade. */
+.usage-kpi-strip--settled > .usage-kpi-cell {
+  animation: ui-fade-in var(--fade-in) backwards;
+  animation-delay: 0ms;
 }
 .usage-kpi-cell__head {
   display: flex;
