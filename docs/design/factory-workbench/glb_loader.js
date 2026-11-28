@@ -1,4 +1,4 @@
-import { MAT, mat4Identity, mat4Mul } from './renderer.js?v=c2'
+import { MAT, mat4Identity, mat4Mul } from './renderer.js?v=c3'
 
 /**
  * Zero-Dependency Binary glTF 2.0 (.glb) Parser, PBR Material Mapper & WebGL2 Asset Manager

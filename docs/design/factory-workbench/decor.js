@@ -7,8 +7,8 @@ import {
   mat4RotateZ,
   mat4Scale,
   mat4Translate,
-} from './renderer.js?v=c2'
-import { airAt } from './breeze.js?v=c2'
+} from './renderer.js?v=c3'
+import { airAt } from './breeze.js?v=c3'
 
 /**
  * Modular Photorealistic Office Decor, Multi-Species Botanicals & Architectural Finishes Library
@@ -77,12 +77,23 @@ function seededNoise(seed, idx) {
   return v - Math.floor(v)
 }
 
-function drawPlanterUplights(renderer, root, soilY, nightBlend) {
-  if (nightBlend <= 0.05) return
-  const upEm = [2.4 * nightBlend, 1.55 * nightBlend, 0.60 * nightBlend]
+function getLampOn(renderer, nightBlend = 0, explicitLampOn = undefined) {
+  if (typeof explicitLampOn === 'number') return explicitLampOn
+  const d = renderer?.daylight
+  if (d && typeof d.lampOn === 'number') {
+    return Math.max(nightBlend, d.lampOn * (1 - nightBlend) + nightBlend)
+  }
+  return nightBlend
+}
+
+function drawPlanterUplights(renderer, root, soilY, nightBlend, explicitLampOn = undefined) {
+  const on = getLampOn(renderer, nightBlend, explicitLampOn)
+  if (on <= 0.05) return
+  const upEm = [1.45 * on, 0.92 * on, 0.34 * on]
+  const poolEm = [1.22 * on, 0.76 * on, 0.28 * on]
   renderer.add('cyl', localTRS(root, 0.16, soilY + 0.015, 0.10, 0, 0.045, 0.016, 0.045), [1, 0.92, 0.72], MAT.EMISSIVE, upEm, 0.95, 0, false)
   renderer.add('cyl', localTRS(root, -0.15, soilY + 0.015, -0.11, 0, 0.045, 0.016, 0.045), [1, 0.92, 0.72], MAT.EMISSIVE, upEm, 0.95, 0, false)
-  renderer.add('plane', localTRS(root, 0, soilY + 0.024, 0, 0, 0.56, 1, 0.56), [1, 1, 1], MAT.GLOW_POOL, upEm, 0.42 * nightBlend, 0, false)
+  renderer.add('plane', localTRS(root, 0, soilY + 0.024, 0, 0, 0.52, 1, 0.52), [1, 1, 1], MAT.GLOW_POOL, poolEm, 0.30 * on, 0, false)
 }
 
 /**
@@ -107,11 +118,18 @@ export function drawFicusTree(renderer, x, z, scale = 1.0, time = 0, seed = 0, b
   renderer.add('cyl', localTRS(root, 0, 0.47, 0, 0, 0.55, 0.045, 0.55), PAL.soilDark, MAT.TRAVERTINE, [0, 0, 0], 1, 0, false)
   drawPlanterUplights(renderer, root, 0.49, nightBlend)
 
-  // Main trunk + 3-way forked upper limbs + secondary twigs
+  // Main trunk + 3-way forked upper limbs + secondary twigs (root steady, branches flex with height)
   const air = airAt(x, z, time)
-  const swayX = air.x + Math.sin(time * 0.9 + seed * 1.9) * 0.004
+  const airCrown = airAt(x, z, time, 0.26)
+  const airTip = airAt(x, z, time, 0.40)
+  const swayX = air.x + Math.sin(time * 0.9 + seed * 1.9) * 0.003
   const swayZ = air.z
-  renderer.add('cyl', localTRS(root, 0, 0.78, 0, seed * 0.5, 0.095, 0.66, 0.095, 0.04, -0.05), PAL.barkDark, MAT.OAK_WOOD)
+  renderer.add(
+    'cyl',
+    localTRS(root, swayX * 0.14, 0.78, swayZ * 0.14, seed * 0.5, 0.095, 0.66, 0.095, 0.04 + swayZ * 0.35, -0.05 - swayX * 0.45),
+    PAL.barkDark,
+    MAT.OAK_WOOD,
+  )
   const limbs = [
     { dx: -0.12, dy: 1.12, dz: 0.07, rx: 0.26, rz: 0.42, len: 0.50, r: 0.054 },
     { dx: 0.13, dy: 1.16, dz: -0.06, rx: -0.24, rz: -0.38, len: 0.54, r: 0.054 },
@@ -121,10 +139,18 @@ export function drawFicusTree(renderer, x, z, scale = 1.0, time = 0, seed = 0, b
     { dx: 0.05, dy: 1.44, dz: 0.14, rx: 0.40, rz: -0.18, len: 0.28, r: 0.030 },
   ]
   for (const b of limbs) {
-    renderer.add('cyl', localTRS(root, b.dx, b.dy, b.dz, 0, b.r, b.len, b.r, b.rx, b.rz), PAL.barkDark, MAT.OAK_WOOD)
+    const hw = Math.max(0, (b.dy - 0.55) / 1.0)
+    const bx = b.dx + swayX * hw * 0.60
+    const bz = b.dz + swayZ * hw * 0.60
+    renderer.add(
+      'cyl',
+      localTRS(root, bx, b.dy, bz, 0, b.r, b.len, b.r, b.rx + swayZ * hw * 1.35, b.rz - swayX * hw * 1.15),
+      PAL.barkDark,
+      MAT.OAK_WOOD,
+    )
   }
 
-  // 9 rich layered foliage clusters
+  // 9 rich layered foliage clusters (phase-lagged crown follows branches)
   const clusters = [
     { x: 0.00, y: 1.46, z: 0.00, sx: 0.64, sy: 0.46, sz: 0.60, col: PAL.leafForest },
     { x: -0.29, y: 1.28, z: 0.17, sx: 0.50, sy: 0.36, sz: 0.48, col: PAL.leafDeep },
@@ -136,15 +162,19 @@ export function drawFicusTree(renderer, x, z, scale = 1.0, time = 0, seed = 0, b
     { x: 0.26, y: 1.18, z: 0.20, sx: 0.38, sy: 0.28, sz: 0.36, col: PAL.leafDeep },
     { x: -0.34, y: 1.43, z: -0.02, sx: 0.36, sy: 0.28, sz: 0.34, col: PAL.leafOlive },
   ]
+  const crownX = airCrown.x + Math.sin(time * 0.9 - 0.25 + seed * 1.9) * 0.004
+  const crownZ = airCrown.z
   clusters.forEach((c, idx) => {
     const jx = (seededNoise(seed, idx * 3) - 0.5) * 0.08
     const jz = (seededNoise(seed, idx * 3 + 1) - 0.5) * 0.08
-    const lift = (c.y - 1.1) * 1.6
-    const cx = c.x + jx + swayX * lift + air.flutter * 0.05 * Math.sin(idx * 1.7)
-    const cz = c.z + jz + swayZ * lift
+    const lift = Math.max(0.25, (c.y - 0.95) * 1.45)
+    const cx = c.x + jx + crownX * lift + airCrown.flutter * 0.055 * Math.sin(idx * 1.7)
+    const cz = c.z + jz + crownZ * lift
+    const tiltX = crownZ * 0.85 * lift + airCrown.flutter * 0.18 * Math.cos(idx * 1.3)
+    const tiltZ = -crownX * 0.85 * lift
     renderer.add(
       'foliageCluster',
-      localTRS(root, cx, c.y, cz, seed + idx * 0.9, c.sx, c.sy, c.sz),
+      localTRS(root, cx, c.y, cz, seed + idx * 0.9, c.sx, c.sy, c.sz, tiltX, tiltZ),
       c.col,
       MAT.LEAF_RICH,
       [0, 0, 0],
@@ -154,22 +184,23 @@ export function drawFicusTree(renderer, x, z, scale = 1.0, time = 0, seed = 0, b
     )
   })
 
-  // 12 protruding fanned botanical leafBlade sprigs
+  // 12 protruding fanned botanical leafBlade sprigs (tips trail slightly & flutter)
   for (let i = 0; i < 12; i++) {
     const tier = i < 7 ? 0 : 1
     const ang = seed * 1.3 + (i / (tier === 0 ? 7 : 5)) * Math.PI * 2 + tier * 0.48
     const rad = tier === 0 ? 0.30 : 0.18
     const ly = tier === 0 ? 1.30 + (i % 3) * 0.12 : 1.66 + (i % 2) * 0.10
-    const lSway = air.flutter * Math.sin(seed + i * 1.3) + air.gust * 0.05
+    const tipLift = Math.max(0.35, (ly - 0.95) * 1.55)
+    const lSway = airTip.flutter * 1.15 * Math.sin(seed + i * 1.3) + airTip.gust * 0.06
     const lScale = tier === 0 ? 0.54 + (i % 2) * 0.10 : 0.46
     const col = tier === 1 ? PAL.leafShoot : i % 2 === 0 ? PAL.leafOlive : PAL.leafForest
     renderer.add(
       'leafBlade',
       localTRS(
         root,
-        Math.cos(ang) * rad + swayX,
+        Math.cos(ang) * rad + airTip.x * tipLift,
         ly,
-        Math.sin(ang) * rad + swayZ,
+        Math.sin(ang) * rad + airTip.z * tipLift,
         ang,
         lScale,
         lScale,
@@ -258,24 +289,25 @@ export function drawMonsteraPlanter(renderer, x, z, scale = 1.0, time = 0, seed 
  */
 export function drawPathBollard(renderer, x, z, nightBlend = 0, goldenBlend = 0) {
   const root = mat4Translate(x, 0, z)
-  const glowStr = 0.25 + goldenBlend * 0.45 + nightBlend * 1.95
-  const warmEm = [2.85 * glowStr, 1.76 * glowStr, 0.64 * glowStr]
+  const on = getLampOn(renderer, nightBlend)
+  const warmEm = on >= 0.05
+    ? [1.95 * on, 1.24 * on, 0.44 * on]
+    : [0.14, 0.10, 0.05]
 
   renderer.add('plane', localTRS(root, 0, 0.008, 0, 0, 0.36, 1, 0.36), [0, 0, 0], MAT.SHADOW_BLOB, [0, 0, 0], 0.32, 0, false)
   // Matte-black cylindrical post + flanged base
   renderer.add('cyl', localTRS(root, 0, 0.014, 0, 0, 0.14, 0.024, 0.14), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
   renderer.add('cyl', localTRS(root, 0, 0.18, 0, 0, 0.092, 0.32, 0.092), PAL.titaniumDark, MAT.TITANIUM)
-  // Warm 2700K recessed emitter louver band
-  renderer.add('cyl', localTRS(root, 0, 0.365, 0, 0, 0.082, 0.065, 0.082), [1.0, 0.92, 0.72], MAT.EMISSIVE, warmEm, 0.96, 0, false)
+  // Warm 2700K recessed emitter louver band (off at noon, glows dusk -> night)
+  renderer.add('cyl', localTRS(root, 0, 0.365, 0, 0, 0.082, 0.065, 0.082), on >= 0.05 ? [1.0, 0.92, 0.72] : [0.76, 0.74, 0.70], MAT.EMISSIVE, warmEm, 0.96, 0, false)
   // Brushed brass accent ring + overhanging matte-black cap
   renderer.add('cyl', localTRS(root, 0, 0.332, 0, 0, 0.098, 0.014, 0.098), PAL.brassWarm, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
   renderer.add('cyl', localTRS(root, 0, 0.412, 0, 0, 0.118, 0.032, 0.118), PAL.titaniumDark, MAT.TITANIUM)
 
-  // Soft downward warm 2700K terrazzo light-spill pool (boosted 1.5x so Night walkways shimmer!)
-  if (nightBlend > 0.04 || goldenBlend > 0.2) {
-    const poolEm = [3.2 * glowStr, 1.95 * glowStr, 0.72 * glowStr]
-    const poolAlpha = Math.max(nightBlend * 0.78, goldenBlend * 0.14)
-    renderer.add('plane', localTRS(root, 0, 0.012, 0, 0, 1.58, 1, 1.58), [1, 1, 1], MAT.GLOW_POOL, poolEm, poolAlpha, 0, false)
+  // Soft downward warm 2700K terrazzo light-spill pool (strictly gated by lampOn, soft below bloom threshold)
+  if (on >= 0.05) {
+    const poolEm = [1.30 * on, 0.80 * on, 0.29 * on]
+    renderer.add('plane', localTRS(root, 0, 0.012, 0, 0, 1.15, 1, 1.15), [1, 1, 1], MAT.GLOW_POOL, poolEm, 0.38 * on, 0, false)
   }
 }
 
@@ -317,13 +349,16 @@ export function drawWayfindingStele(renderer, x, z, nightBlend = 0, goldenBlend 
     }
   }
 
-  // Warm 2700K recessed Night base accent strip + soft terrazzo glow pool
-  const glowStr = 0.25 + goldenBlend * 0.35 + nightBlend * 1.85
-  const baseEm = [2.65 * glowStr, 1.70 * glowStr, 0.62 * glowStr]
-  renderer.add('sharpBox', localTRS(root, 0, 0.068, 0.055, 0, 0.40, 0.014, 0.012), [1, 0.92, 0.74], MAT.EMISSIVE, baseEm, 0.96, 0, false)
-  renderer.add('sharpBox', localTRS(root, 0, 0.068, -0.055, 0, 0.40, 0.014, 0.012), [1, 0.92, 0.74], MAT.EMISSIVE, baseEm, 0.96, 0, false)
-  if (nightBlend > 0.04) {
-    renderer.add('plane', localTRS(root, 0, 0.012, 0, 0, 1.25, 1, 0.95), [1, 1, 1], MAT.GLOW_POOL, baseEm, 0.56 * nightBlend, 0, false)
+  // Warm 2700K recessed Night/Dusk base accent strip + soft terrazzo glow pool
+  const on = getLampOn(renderer, nightBlend)
+  const baseEm = on >= 0.05
+    ? [1.75 * on, 1.12 * on, 0.40 * on]
+    : [0.12, 0.09, 0.04]
+  renderer.add('sharpBox', localTRS(root, 0, 0.068, 0.055, 0, 0.40, 0.014, 0.012), on >= 0.05 ? [1, 0.92, 0.74] : [0.72, 0.70, 0.66], MAT.EMISSIVE, baseEm, 0.96, 0, false)
+  renderer.add('sharpBox', localTRS(root, 0, 0.068, -0.055, 0, 0.40, 0.014, 0.012), on >= 0.05 ? [1, 0.92, 0.74] : [0.72, 0.70, 0.66], MAT.EMISSIVE, baseEm, 0.96, 0, false)
+  if (on >= 0.05) {
+    const poolEm = [1.22 * on, 0.76 * on, 0.28 * on]
+    renderer.add('plane', localTRS(root, 0, 0.012, 0, 0, 1.05, 1, 0.80), [1, 1, 1], MAT.GLOW_POOL, poolEm, 0.32 * on, 0, false)
   }
 }
 
@@ -388,13 +423,13 @@ export function drawPocketGardenIsland(renderer, x, z, time = 0, nightBlend = 0,
   renderer.add('bevelBox', localTRS(bRoot, 0.58, 0.10, 0, 0, 0.05, 0.20, 0.38), PAL.titaniumDark, MAT.TITANIUM)
   renderer.add('bevelBox', localTRS(bRoot, 0, 0.21, 0, 0, 1.56, 0.065, 0.46), oakCol, MAT.WOOD_SLAT)
 
-  // Boosted 1.5x recessed warm 2700K step-light glow around plinth in Night Mode
-  if (nightBlend > 0.05) {
-    const stepEm = [2.95 * nightBlend, 1.85 * nightBlend, 0.68 * nightBlend]
+  // Soft recessed warm 2700K step-light glow around plinth (linked to lampOn)
+  const on = getLampOn(renderer, nightBlend)
+  if (on >= 0.05) {
+    const stepEm = [1.85 * on, 1.18 * on, 0.42 * on]
+    const poolEm = [1.25 * on, 0.78 * on, 0.29 * on]
     renderer.add('sharpBox', localTRS(root, 0, 0.048, 1.11, 0, 2.38, 0.018, 0.018), [1, 0.92, 0.72], MAT.EMISSIVE, stepEm, 0.96, 0, false)
-    renderer.add('plane', localTRS(root, 0, 0.014, 1.32, 0, 3.15, 1, 1.15), [1, 1, 1], MAT.GLOW_POOL, stepEm, 0.54 * nightBlend, 0, false)
-  } else if (goldenBlend > 0.15) {
-    renderer.add('plane', localTRS(root, 0.22, 0.156, 0.18, 0, 1.6, 1, 1.2), [1, 1, 1], MAT.GLOW_POOL, [1.8, 1.2, 0.5], 0.12 * goldenBlend, 0, false)
+    renderer.add('plane', localTRS(root, 0, 0.014, 1.32, 0, 2.85, 1, 0.96), [1, 1, 1], MAT.GLOW_POOL, poolEm, 0.34 * on, 0, false)
   }
 }
 
@@ -419,10 +454,12 @@ export function drawOliveTree(renderer, x, z, scale = 1.0, time = 0, seed = 0, b
   drawPlanterUplights(renderer, root, 0.515, nightBlend)
 
   const air = airAt(x, z, time)
-  const swayX = air.x * 1.2
-  const swayZ = air.z * 1.2
+  const airCrown = airAt(x, z, time, 0.28)
+  const airTip = airAt(x, z, time, 0.44)
+  const swayX = air.x * 1.15
+  const swayZ = air.z * 1.15
 
-  // Twisting 3-stem Mediterranean pale-warm trunk + airy reaching limbs
+  // Twisting 3-stem Mediterranean pale-warm trunk + airy reaching limbs (height-weighted flex)
   const stems = [
     { x: -0.04, y: 0.86, z: 0.02, rx: 0.12, rz: 0.18, len: 0.76, r: 0.062 },
     { x: 0.05, y: 0.90, z: -0.03, rx: -0.14, rz: -0.16, len: 0.82, r: 0.058 },
@@ -434,10 +471,16 @@ export function drawOliveTree(renderer, x, z, scale = 1.0, time = 0, seed = 0, b
     { x: -0.12, y: 1.52, z: -0.22, rx: -0.36, rz: 0.22, len: 0.50, r: 0.030 },
   ]
   for (const b of stems) {
-    renderer.add('cyl', localTRS(root, b.x, b.y, b.z, seed * 0.3, b.r, b.len, b.r, b.rx, b.rz), PAL.barkOlive, MAT.OAK_WOOD)
+    const hw = Math.max(0, (b.y - 0.55) / 1.05)
+    renderer.add(
+      'cyl',
+      localTRS(root, b.x + swayX * hw * 0.58, b.y, b.z + swayZ * hw * 0.58, seed * 0.3, b.r, b.len, b.r, b.rx + swayZ * hw * 1.4, b.rz - swayX * hw * 1.2),
+      PAL.barkOlive,
+      MAT.OAK_WOOD,
+    )
   }
 
-  // Airy, open silvery-olive canopy puffs (smaller & more spaced out than dense Ficus!)
+  // Airy, open silvery-olive canopy puffs (phase-lagged crown follows branches)
   const puffs = [
     { x: -0.36, y: 1.58, z: 0.22, sx: 0.44, sy: 0.26, sz: 0.40, col: PAL.oliveMid },
     { x: 0.38, y: 1.66, z: -0.22, sx: 0.46, sy: 0.26, sz: 0.42, col: PAL.oliveSilver },
@@ -447,11 +490,15 @@ export function drawOliveTree(renderer, x, z, scale = 1.0, time = 0, seed = 0, b
     { x: -0.24, y: 1.44, z: -0.16, sx: 0.34, sy: 0.22, sz: 0.34, col: PAL.oliveDeep },
     { x: 0.26, y: 1.46, z: 0.18, sx: 0.36, sy: 0.22, sz: 0.34, col: PAL.oliveMid },
   ]
+  const crownX = airCrown.x * 1.2
+  const crownZ = airCrown.z * 1.2
   puffs.forEach((c, idx) => {
-    const lift = (c.y - 1.2) * 1.5
+    const lift = Math.max(0.3, (c.y - 1.05) * 1.45)
+    const tiltX = crownZ * 0.9 * lift + airCrown.flutter * 0.20 * Math.sin(idx * 1.7)
+    const tiltZ = -crownX * 0.9 * lift
     renderer.add(
       'foliageCluster',
-      localTRS(root, c.x + swayX * lift + air.flutter * 0.04 * Math.sin(idx * 2.1), c.y, c.z + swayZ * lift, seed + idx * 1.1, c.sx, c.sy, c.sz),
+      localTRS(root, c.x + crownX * lift + airCrown.flutter * 0.045 * Math.sin(idx * 2.1), c.y, c.z + crownZ * lift, seed + idx * 1.1, c.sx, c.sy, c.sz, tiltX, tiltZ),
       c.col,
       MAT.LEAF_RICH,
       [0, 0, 0],
@@ -461,16 +508,17 @@ export function drawOliveTree(renderer, x, z, scale = 1.0, time = 0, seed = 0, b
     )
   })
 
-  // 14 feathery narrow silvery-olive sprigs
+  // 14 feathery narrow silvery-olive sprigs (delicate tip flutter with phase lag)
   for (let i = 0; i < 14; i++) {
     const ang = seed * 1.1 + (i / 14) * Math.PI * 2
     const rad = 0.22 + (i % 3) * 0.14
     const ly = 1.48 + (i % 4) * 0.14
-    const lSway = air.flutter * 1.3 * Math.sin(seed + i * 0.9) + air.gust * 0.06
+    const tipLift = Math.max(0.4, (ly - 1.05) * 1.55)
+    const lSway = airTip.flutter * 1.35 * Math.sin(seed + i * 0.9) + airTip.gust * 0.065
     const col = i % 3 === 0 ? PAL.oliveSilver : i % 3 === 1 ? PAL.oliveMid : PAL.oliveDeep
     renderer.add(
       'leafBlade',
-      localTRS(root, Math.cos(ang) * rad + swayX, ly, Math.sin(ang) * rad + swayZ, ang, 0.30, 0.46, 0.46, -0.28 + lSway, 0),
+      localTRS(root, Math.cos(ang) * rad + airTip.x * 1.2 * tipLift, ly, Math.sin(ang) * rad + airTip.z * 1.2 * tipLift, ang, 0.30, 0.46, 0.46, -0.28 + lSway, 0),
       col,
       MAT.LEAF_RICH,
       [0, 0, 0],
@@ -638,6 +686,7 @@ export function drawErgonomicDesk(renderer, x, z, rotY = 0, opts = {}) {
   } = opts
 
   const root = mat4Mul(mat4Translate(x, liftY, z), mat4RotateY(rotY))
+  const on = getLampOn(renderer, nightBlend, opts.lampOn)
   const aluCol = mix3(PAL.aluBright, [0.36, 0.38, 0.44], nightBlend)
   const legCol = mix3(PAL.aluMid, [0.26, 0.28, 0.34], nightBlend)
   const oakCol = mix3(PAL.oakLight, [0.54, 0.41, 0.28], nightBlend * 0.42)
@@ -649,16 +698,17 @@ export function drawErgonomicDesk(renderer, x, z, rotY = 0, opts = {}) {
     renderer.add('cyl', localTRS(root, 0, 0.46, 0, 0, 1.22, 0.052, 1.22), oakCol, MAT.OAK_WOOD)
     renderer.add('cyl', localTRS(root, 0, 0.488, 0, 0, 0.44, 0.016, 0.44), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
     renderer.add('cyl', localTRS(root, 0, 0.498, 0, 0, 0.36, 0.012, 0.36), [1, 1, 1], MAT.EMISSIVE, statusColor, 0.95, 0, false)
-    renderer.add('plane', localTRS(root, 0, 0.490, 0, 0, 0.92, 1, 0.92), [1, 1, 1], MAT.GLOW_POOL, statusColor, 0.32 + nightBlend * 0.22, 0, false)
+    renderer.add('plane', localTRS(root, 0, 0.490, 0, 0, 0.88, 1, 0.88), [1, 1, 1], MAT.GLOW_POOL, statusColor, 0.22 + on * 0.14, 0, false)
     renderer.add('cyl', localTRS(root, -0.34, 0.525, 0.24, 0, 0.075, 0.08, 0.075), PAL.ceramicIvory, MAT.CERAMIC, [0, 0, 0], 1, 0, false)
     renderer.add('cyl', localTRS(root, 0.36, 0.525, -0.22, 0, 0.075, 0.08, 0.075), PAL.ceramicIvory, MAT.CERAMIC, [0, 0, 0], 1, 0, false)
     drawDeskPlant(renderer, x + Math.cos(rotY) * 0.02, liftY + 0.486, z - Math.sin(rotY) * 0.02 - 0.38, 0.82, time)
     return
   }
 
-  // Widened grounded contact shadow under desk, pedestal & chair
+  // Widened grounded contact shadow under desk, pedestal & chair (`chairZ = 0.98`)
+  const chairZ = 0.98
   renderer.add('plane', localTRS(root, 0, 0.044, 0.04, 0, 1.78, 1, 1.15), [0, 0, 0], MAT.SHADOW_BLOB, [0, 0, 0], 0.34, 0, false)
-  renderer.add('plane', localTRS(root, 0, 0.044, 0.82, 0, 0.82, 1, 0.82), [0, 0, 0], MAT.SHADOW_BLOB, [0, 0, 0], 0.26, 0, false)
+  renderer.add('plane', localTRS(root, 0, 0.044, chairZ - 0.02, 0, 0.82, 1, 0.82), [0, 0, 0], MAT.SHADOW_BLOB, [0, 0, 0], 0.26, 0, false)
 
   // Warm oak beveled desktop + brushed aluminum T-legs + crossbar
   renderer.add('bevelBox', localTRS(root, 0, 0.46, 0, 0, 1.24, 0.048, 0.62), oakCol, MAT.OAK_WOOD)
@@ -688,13 +738,24 @@ export function drawErgonomicDesk(renderer, x, z, rotY = 0, opts = {}) {
   renderer.add('sharpBox', localTRS(root, -0.04, 0.70, -0.164, 0, 0.635, 0.285, 0.010), [0.06, 0.07, 0.09], MAT.TITANIUM, [0, 0, 0], 1, 0, false)
   renderer.add('sharpBox', localTRS(root, -0.04, 0.70, -0.156, 0, 0.60, 0.255, 0.008), [1, 1, 1], MAT.CODE_SCREEN, statusColor, 1, seed + x * 0.37, false)
 
-  // Compact horizontal context-usage LED bar on monitor base
-  const ctxRatio = Math.max(0.12, Math.min(1.0, (ctxPercent || 10) / 100))
-  const ctxEm = ctxPercent > 75 ? [2.3, 1.15, 0.1] : [0.12, 1.45, 2.35]
-  renderer.add('sharpBox', localTRS(root, -0.04, 0.502, -0.125, 0, 0.18 * ctxRatio, 0.010, 0.014), [1, 1, 1], MAT.EMISSIVE, ctxEm, 1, 0, false)
+  // High-readability vertical context-usage level column on back-right desk corner + monitor-base indicator
+  const ctxRatio = Math.max(0.10, Math.min(1.0, (ctxPercent || 10) / 100))
+  const ctxEm = ctxPercent >= 80
+    ? [2.35, 1.05, 0.14]
+    : ctxPercent >= 60
+      ? [2.15, 1.48, 0.22]
+      : [0.16, 1.45, 2.25]
+  const gx = 0.355
+  const gz = -0.215
+  const fillH = Math.max(0.032, 0.215 * ctxRatio)
+  renderer.add('cyl', localTRS(root, gx, 0.495, gz, 0, 0.068, 0.022, 0.068), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
+  renderer.add('cyl', localTRS(root, gx, 0.616, gz, 0, 0.060, 0.242, 0.060), [0.84, 0.92, 0.98], MAT.GLASS, [0.03, 0.05, 0.07], 0.34, 0, false)
+  renderer.add('cyl', localTRS(root, gx, 0.508 + fillH * 0.5, gz, 0, 0.042, fillH, 0.042), [1, 1, 1], MAT.EMISSIVE, ctxEm, 0.96, 0, false)
+  renderer.add('cyl', localTRS(root, gx, 0.740, gz, 0, 0.066, 0.014, 0.066), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
+  renderer.add('sharpBox', localTRS(root, -0.04, 0.502, -0.125, 0, 0.18 * ctxRatio, 0.010, 0.014), [1, 1, 1], MAT.EMISSIVE, ctxEm, 0.95, 0, false)
 
   // Soft monitor light-spill glow pool on desk
-  renderer.add('plane', localTRS(root, -0.04, 0.491, 0.04, 0, 0.86, 1, 0.48), [1, 1, 1], MAT.GLOW_POOL, statusColor, 0.34 + nightBlend * 0.32, 0, false)
+  renderer.add('plane', localTRS(root, -0.04, 0.491, 0.04, 0, 0.80, 1, 0.44), [1, 1, 1], MAT.GLOW_POOL, statusColor, 0.20 + on * 0.16, 0, false)
 
   // Seeded Desk Micro-Life Variation: Portrait Secondary Monitor vs Studio Over-Ear Headphones!
   const deskVar = Math.abs(Math.round(seed * 7 + x * 3 + z * 5)) % 2
@@ -718,11 +779,12 @@ export function drawErgonomicDesk(renderer, x, z, rotY = 0, opts = {}) {
     drawDeskPlant(renderer, x + plantOffX * cR + plantOffZ * sR, liftY + 0.484, z - plantOffX * sR + plantOffZ * cR, 0.88, time)
   }
 
-  // Articulated Matte-Aluminum Architectural Task Lamp on back-right corner
+  // Articulated Matte-Aluminum Architectural Task Lamp on back-right corner (linked to lampOn)
   const lampBaseX = 0.48
   const lampBaseZ = -0.18
-  const lampBoost = 0.82 + nightBlend * 1.35
-  const warmLampEm = [2.75 * lampBoost, 1.76 * lampBoost, 0.66 * lampBoost]
+  const warmLampEm = on >= 0.05
+    ? [1.90 * on, 1.22 * on, 0.44 * on]
+    : [0.16, 0.12, 0.06]
   renderer.add('cyl', localTRS(root, lampBaseX, 0.494, lampBaseZ, 0, 0.13, 0.022, 0.13), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
   renderer.add('cyl', localTRS(root, lampBaseX + 0.02, 0.61, lampBaseZ - 0.02, 0, 0.018, 0.24, 0.018, -0.18, -0.16), aluCol, MAT.ALUMINUM)
   renderer.add('sphere', localTRS(root, lampBaseX + 0.04, 0.72, lampBaseZ - 0.04, 0, 0.036, 0.036, 0.036), PAL.brassWarm, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
@@ -731,8 +793,11 @@ export function drawErgonomicDesk(renderer, x, z, rotY = 0, opts = {}) {
   const shadeY = 0.81
   const shadeZ = lampBaseZ + 0.12
   renderer.add('cone', localTRS(root, shadeX, shadeY, shadeZ, 0, 0.145, 0.095, 0.145, 0.24, 0.22), aluCol, MAT.ALUMINUM)
-  renderer.add('sphere', localTRS(root, shadeX - 0.01, shadeY - 0.038, shadeZ + 0.01, 0, 0.072, 0.048, 0.072), [1.0, 0.92, 0.72], MAT.EMISSIVE, warmLampEm, 0.98, 0, false)
-  renderer.add('plane', localTRS(root, shadeX - 0.02, 0.492, shadeZ + 0.04, 0, 0.74, 1, 0.60), [1, 1, 1], MAT.GLOW_POOL, warmLampEm, 0.24 + nightBlend * 0.56, 0, false)
+  renderer.add('sphere', localTRS(root, shadeX - 0.01, shadeY - 0.038, shadeZ + 0.01, 0, 0.072, 0.048, 0.072), on >= 0.05 ? [1.0, 0.92, 0.72] : [0.88, 0.86, 0.82], MAT.EMISSIVE, warmLampEm, 0.98, 0, false)
+  if (on >= 0.05) {
+    const deskPoolEm = [1.25 * on, 0.78 * on, 0.29 * on]
+    renderer.add('plane', localTRS(root, shadeX - 0.02, 0.492, shadeZ + 0.04, 0, 0.68, 1, 0.56), [1, 1, 1], MAT.GLOW_POOL, deskPoolEm, 0.34 * on, 0, false)
+  }
 
   // Coffee cup + notebook
   renderer.add('cyl', localTRS(root, 0.37, 0.525, 0.14, 0, 0.075, 0.082, 0.075), PAL.ceramicIvory, MAT.CERAMIC, [0, 0, 0], 1, 0, false)
@@ -740,9 +805,8 @@ export function drawErgonomicDesk(renderer, x, z, rotY = 0, opts = {}) {
   renderer.add('bevelBox', localTRS(root, 0.40, 0.494, -0.01, 0.16, 0.15, 0.016, 0.19), [0.92, 0.90, 0.85], MAT.CERAMIC, [0, 0, 0], 1, 0, false)
   renderer.add('sharpBox', localTRS(root, 0.40, 0.503, -0.01, 0.16, 0.018, 0.004, 0.195), PAL.pillowTerra, MAT.FABRIC_RUG, [0, 0, 0], 1, 0, false)
 
-  // Ergonomic Task Chair (`chairZ = 0.84` — zero clipping!)
-  const chairZ = 0.84
-  const chairYaw = 0.07 * Math.sin(seed * 3.1 + 1.0)
+  // Ergonomic Task Chair (`chairZ = 0.98` + deterministic ±0.16 rad natural swivel — zero clipping w/ bot at tz + 0.50!)
+  const chairYaw = (seededNoise(seed * 2.3 + x * 0.71, z * 1.13 + 3.0) * 2 - 1) * 0.16
   const chairRoot = mat4Mul(root, mat4Mul(mat4Translate(0, 0, chairZ), mat4RotateY(chairYaw)))
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2
@@ -794,26 +858,35 @@ function drawLoungeCredenza(renderer, x, z, rotY, nightBlend, time) {
   renderer.add('cyl', localTRS(root, -0.38, 0.74, 0.082, 0.12, 0.045, 0.014, 0.045, Math.PI * 0.5, 0), PAL.pillowTerra, MAT.CERAMIC, [0, 0, 0], 1, 0, false)
 
   renderer.add('ribbedPot', localTRS(root, 0.34, 0.66, -0.02, 0.3, 0.14, 0.21, 0.14), PAL.ceramicSage, MAT.CERAMIC)
-  const sway = Math.sin(time * 1.4 + x) * 0.04
+  const vAir = airAt(x, z, time)
   for (let i = 0; i < 3; i++) {
     const a = i * 2.1 + 0.5
-    renderer.add('leafBlade', localTRS(root, 0.34, 0.76, -0.02, a, 0.24, 0.26, 0.24, -0.65 + sway, 0), i === 0 ? PAL.leafShoot : PAL.leafOlive, MAT.LEAF_RICH, [0, 0, 0], 1, i * 0.6, false)
+    const sway = vAir.z * 1.65 * Math.cos(a + rotY) + vAir.flutter * 0.85 * Math.sin(i * 1.9 + 0.7) + vAir.gust * 0.04
+    renderer.add('leafBlade', localTRS(root, 0.34 + vAir.x * 0.35, 0.76, -0.02 + vAir.z * 0.25, a, 0.24, 0.26, 0.24, -0.65 + sway, 0), i === 0 ? PAL.leafShoot : PAL.leafOlive, MAT.LEAF_RICH, [0, 0, 0], 1, i * 0.6, false)
   }
 
-  const lampEm = [2.5 * (0.75 + nightBlend * 1.1), 1.60 * (0.75 + nightBlend * 1.1), 0.62 * (0.75 + nightBlend * 1.1)]
+  const on = getLampOn(renderer, nightBlend)
+  const lampEm = on >= 0.05
+    ? [1.80 * on, 1.15 * on, 0.42 * on]
+    : [0.14, 0.11, 0.06]
   renderer.add('cyl', localTRS(root, 0.58, 0.59, 0.02, 0, 0.09, 0.06, 0.09), PAL.brassWarm, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
-  renderer.add('sphere', localTRS(root, 0.58, 0.68, 0.02, 0, 0.15, 0.14, 0.15), [1.0, 0.94, 0.80], MAT.EMISSIVE, lampEm, 0.95, 0, false)
-  renderer.add('plane', localTRS(root, 0.52, 0.564, 0.02, 0, 0.68, 1, 0.44), [1, 1, 1], MAT.GLOW_POOL, lampEm, 0.20 + nightBlend * 0.48, 0, false)
+  renderer.add('sphere', localTRS(root, 0.58, 0.68, 0.02, 0, 0.15, 0.14, 0.15), on >= 0.05 ? [1.0, 0.94, 0.80] : [0.95, 0.93, 0.89], MAT.EMISSIVE, lampEm, 0.95, 0, false)
+  if (on >= 0.05) {
+    const poolEm = [1.20 * on, 0.75 * on, 0.28 * on]
+    renderer.add('plane', localTRS(root, 0.52, 0.564, 0.02, 0, 0.64, 1, 0.42), [1, 1, 1], MAT.GLOW_POOL, poolEm, 0.30 * on, 0, false)
+  }
 }
 
 /**
  * Draws a sculptural brushed-brass Arc Floor Lamp beside the left Lounge sofa
- * casting a warm 3000K light pool at Night.
+ * casting a soft warm 3000K light pool when indoor lamps are active (dusk/night).
  */
 function drawLoungeArcLamp(renderer, x, z, nightBlend) {
   const root = mat4Translate(x, 0.044, z)
-  const boost = 0.85 + nightBlend * 1.35
-  const warmEm = [2.75 * boost, 1.78 * boost, 0.68 * boost]
+  const on = getLampOn(renderer, nightBlend)
+  const warmEm = on >= 0.05
+    ? [2.05 * on, 1.32 * on, 0.48 * on]
+    : [0.16, 0.12, 0.06]
 
   renderer.add('plane', localTRS(root, 0, 0.008, 0, 0, 0.62, 1, 0.62), [0, 0, 0], MAT.SHADOW_BLOB, [0, 0, 0], 0.30, 0, false)
   // Heavy travertine cylinder base
@@ -822,12 +895,14 @@ function drawLoungeArcLamp(renderer, x, z, nightBlend) {
   renderer.add('cyl', localTRS(root, 0, 0.82, 0, 0, 0.028, 1.05, 0.028), PAL.brassWarm, MAT.ALUMINUM)
   renderer.add('cyl', localTRS(root, 0.16, 1.46, 0.06, -0.35, 0.024, 0.46, 0.024, 0, -0.68), PAL.brassWarm, MAT.ALUMINUM)
   renderer.add('cyl', localTRS(root, 0.44, 1.56, 0.16, -0.35, 0.022, 0.34, 0.022, 0, -1.28), PAL.brassWarm, MAT.ALUMINUM)
-  // Warm brushed-brass dome shade + 3000K Edison core + warm cone & floor spill pool
+  // Warm brushed-brass dome shade + 3000K Edison bulb + soft floor spill pool (no opaque glass cone!)
   const sx = 0.62, sy = 1.48, sz = 0.22
   renderer.add('cone', localTRS(root, sx, sy, sz, 0, 0.32, 0.15, 0.32), PAL.brassWarm, MAT.ALUMINUM)
-  renderer.add('sphere', localTRS(root, sx, sy - 0.06, sz, 0, 0.11, 0.09, 0.11), [1.0, 0.93, 0.76], MAT.EMISSIVE, warmEm, 0.98, 0, false)
-  renderer.add('cone', localTRS(root, sx, sy - 0.34, sz, 0, 0.68, 0.52, 0.68), [1.0, 0.88, 0.62], MAT.GLASS, [warmEm[0] * 0.45, warmEm[1] * 0.45, warmEm[2] * 0.45], 0.05 + nightBlend * 0.15, 0, false)
-  renderer.add('plane', localTRS(root, sx, 0.016, sz, 0, 1.45, 1, 1.45), [1, 1, 1], MAT.GLOW_POOL, warmEm, 0.16 + nightBlend * 0.48, 0, false)
+  renderer.add('sphere', localTRS(root, sx, sy - 0.06, sz, 0, 0.11, 0.09, 0.11), on >= 0.05 ? [1.0, 0.93, 0.76] : [0.90, 0.88, 0.84], MAT.EMISSIVE, warmEm, 0.98, 0, false)
+  if (on >= 0.05) {
+    const poolEm = [1.30 * on, 0.80 * on, 0.29 * on]
+    renderer.add('plane', localTRS(root, sx, 0.016, sz, 0, 1.32, 1, 1.32), [1, 1, 1], MAT.GLOW_POOL, poolEm, 0.36 * on, 0, false)
+  }
 }
 
 /**
@@ -861,16 +936,17 @@ function drawLoungeFramedPrint(renderer, x, z, rotY, nightBlend) {
 export function drawLoungeFurniture(renderer, origin = [-8.6, 2.0], time = 0, nightBlend = 0, opts = {}) {
   const [cx, cz] = origin
   const activeSteam = opts.activeSteam !== false
+  const on = getLampOn(renderer, nightBlend, opts.lampOn)
   const aluCol = mix3(PAL.aluBright, [0.42, 0.45, 0.52], nightBlend)
   const oakCol = mix3(PAL.oakWarm, [0.54, 0.40, 0.27], nightBlend * 0.4)
   const rugCol = mix3(PAL.rugOat, [0.34, 0.33, 0.31], nightBlend * 0.7)
   const sofaCol = mix3(PAL.sofaBoucle, [0.38, 0.38, 0.41], nightBlend * 0.65)
   const travCol = mix3(PAL.travertine, [0.46, 0.44, 0.41], nightBlend * 0.6)
 
-  // 1. Woven Wool Area Rug + Warm Night Pavilion Ambient Floor Pool
+  // 1. Woven Wool Area Rug + Warm Dusk/Night Pavilion Ambient Floor Pool
   renderer.add('slab', TRS(cx - 0.15, 0.050, cz + 0.18, 0, 5.55, 0.014, 3.35), rugCol, MAT.FABRIC_RUG, [0, 0, 0], 1, 0, false)
-  if (nightBlend > 0.05) {
-    renderer.add('plane', TRS(cx - 0.15, 0.060, cz - 0.15, 0, 6.2, 1, 4.4), [1, 1, 1], MAT.GLOW_POOL, [1.85, 1.25, 0.56], 0.22 * nightBlend, 0, false)
+  if (on >= 0.05) {
+    renderer.add('plane', TRS(cx - 0.15, 0.060, cz - 0.15, 0, 6.0, 1, 4.2), [1, 1, 1], MAT.GLOW_POOL, [1.18 * on, 0.74 * on, 0.28 * on], 0.22 * on, 0, false)
   }
 
   // 2. Two Modular Cushioned Bouclé Sofas
@@ -932,10 +1008,14 @@ export function drawLoungeFurniture(renderer, origin = [-8.6, 2.0], time = 0, ni
   renderer.add('bevelBox', TRS(barX, 0.38, barZ, 0, 3.85, 0.68, 0.64), travCol, MAT.TRAVERTINE)
   renderer.add('sharpBox', TRS(barX, 0.38, barZ + 0.326, 0, 3.56, 0.56, 0.018), oakCol, MAT.WOOD_SLAT, [0, 0, 0], 1, 0, false)
 
-  const barWarm = 0.85 + nightBlend * 1.35
-  const barLed = [2.35 * barWarm, 1.44 * barWarm, 0.52 * barWarm]
-  renderer.add('sharpBox', TRS(barX, 0.69, barZ + 0.338, 0, 3.52, 0.024, 0.020), [1, 0.90, 0.68], MAT.EMISSIVE, barLed, 1, 0, false)
-  renderer.add('plane', TRS(barX, 0.052, barZ + 0.68, 0, 4.1, 1, 1.15), [1, 1, 1], MAT.GLOW_POOL, barLed, 0.16 + nightBlend * 0.44, 0, false)
+  const barLed = on >= 0.05
+    ? [1.75 * on, 1.12 * on, 0.40 * on]
+    : [0.14, 0.10, 0.05]
+  renderer.add('sharpBox', TRS(barX, 0.69, barZ + 0.338, 0, 3.52, 0.024, 0.020), on >= 0.05 ? [1, 0.90, 0.68] : [0.76, 0.74, 0.70], MAT.EMISSIVE, barLed, 1, 0, false)
+  if (on >= 0.05) {
+    const barPoolEm = [1.20 * on, 0.75 * on, 0.28 * on]
+    renderer.add('plane', TRS(barX, 0.052, barZ + 0.68, 0, 3.9, 1, 1.05), [1, 1, 1], MAT.GLOW_POOL, barPoolEm, 0.30 * on, 0, false)
+  }
   renderer.add('bevelBox', TRS(barX, 0.75, barZ, 0, 3.96, 0.065, 0.74), oakCol, MAT.OAK_WOOD)
 
   const espX = barX - 0.95
@@ -971,14 +1051,17 @@ export function drawLoungeFurniture(renderer, origin = [-8.6, 2.0], time = 0, ni
   renderer.add('bevelBox', TRS(barX - 1.82, gantryY, barZ - 0.11, 0, 0.036, 0.036, 0.34), PAL.titaniumDark, MAT.TITANIUM)
   renderer.add('bevelBox', TRS(barX + 1.82, gantryY, barZ - 0.11, 0, 0.036, 0.036, 0.34), PAL.titaniumDark, MAT.TITANIUM)
 
-  const pendBoost = 0.85 + nightBlend * 1.25
-  const pendEm = [2.75 * pendBoost, 1.76 * pendBoost, 0.68 * pendBoost]
+  const pendEm = on >= 0.05
+    ? [2.00 * on, 1.28 * on, 0.46 * on]
+    : [0.16, 0.12, 0.06]
+  const pendPoolEm = [1.28 * on, 0.79 * on, 0.29 * on]
   for (const px of [barX - 1.05, barX + 0.05, barX + 1.10]) {
     renderer.add('cyl', TRS(px, 1.84, barZ + 0.04, 0, 0.014, 0.34, 0.014), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
     renderer.add('cone', TRS(px, 1.62, barZ + 0.04, 0, 0.32, 0.15, 0.32), PAL.brassWarm, MAT.ALUMINUM)
-    renderer.add('sphere', TRS(px, 1.54, barZ + 0.04, 0, 0.10, 0.09, 0.10), [1.0, 0.93, 0.76], MAT.EMISSIVE, pendEm, 0.98, 0, false)
-    renderer.add('cone', TRS(px, 1.24, barZ + 0.04, 0, 0.68, 0.56, 0.68), [1.0, 0.88, 0.62], MAT.GLASS, [pendEm[0] * 0.45, pendEm[1] * 0.45, pendEm[2] * 0.45], 0.06 + nightBlend * 0.16, 0, false)
-    renderer.add('plane', TRS(px, 0.788, barZ + 0.04, 0, 1.22, 1, 0.74), [1, 1, 1], MAT.GLOW_POOL, pendEm, 0.24 + nightBlend * 0.48, 0, false)
+    renderer.add('sphere', TRS(px, 1.54, barZ + 0.04, 0, 0.10, 0.09, 0.10), on >= 0.05 ? [1.0, 0.93, 0.76] : [0.90, 0.88, 0.84], MAT.EMISSIVE, pendEm, 0.98, 0, false)
+    if (on >= 0.05) {
+      renderer.add('plane', TRS(px, 0.788, barZ + 0.04, 0, 1.12, 1, 0.68), [1, 1, 1], MAT.GLOW_POOL, pendPoolEm, 0.36 * on, 0, false)
+    }
   }
 
   // Two sleek oak-and-titanium bar stools
@@ -992,15 +1075,18 @@ export function drawLoungeFurniture(renderer, origin = [-8.6, 2.0], time = 0, ni
 
   if (activeSteam) {
     const steamCol = mix3([0.62, 0.59, 0.56], [0.92, 0.90, 0.88], nightBlend)
-    const steamEm = mix3([0.04, 0.04, 0.03], [0.42, 0.38, 0.34], nightBlend)
+    const steamEm = mix3([0.04, 0.04, 0.03], [0.36, 0.32, 0.28], nightBlend)
+    const sAir = airAt(espX, barZ, time)
     for (let s = 0; s < 6; s++) {
       const life = (time * 0.48 + s * (1 / 6)) % 1.0
-      const sy = 1.24 + life * 0.92
-      const sx = espX + 0.06 + Math.sin(time * 2.0 + s * 1.4) * (0.06 + life * 0.14)
-      const sz = barZ + 0.08 + Math.cos(time * 1.6 + s * 1.1) * 0.06
-      const sc = 0.13 + life * 0.20
-      const fade = Math.sin(life * Math.PI) * (0.58 * (1 - nightBlend) + 0.52 * nightBlend)
-      renderer.add('sphere', TRS(sx, sy, sz, 0, sc, sc * 0.80, sc), steamCol, MAT.GLASS, steamEm, fade, 0, false)
+      const sy = 1.24 + life * 0.86
+      const driftZ = life * life * (0.12 + sAir.z * 11.5)
+      const driftX = life * sAir.x * 10.0
+      const sx = espX + 0.06 + driftX + Math.sin(time * 2.0 + s * 1.4) * (0.04 + life * 0.11)
+      const sz = barZ + 0.08 + driftZ + Math.cos(time * 1.6 + s * 1.1) * 0.04
+      const sc = 0.12 + life * 0.19
+      const fade = Math.sin(life * Math.PI) * (0.52 * (1 - nightBlend) + 0.46 * nightBlend)
+      renderer.add('sphere', TRS(sx, sy, sz, 0, sc, sc * 0.78, sc), steamCol, MAT.GLASS, steamEm, fade, 0, false)
     }
   }
 
@@ -1016,7 +1102,7 @@ export function drawLoungeFurniture(renderer, origin = [-8.6, 2.0], time = 0, ni
 /**
  * Draws a distinct corner studio prop per workshop (coat/bag stand, water cooler cart, or studio speaker tower).
  */
-function drawWorkshopCornerProp(renderer, x, z, liftY, variant, nightBlend) {
+function drawWorkshopCornerProp(renderer, x, z, liftY, variant, nightBlend, time = 0) {
   const root = mat4Translate(x, 0.044 + liftY, z)
   const oakCol = mix3(PAL.oakWarm, [0.54, 0.40, 0.27], nightBlend * 0.4)
   const aluCol = mix3(PAL.aluBright, [0.42, 0.45, 0.52], nightBlend)
@@ -1024,15 +1110,17 @@ function drawWorkshopCornerProp(renderer, x, z, liftY, variant, nightBlend) {
   renderer.add('plane', localTRS(root, 0, 0.008, 0, 0, 0.58, 1, 0.58), [0, 0, 0], MAT.SHADOW_BLOB, [0, 0, 0], 0.28, 0, false)
 
   if (variant === 0) {
-    // Matte-black architectural coat & canvas tote-bag stand
+    // Matte-black architectural coat & canvas tote-bag stand (tote sways gently with north breeze)
     renderer.add('cyl', localTRS(root, 0, 0.02, 0, 0, 0.34, 0.03, 0.34), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
     renderer.add('cyl', localTRS(root, 0, 0.58, 0, 0, 0.032, 1.12, 0.032), PAL.titaniumDark, MAT.TITANIUM)
     for (let i = 0; i < 3; i++) {
       const a = i * 2.1 + 0.4
       renderer.add('cyl', localTRS(root, Math.cos(a) * 0.08, 1.04, Math.sin(a) * 0.08, -a, 0.018, 0.18, 0.018, 0, -0.75), PAL.brassWarm, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
     }
-    // Minimal canvas tote bag draped on one hook
-    renderer.add('bevelBox', localTRS(root, -0.10, 0.78, 0.06, 0.3, 0.16, 0.24, 0.07), PAL.sofaBoucle, MAT.FABRIC_RUG)
+    const bagAir = airAt(x, z, time, 0.18)
+    const bagRx = bagAir.z * 1.9 + bagAir.gust * 0.045 + Math.sin(time * 1.8 + x) * 0.012 * (0.35 + bagAir.gust)
+    const bagRz = -bagAir.x * 2.2
+    renderer.add('bevelBox', localTRS(root, -0.10 + bagAir.x * 0.5, 0.78, 0.06 + bagRx * 0.10, 0.3, 0.16, 0.24, 0.07, bagRx, bagRz), PAL.sofaBoucle, MAT.FABRIC_RUG)
   } else if (variant === 1) {
     // Cleanroom filtered water dispenser / mini hydration pedestal
     renderer.add('bevelBox', localTRS(root, 0, 0.34, 0, 0, 0.34, 0.68, 0.34), PAL.ceramicIvory, MAT.CERAMIC)
@@ -1069,6 +1157,7 @@ export function drawWorkshopArchitecture(renderer, grp, opts = {}) {
   } = opts
 
   const { cx, cz, w, d } = grp
+  const on = getLampOn(renderer, nightBlend, opts.lampOn)
   const backZ = cz - d * 0.5 + 0.065
   const wallH = 1.16
   const slatW = Math.max(1.8, w - 0.42)
@@ -1078,22 +1167,23 @@ export function drawWorkshopArchitecture(renderer, grp, opts = {}) {
     : mix3(PAL.aluMid, [0.34, 0.37, 0.44], nightBlend)
   const variant = Math.abs(Math.round(cx * 3 + cz * 7)) % 3
 
-  // 1. Subtle Woven Low-Pile Acoustic Floor Rug + Warm 3000K Jewel-Box Interior Bounce at Night
+  // 1. Subtle Woven Low-Pile Acoustic Floor Rug + Warm 3000K Dusk/Night Interior Bounce
   const rugW = Math.max(1.8, w - 1.65)
   const rugD = Math.max(1.5, d - 0.92)
   const rugCol = mix3(PAL.rugWorkshop, [0.24, 0.25, 0.29], nightBlend * 0.80)
   renderer.add('slab', TRS(cx + 0.42, 0.043 + liftY, cz + 0.10, 0, rugW, 0.010, rugD), rugCol, MAT.FABRIC_RUG, [0, 0, 0], 1, 0, false)
-  if (nightBlend > 0.05) {
-    renderer.add('plane', TRS(cx + 0.35, 0.052 + liftY, cz + 0.05, 0, rugW * 1.15, 1, rugD * 1.12), [1, 1, 1], MAT.GLOW_POOL, [2.05, 1.32, 0.56], 0.26 * nightBlend, 0, false)
+  if (on >= 0.05) {
+    renderer.add('plane', TRS(cx + 0.35, 0.052 + liftY, cz + 0.05, 0, rugW * 1.12, 1, rugD * 1.10), [1, 1, 1], MAT.GLOW_POOL, [1.18 * on, 0.74 * on, 0.28 * on], 0.22 * on, 0, false)
   }
 
-  // 2. Acoustic Vertical Wood-Slat Accent Back Wall + Brushed Aluminum Cap Trim + 3000K Cove Glow
+  // 2. Acoustic Vertical Wood-Slat Accent Back Wall + Brushed Aluminum Cap Trim + 3000K Cove Glow (linked to lampOn)
   renderer.add('bevelBox', TRS(cx, wallH * 0.5 + 0.04 + liftY, backZ, 0, slatW, wallH, 0.055), oakCol, MAT.WOOD_SLAT)
   renderer.add('bevelBox', TRS(cx, wallH + 0.055 + liftY, backZ, 0, slatW + 0.04, 0.032, 0.075), frameCol, MAT.ALUMINUM)
 
-  const coveInt = 0.85 + nightBlend * 1.45
-  const coveEm = [2.25 * coveInt, 1.42 * coveInt, 0.56 * coveInt]
-  renderer.add('sharpBox', TRS(cx, wallH + 0.025 + liftY, backZ + 0.036, 0, slatW - 0.14, 0.020, 0.018), [1, 0.92, 0.76], MAT.EMISSIVE, coveEm, 1, 0, false)
+  const coveEm = on >= 0.05
+    ? [1.85 * on, 1.18 * on, 0.44 * on]
+    : [0.12, 0.09, 0.04]
+  renderer.add('sharpBox', TRS(cx, wallH + 0.025 + liftY, backZ + 0.036, 0, slatW - 0.14, 0.020, 0.018), on >= 0.05 ? [1, 0.92, 0.76] : [0.76, 0.74, 0.70], MAT.EMISSIVE, coveEm, 1, 0, false)
   // Slim floating brushed-aluminum linear architectural wash-bar casting warm 3000K wash down oak slats
   const barW = slatW * 0.84
   const washY = wallH + 0.052 + liftY
@@ -1101,14 +1191,18 @@ export function drawWorkshopArchitecture(renderer, grp, opts = {}) {
   renderer.add('bevelBox', TRS(cx, washY, washZ, 0, barW, 0.022, 0.036), frameCol, MAT.ALUMINUM)
   renderer.add('sharpBox', TRS(cx - barW * 0.36, washY, backZ + 0.075, 0, 0.018, 0.016, 0.12), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
   renderer.add('sharpBox', TRS(cx + barW * 0.36, washY, backZ + 0.075, 0, 0.018, 0.016, 0.12), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
-  renderer.add('sharpBox', TRS(cx, washY - 0.013, washZ, 0, barW - 0.08, 0.008, 0.018), [1, 0.94, 0.78], MAT.EMISSIVE, coveEm, 0.96, 0, false)
-  renderer.add('plane', TRS(cx, 0.050 + liftY, backZ + 0.54, 0, slatW * 0.95, 1, 1.24), [1, 1, 1], MAT.GLOW_POOL, coveEm, 0.12 + nightBlend * 0.48, 0, false)
+  renderer.add('sharpBox', TRS(cx, washY - 0.013, washZ, 0, barW - 0.08, 0.008, 0.018), on >= 0.05 ? [1, 0.94, 0.78] : [0.76, 0.74, 0.70], MAT.EMISSIVE, coveEm, 0.96, 0, false)
+  if (on >= 0.05) {
+    const washPoolEm = [1.32 * on, 0.81 * on, 0.30 * on]
+    renderer.add('plane', TRS(cx, 0.050 + liftY, backZ + 0.54, 0, slatW * 0.92, 1, 1.16), [1, 1, 1], MAT.GLOW_POOL, washPoolEm, 0.38 * on, 0, false)
+  }
   renderer.add('sharpBox', TRS(cx, 0.062 + liftY, backZ + 0.035, 0, slatW - 0.24, 0.014, 0.012), [1, 1, 1], MAT.EMISSIVE, [statusColor[0] * 0.65, statusColor[1] * 0.65, statusColor[2] * 0.65], 0.88, 0, false)
 
-  // 3. Glass-Backed Kanban Whiteboard with Colorful Sticky Notes
-  const kbW = Math.min(1.42, Math.max(0.95, slatW * 0.32))
+  // 3. Glass-Backed Kanban Whiteboard with Colorful Sticky Notes (compact spacing on narrow workshops w < 5.5)
+  const isCompact = w < 5.5
+  const kbW = isCompact ? Math.min(1.18, Math.max(0.92, slatW * 0.29)) : Math.min(1.42, Math.max(0.95, slatW * 0.32))
   const kbH = 0.56
-  const kbX = cx + Math.min(0.68, w * 0.14)
+  const kbX = cx + (isCompact ? Math.min(0.76, w * 0.17) : Math.min(0.68, w * 0.14))
   const kbY = 0.72 + liftY
   const kbZ = backZ + 0.045
   renderer.add('bevelBox', TRS(kbX, kbY, kbZ - 0.006, 0, kbW + 0.045, kbH + 0.045, 0.016), frameCol, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
@@ -1128,7 +1222,7 @@ export function drawWorkshopArchitecture(renderer, grp, opts = {}) {
   renderer.add('bevelBox', TRS(kbX + kbW * 0.28, trayY + 0.008, trayZ, 0, 0.085, 0.026, 0.034), PAL.titaniumDark, MAT.TITANIUM, [0, 0, 0], 1, 0, false)
 
   // Minimalist Braun-Style Circular Matte-White Wall Clock (dark 10:10 hands + sweeping orange second hand)
-  const clkX = kbX - kbW * 0.5 - 0.26
+  const clkX = kbX - kbW * 0.5 - (isCompact ? 0.24 : 0.26)
   const clkY = 0.94 + liftY
   const clkZ = backZ + 0.042
   if (clkX > cx - slatW * 0.44) {
@@ -1150,32 +1244,42 @@ export function drawWorkshopArchitecture(renderer, grp, opts = {}) {
     [0.00, 0.15, 3], [0.00, 0.01, 0], [0.00, -0.13, 1],
     [0.34, 0.15, 2], [0.34, 0.01, 2], [0.34, -0.13, 3],
   ]
-  for (const [nx, ny, cIdx] of notes) {
-    renderer.add('sharpBox', TRS(kbX + kbW * nx, kbY + ny, kbZ + 0.014, 0, kbW * 0.18, 0.085, 0.006), stickyColors[cIdx], MAT.CERAMIC, [0, 0, 0], 1, 0, false)
-  }
+  const kbAir = airAt(kbX, kbZ, time)
+  notes.forEach(([nx, ny, cIdx], nIdx) => {
+    const flutter = -(0.010 + kbAir.gust * 0.055 + Math.abs(kbAir.flutter) * 0.45 * (0.5 + 0.5 * Math.sin(time * 4.4 + nIdx * 1.9)))
+    const noteRoot = mat4Translate(kbX + kbW * nx, kbY + ny, kbZ + 0.014 + Math.abs(flutter) * 0.025)
+    renderer.add('sharpBox', localTRS(noteRoot, 0, 0, 0, 0, kbW * 0.18, 0.085, 0.006, flutter, 0), stickyColors[cIdx], MAT.CERAMIC, [0, 0, 0], 1, 0, false)
+  })
 
-  // 4. Warm Oak Floating Wall Shelf beside Kanban Board (books + trailing pothos!)
+  // 4. Warm Oak Floating Wall Shelf beside Kanban Board (guaranteed >= 0.26m gap from wall clock!)
   if (w >= 4.2) {
-    const shX = cx - w * 0.19
+    const shW = isCompact ? Math.min(0.74, w * 0.165) : Math.min(0.95, w * 0.20)
+    let shX = cx - (isCompact ? w * 0.245 : w * 0.19)
+    const maxShRight = clkX - 0.12 - 0.26
+    if (shX + shW * 0.5 > maxShRight) {
+      shX = maxShRight - shW * 0.5
+    }
     const shY = 0.84 + liftY
     const shZ = backZ + 0.095
-    const shW = Math.min(0.95, w * 0.20)
     renderer.add('bevelBox', TRS(shX, shY, shZ, 0, shW, 0.028, 0.14), oakCol, MAT.OAK_WOOD)
     // 4 tiny vertical hardcover books on left of shelf
     const sBooks = [[0.78, 0.38, 0.28], [0.24, 0.46, 0.62], [0.88, 0.74, 0.34], [0.32, 0.54, 0.42]]
     sBooks.forEach((col, i) => {
       renderer.add('bevelBox', TRS(shX - shW * 0.32 + i * 0.055, shY + 0.095, shZ, 0, 0.036, 0.16 + (i % 2) * 0.025, 0.11), col, MAT.CERAMIC, [0, 0, 0], 1, 0, false)
     })
-    // Small ceramic pot + trailing pothos leaves cascading over front edge of shelf!
-    const potX = shX + shW * 0.26
+    // Small ceramic pot + trailing pothos leaves cascading over front edge (linked to airAt!)
+    const potX = shX + shW * 0.24
     renderer.add('ribbedPot', TRS(potX, shY + 0.065, shZ, 0.2, 0.10, 0.10, 0.10), PAL.ceramicIvory, MAT.CERAMIC, [0, 0, 0], 1, 0, false)
-    const pSway = Math.sin(time * 1.5 + cx) * 0.04
-    renderer.add('leafBlade', localTRS(mat4Translate(potX, shY + 0.10, shZ + 0.03), 0, 0, 0, 0.25, 0.24, 0.24, 0.30, 0.82 + pSway, 0), PAL.leafIvy, MAT.LEAF_RICH, [0, 0, 0], 1, 0.4, false)
-    renderer.add('leafBlade', localTRS(mat4Translate(potX + 0.03, shY + 0.09, shZ + 0.04), 0, 0, 0, -0.35, 0.22, 0.22, 0.28, 0.96 + pSway, 0), PAL.leafOlive, MAT.LEAF_RICH, [0, 0, 0], 1, 0.9, false)
-    renderer.add('leafBlade', localTRS(mat4Translate(potX - 0.02, shY + 0.11, shZ), 0, 0, 0, 0.8, 0.18, 0.18, 0.20, -0.35 + pSway, 0), PAL.leafShoot, MAT.LEAF_RICH, [0, 0, 0], 1, 1.3, false)
+    const pAir = airAt(potX, shZ, time, 0.12)
+    const pSway1 = pAir.z * 2.1 + pAir.flutter * 0.85
+    const pSway2 = pAir.z * 2.5 + pAir.flutter * 1.05
+    const pSway3 = pAir.z * 1.4 + pAir.flutter * 0.65
+    renderer.add('leafBlade', localTRS(mat4Translate(potX, shY + 0.10, shZ + 0.03), 0, 0, 0, 0.25, 0.24, 0.24, 0.30, 0.82 - pSway1, pAir.x * 2.0), PAL.leafIvy, MAT.LEAF_RICH, [0, 0, 0], 1, 0.4, false)
+    renderer.add('leafBlade', localTRS(mat4Translate(potX + 0.03, shY + 0.09, shZ + 0.04), 0, 0, 0, -0.35, 0.22, 0.22, 0.28, 0.96 - pSway2, pAir.x * 2.4), PAL.leafOlive, MAT.LEAF_RICH, [0, 0, 0], 1, 0.9, false)
+    renderer.add('leafBlade', localTRS(mat4Translate(potX - 0.02, shY + 0.11, shZ), 0, 0, 0, 0.8, 0.18, 0.18, 0.20, -0.35 + pSway3, -pAir.x * 1.8), PAL.leafShoot, MAT.LEAF_RICH, [0, 0, 0], 1, 1.3, false)
   }
 
-  // 5. Brushed Aluminum Glass Mullions + Apple-Park Frosted Privacy Manifestation Band
+  // 5. Brushed Aluminum Glass Mullions (side glass partitions in animations.js already render the frosted band!)
   const hGlass = 0.72
   const mulCount = Math.max(1, Math.floor(d / 1.8) - 1)
   for (let m = 1; m <= mulCount; m++) {
@@ -1183,10 +1287,6 @@ export function drawWorkshopArchitecture(renderer, grp, opts = {}) {
     renderer.add('bevelBox', TRS(cx - w * 0.5 + 0.04, hGlass * 0.5 + liftY, mz, 0, 0.032, hGlass, 0.032), frameCol, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
     renderer.add('bevelBox', TRS(cx + w * 0.5 - 0.04, hGlass * 0.5 + liftY, mz, 0, 0.032, hGlass, 0.032), frameCol, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
   }
-  // Delicate mid-height frosted manifestation stripe on left & right glass partitions (`uExtra = 1.0`)
-  const bandAlpha = 0.18 + nightBlend * 0.06
-  renderer.add('sharpBox', TRS(cx - w * 0.5 + 0.04, 0.42 + liftY, cz, 0, 0.022, 0.13, d - 0.14), [0.94, 0.96, 0.99], MAT.GLASS, [0, 0, 0], bandAlpha, 1.0, false)
-  renderer.add('sharpBox', TRS(cx + w * 0.5 - 0.04, 0.42 + liftY, cz, 0, 0.022, 0.13, d - 0.14), [0.94, 0.96, 0.99], MAT.GLASS, [0, 0, 0], bandAlpha, 1.0, false)
 
   // 6. Varied Botanical Corner Planter (Back-Left) + Distinct Corner Studio Prop (Back-Right)
   const plantX = cx - w * 0.5 + 0.48
@@ -1202,7 +1302,7 @@ export function drawWorkshopArchitecture(renderer, grp, opts = {}) {
 
   // Distinct studio prop in back-right corner (safely tucked inside back-right behind desk row)
   if (w >= 4.5) {
-    drawWorkshopCornerProp(renderer, cx + w * 0.5 - 0.46, cz - d * 0.5 + 0.48, liftY, variant, nightBlend)
+    drawWorkshopCornerProp(renderer, cx + w * 0.5 - 0.46, cz - d * 0.5 + 0.48, liftY, variant, nightBlend, time)
   }
 }
 

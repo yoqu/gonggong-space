@@ -47,7 +47,8 @@ export function solarPosition(date) {
 }
 
 const SKY_NOON = [2.28, 2.36, 2.5]
-const SKY_LOW = [2.6, 2.18, 1.66]
+const SKY_DAWN = [2.65, 2.38, 1.98]
+const SKY_DUSK = [2.55, 1.68, 1.24]
 const SUN_DIRECT = [3.3, 2.62, 1.86]
 
 /** Everything the renderer and UI need for one moment. */
@@ -57,24 +58,57 @@ export function daylightAt(date) {
   const toSun = [cosEl * Math.sin(az * RAD), Math.sin(el * RAD), -cosEl * Math.cos(az * RAD)]
 
   const day = smooth(-6, 5, el)
+  const nightBlend = 1 - day
   const sky = smooth(-4, 32, el)
-  const golden = day * (1 - smooth(5, 24, el))
+  const sunSide = az < 180 ? 1 : -1
+  const westness = smooth(150, 210, az)
+  const eastness = 1 - westness
+
+  // Separate crisp champagne dawn (east) from moody amber-violet dusk (west), zero at noon & night.
+  const lowSun = day * (1 - smooth(6, 35, el))
+  const dawnBlend = lowSun * eastness
+  const duskBlend = lowSun * westness
+  const golden = Math.max(dawnBlend, duskBlend)
+
   // Direct sun only reaches through north glass while it stands north of the east–west line and low.
   const enters = smooth(0.03, 0.3, Math.cos(az * RAD)) * smooth(0, 4, el) * (1 - smooth(32, 50, el))
 
-  // North skylight: from the window side, leaning a little toward the sun's half of the sky.
-  const skyDir = norm([Math.sign(toSun[0]) * 0.22 * (1 - sky * 0.6), 0.84, -0.62])
+  // North skylight leans east (+0.42) at dawn and west (-0.45) at dusk for strong four-period directionality.
+  const noonDir = [Math.sign(toSun[0] || 1) * 0.09, 0.84, -0.60]
+  const dawnDir = [0.45, 0.74, -0.62]
+  const duskDir = [-0.46, 0.66, -0.60]
+  const skyDir = norm([
+    noonDir[0] * (1 - lowSun) + dawnDir[0] * dawnBlend + duskDir[0] * duskBlend,
+    noonDir[1] * (1 - lowSun) + dawnDir[1] * dawnBlend + duskDir[1] * duskBlend,
+    noonDir[2] * (1 - lowSun) + dawnDir[2] * dawnBlend + duskDir[2] * duskBlend,
+  ])
   const dir = norm(lerp3(skyDir, toSun, enters))
-  const skyRad = lerp3(SKY_NOON, SKY_LOW, golden).map((c) => c * (0.74 + 0.26 * sky))
+
+  const baseSky = [
+    SKY_NOON[0] * (1 - lowSun) + SKY_DAWN[0] * dawnBlend + SKY_DUSK[0] * duskBlend,
+    SKY_NOON[1] * (1 - lowSun) + SKY_DAWN[1] * dawnBlend + SKY_DUSK[1] * duskBlend,
+    SKY_NOON[2] * (1 - lowSun) + SKY_DAWN[2] * dawnBlend + SKY_DUSK[2] * duskBlend,
+  ]
+  const skyScale = 0.84 + 0.16 * sky - 0.08 * duskBlend
+  const skyRad = baseSky.map((c) => c * skyScale)
   const radiance = lerp3(skyRad, SUN_DIRECT, enters)
 
+  // Indoor warm fixtures stay off at noon (0), pre-light warmly at dusk (~0.38), and reach full 1.0 at night.
+  const h = date.getHours() + date.getMinutes() / 60
+  const duskWarmth = Math.max(duskBlend, smooth(16.6, 17.7, h) * westness * day)
+  const lampOn = Math.min(1, Math.max(0, nightBlend + duskWarmth * 0.38 * (1 - nightBlend)))
+
   let phase = '夜间照明'
-  if (day > 0.5) phase = enters > 0.35 ? '阳光斜射入室' : golden > 0.5 ? (az < 180 ? '晨光 · 北窗天光' : '暮色 · 北窗天光') : '北窗天光'
+  if (day > 0.5) phase = enters > 0.35 ? '阳光斜射入室' : golden > 0.45 ? (az < 180 ? '晨光 · 北窗天光' : '暮色 · 北窗天光') : '北窗天光'
   return {
     elevation: el,
     azimuth: az,
-    nightBlend: 1 - day,
+    nightBlend,
     goldenBlend: golden,
+    dawnBlend,
+    duskBlend,
+    sunSide,
+    lampOn,
     dir,
     radiance,
     // North skylight is a large soft source: wide penumbrae; direct sun is crisp.
@@ -87,7 +121,7 @@ export function daylightAt(date) {
 
 function officeVent(date) {
   const h = date.getHours() + date.getMinutes() / 60
-  return 0.25 + 0.75 * smooth(8, 9.5, h) * (1 - smooth(18.5, 20, h))
+  return 0.25 + 0.75 * smooth(7.2, 8.3, h) * (1 - smooth(18.5, 20, h))
 }
 
 /** Preview presets on today's date; `live` follows the clock. */

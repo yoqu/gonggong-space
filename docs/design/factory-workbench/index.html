@@ -4,42 +4,46 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>共工 · 3D 算力工厂总控工作台</title>
-  <link rel="stylesheet" href="./styles.css?v=c2" />
+  <link rel="stylesheet" href="./styles.css?v=c3" />
 </head>
 <body>
   <div class="shell" id="app-shell">
-    <!-- Left NavRail -->
+    <!-- Left NavRail (Sole Primary View Navigation) -->
     <nav class="rail" aria-label="主导航">
       <div class="brand-mark" title="共工 Gonggong">共</div>
-      <button type="button" class="rail-btn" id="btn-collapse-sb" title="展开/收起侧栏">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+      <button type="button" class="rail-btn" id="btn-collapse-sb" aria-label="展开/收起侧栏" aria-expanded="true" title="展开/收起侧栏" data-tip="展开/收起侧栏">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
       </button>
-      <button type="button" class="rail-btn" data-view-btn="floor" aria-selected="true" title="3D 无限园区总控">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 17l9 5 9-5"/><path d="M3 12l9 5 9-5"/></svg>
-        <span class="rail-badge" id="rail-alert-badge">2</span>
+      <button type="button" class="rail-btn" data-view-btn="floor" aria-label="总控园区" aria-current="page" title="总控园区 · 3D 无限园区总控" data-tip="总控园区">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 17l9 5 9-5"/><path d="M3 12l9 5 9-5"/></svg>
+        <span class="rail-badge" id="rail-alert-badge" hidden>0</span>
       </button>
-      <button type="button" class="rail-btn" data-view-btn="studio" aria-selected="false" title="25 款手办陈列馆与材质精修台">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 9v3M15 9v3M7 16v4M11 16v4M13 16v4M17 16v4"/></svg>
+      <button type="button" class="rail-btn" data-view-btn="studio" aria-label="手办陈列馆 (25)" title="手办陈列馆 (25) · 360° 精修台与展架" data-tip="手办陈列馆 (25)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 9v3M15 9v3M7 16v4M11 16v4M13 16v4M17 16v4"/></svg>
       </button>
-      <button type="button" class="rail-btn" data-view-btn="blueprints" aria-selected="false" title="平面蓝图与 Tripo 管线">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+      <button type="button" class="rail-btn" data-view-btn="blueprints" aria-label="设定图与 3D 管线" title="设定图与 3D 管线参考" data-tip="设定图与管线">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
       </button>
       <div class="rail-spacer"></div>
     </nav>
 
     <!-- Left Sidebar: Team -> Owner Filter -> Active Groups & Threads + Living Lounge Summary -->
-    <aside class="sidebar" id="sidebar">
+    <aside class="sidebar" id="sidebar" aria-label="群聊工坊侧栏">
       <div class="sb-head">
         <div class="sb-top-row">
-          <div class="select-wrap">
+          <div class="select-wrap" id="team-select-wrap">
             <select class="team-select" id="team-select" aria-label="切换团队">
               <option value="all">全部团队</option>
             </select>
             <svg class="select-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
           </div>
+          <div class="team-static-title" id="team-static-title" hidden></div>
         </div>
-        <div class="owner-filter-row" id="owner-filters">
-          <button type="button" class="filter-chip" data-owner="all" aria-pressed="true">全团队</button>
+        <div class="owner-filter-wrap">
+          <div class="owner-filter-row" id="owner-filters">
+            <button type="button" class="filter-chip" data-owner="all" aria-pressed="true">全团队</button>
+          </div>
+          <div class="owner-more-pop" id="owner-more-pop" role="menu" aria-label="更多成员筛选" hidden></div>
         </div>
       </div>
 
@@ -52,7 +56,7 @@
             <span class="dot dot--lounge"></span>
             休闲茶歇区
           </span>
-          <span class="pill pill--lounge" id="sb-lounge-pill">休闲中 12 · 候场隐藏 +0</span>
+          <span class="pill pill--lounge" id="sb-lounge-pill">休闲中 12 · 候场 +0</span>
         </div>
         <div class="sb-lounge-sub" id="sb-lounge-sub">满员 12 席动态轮换 · 出工自动从候场池补位</div>
         <div class="sb-lounge-actions">
@@ -68,31 +72,25 @@
       <div id="labels-layer" class="labels-layer"></div>
       <div id="hover-tooltip" class="hover-tooltip" hidden></div>
 
-      <!-- Top Pane Liquid-Glass HUD -->
-      <header class="hud-top">
+      <!-- Top Pane Liquid-Glass HUD (Strictly Single-Row, View-Aware) -->
+      <header class="hud-top" id="hud-top">
         <div class="hud-left-cluster">
-          <div class="glass-bar" role="tablist">
-            <button type="button" class="seg-btn" data-view-btn="floor" aria-pressed="true">总控园区</button>
-            <button type="button" class="seg-btn" data-view-btn="studio" aria-pressed="false">手办陈列馆 (25)</button>
-            <button type="button" class="seg-btn" data-view-btn="blueprints" aria-pressed="false">设定图与 Tripo</button>
-          </div>
-
           <div class="glass-bar" id="studio-submode-bar" hidden aria-label="手办陈列馆视图模式">
             <button type="button" class="seg-btn" data-studio-mode="hero" aria-pressed="true">单款 360° 精修台</button>
             <button type="button" class="seg-btn" data-studio-mode="shelf" aria-pressed="false">全员 25 款陈列展架</button>
           </div>
 
           <div class="glass-bar telemetry" id="hud-telemetry">
-            <div class="metric"><span class="metric-lbl">总 Bot</span><span class="metric-val" id="m-total">0</span></div>
+            <div class="metric" id="m-total-wrap" title="团队在线与待命 Bot 总数（按 Bot 去重）"><span class="metric-lbl">总 Bot</span><span class="metric-val" id="m-total">0</span></div>
             <div class="sep-v"></div>
-            <div class="metric"><span class="metric-lbl">施工</span><span class="metric-val metric-val--accent" id="m-active">0</span></div>
+            <div class="metric" id="m-active-wrap" title="当前在群工坊中并行施工的工位槽数"><span class="metric-lbl">施工</span><span class="metric-val metric-val--accent" id="m-active">0 槽</span></div>
             <div class="sep-v"></div>
-            <div class="metric"><span class="metric-lbl">休闲/候场</span><span class="metric-val" id="m-idle">12 / +0</span></div>
+            <div class="metric"><span class="metric-lbl"><span class="metric-lbl--full">休闲/候场</span><span class="metric-lbl--short">休闲</span></span><span class="metric-val" id="m-idle">12 / +0</span></div>
             <div class="sep-v"></div>
-            <div class="metric"><span class="metric-lbl">群工坊</span><span class="metric-val" id="m-groups">0</span></div>
+            <div class="metric"><span class="metric-lbl"><span class="metric-lbl--full">群工坊</span><span class="metric-lbl--short">工坊</span></span><span class="metric-val" id="m-groups">0</span></div>
             <button type="button" class="alert-jump" id="alert-jump" hidden>
               <span class="dot dot--approval"></span>
-              <span id="alert-jump-text">待处理 0 项 · 定位</span>
+              <span id="alert-jump-text">待处理 0 项</span>
             </button>
           </div>
         </div>
@@ -103,17 +101,22 @@
             <button type="button" class="seg-btn" data-nav-mode="orbit" aria-pressed="false" title="左键拖拽旋转视角，右键/Shift平移画面">旋转</button>
           </div>
 
-          <div class="glass-bar" aria-label="视角预设">
+          <div class="glass-bar" aria-label="视角与日照" id="cam-light-bar">
             <button type="button" class="seg-btn" data-cam="macro">全局</button>
             <button type="button" class="seg-btn" data-cam="meso">街区</button>
             <button type="button" class="seg-btn" data-cam="lounge">休闲区</button>
             <div class="sep-v"></div>
             <button type="button" class="seg-btn" data-light="live" aria-pressed="true" title="按当前时间模拟成都日照（办公室坐南朝北）">实时</button>
-            <button type="button" class="seg-btn" data-light="morning" aria-pressed="false" title="预览今天 08:18">晨</button>
-            <button type="button" class="seg-btn" data-light="noon" aria-pressed="false" title="预览今天 13:00">午</button>
-            <button type="button" class="seg-btn" data-light="dusk" aria-pressed="false" title="预览今天 17:36">暮</button>
-            <button type="button" class="seg-btn" data-light="night" aria-pressed="false" title="预览今天 21:30">夜</button>
+            <button type="button" class="seg-btn" data-light="morning" aria-pressed="false" title="预览今天 08:18 晨光">晨</button>
+            <button type="button" class="seg-btn" data-light="noon" aria-pressed="false" title="预览今天 13:00 日间">午</button>
+            <button type="button" class="seg-btn" data-light="dusk" aria-pressed="false" title="预览今天 17:36 暮色">暮</button>
+            <button type="button" class="seg-btn" data-light="night" aria-pressed="false" title="预览今天 21:30 夜间">夜</button>
             <span class="sun-chip" id="sun-chip" aria-live="polite"></span>
+          </div>
+
+          <div class="glass-bar" aria-label="影棚灯光模式" id="studio-light-bar" hidden>
+            <button type="button" class="seg-btn" data-studio-light="day" aria-pressed="true" title="高调明亮白底摄影棚">影棚白</button>
+            <button type="button" class="seg-btn" data-studio-light="dark" aria-pressed="false" title="暗房聚光灯陈列氛围">暗房展示</button>
           </div>
         </div>
       </header>
@@ -127,11 +130,19 @@
       <!-- Right Inspector Drawer -->
       <section class="inspector run-tab" id="inspector" aria-label="运行详情" hidden></section>
 
-      <!-- Interactive Global Minimap Radar -->
+      <!-- Interactive Global Minimap Radar + Compact Narrow-Viewport Toggle -->
+      <button type="button" class="glass-bar minimap-toggle" id="minimap-toggle" aria-label="展开园区雷达" aria-expanded="false" hidden>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3M21 12h-3"/></svg>
+        <span>雷达</span>
+      </button>
+
       <aside class="minimap-card" id="minimap-card" aria-label="全局无限园区雷达小地图">
         <div class="minimap-head">
           <span class="minimap-title">园区雷达</span>
-          <span class="minimap-stats" id="minimap-stats">无限平面</span>
+          <div class="minimap-head-right">
+            <span class="minimap-stats" id="minimap-stats">无限平面</span>
+            <button type="button" class="minimap-collapse-btn" id="btn-minimap-collapse" aria-label="收起园区雷达" title="收起雷达">–</button>
+          </div>
         </div>
         <canvas id="minimap-canvas" class="minimap-canvas" width="204" height="148"></canvas>
         <div class="minimap-legend">
@@ -152,42 +163,42 @@
       </aside>
 
       <!-- Studio Mode Right Panel -->
-      <section class="studio-panel" id="studio-panel" hidden>
+      <section class="studio-panel" id="studio-panel" hidden aria-label="手办材质与动作控制">
         <div class="studio-hero-head">
           <div class="insp-title-row">
             <span class="insp-title" id="studio-fig-title">Claude Code (Clawd)</span>
             <span class="pill pill--running" id="studio-fig-badge">Agent</span>
           </div>
-          <div class="insp-meta" id="studio-fig-meta">Anthropic · 哑光潮玩 Vinyl · 四足分离微倒角</div>
+          <div class="insp-meta" id="studio-fig-meta">Anthropic · 哑光潮玩涂装 · 四足分离微倒角</div>
           <div class="studio-glb-row" id="studio-glb-row">
-            <span class="pill pill--glb" id="studio-glb-badge">加载 Blender GLB…</span>
-            <span class="glb-tri-count" id="studio-glb-tris">等待网格上传</span>
+            <span class="pill pill--glb" id="studio-glb-badge">加载 3D 模型中…</span>
+            <span class="glb-tri-count" id="studio-glb-tris">正在读取模型细节…</span>
           </div>
         </div>
         <div>
           <div class="sec-label">
-            <span>PBR 材质套壳切换</span>
+            <span>手办质感切换</span>
             <span id="studio-finish-hint">原厂精选</span>
           </div>
           <div class="finish-grid">
-            <button type="button" class="seg-btn" data-finish="default" aria-pressed="true">默认精选</button>
-            <button type="button" class="seg-btn" data-finish="vinyl" aria-pressed="false">哑光 Vinyl</button>
-            <button type="button" class="seg-btn" data-finish="ceramic" aria-pressed="false">釉面 Ceramic</button>
-            <button type="button" class="seg-btn" data-finish="crystal" aria-pressed="false">晶透 Crystal</button>
-            <button type="button" class="seg-btn" data-finish="metal" aria-pressed="false">阳极钛金 Metal</button>
+            <button type="button" class="seg-btn" data-finish="default" aria-pressed="true">原厂精选</button>
+            <button type="button" class="seg-btn" data-finish="vinyl" aria-pressed="false">哑光涂装</button>
+            <button type="button" class="seg-btn" data-finish="ceramic" aria-pressed="false">釉面陶瓷</button>
+            <button type="button" class="seg-btn" data-finish="crystal" aria-pressed="false">晶透水晶</button>
+            <button type="button" class="seg-btn" data-finish="metal" aria-pressed="false">阳极钛金</button>
           </div>
         </div>
         <div>
-          <div class="sec-label">动作状态测试 (Animation Clips)</div>
+          <div class="sec-label">动作状态预览</div>
           <div class="clip-grid">
-            <button type="button" class="seg-btn" data-clip="idle" aria-pressed="true">Idle 待命呼吸</button>
-            <button type="button" class="seg-btn" data-clip="walk" aria-pressed="false">Walk 小跑巡检</button>
-            <button type="button" class="seg-btn" data-clip="typing" aria-pressed="false">Work 编码施工</button>
-            <button type="button" class="seg-btn" data-clip="approval" aria-pressed="false">Raise 举牌待审</button>
-            <button type="button" class="seg-btn" data-clip="question" aria-pressed="false">Question 提问</button>
-            <button type="button" class="seg-btn" data-clip="done" aria-pressed="false">Done 雀跃庆祝</button>
-            <button type="button" class="seg-btn" data-clip="error" aria-pressed="false">Error 故障告警</button>
-            <button type="button" class="seg-btn" data-clip="sip_coffee" aria-pressed="false">Sip Coffee 茶歇</button>
+            <button type="button" class="seg-btn" data-clip="idle" aria-pressed="true">待命呼吸</button>
+            <button type="button" class="seg-btn" data-clip="walk" aria-pressed="false">小跑巡检</button>
+            <button type="button" class="seg-btn" data-clip="typing" aria-pressed="false">编码施工</button>
+            <button type="button" class="seg-btn" data-clip="approval" aria-pressed="false">举牌待审</button>
+            <button type="button" class="seg-btn" data-clip="question" aria-pressed="false">提问互动</button>
+            <button type="button" class="seg-btn" data-clip="done" aria-pressed="false">雀跃庆祝</button>
+            <button type="button" class="seg-btn" data-clip="error" aria-pressed="false">故障告警</button>
+            <button type="button" class="seg-btn" data-clip="sip_coffee" aria-pressed="false">端杯茶歇</button>
           </div>
         </div>
         <div>
@@ -195,19 +206,19 @@
             <span>涂装色卡微调</span>
             <button type="button" class="link-mini" id="btn-reset-tint">还原原厂色</button>
           </div>
-          <div class="swatch-row">
-            <button type="button" class="swatch swatch--origin" data-swatch="" aria-checked="true" title="原厂配色">原</button>
-            <button type="button" class="swatch" style="background:#d97757" data-swatch="#d97757" aria-checked="false"></button>
-            <button type="button" class="swatch" style="background:#5c8eff" data-swatch="#5c8eff" aria-checked="false"></button>
-            <button type="button" class="swatch" style="background:#2ea99d" data-swatch="#2ea99d" aria-checked="false"></button>
-            <button type="button" class="swatch" style="background:#6d5bd0" data-swatch="#6d5bd0" aria-checked="false"></button>
-            <button type="button" class="swatch" style="background:#d4a259" data-swatch="#d4a259" aria-checked="false"></button>
-            <button type="button" class="swatch" style="background:#343844" data-swatch="#343844" aria-checked="false"></button>
+          <div class="swatch-row" role="radiogroup" aria-label="手办涂装色卡">
+            <button type="button" class="swatch swatch--origin" role="radio" data-swatch="" aria-checked="true" aria-label="原厂配色" title="原厂配色">原</button>
+            <button type="button" class="swatch" role="radio" style="background:#d97757" data-swatch="#d97757" aria-checked="false" aria-label="陶土橙" title="陶土橙"></button>
+            <button type="button" class="swatch" role="radio" style="background:#5c8eff" data-swatch="#5c8eff" aria-checked="false" aria-label="电光蓝" title="电光蓝"></button>
+            <button type="button" class="swatch" role="radio" style="background:#2ea99d" data-swatch="#2ea99d" aria-checked="false" aria-label="松石青" title="松石青"></button>
+            <button type="button" class="swatch" role="radio" style="background:#6d5bd0" data-swatch="#6d5bd0" aria-checked="false" aria-label="深紫" title="深紫"></button>
+            <button type="button" class="swatch" role="radio" style="background:#d4a259" data-swatch="#d4a259" aria-checked="false" aria-label="暖金" title="暖金"></button>
+            <button type="button" class="swatch" role="radio" style="background:#343844" data-swatch="#343844" aria-checked="false" aria-label="曜石黑" title="曜石黑"></button>
           </div>
         </div>
-        <div style="display:flex;gap:6px">
-          <button type="button" class="act-btn" id="btn-explode" style="flex:1;justify-content:center">爆炸拆解视图</button>
-          <button type="button" class="act-btn act-btn--primary" id="btn-export-glb" style="flex:1.25;justify-content:center">导出当前手办 .glb</button>
+        <div class="studio-panel-actions">
+          <button type="button" class="act-btn" id="btn-explode" aria-pressed="false">爆炸拆解视图</button>
+          <button type="button" class="act-btn act-btn--primary" id="btn-export-glb">导出当前手办 .glb</button>
         </div>
       </section>
 
@@ -217,9 +228,9 @@
           <span class="shelf-hint">点击任意手办进入 360° 精修台</span>
           <div class="sep-v"></div>
           <button type="button" class="seg-btn" data-finish="default" aria-pressed="true">原厂精选</button>
-          <button type="button" class="seg-btn" data-finish="vinyl" aria-pressed="false">哑光 Vinyl</button>
-          <button type="button" class="seg-btn" data-finish="ceramic" aria-pressed="false">釉面 Ceramic</button>
-          <button type="button" class="seg-btn" data-finish="crystal" aria-pressed="false">晶透 Crystal</button>
+          <button type="button" class="seg-btn" data-finish="vinyl" aria-pressed="false">哑光涂装</button>
+          <button type="button" class="seg-btn" data-finish="ceramic" aria-pressed="false">釉面陶瓷</button>
+          <button type="button" class="seg-btn" data-finish="crystal" aria-pressed="false">晶透水晶</button>
           <button type="button" class="seg-btn" data-finish="metal" aria-pressed="false">阳极钛金</button>
         </div>
       </div>
@@ -232,29 +243,35 @@
           <button type="button" class="act-btn" id="act-complete-return">✓ 完成任务回休闲区</button>
           <button type="button" class="act-btn" id="act-dup-bot">⧉ 跨群并发复制</button>
           <button type="button" class="act-btn act-btn--amber" id="act-cycle-edge">⚡ 模拟异常/审批</button>
+          <button type="button" class="act-btn act-btn--subtle" id="act-reset-demo" hidden title="恢复为初始园区状态">↺ 重置</button>
         </div>
         <div class="glass-bar cam-hint" id="lod-indicator">左键平移 · 右键旋转 · 滚轮缩放 · 拖拽工坊可重排</div>
       </footer>
 
       <!-- Blueprints Tab -->
-      <section class="blueprints-view" id="blueprints-view" hidden>
+      <section class="blueprints-view" id="blueprints-view" hidden aria-label="设定图与 3D 管线参考">
         <div class="bp-container">
+          <header class="bp-page-head">
+            <h1 class="bp-page-title">园区平面设定图与 3D 建模管线</h1>
+            <p class="bp-page-sub">点击任意参考图可全屏放大并使用 ← / → 键切换浏览，支持一键下载原图与导出本地建模配置</p>
+          </header>
+
           <div class="bp-grid-hero">
             <article class="bp-card">
-              <img src="./assets/05_v3_scalable_multitask_campus_1795827827701.jpg" data-zoom-src="./assets/05_v3_scalable_multitask_campus_1795827827701.jpg" alt="大规模多群多话题园区参考图" />
+              <img src="./assets/05_v3_scalable_multitask_campus_1795827827701.jpg" data-zoom-src="./assets/05_v3_scalable_multitask_campus_1795827827701.jpg" data-zoom-title="01 · 无限扩展群聊工坊 + 活性休闲区（12 席动态候场补位）" tabindex="0" role="button" alt="大规模多群多话题园区参考图" />
               <div class="bp-caption">
                 <div>
-                  <strong>01 · 无限扩展群聊工坊 + 活性休闲区（12席动态候场补位）</strong>
-                  <span>已移除待命方阵；同名 Bot 跨群直接以独立实体并行施工，零光纤连线</span>
+                  <strong>01 · 无限扩展群聊工坊 + 活性休闲区（12 席动态候场补位）</strong>
+                  <span>同名 Bot 跨群并行施工，清晰独立呈现；休闲区自动动态补位</span>
                 </div>
                 <a class="act-btn" href="./assets/05_v3_scalable_multitask_campus_1795827827701.jpg" download>下载原图</a>
               </div>
             </article>
             <article class="bp-card">
-              <img src="./assets/04_v2_team_campus_masterplan_final_1795826794390.jpg" data-zoom-src="./assets/04_v2_team_campus_masterplan_final_1795826794390.jpg" alt="群聊工坊话题圆桌与休闲区特写" />
+              <img src="./assets/04_v2_team_campus_masterplan_final_1795826794390.jpg" data-zoom-src="./assets/04_v2_team_campus_masterplan_final_1795826794390.jpg" data-zoom-title="02 · 工坊内部微距：代码仓核心 + 话题圆桌围坐 + 悬浮计划板 + 茶歇区" tabindex="0" role="button" alt="群聊工坊话题圆桌与休闲区特写" />
               <div class="bp-caption">
                 <div>
-                  <strong>02 · 工坊内部微距：REPO CORE + 话题圆桌围坐 + 悬浮 Todo 板 + 茶歇区</strong>
+                  <strong>02 · 工坊内部微距：代码仓核心 + 话题圆桌围坐 + 悬浮计划板 + 茶歇区</strong>
                   <span>支持在无限地面上自由拖拽重排任意群聊工坊，并附带全局雷达小地图</span>
                 </div>
                 <a class="act-btn" href="./assets/04_v2_team_campus_masterplan_final_1795826794390.jpg" download>下载原图</a>
@@ -264,21 +281,21 @@
 
           <div class="bp-grid-tripo">
             <article class="bp-card">
-              <img src="./assets/03_clawd_figurine_turnaround_sheet_1795769874396.jpg" data-zoom-src="./assets/03_clawd_figurine_turnaround_sheet_1795769874396.jpg" alt="Clawd 三视图" />
+              <img src="./assets/03_clawd_figurine_turnaround_sheet_1795769874396.jpg" data-zoom-src="./assets/03_clawd_figurine_turnaround_sheet_1795769874396.jpg" data-zoom-title="03 · Claude Code (Clawd) 微缩手办正/侧/背设定集" tabindex="0" role="button" alt="Clawd 三视图" />
               <div class="bp-caption">
                 <div><strong>03 · Claude Code (Clawd) 微缩手办正/侧/背设定集</strong><span>保留四足短腿与背部星芒铭牌</span></div>
                 <a class="act-btn" href="./assets/03_clawd_figurine_turnaround_sheet_1795769874396.jpg" download>下载设定图</a>
               </div>
             </article>
             <article class="bp-card">
-              <img src="./assets/02b_clawd_tripo_4leg_front.png" data-zoom-src="./assets/02b_clawd_tripo_4leg_front.png" alt="Tripo 正面" />
+              <img src="./assets/02b_clawd_tripo_4leg_front.png" data-zoom-src="./assets/02b_clawd_tripo_4leg_front.png" data-zoom-title="Tripo 正视图 (Front) · 1:1 正交无透视" tabindex="0" role="button" alt="Tripo 正面" />
               <div class="bp-caption">
                 <div><strong>Tripo 正视图 (Front)</strong><span>1:1 正交无透视</span></div>
                 <a class="act-btn" href="./assets/02b_clawd_tripo_4leg_front.png" download>下载 PNG</a>
               </div>
             </article>
             <article class="bp-card">
-              <img src="./assets/02c_clawd_tripo_4leg_back.png" data-zoom-src="./assets/02c_clawd_tripo_4leg_back.png" alt="Tripo 背面" />
+              <img src="./assets/02c_clawd_tripo_4leg_back.png" data-zoom-src="./assets/02c_clawd_tripo_4leg_back.png" data-zoom-title="Tripo 背视图 (Back) · 星芒 + 铭牌 + Type-C" tabindex="0" role="button" alt="Tripo 背面" />
               <div class="bp-caption">
                 <div><strong>Tripo 背视图 (Back)</strong><span>星芒 + 铭牌 + Type-C</span></div>
                 <a class="act-btn" href="./assets/02c_clawd_tripo_4leg_back.png" download>下载 PNG</a>
@@ -288,21 +305,21 @@
 
           <div class="mcp-card">
             <div>
-              <strong style="font-size:13.5px;display:block;margin-bottom:6px">Tripo MCP + Blender 5.2.1 本机精修流水线配置</strong>
+              <strong style="font-size:13.5px;display:block;margin-bottom:6px">Tripo 3D 建模与 Blender 精修工作流配置</strong>
               <p style="margin:0 0 10px;color:var(--label-secondary);font-size:12px">
-                填入 <code>TRIPO_API_KEY</code> 后即可将正/背双视图自动生成 PBR 网格并送入本机 Blender 5.2.1 精修：
+                填入 <code>TRIPO_API_KEY</code> 后，可将正/背双视图自动生成 3D 材质模型并导入本机 Blender 进行细节精修：
               </p>
               <button type="button" class="act-btn act-btn--primary" id="btn-copy-mcp">复制 mcp.json 配置</button>
             </div>
             <pre id="mcp-json">{
   "mcpServers": {
     "tripo-mcp": {
-      "command": "/Users/yoqu/.local/bin/uvx",
+      "command": "uvx",
       "args": ["tripo-mcp"],
       "env": { "TRIPO_API_KEY": "tsk_在此填入你的密钥" }
     },
     "blender": {
-      "command": "/Users/yoqu/.local/bin/uvx",
+      "command": "uvx",
       "args": ["blender-mcp"]
     }
   }
@@ -313,7 +330,17 @@
     </main>
   </div>
 
-  <div class="lightbox" id="lightbox" hidden><img id="lightbox-img" alt="预览大图" /></div>
-  <script type="module" src="./app.js?v=c2"></script>
+  <!-- Global App Toast with Undo Support -->
+  <div id="app-toast" class="app-toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Upgraded Lightbox Modal -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="大图预览" hidden>
+    <button type="button" class="lightbox__close" id="lightbox-close" aria-label="关闭预览" title="关闭 (Esc)">✕</button>
+    <button type="button" class="lightbox__nav lightbox__nav--prev" id="lightbox-prev" aria-label="上一张" title="上一张 (←)">‹</button>
+    <img id="lightbox-img" alt="预览大图" />
+    <button type="button" class="lightbox__nav lightbox__nav--next" id="lightbox-next" aria-label="下一张" title="下一张 (→)">›</button>
+    <div class="lightbox__cap" id="lightbox-cap"></div>
+  </div>
+  <script type="module" src="./app.js?v=c3"></script>
 </body>
 </html>

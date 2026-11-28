@@ -1,7 +1,8 @@
-import { drawLoungeFurniture } from './decor.js?v=c2'
-import { AGENT_FIGURINE_META, drawAgentFigurine } from './figurines_agents.js?v=c2'
-import { ROLE_FIGURINE_META, drawRoleFigurine } from './figurines_roles.js?v=c2'
-import { ensureGLBLoaded, getGLBModel, resolveGLBMaterial } from './glb_loader.js?v=c2'
+import { airAt } from './breeze.js?v=c3'
+import { drawLoungeFurniture } from './decor.js?v=c3'
+import { AGENT_FIGURINE_META, drawAgentFigurine } from './figurines_agents.js?v=c3'
+import { ROLE_FIGURINE_META, drawRoleFigurine } from './figurines_roles.js?v=c3'
+import { ensureGLBLoaded, getGLBModel, resolveGLBMaterial } from './glb_loader.js?v=c3'
 import {
   MAT,
   TRS,
@@ -12,7 +13,7 @@ import {
   mat4RotateZ,
   mat4Scale,
   mat4Translate,
-} from './renderer.js?v=c2'
+} from './renderer.js?v=c3'
 
 export { AGENT_FIGURINE_META, ROLE_FIGURINE_META }
 export const ALL_FIGURINE_META = [...AGENT_FIGURINE_META, ...ROLE_FIGURINE_META]
@@ -121,28 +122,34 @@ export function drawGLBFigurine(renderer, model, opts = {}) {
   const ex = Math.max(0, Math.min(1, explode || 0))
   const ceramicCol = [0.94, 0.93, 0.90]
 
-  // Grounded contact shadow / soft AO disc beneath feet
+  const isSofaSeat = Boolean(ownerRingColor) && (action === 'bench_swing' || (baseY > 0.13 && baseY < 0.34))
+
+  // Grounded contact shadow / soft AO disc beneath feet (or cushion surface when seated on sofa)
   if (ex < 0.05) {
-    const shScale = 1.12 * scale
+    const shScale = (isSofaSeat ? 0.78 : 1.12) * scale
+    const shY = isSofaSeat ? Math.max(baseY + 0.011, 0.303) : baseY + 0.011
     renderer.add(
       'plane',
-      TRS(x, baseY + 0.011, z, 0, shScale, 1, shScale * 0.92),
+      TRS(x, shY, z, 0, shScale, 1, shScale * 0.92),
       [0, 0, 0],
       MAT.SHADOW_BLOB,
       [0, 0, 0],
-      dimmed ? 0.14 : 0.34,
+      dimmed ? 0.14 : isSofaSeat ? 0.26 : 0.34,
       0,
       false,
     )
   }
 
-  // Owner identity floor halo ring + selection/hover highlight
+  // Owner identity floor halo ring (slim & tucked cleanly onto cushion for sofa-seated bots so it never clips wood frame)
   if (ownerRingColor && ex < 0.05) {
     const ringEm = dimmed ? [0, 0, 0] : ownerRingColor
-    const ringR = (isMe ? 0.84 : 0.74) * scale
+    const ringR = (isSofaSeat ? (isMe ? 0.44 : 0.39) : isMe ? 0.84 : 0.74) * scale
+    const ringY = isSofaSeat ? Math.max(baseY, 0.285) + 0.020 : baseY + 0.018
+    const ringZ = isSofaSeat ? z - 0.04 : z
+    const ringH = (isSofaSeat ? 0.32 : 0.55) * scale
     renderer.add(
       'thinTorus',
-      TRS(x, baseY + 0.018, z, 0, ringR, 0.55 * scale, ringR),
+      TRS(x, ringY, ringZ, 0, ringR, ringH, ringR),
       dimmed ? [0.6, 0.6, 0.6] : [0.95, 0.95, 0.95],
       dimmed ? MAT.ALUMINUM : MAT.EMISSIVE,
       ringEm,
@@ -334,7 +341,7 @@ export function drawGLBFigurine(renderer, model, opts = {}) {
       break
     }
     case 'bench_swing': {
-      sittingOffset = -0.05
+      sittingOffset = 0.0
       bobY = Math.sin(t * 2.4) * 0.008
       const sw = Math.sin(t * 4.2) * 0.34
       legLX = -0.82 + sw
@@ -400,7 +407,10 @@ export function drawGLBFigurine(renderer, model, opts = {}) {
     const slotM = slotMatrices[part.slot] || slotMatrices.Body
     const m = mat4Mul(slotM, part.worldMatrix)
     const mat = resolveGLBMaterial(part, { finishOverride, tintHex, dimmed })
-    renderer.add(part.meshName, m, mat.color, mat.matType, mat.emissive, mat.alpha, 0, mat.castShadow)
+    const castShadow = lod === 'low'
+      ? mat.castShadow && part.slot === 'Body' && !part.mat?.isEyeOrGlow
+      : mat.castShadow
+    renderer.add(part.meshName, m, mat.color, mat.matType, mat.emissive, mat.alpha, 0, castShadow)
   }
 
   if (dimmed) return
@@ -410,43 +420,45 @@ export function drawGLBFigurine(renderer, model, opts = {}) {
   const upper = mat4Mul(slotMatrices.Body, mat4Translate(0, topY - 0.34, 0))
 
   if (lod === 'low') {
-    if (action === 'approval_raise') {
-      const bp = 0.72 + 0.28 * Math.sin(t * 6.0)
-      renderer.add('sphere', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.66, 0), mat4Scale(0.24, 0.24, 0.24))), [1, 0.82, 0.25], MAT.EMISSIVE, [3.4 * bp, 1.65 * bp, 0.12], 0.96, 0, false)
-    } else if (action === 'question_ask') {
-      const qBob = Math.abs(Math.sin(t * 3.8)) * 0.12
-      renderer.add('sphere', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.66 + qBob, 0), mat4Scale(0.26, 0.26, 0.26))), [0.82, 0.62, 1.0], MAT.EMISSIVE, [1.75, 0.65, 3.25], 0.96, 0, false)
+    if (action === 'approval_raise' || action === 'question_ask' || action === 'workspace_confirm') {
+      const bp = 0.72 + 0.28 * Math.sin(t * 5.2)
+      const em = action === 'approval_raise'
+        ? [2.35 * bp, 1.25 * bp, 0.16]
+        : [2.25 * bp, 1.48 * bp, 0.24]
+      renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.44, 0), mat4Scale(0.32, 0.32, 0.32))), [1, 0.88, 0.45], MAT.EMISSIVE, em, 0.72, 0, false)
+      renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.46, 0), mat4Scale(0.11, 0.11, 0.11))), [1, 0.86, 0.36], MAT.EMISSIVE, em, 0.90, 0, false)
     } else if (action === 'error_spark' || action === 'auth_expired') {
-      renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.68, 0), mat4Scale(0.32, 0.32, 0.32))), [1, 0.25, 0.2], MAT.EMISSIVE, [3.5, 0.25, 0.2], 1, 0, false)
+      renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.48, 0), mat4Scale(0.20, 0.20, 0.20))), [1, 0.28, 0.22], MAT.EMISSIVE, [2.85, 0.25, 0.20], 0.95, 0, false)
     }
     return
   }
 
   if (action === 'approval_raise') {
-    const bp = 0.7 + 0.3 * Math.sin(t * 6.4)
-    const orbY = 0.62 + Math.sin(t * 4.0) * 0.05
-    renderer.add('sphere', mat4Mul(upper, mat4Mul(mat4Translate(0, orbY, 0), mat4Scale(0.22, 0.22, 0.22))), [1, 0.82, 0.22], MAT.EMISSIVE, [3.4 * bp, 1.65 * bp, 0.12], 0.96, 0, false)
-    const haloR = 0.42 + ((t * 0.65) % 1.0) * 0.24
-    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, orbY, 0), mat4Scale(haloR, haloR, haloR))), [1, 0.85, 0.3], MAT.EMISSIVE, [3.0 * bp, 1.45 * bp, 0.1], (1.0 - ((t * 0.65) % 1.0)) * 0.82, 0, false)
+    const bp = 0.72 + 0.28 * Math.sin(t * 5.8)
+    const wave = (t * 0.65) % 1.0
+    const badgeY = 0.44 + Math.sin(t * 3.6) * 0.025
+    const ambEm = [2.35 * bp, 1.25 * bp, 0.16]
+    renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(0, badgeY, 0), mat4Mul(mat4RotateY(t * 1.6), mat4Scale(0.095, 0.115, 0.095)))), [1, 0.85, 0.32], MAT.EMISSIVE, ambEm, 0.92, 0, false)
+    const haloR = 0.26 + wave * 0.16
+    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, badgeY - 0.01, 0), mat4Scale(haloR, haloR, haloR))), [1, 0.86, 0.36], MAT.EMISSIVE, ambEm, (1.0 - wave) * 0.64, 0, false)
   } else if (action === 'thinking') {
     const ringN = effortCount(effort)
     for (let r = 0; r < ringN; r++) {
-      const rr = 0.26 + r * 0.15
-      const yOff = 0.48 + r * 0.12 + Math.sin(t * 2.5 + r) * 0.03
-      const tilt = r % 2 === 0 ? 0.22 : -0.22
+      const rr = 0.22 + r * 0.11
+      const yOff = 0.40 + r * 0.08 + Math.sin(t * 2.5 + r) * 0.02
+      const tilt = r % 2 === 0 ? 0.20 : -0.20
       const spin = t * (1.4 + r * 0.55) * (r % 2 === 0 ? 1 : -1)
       const m = mat4Mul(upper, mat4Mul(mat4Translate(0, yOff, 0), mat4Mul(mat4RotateY(spin), mat4Mul(mat4RotateX(tilt), mat4Scale(rr, rr, rr)))))
-      renderer.add('thinTorus', m, [0.75, 0.78, 1.0], MAT.EMISSIVE, [0.55, 0.72, 2.6], 0.85 - r * 0.12, 0, false)
+      renderer.add('thinTorus', m, [0.75, 0.78, 1.0], MAT.EMISSIVE, [0.55, 0.72, 2.3], 0.66 - r * 0.10, 0, false)
     }
-  } else if (action === 'question_ask') {
-    const qY = 0.64 + Math.abs(Math.sin(t * 3.8)) * 0.14
-    const qRoot = mat4Mul(upper, mat4Mul(mat4Translate(0, qY, 0), mat4RotateY(Math.sin(t * 1.8) * 0.35)))
-    const qEm = [1.85, 0.68, 3.35]
-    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, qY + 0.08, 0), mat4Scale(0.46, 0.46, 0.46))), [0.85, 0.72, 1.0], MAT.EMISSIVE, qEm, 0.78, 0, false)
-    renderer.add('bevelBox', mat4Mul(qRoot, mat4Mul(mat4Translate(0, 0.26, 0), mat4Scale(0.24, 0.07, 0.07))), [0.88, 0.74, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
-    renderer.add('bevelBox', mat4Mul(qRoot, mat4Mul(mat4Translate(0.09, 0.18, 0), mat4Scale(0.07, 0.14, 0.07))), [0.88, 0.74, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
-    renderer.add('bevelBox', mat4Mul(qRoot, mat4Mul(mat4Translate(0.02, 0.10, 0), mat4Scale(0.15, 0.065, 0.07))), [0.88, 0.74, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
-    renderer.add('sphere', mat4Mul(qRoot, mat4Mul(mat4Translate(0, -0.05, 0), mat4Scale(0.095, 0.095, 0.095))), [0.92, 0.80, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
+  } else if (action === 'question_ask' || action === 'workspace_confirm') {
+    const bp = 0.75 + 0.25 * Math.sin(t * 4.2)
+    const wave = (t * 0.55) % 1.0
+    const qY = 0.44 + Math.sin(t * 3.0) * 0.025
+    const qEm = [2.25 * bp, 1.48 * bp, 0.24]
+    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, qY, 0), mat4Scale(0.26, 0.26, 0.26))), [1.0, 0.90, 0.48], MAT.EMISSIVE, qEm, 0.62, 0, false)
+    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, qY, 0), mat4Scale(0.28 + wave * 0.14, 0.28 + wave * 0.14, 0.28 + wave * 0.14))), [1.0, 0.90, 0.48], MAT.EMISSIVE, qEm, (1.0 - wave) * 0.50, 0, false)
+    renderer.add('sphere', mat4Mul(upper, mat4Mul(mat4Translate(0, qY + 0.02, 0), mat4Scale(0.075, 0.075, 0.075))), [1.0, 0.92, 0.54], MAT.EMISSIVE, qEm, 0.92, 0, false)
   } else if (action === 'error_spark') {
     for (let s = 0; s < 5; s++) {
       const life = (t * 2.8 + s * 0.2) % 1.0
@@ -454,7 +466,7 @@ export function drawGLBFigurine(renderer, model, opts = {}) {
       const rad = 0.25 + life * 0.36
       const sy = 0.38 + life * 0.42
       const sz = (1.0 - life) * 0.11
-      renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(Math.cos(ang) * rad, sy, Math.sin(ang) * rad), mat4Scale(sz, sz, sz))), [1.0, 0.45, 0.15], MAT.EMISSIVE, [3.6, 1.15 - life * 0.8, 0.15], 1.0 - life * 0.6, 0, false)
+      renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(Math.cos(ang) * rad, sy, Math.sin(ang) * rad), mat4Scale(sz, sz, sz))), [1.0, 0.45, 0.15], MAT.EMISSIVE, [3.2, 1.05 - life * 0.7, 0.15], 1.0 - life * 0.6, 0, false)
     }
   } else if (action === 'celebrate_done') {
     for (let s = 0; s < 4; s++) {
@@ -463,16 +475,21 @@ export function drawGLBFigurine(renderer, model, opts = {}) {
       const rad = 0.32 + Math.sin(life * Math.PI) * 0.18
       const sy = 0.32 + life * 0.62
       const sz = (1.0 - life * 0.7) * 0.095
-      renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(Math.cos(ang) * rad, sy, Math.sin(ang) * rad), mat4Mul(mat4RotateY(t * 4.0), mat4Scale(sz, sz, sz)))), [0.3, 1.0, 0.6], MAT.EMISSIVE, [0.2, 2.9, 1.1], 1.0 - life * 0.7, 0, false)
+      renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(Math.cos(ang) * rad, sy, Math.sin(ang) * rad), mat4Mul(mat4RotateY(t * 4.0), mat4Scale(sz, sz, sz)))), [0.3, 1.0, 0.6], MAT.EMISSIVE, [0.2, 2.5, 1.0], 1.0 - life * 0.7, 0, false)
     }
   } else if (action === 'sip_coffee') {
     const mugAnchor = mat4Mul(slotMatrices.Arm_R, mat4Translate(armRPivot[0] + 0.08, armRPivot[1] - 0.18, armRPivot[2] + 0.24))
     renderer.add('cyl', mat4Mul(mugAnchor, mat4Scale(0.17, 0.18, 0.17)), ceramicCol, MAT.CERAMIC_GLAZE, [0, 0, 0], 1, 0, false)
     renderer.add('cyl', mat4Mul(mugAnchor, mat4Mul(mat4Translate(0, 0.088, 0), mat4Scale(0.13, 0.015, 0.13))), [0.22, 0.11, 0.05], MAT.OBSIDIAN, [0, 0, 0], 1, 0, false)
+    const mx = mugAnchor[12], my = mugAnchor[13], mz = mugAnchor[14]
+    const sAir = airAt(mx, mz, time)
     for (let st = 0; st < 2; st++) {
       const sLife = (t * 0.75 + st * 0.5) % 1.0
-      const sScale = 0.06 + sLife * 0.07
-      renderer.add('sphere', mat4Mul(mugAnchor, mat4Mul(mat4Translate(Math.sin(t * 3.0 + st) * 0.025, 0.15 + sLife * 0.26, 0), mat4Scale(sScale, sScale, sScale))), [1.0, 0.99, 0.97], MAT.GLASS, [0.24, 0.22, 0.20], Math.sin(sLife * Math.PI) * 0.55, 0, false)
+      const sScale = (0.048 + sLife * 0.062) * scale
+      const driftZ = (0.03 + sAir.z * 4.4) * sLife * sLife * scale
+      const driftX = (Math.sin(t * 2.8 + st * 1.6) * 0.02 + sAir.x * 3.5 * sLife) * scale
+      const sy = my + (0.09 + sLife * 0.24) * scale
+      renderer.add('sphere', TRS(mx + driftX, sy, mz + driftZ, 0, sScale, sScale * 0.85, sScale), [1.0, 0.99, 0.97], MAT.GLASS, [0.22, 0.20, 0.18], Math.sin(sLife * Math.PI) * 0.50, 0, false)
     }
   } else if (action === 'recharge_nap') {
     for (let zIdx = 0; zIdx < 2; zIdx++) {
@@ -489,19 +506,19 @@ export function drawGLBFigurine(renderer, model, opts = {}) {
     renderer.add('cyl', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.05 - tubeH * (1 - fillRatio) * 0.5, 0.46), mat4Scale(0.22, tubeH * fillRatio, 0.22))), [1, 1, 1], MAT.EMISSIVE, tubeEm, 0.85, 0, false)
   }
 
-  // Orbiting quad-drones for subagent_swarm
+  // Orbiting quad-drones for subagent_swarm (lowered to topY + 0.08 with soft ring opacity to stay clear of 2D chips & screens)
   const droneCount = action === 'subagent_swarm' ? Math.max(2, subagents) : subagents
   if (droneCount > 0) {
     const count = Math.min(4, droneCount)
-    renderer.add('thinTorus', TRS(x, baseY + (topY + 0.24) * scale, z, 0, 1.52 * scale, 0.4 * scale, 1.34 * scale), [0.45, 0.92, 1.0], MAT.EMISSIVE, [0.14, 1.15, 2.05], 0.42, 0, false)
+    renderer.add('thinTorus', TRS(x, baseY + (topY + 0.08) * scale, z, 0, 1.26 * scale, 0.32 * scale, 1.14 * scale), [0.45, 0.92, 1.0], MAT.EMISSIVE, [0.14, 1.05, 1.85], 0.22, 0, false)
     for (let d = 0; d < count; d++) {
       const ang = time * 2.4 + (d * Math.PI * 2) / count
-      const rx = 0.78 + (d % 2) * 0.14
-      const rz = 0.66 + (d % 2) * 0.12
-      const dy = topY + 0.24 + Math.sin(time * 3.5 + d * 1.7) * 0.09
+      const rx = 0.64 + (d % 2) * 0.10
+      const rz = 0.56 + (d % 2) * 0.09
+      const dy = topY + 0.08 + Math.sin(time * 3.5 + d * 1.7) * 0.05
       const dx = x + Math.cos(ang) * rx * scale
       const dz = z + Math.sin(ang) * rz * scale
-      renderer.add('bevelBox', TRS(dx, baseY + dy * scale, dz, -ang, 0.24 * scale, 0.07 * scale, 0.24 * scale), [0.85, 0.92, 1.0], MAT.ALUMINUM, [0.18, 1.25, 2.15], 1, 0, false)
+      renderer.add('bevelBox', TRS(dx, baseY + dy * scale, dz, -ang, 0.18 * scale, 0.055 * scale, 0.18 * scale), [0.85, 0.92, 1.0], MAT.ALUMINUM, [0.16, 1.10, 1.95], 1, 0, false)
     }
   }
 }
@@ -660,28 +677,34 @@ export function drawClawdAnimated(renderer, opts) {
   const aluCol = [0.78, 0.80, 0.83]
   const ceramicCol = [0.94, 0.93, 0.90]
 
-  // Grounded contact shadow / soft AO disc beneath feet
+  const isSofaSeat = Boolean(ownerRingColor) && (action === 'bench_swing' || (baseY > 0.13 && baseY < 0.34))
+
+  // Grounded contact shadow / soft AO disc beneath feet (or cushion surface when seated on sofa)
   if (explode < 0.05) {
-    const shScale = (1.18 - Math.min(0.25, Math.max(0, 0))) * scale
+    const shScale = (isSofaSeat ? 0.78 : 1.18) * scale
+    const shY = isSofaSeat ? Math.max(baseY + 0.011, 0.303) : baseY + 0.011
     renderer.add(
       'plane',
-      TRS(x, baseY + 0.011, z, 0, shScale, 1, shScale * 0.92),
+      TRS(x, shY, z, 0, shScale, 1, shScale * 0.92),
       [0, 0, 0],
       MAT.SHADOW_BLOB,
       [0, 0, 0],
-      dimmed ? 0.14 : 0.34,
+      dimmed ? 0.14 : isSofaSeat ? 0.26 : 0.34,
       0,
       false,
     )
   }
 
-  // Owner identity floor halo ring + selection/hover highlight
+  // Owner identity floor halo ring (slim & tucked cleanly onto cushion for sofa-seated bots)
   if (ownerRingColor && explode < 0.05) {
     const ringEm = dimmed ? [0, 0, 0] : ownerRingColor
-    const ringR = (isMe ? 0.84 : 0.74) * scale
+    const ringR = (isSofaSeat ? (isMe ? 0.44 : 0.39) : isMe ? 0.84 : 0.74) * scale
+    const ringY = isSofaSeat ? Math.max(baseY, 0.285) + 0.020 : baseY + 0.018
+    const ringZ = isSofaSeat ? z - 0.04 : z
+    const ringH = (isSofaSeat ? 0.32 : 0.55) * scale
     renderer.add(
       'thinTorus',
-      TRS(x, baseY + 0.018, z, 0, ringR, 0.55 * scale, ringR),
+      TRS(x, ringY, ringZ, 0, ringR, ringH, ringR),
       dimmed ? [0.6, 0.6, 0.6] : [0.95, 0.95, 0.95],
       dimmed ? MAT.ALUMINUM : MAT.EMISSIVE,
       ringEm,
@@ -844,8 +867,8 @@ export function drawClawdAnimated(renderer, opts) {
       armLZ = 0.22
       armRX = -1.02
       armRZ = -0.22
-      eyeMode = 9.0
-      ledEmissive = [0.25, 1.8, 2.4]
+      eyeMode = 5.0
+      ledEmissive = [2.25, 1.48, 0.24]
       break
     }
     case 'error_spark': {
@@ -903,7 +926,7 @@ export function drawClawdAnimated(renderer, opts) {
       break
     }
     case 'bench_swing': {
-      sittingOffset = -0.06
+      sittingOffset = 0.0
       bobY = Math.sin(t * 2.4) * 0.008
       const sw = Math.sin(t * 4.2) * 0.34
       legSwings = [-0.95 + sw, -0.95 - sw, -0.95 + sw, -0.95 - sw]
@@ -964,25 +987,24 @@ export function drawClawdAnimated(renderer, opts) {
       renderer.add('fastBox', mat4Mul(root, mat4Mul(mat4Translate(lx, 0.17, 0), mat4Scale(0.13, 0.32, 0.15))), shellCol, MAT.FIGURINE, [0, 0, 0], alpha, 0, false)
     }
     if (!dimmed) {
-      if (action === 'approval_raise') {
-        const bp = 0.72 + 0.28 * Math.sin(t * 6.0)
-        renderer.add('fastBox', mat4Mul(upper, mat4Mul(mat4Translate(0.58, 0.42, 0), mat4Scale(0.44, 0.30, 0.045))), [1, 0.72, 0.18], MAT.EMISSIVE, [3.2 * bp, 1.55 * bp, 0.1], 1, 0, false)
-        renderer.add('sphere', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.76, 0), mat4Scale(0.24, 0.24, 0.24))), [1, 0.82, 0.25], MAT.EMISSIVE, [3.4 * bp, 1.65 * bp, 0.12], 0.96, 0, false)
-      } else if (action === 'question_ask') {
-        const qBob = Math.abs(Math.sin(t * 3.8)) * 0.12
-        renderer.add('sphere', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.76 + qBob, 0), mat4Scale(0.26, 0.26, 0.26))), [0.82, 0.62, 1.0], MAT.EMISSIVE, [1.75, 0.65, 3.25], 0.96, 0, false)
-        renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.76 + qBob, 0), mat4Scale(0.46, 0.46, 0.46))), [0.85, 0.72, 1.0], MAT.EMISSIVE, [1.55, 0.58, 2.9], 0.85, 0, false)
+      if (action === 'approval_raise' || action === 'question_ask' || action === 'workspace_confirm') {
+        const bp = 0.72 + 0.28 * Math.sin(t * 5.2)
+        const em = action === 'approval_raise'
+          ? [2.35 * bp, 1.25 * bp, 0.16]
+          : [2.25 * bp, 1.48 * bp, 0.24]
+        renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.48, 0), mat4Scale(0.32, 0.32, 0.32))), [1, 0.88, 0.45], MAT.EMISSIVE, em, 0.72, 0, false)
+        renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.50, 0), mat4Scale(0.11, 0.11, 0.11))), [1, 0.86, 0.36], MAT.EMISSIVE, em, 0.90, 0, false)
       } else if (action === 'error_spark' || action === 'auth_expired') {
-        renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.78, 0), mat4Scale(0.32, 0.32, 0.32))), [1, 0.25, 0.2], MAT.EMISSIVE, [3.5, 0.25, 0.2], 1, 0, false)
+        renderer.add('octa', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.54, 0), mat4Scale(0.20, 0.20, 0.20))), [1, 0.28, 0.22], MAT.EMISSIVE, [2.85, 0.25, 0.20], 0.95, 0, false)
       }
       const droneN = action === 'subagent_swarm' ? Math.max(2, subagents) : subagents
       if (droneN > 0) {
         const count = Math.min(4, droneN)
         for (let d = 0; d < count; d++) {
           const ang = time * 2.4 + (d * Math.PI * 2) / count
-          const dx = x + Math.cos(ang) * 0.82 * scale
-          const dz = z + Math.sin(ang) * 0.72 * scale
-          renderer.add('bevelBox', TRS(dx, baseY + 1.24 * scale, dz, -ang, 0.24 * scale, 0.07 * scale, 0.24 * scale), shellCol, MAT.EMISSIVE, [0.22, 1.55, 2.65], 1, 0, false)
+          const dx = x + Math.cos(ang) * 0.66 * scale
+          const dz = z + Math.sin(ang) * 0.58 * scale
+          renderer.add('bevelBox', TRS(dx, baseY + 1.04 * scale, dz, -ang, 0.18 * scale, 0.055 * scale, 0.18 * scale), shellCol, MAT.EMISSIVE, [0.18, 1.25, 2.15], 1, 0, false)
         }
       }
     }
@@ -1039,39 +1061,30 @@ export function drawClawdAnimated(renderer, opts) {
 
   if (dimmed) return
 
-  // ── Action-Specific 3D Props & Holograms ────────────────────────────────────
+  // ── Action-Specific 3D Props & Holograms (restrained low-profile halos clear of 2D badges) ──
   if (action === 'approval_raise') {
-    // Prominent glowing amber approval sign held high + pulsing beacon orb & radar halo
+    const bp = 0.72 + 0.28 * Math.sin(t * 5.8)
+    const wave = (t * 0.65) % 1.0
+    const badgeY = 0.48 + Math.sin(t * 3.6) * 0.025
+    const ambEm = [2.35 * bp, 1.25 * bp, 0.16]
     renderer.add(
-      'bevelBox',
-      mat4Mul(rightPivot, mat4Mul(mat4Translate(0.06, -0.38, 0.08), mat4Scale(0.46, 0.31, 0.032))),
-      [1.0, 0.74, 0.18],
-      MAT.GLASS,
-      [2.85, 1.35, 0.10],
-      0.86,
-      0,
-      false,
-    )
-    const bp = 0.7 + 0.3 * Math.sin(t * 6.4)
-    const orbY = 0.72 + Math.sin(t * 4.0) * 0.05
-    renderer.add(
-      'sphere',
-      mat4Mul(upper, mat4Mul(mat4Translate(0, orbY, 0), mat4Scale(0.22, 0.22, 0.22))),
-      [1, 0.82, 0.22],
+      'octa',
+      mat4Mul(upper, mat4Mul(mat4Translate(0, badgeY, 0), mat4Mul(mat4RotateY(t * 1.6), mat4Scale(0.095, 0.115, 0.095)))),
+      [1, 0.85, 0.32],
       MAT.EMISSIVE,
-      [3.4 * bp, 1.65 * bp, 0.12],
-      0.96,
+      ambEm,
+      0.92,
       0,
       false,
     )
-    const haloR = 0.42 + (t * 0.65 % 1.0) * 0.24
+    const haloR = 0.26 + wave * 0.16
     renderer.add(
       'thinTorus',
-      mat4Mul(upper, mat4Mul(mat4Translate(0, orbY, 0), mat4Scale(haloR, haloR, haloR))),
-      [1, 0.85, 0.3],
+      mat4Mul(upper, mat4Mul(mat4Translate(0, badgeY - 0.01, 0), mat4Scale(haloR, haloR, haloR))),
+      [1, 0.86, 0.36],
       MAT.EMISSIVE,
-      [3.0 * bp, 1.45 * bp, 0.1],
-      (1.0 - (t * 0.65 % 1.0)) * 0.82,
+      ambEm,
+      (1.0 - wave) * 0.64,
       0,
       false,
     )
@@ -1079,15 +1092,15 @@ export function drawClawdAnimated(renderer, opts) {
     // Rotating concentric thought rings scaled by `effort`
     const ringN = effortCount(effort)
     for (let r = 0; r < ringN; r++) {
-      const rr = 0.26 + r * 0.16
-      const yOff = 0.56 + r * 0.13 + Math.sin(t * 2.5 + r) * 0.03
-      const tilt = (r % 2 === 0 ? 0.22 : -0.22)
+      const rr = 0.22 + r * 0.12
+      const yOff = 0.44 + r * 0.09 + Math.sin(t * 2.5 + r) * 0.02
+      const tilt = (r % 2 === 0 ? 0.20 : -0.20)
       const spin = t * (1.4 + r * 0.55) * (r % 2 === 0 ? 1 : -1)
       const m = mat4Mul(
         upper,
         mat4Mul(mat4Translate(0, yOff, 0), mat4Mul(mat4RotateY(spin), mat4Mul(mat4RotateX(tilt), mat4Scale(rr, rr, rr)))),
       )
-      renderer.add('thinTorus', m, [0.75, 0.78, 1.0], MAT.EMISSIVE, [0.55, 0.72, 2.6], 0.85 - r * 0.12, 0, false)
+      renderer.add('thinTorus', m, [0.75, 0.78, 1.0], MAT.EMISSIVE, [0.55, 0.72, 2.3], 0.66 - r * 0.10, 0, false)
     }
   } else if (action === 'reading') {
     // Glowing holographic document tablet held in front
@@ -1099,19 +1112,14 @@ export function drawClawdAnimated(renderer, opts) {
       renderer.add('sharpBox', lineM, [1, 1, 1], MAT.EMISSIVE, [0.35, 1.85, 2.8], 0.9, 0, false)
     }
   } else if (action === 'question_ask') {
-    // Prominent lavender bobbing holographic '?' + glowing halo ring above crown
-    const qY = 0.72 + Math.abs(Math.sin(t * 3.8)) * 0.14
-    const qSpin = Math.sin(t * 1.8) * 0.35
-    const qRoot = mat4Mul(upper, mat4Mul(mat4Translate(0, qY, 0), mat4RotateY(qSpin)))
-    const qEm = [1.85, 0.68, 3.35]
-    // Bobbing halo ring around '?'
-    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, qY + 0.08, 0), mat4Scale(0.46, 0.46, 0.46))), [0.85, 0.72, 1.0], MAT.EMISSIVE, qEm, 0.78, 0, false)
-    // Top curve + stem + dot (scaled up for overview readability)
-    renderer.add('bevelBox', mat4Mul(qRoot, mat4Mul(mat4Translate(0, 0.30, 0), mat4Scale(0.26, 0.075, 0.075))), [0.88, 0.74, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
-    renderer.add('bevelBox', mat4Mul(qRoot, mat4Mul(mat4Translate(0.10, 0.21, 0), mat4Scale(0.075, 0.15, 0.075))), [0.88, 0.74, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
-    renderer.add('bevelBox', mat4Mul(qRoot, mat4Mul(mat4Translate(0.02, 0.12, 0), mat4Scale(0.16, 0.07, 0.075))), [0.88, 0.74, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
-    renderer.add('bevelBox', mat4Mul(qRoot, mat4Mul(mat4Translate(0, 0.04, 0), mat4Scale(0.07, 0.11, 0.075))), [0.88, 0.74, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
-    renderer.add('sphere', mat4Mul(qRoot, mat4Mul(mat4Translate(0, -0.075, 0), mat4Scale(0.10, 0.10, 0.10))), [0.92, 0.80, 1.0], MAT.EMISSIVE, qEm, 0.98, 0, false)
+    // Restrained warm amber-gold pulsing halo & micro-badge (unified attention palette)
+    const bp = 0.75 + 0.25 * Math.sin(t * 4.2)
+    const wave = (t * 0.55) % 1.0
+    const qY = 0.48 + Math.sin(t * 3.0) * 0.025
+    const qEm = [2.25 * bp, 1.48 * bp, 0.24]
+    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, qY, 0), mat4Scale(0.26, 0.26, 0.26))), [1.0, 0.90, 0.48], MAT.EMISSIVE, qEm, 0.62, 0, false)
+    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, qY, 0), mat4Scale(0.28 + wave * 0.14, 0.28 + wave * 0.14, 0.28 + wave * 0.14))), [1.0, 0.90, 0.48], MAT.EMISSIVE, qEm, (1.0 - wave) * 0.50, 0, false)
+    renderer.add('sphere', mat4Mul(upper, mat4Mul(mat4Translate(0, qY + 0.02, 0), mat4Scale(0.075, 0.075, 0.075))), [1.0, 0.92, 0.54], MAT.EMISSIVE, qEm, 0.92, 0, false)
   } else if (action === 'auth_expired') {
     // Flashing red key hologram above head
     const p = 0.45 + 0.55 * Math.abs(Math.sin(t * 5.2))
@@ -1152,12 +1160,12 @@ export function drawClawdAnimated(renderer, opts) {
     renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.12 + tubeH * 0.5, 0.46), mat4Scale(0.38, 0.38, 0.38))), [1, 1, 1], MAT.EMISSIVE, tubeEm, 0.9, 0, false)
     renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.12 - tubeH * 0.5, 0.46), mat4Scale(0.38, 0.38, 0.38))), [1, 1, 1], MAT.EMISSIVE, tubeEm, 0.9, 0, false)
   } else if (action === 'workspace_confirm') {
-    // Holding glowing folder blueprint at doorway
-    const bpM = mat4Mul(upper, mat4Mul(mat4Translate(0, -0.02, 0.52), mat4Mul(mat4RotateX(-0.22), mat4Scale(0.50, 0.36, 0.03))))
-    renderer.add('bevelBox', bpM, [0.35, 0.72, 1.0], MAT.GLASS, [0.18, 1.15, 2.35], 0.78, 0, false)
-    // Folder tab on top-left
-    const tabM = mat4Mul(upper, mat4Mul(mat4Translate(-0.14, 0.18, 0.48), mat4Mul(mat4RotateX(-0.22), mat4Scale(0.18, 0.07, 0.03))))
-    renderer.add('bevelBox', tabM, [0.45, 0.85, 1.0], MAT.EMISSIVE, [0.25, 1.55, 2.65], 0.88, 0, false)
+    // Holding warm amber-gold folder blueprint + subtle crown pulse ring
+    const bpM = mat4Mul(upper, mat4Mul(mat4Translate(0, -0.02, 0.52), mat4Mul(mat4RotateX(-0.22), mat4Scale(0.46, 0.32, 0.028))))
+    renderer.add('bevelBox', bpM, [1.0, 0.86, 0.45], MAT.GLASS, [1.65, 1.05, 0.22], 0.72, 0, false)
+    const tabM = mat4Mul(upper, mat4Mul(mat4Translate(-0.12, 0.16, 0.48), mat4Mul(mat4RotateX(-0.22), mat4Scale(0.16, 0.06, 0.028))))
+    renderer.add('bevelBox', tabM, [1.0, 0.88, 0.50], MAT.EMISSIVE, [2.15, 1.42, 0.24], 0.85, 0, false)
+    renderer.add('thinTorus', mat4Mul(upper, mat4Mul(mat4Translate(0, 0.48, 0), mat4Scale(0.26, 0.26, 0.26))), [1.0, 0.90, 0.48], MAT.EMISSIVE, [2.15, 1.42, 0.24], 0.55, 0, false)
   } else if (action === 'error_spark') {
     // Flickering red-orange spark particles around crown
     for (let s = 0; s < 5; s++) {
@@ -1213,17 +1221,23 @@ export function drawClawdAnimated(renderer, opts) {
     )
     // Dark espresso surface inside mug
     renderer.add('cyl', mat4Mul(rightPivot, mat4Mul(mat4Translate(0.03, -0.236, 0.13), mat4Scale(0.14, 0.015, 0.14))), [0.22, 0.11, 0.05], MAT.OBSIDIAN, [0, 0, 0], 1, 0, false)
-    // Warm rising steam wisps
+    // Warm rising steam wisps drifting gently south (+Z) with north breeze
+    const mugTop = mat4Mul(rightPivot, mat4Translate(0.03, -0.22, 0.13))
+    const mx = mugTop[12], my = mugTop[13], mz = mugTop[14]
+    const sAir = airAt(mx, mz, time)
     for (let st = 0; st < 2; st++) {
       const sLife = (t * 0.75 + st * 0.5) % 1.0
-      const sScale = 0.065 + sLife * 0.075
+      const sScale = (0.052 + sLife * 0.065) * scale
+      const driftZ = (0.03 + sAir.z * 4.4) * sLife * sLife * scale
+      const driftX = (Math.sin(t * 2.8 + st * 1.6) * 0.02 + sAir.x * 3.5 * sLife) * scale
+      const sy = my + (0.06 + sLife * 0.25) * scale
       renderer.add(
         'sphere',
-        mat4Mul(rightPivot, mat4Mul(mat4Translate(0.03 + Math.sin(t * 3.0 + st) * 0.025, -0.16 + sLife * 0.28, 0.13), mat4Scale(sScale, sScale, sScale))),
+        TRS(mx + driftX, sy, mz + driftZ, 0, sScale, sScale * 0.85, sScale),
         [1.0, 0.99, 0.97],
         MAT.GLASS,
-        [0.24, 0.22, 0.20],
-        Math.sin(sLife * Math.PI) * 0.55,
+        [0.22, 0.20, 0.18],
+        Math.sin(sLife * Math.PI) * 0.50,
         0,
         false,
       )
@@ -1263,30 +1277,30 @@ export function drawClawdAnimated(renderer, opts) {
   const droneCount = action === 'subagent_swarm' ? Math.max(2, subagents) : subagents
   if (droneCount > 0) {
     const count = Math.min(4, droneCount)
-    // Subtle orbital path halo around parent bot
+    // Subtle lowered orbital path halo clear of 2D chips & monitors
     renderer.add(
       'thinTorus',
-      TRS(x, baseY + 1.24 * scale, z, 0, 1.56 * scale, 0.4 * scale, 1.38 * scale),
+      TRS(x, baseY + 1.04 * scale, z, 0, 1.28 * scale, 0.32 * scale, 1.16 * scale),
       [0.45, 0.92, 1.0],
       MAT.EMISSIVE,
-      [0.14, 1.15, 2.05],
-      0.42,
+      [0.14, 1.05, 1.85],
+      0.22,
       0,
       false,
     )
     for (let d = 0; d < count; d++) {
       const ang = time * 2.4 + (d * Math.PI * 2) / count
-      const rx = 0.78 + (d % 2) * 0.14
-      const rz = 0.66 + (d % 2) * 0.12
-      const dy = 1.24 + Math.sin(time * 3.5 + d * 1.7) * 0.09
+      const rx = 0.65 + (d % 2) * 0.10
+      const rz = 0.58 + (d % 2) * 0.09
+      const dy = 1.04 + Math.sin(time * 3.5 + d * 1.7) * 0.05
       const dx = x + Math.cos(ang) * rx * scale
       const dz = z + Math.sin(ang) * rz * scale
       renderer.add(
         'bevelBox',
-        TRS(dx, baseY + dy * scale, dz, -ang, 0.24 * scale, 0.07 * scale, 0.24 * scale),
+        TRS(dx, baseY + dy * scale, dz, -ang, 0.18 * scale, 0.055 * scale, 0.18 * scale),
         shellCol,
         MAT.FIGURINE,
-        [0.18, 1.25, 2.15],
+        [0.16, 1.10, 1.95],
         1,
         0,
         false,
@@ -1294,11 +1308,11 @@ export function drawClawdAnimated(renderer, opts) {
       // Glowing thruster ring under drone
       renderer.add(
         'thinTorus',
-        TRS(dx, baseY + (dy - 0.055) * scale, dz, 0, 0.22 * scale, 0.22 * scale, 0.22 * scale),
+        TRS(dx, baseY + (dy - 0.045) * scale, dz, 0, 0.17 * scale, 0.17 * scale, 0.17 * scale),
         [0.45, 0.95, 1.0],
         MAT.EMISSIVE,
-        [0.24, 2.05, 3.1],
-        0.92,
+        [0.20, 1.65, 2.55],
+        0.72,
         0,
         false,
       )
@@ -1317,12 +1331,12 @@ export function getLoungeLayout(origin = [-8.6, 2.0]) {
 
   // 4 oak benches (2 pairs) + espresso bar + 3 recharge mats + stroll zone = 12 seats
   const seats = [
-    // Sofa 1 (North-West bouclé sofa, 2 bots centered cleanly inside cushions)
-    { x: cx - 1.98, z: cz - 0.78, facing: 0.04, defaultAction: 'bench_swing', seatType: 'bench' },
-    { x: cx - 1.22, z: cz - 0.78, facing: -0.04, defaultAction: 'bench_swing', seatType: 'bench' },
-    // Sofa 2 (North-East bouclé sofa, 2 bots centered cleanly inside cushions)
-    { x: cx + 1.02, z: cz - 0.78, facing: 0.12, defaultAction: 'chat_wave', seatType: 'bench' },
-    { x: cx + 1.78, z: cz - 0.78, facing: -0.14, defaultAction: 'bench_swing', seatType: 'bench' },
+    // Sofa 1 (North-West bouclé sofa, 2 bots centered forward at cz - 0.74 so rings never clip wood frame)
+    { x: cx - 1.98, z: cz - 0.74, facing: 0.04, defaultAction: 'bench_swing', seatType: 'bench' },
+    { x: cx - 1.22, z: cz - 0.74, facing: -0.04, defaultAction: 'bench_swing', seatType: 'bench' },
+    // Sofa 2 (North-East bouclé sofa, 2 bots centered forward at cz - 0.74)
+    { x: cx + 1.02, z: cz - 0.74, facing: 0.12, defaultAction: 'chat_wave', seatType: 'bench' },
+    { x: cx + 1.78, z: cz - 0.74, facing: -0.14, defaultAction: 'bench_swing', seatType: 'bench' },
     // Espresso bar (2 bots sipping coffee, generous spacing from bar stools)
     { x: cx - 1.48, z: cz - 2.12, facing: Math.PI, defaultAction: 'sip_coffee', seatType: 'coffee' },
     { x: cx + 0.08, z: cz - 2.12, facing: Math.PI - 0.14, defaultAction: 'sip_coffee', seatType: 'coffee' },
@@ -1388,10 +1402,16 @@ export function drawLoungeEnvironment(renderer, opts = {}) {
   const darkTi = [0.18, 0.20, 0.24]
   const oakCol = [0.76, 0.58, 0.39]
   const ceramicCol = [0.93, 0.92, 0.89]
-  const deckCol = [0.91 - nightBlend * 0.68, 0.89 - nightBlend * 0.66, 0.84 - nightBlend * 0.60]
+  const deckDay = [0.84, 0.845, 0.855]
+  const deckNight = [0.16, 0.175, 0.21]
+  const deckCol = [
+    deckDay[0] * (1 - nightBlend) + deckNight[0] * nightBlend,
+    deckDay[1] * (1 - nightBlend) + deckNight[1] * nightBlend,
+    deckDay[2] * (1 - nightBlend) + deckNight[2] * nightBlend,
+  ]
 
-  // 1. Raised Warm Cleanroom Lounge Deck + Architectural Oak Trim Border
-  renderer.add('slab', TRS(cx, 0.022, cz, 0, w, 0.044, d), deckCol, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
+  // 1. Raised Warm Matte Microcement Lounge Deck + Architectural Oak Trim Border
+  renderer.add('slab', TRS(cx, 0.022, cz, 0, w, 0.044, d), deckCol, MAT.WORKSHOP_FLOOR, [0, 0, 0], 1, 0, false)
   // Warm oak perimeter curb rails framing the Lounge sanctuary
   const curbY = 0.045
   renderer.add('bevelBox', TRS(cx, curbY, cz - d * 0.5 + 0.04, 0, w + 0.06, 0.055, 0.09), oakCol, MAT.OAK_WOOD, [0, 0, 0], 1, 0, false)
@@ -1510,21 +1530,22 @@ export function drawWorkshopEnclosure(renderer, grp, opts = {}) {
     hasError = false,
     hasApproval = false,
     hasQuestion = false,
+    hasWorkspaceConfirm = false,
     activeCount = 0,
   } = opts
 
   const { cx, cz, w, d } = grp
   const liftY = isDragging ? 0.08 : 0.0
 
-  // 1. Cleanroom Floor Island Pad + Subtle Under-Slab Edge Shadow
-  const padDay = isDragging ? [0.85, 0.92, 0.99] : [0.925, 0.93, 0.945]
-  const padNight = isDragging ? [0.18, 0.26, 0.38] : [0.16, 0.18, 0.22]
+  // 1. Matte Architectural Microcement Floor Island Pad (zero daytime specular glare!)
+  const padDay = isDragging ? [0.78, 0.85, 0.93] : [0.84, 0.845, 0.855]
+  const padNight = isDragging ? [0.18, 0.26, 0.38] : [0.16, 0.175, 0.21]
   const padCol = [
     padDay[0] * (1 - nightBlend) + padNight[0] * nightBlend,
     padDay[1] * (1 - nightBlend) + padNight[1] * nightBlend,
     padDay[2] * (1 - nightBlend) + padNight[2] * nightBlend,
   ]
-  renderer.add('slab', TRS(cx, 0.02 + liftY, cz, 0, w, 0.04, d), padCol, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
+  renderer.add('slab', TRS(cx, 0.02 + liftY, cz, 0, w, 0.04, d), padCol, MAT.WORKSHOP_FLOOR, [0, 0, 0], 1, 0, false)
 
   // Low beveled anodized architectural base curb around perimeter
   const curbCol = isDragging
@@ -1535,13 +1556,14 @@ export function drawWorkshopEnclosure(renderer, grp, opts = {}) {
   renderer.add('bevelBox', TRS(cx - w * 0.5 + 0.03, 0.048 + liftY, cz, 0, 0.06, 0.055, d), curbCol, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
   renderer.add('bevelBox', TRS(cx + w * 0.5 - 0.03, 0.048 + liftY, cz, 0, 0.06, 0.055, d), curbCol, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
 
-  // 2. Front-Curb Status LED Accent Strip (group health readable from 3D geometry alone!)
-  const pulse = 0.72 + 0.28 * Math.sin(time * (hasError || hasApproval ? 5.2 : 2.4))
-  let statusEm = [0.16, 1.45, 0.85] // idle/healthy emerald
-  if (hasError) statusEm = [3.2 * pulse, 0.26 * pulse, 0.22 * pulse]
-  else if (hasApproval) statusEm = [3.1 * pulse, 1.55 * pulse, 0.12 * pulse]
-  else if (hasQuestion) statusEm = [1.55 * pulse, 0.65 * pulse, 2.95 * pulse]
-  else if (activeCount > 0) statusEm = [0.15 * pulse, 1.25 * pulse, 2.55 * pulse]
+  // 2. Front-Curb Status LED Accent Strip (approval / question / workspace_confirm unified to warm amber semantics)
+  const hasAttention = hasApproval || hasQuestion || hasWorkspaceConfirm
+  const pulse = 0.72 + 0.28 * Math.sin(time * (hasError || hasAttention ? 4.8 : 2.4))
+  let statusEm = [0.16, 1.40, 0.82] // idle/healthy emerald
+  if (hasError) statusEm = [2.85 * pulse, 0.28 * pulse, 0.22 * pulse]
+  else if (hasApproval) statusEm = [2.65 * pulse, 1.38 * pulse, 0.16 * pulse]
+  else if (hasQuestion || hasWorkspaceConfirm) statusEm = [2.50 * pulse, 1.50 * pulse, 0.22 * pulse]
+  else if (activeCount > 0) statusEm = [0.16 * pulse, 1.20 * pulse, 2.35 * pulse]
 
   renderer.add('sharpBox', TRS(cx, 0.036 + liftY, cz + d * 0.5 + 0.015, 0, w - 0.28, 0.022, 0.032), [1, 1, 1], MAT.EMISSIVE, statusEm, 1, 0, false)
   renderer.add('sharpBox', TRS(cx, 0.036 + liftY, cz - d * 0.5 - 0.015, 0, w - 0.28, 0.018, 0.026), [1, 1, 1], MAT.EMISSIVE, statusEm, 0.85, 0, false)
@@ -1576,7 +1598,7 @@ export function drawWorkshopEnclosure(renderer, grp, opts = {}) {
   // 4. Minimalist Studio Repo Core Beacon (capped with brushed anodized dome + glowing health disc)
   if (grp.repoPos) {
     const [rx, rz] = grp.repoPos
-    const repoEm = hasError || hasApproval || hasQuestion
+    const repoEm = hasError || hasAttention
       ? statusEm
       : grp.syncMode === 'force'
         ? [0.16, 1.95, 1.35]
@@ -1594,7 +1616,7 @@ export function drawWorkshopEnclosure(renderer, grp, opts = {}) {
     const breathEm = [repoEm[0] * domeBreath, repoEm[1] * domeBreath, repoEm[2] * domeBreath]
     const hoverY = 0.56 + Math.sin(time * 2.2 + rx) * 0.035 + liftY
     renderer.add('thinTorus', TRS(rx, 0.32 + liftY, rz, 0, 0.48 + 0.03 * domeBreath, 0.48, 0.48 + 0.03 * domeBreath), [1, 1, 1], MAT.EMISSIVE, breathEm, 0.92, 0, false)
-    renderer.add('plane', TRS(rx, 0.048 + liftY, rz, 0, 1.15, 1, 1.15), [1, 1, 1], MAT.GLOW_POOL, breathEm, 0.32, 0, false)
+    renderer.add('plane', TRS(rx, 0.048 + liftY, rz, 0, 1.05, 1, 1.05), [1, 1, 1], MAT.GLOW_POOL, breathEm, 0.26, 0, false)
     renderer.add(
       'thinTorus',
       mat4Mul(mat4Translate(rx, hoverY, rz), mat4Mul(mat4RotateY(time * 0.9), mat4Mul(mat4RotateX(0.35), mat4Scale(0.32, 0.32, 0.32)))),
@@ -1617,66 +1639,12 @@ export function drawWorkshopEnclosure(renderer, grp, opts = {}) {
     )
   }
 
-  // 5. Minimalist Corner Alert Halo Column (readable at Macro zoom without looking clunky)
-  if (hasError || hasApproval || hasQuestion) {
-    const bx = cx + w * 0.5 - 0.22
-    const bz = cz - d * 0.5 + 0.22
-    renderer.add('cyl', TRS(bx, h + 0.24 + liftY, bz, 0, 0.055, 0.42, 0.055), [0.24, 0.26, 0.30], MAT.TITANIUM, [0, 0, 0], 1, 0, false)
-    renderer.add('sphere', TRS(bx, h + 0.48 + liftY, bz, 0, 0.17, 0.17, 0.17), [1, 0.92, 0.8], MAT.EMISSIVE, statusEm, 0.95, 0, false)
-    renderer.add('thinTorus', TRS(bx, h + 0.48 + liftY, bz, 0, 0.28 + 0.04 * pulse, 0.28, 0.28 + 0.04 * pulse), [1, 1, 1], MAT.EMISSIVE, statusEm, 0.72, 0, false)
+  // 5. Minimalist Corner Alert Halo Column (aligned symmetrically atop the back-right architectural post, clear of interior props)
+  if (hasError || hasAttention) {
+    const bx = cx + w * 0.5 - 0.04
+    const bz = cz - d * 0.5 + 0.04
+    renderer.add('cyl', TRS(bx, h + 0.20 + liftY, bz, 0, 0.046, 0.34, 0.046), [0.24, 0.26, 0.30], MAT.TITANIUM, [0, 0, 0], 1, 0, false)
+    renderer.add('octa', TRS(bx, h + 0.40 + liftY, bz, time * 1.4, 0.13, 0.15, 0.13), [1, 0.92, 0.78], MAT.EMISSIVE, statusEm, 0.94, 0, false)
+    renderer.add('thinTorus', TRS(bx, h + 0.40 + liftY, bz, 0, 0.24 + 0.04 * pulse, 0.24, 0.24 + 0.04 * pulse), [1, 1, 1], MAT.EMISSIVE, statusEm, 0.65, 0, false)
   }
-}
-
-/**
- * Draws a sleek studio workstation desk or collaborative round table with grounded contact shadow.
- */
-export function drawWorkstationDesk(renderer, inst, opts = {}) {
-  const { liftY = 0, nightBlend = 0 } = opts
-  const [tx, tz] = inst.deskPos
-  const aluCol = [0.84 * (1 - nightBlend) + 0.34 * nightBlend, 0.86 * (1 - nightBlend) + 0.36 * nightBlend, 0.89 * (1 - nightBlend) + 0.42 * nightBlend]
-  const legCol = [0.74 * (1 - nightBlend) + 0.24 * nightBlend, 0.76 * (1 - nightBlend) + 0.26 * nightBlend, 0.80 * (1 - nightBlend) + 0.31 * nightBlend]
-
-  if (inst.roundTable) {
-    renderer.add('plane', TRS(tx, 0.044 + liftY, tz, 0, 1.48, 1, 1.48), [0, 0, 0], MAT.SHADOW_BLOB, [0, 0, 0], 0.28, 0, false)
-    renderer.add('cyl', TRS(tx, 0.46 + liftY, tz, 0, 1.18, 0.055, 1.18), aluCol, MAT.ALUMINUM)
-    renderer.add('cyl', TRS(tx, 0.23 + liftY, tz, 0, 0.20, 0.46, 0.20), legCol, MAT.ALUMINUM)
-    renderer.add('cyl', TRS(tx, 0.495 + liftY, tz, 0, 0.50, 0.018, 0.50), [0.2, 0.8, 1.0], MAT.EMISSIVE, [0.12, 1.35, 2.2], 1, 0, false)
-    return
-  }
-
-  // Grounded contact shadow under desk
-  renderer.add('plane', TRS(tx, 0.044 + liftY, tz, 0, 1.45, 1, 0.92), [0, 0, 0], MAT.SHADOW_BLOB, [0, 0, 0], 0.26, 0, false)
-  renderer.add('bevelBox', TRS(tx, 0.46 + liftY, tz, 0, 1.16, 0.05, 0.58), aluCol, MAT.ALUMINUM)
-  renderer.add('bevelBox', TRS(tx - 0.48, 0.23 + liftY, tz, 0, 0.065, 0.46, 0.50), legCol, MAT.ALUMINUM)
-  renderer.add('bevelBox', TRS(tx + 0.48, 0.23 + liftY, tz, 0, 0.065, 0.46, 0.50), legCol, MAT.ALUMINUM)
-
-  // Low-profile Studio Keyboard on desk + soft emissive monitor desk-glow spill
-  renderer.add('bevelBox', TRS(tx - 0.06, 0.495 + liftY, tz + 0.08, 0, 0.38, 0.018, 0.14), [0.22, 0.24, 0.28], MAT.TITANIUM, [0, 0, 0], 1, 0, false)
-
-  // Studio Display Monitor + Stand
-  const screenEm =
-    inst.status === 'approval'
-      ? [1.85, 1.05, 0.12]
-      : inst.status === 'question'
-        ? [1.25, 0.58, 2.35]
-        : ['auth_expired', 'rate_limit', 'force_conflict', 'error', 'forbidden'].includes(inst.status)
-          ? [2.35, 0.25, 0.2]
-          : [0.14, 1.22, 2.25]
-  drawDeskGlowPool(renderer, tx - 0.08, 0.488 + liftY, tz + 0.04, screenEm, 0.42, 0.78, 0.46)
-  renderer.add('sharpBox', TRS(tx - 0.08, 0.54 + liftY, tz - 0.17, 0, 0.12, 0.12, 0.03), legCol, MAT.ALUMINUM, [0, 0, 0], 1, 0, false)
-  renderer.add('bevelBox', TRS(tx - 0.08, 0.68 + liftY, tz - 0.16, 0, 0.60, 0.34, 0.028), [0.16, 0.18, 0.22], MAT.TITANIUM)
-  renderer.add('sharpBox', TRS(tx - 0.08, 0.68 + liftY, tz - 0.142, 0, 0.54, 0.28, 0.012), [1, 1, 1], MAT.EMISSIVE, screenEm, 1, 0, false)
-
-  // Context Usage Vertical Gauge Pillar
-  const ctxRatio = Math.max(0.1, (inst.ctx || 10) / 100)
-  const ctxEm = inst.ctx > 75 ? [2.3, 1.15, 0.1] : [0.1, 1.45, 2.35]
-  renderer.add('cyl', TRS(tx + 0.46, 0.67 + liftY, tz - 0.16, 0, 0.075, 0.38, 0.075), [0.85, 0.92, 0.98], MAT.GLASS, [0, 0, 0], 0.25, 0, false)
-  renderer.add('cyl', TRS(tx + 0.46, 0.49 + liftY + ctxRatio * 0.18, tz - 0.16, 0, 0.052, ctxRatio * 0.36, 0.052), [1, 1, 1], MAT.EMISSIVE, ctxEm, 1, 0, false)
-}
-
-/**
- * Renders a soft radial emissive light-spill pool (used for monitor desk glow & dome halos).
- */
-export function drawDeskGlowPool(renderer, x, y, z, emissive, alpha = 0.42, sx = 0.78, sz = 0.46) {
-  renderer.add('plane', TRS(x, y, z, 0, sx, 1, sz), [1, 1, 1], MAT.GLOW_POOL, emissive, alpha, 0, false)
 }

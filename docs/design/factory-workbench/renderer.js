@@ -9,7 +9,7 @@ import {
   createSphere,
   createTaperedPot,
   createTorus,
-} from './geometry.js?v=c2'
+} from './geometry.js?v=c3'
 
 /**
  * High-Scale WebGL2 Two-Pass Shadow-Mapped GGX PBR Cleanroom Campus Renderer
@@ -42,6 +42,7 @@ export const MAT = {
   CERAMIC_GLAZE: 19,
   CRYSTAL_GLASS: 20,
   BRUSHED_BRASS: 21,
+  WORKSHOP_FLOOR: 22,
 }
 
 export function mat4Identity() {
@@ -499,6 +500,10 @@ uniform vec3 uLightDir;
 uniform vec3 uBgColor;
 uniform float uNight;
 uniform float uGolden;
+uniform float uDawn;
+uniform float uDusk;
+uniform float uSunSide;
+uniform float uRimBoost;
 uniform float uTime;
 uniform float uFogRange;
 uniform float uExposure;
@@ -536,7 +541,7 @@ float calcShadow(vec4 sc, vec3 N, vec3 L) {
   vec3 proj = sc.xyz / sc.w;
   proj = proj * 0.5 + 0.5;
   if (proj.z > 0.998 || proj.x < 0.002 || proj.x > 0.998 || proj.y < 0.002 || proj.y > 0.998) return 1.0;
-  float bias = max(0.0014 * (1.0 - dot(N, L)), 0.00045);
+  float bias = max(0.0018 * (1.0 - dot(N, L)), 0.0006);
   vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
   float sum = 0.0;
   for (int i = 0; i < 16; i++) {
@@ -592,10 +597,11 @@ void main() {
     return;
   }
   if (uMatType == 12) {
-    // Soft radial emissive light-spill pool (monitor desk glow, 3000K task lamps & cove bounce)
+    // Soft radial emissive light-spill pool — soft-clamped below bloom threshold so floor textures remain crisp
     float r2 = dot(vLocalPos.xz, vLocalPos.xz) * 4.0;
-    float falloff = exp(-r2 * 3.6) * smoothstep(1.0, 0.16, r2);
-    fragColor = vec4(uEmissive * 0.7, falloff * uAlpha * mix(0.58, 1.0, uNight));
+    float falloff = exp(-r2 * 2.8) * smoothstep(1.0, 0.08, r2);
+    vec3 poolCol = uEmissive / (vec3(1.0) + uEmissive * 0.85) * 0.88;
+    fragColor = vec4(poolCol, falloff * uAlpha * mix(0.55, 1.0, uNight));
     return;
   }
 
@@ -634,14 +640,17 @@ void main() {
     metallic = 0.0;
     roughness = clamp(mix(0.30, 0.46, cloud) + joint * 0.4, 0.22, 0.9);
 
-    // Golden Hour (晨光) dreamy wide soft-feathered diagonal morning sunbeams (strictly 0 in Night Mode)
+    // Diagonal morning/dusk sunbeams flipping east/west with uSunSide (strictly 0 at noon & night)
     float goldMask = uGolden * smoothstep(0.35, 0.0, uNight);
     if (goldMask > 0.005) {
-      float beam1 = 0.5 + 0.5 * sin(uv.x * 0.24 - uv.y * 0.17 + 0.6);
-      float beam2 = 0.5 + 0.5 * sin(uv.x * 0.11 - uv.y * 0.08 - 0.9);
+      float sx = uv.x * uSunSide;
+      float beam1 = 0.5 + 0.5 * sin(sx * 0.24 - uv.y * 0.17 + 0.6);
+      float beam2 = 0.5 + 0.5 * sin(sx * 0.11 - uv.y * 0.08 - 0.9);
       float softSun = smoothstep(0.28, 0.88, beam1 * 0.65 + beam2 * 0.35);
       float sunFade = 1.0 - smoothstep(14.0, 44.0, distCam);
-      emissive += vec3(0.11, 0.072, 0.026) * softSun * sunFade * goldMask;
+      float duskRatio = uDusk / max(uDawn + uDusk, 0.001);
+      vec3 beamCol = mix(vec3(0.105, 0.082, 0.040), vec3(0.125, 0.060, 0.022), duskRatio);
+      emissive += beamCol * softSun * sunFade * goldMask;
     }
   } else if (uMatType == 2) {
     // Satin Collectible Figurine Shell (Clawd) with subtle studio rim polish
@@ -752,11 +761,13 @@ void main() {
     // Soft wool/velvet grazing sheen
     float sheen = pow(1.0 - max(dot(N, V), 0.0), 4.0);
     emissive += albedo * sheen * 0.03;
-    // Subtle Golden Hour soft diagonal morning sunlight sheen across woven rugs (strictly 0 in Night Mode)
+    // Subtle diagonal morning/dusk sunlight sheen across woven rugs flipping with uSunSide (strictly 0 in Night Mode)
     float rugGold = uGolden * smoothstep(0.35, 0.0, uNight);
     if (rugGold > 0.005) {
-      float beam = smoothstep(0.25, 0.85, 0.5 + 0.5 * sin(uv.x * 0.28 - uv.y * 0.20 + 0.4));
-      emissive += vec3(0.09, 0.058, 0.020) * beam * rugGold;
+      float beam = smoothstep(0.25, 0.85, 0.5 + 0.5 * sin(uv.x * uSunSide * 0.28 - uv.y * 0.20 + 0.4));
+      float duskRatio = uDusk / max(uDawn + uDusk, 0.001);
+      vec3 rugTint = mix(vec3(0.085, 0.064, 0.030), vec3(0.10, 0.048, 0.018), duskRatio);
+      emissive += rugTint * beam * rugGold;
     }
   } else if (uMatType == 15) {
     // Realistic Dark IDE Monitor Screen with Scrolling Syntax-Colored Code Lines
@@ -897,6 +908,12 @@ void main() {
     float sheen = pow(1.0 - max(dot(N, V), 0.0), 2.8) * (0.68 + 0.32 * brush);
     float brassGlint = pow(max(dot(N, H), 0.0), 42.0) * (0.7 + 0.3 * brush);
     emissive += albedo * vec3(1.18, 0.96, 0.62) * (sheen * 0.04 + brassGlint * 0.12);
+  } else if (uMatType == 22) {
+    // Matte architectural epoxy microcement / honed stone floor pad (zero specular blow-out)
+    float mc = fbm(vWorldPos.xz * 1.4) * 0.6 + fbm(vWorldPos.xz * 7.5 + 4.2) * 0.4;
+    albedo = clamp(albedo * mix(0.95, 1.04, mc), 0.015, 0.92);
+    metallic = 0.0;
+    roughness = clamp(0.72 + (mc - 0.5) * 0.06, 0.68, 0.78);
   }
 
   float NdotL = max(dot(N, L), 0.0);
@@ -919,6 +936,9 @@ void main() {
   float G = (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));
 
   vec3 specular = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+  if (roughness > 0.08) {
+    specular = min(specular, vec3(6.0));
+  }
   if (clearcoat > 0.01) {
     float ccR = 0.042;
     float ccA = ccR * ccR;
@@ -928,7 +948,11 @@ void main() {
     float ccF = 0.05 + (1.0 - 0.05) * pow(1.0 - VdotH, 5.0);
     float ccK = (ccR + 1.0) * (ccR + 1.0) / 8.0;
     float ccG = (NdotV / (NdotV * (1.0 - ccK) + ccK)) * (NdotL / (NdotL * (1.0 - ccK) + ccK));
-    specular += vec3((ccD * ccG * ccF) / max(4.0 * NdotV * NdotL, 0.001)) * clearcoat * 1.42;
+    vec3 ccSpec = vec3((ccD * ccG * ccF) / max(4.0 * NdotV * NdotL, 0.001)) * clearcoat * 1.42;
+    specular += min(ccSpec, vec3(10.0));
+  }
+  if (clearcoat < 0.5 && roughness > 0.08) {
+    specular = min(specular, vec3(6.0));
   }
   vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
 
@@ -944,14 +968,21 @@ void main() {
   float NdotH2 = max(dot(N, H2), 0.0);
   float denom2 = NdotH2 * NdotH2 * (a2 - 1.0) + 1.0;
   float D2 = a2 / max(3.14159265 * denom2 * denom2, 0.0001);
-  vec3 dayRim = mix(vec3(0.85, 0.92, 1.05), vec3(0.95, 0.80, 0.68), uGolden);
-  vec3 rimRad = mix(dayRim, vec3(0.30, 0.42, 0.66), uNight);
-  Lo += (kD * albedo * 0.10 + F * D2 * 0.10) * rimRad * NdotL2;
+  float noonW = max(0.0, 1.0 - (uDawn + uDusk));
+  vec3 dayRim = vec3(0.86, 0.93, 1.06) * noonW
+              + vec3(1.02, 0.94, 0.80) * uDawn
+              + vec3(0.76, 0.72, 1.12) * uDusk;
+  vec3 rimRad = mix(dayRim, vec3(0.30, 0.42, 0.66), uNight) * uRimBoost;
+  Lo += (kD * albedo * 0.10 + F * min(D2, 40.0) * 0.10) * rimRad * NdotL2;
 
   float skyUp = N.y * 0.5 + 0.5;
-  vec3 daySky = mix(vec3(0.95, 0.96, 0.99), vec3(1.04, 0.88, 0.74), uGolden);
+  vec3 daySky = vec3(0.96, 0.97, 1.00) * noonW
+              + vec3(1.04, 0.97, 0.88) * uDawn
+              + vec3(0.66, 0.69, 0.96) * uDusk;
   vec3 skyCol = mix(daySky, vec3(0.08, 0.10, 0.15), uNight);
-  vec3 dayGround = mix(vec3(0.52, 0.50, 0.48), vec3(0.62, 0.49, 0.37), uGolden);
+  vec3 dayGround = vec3(0.52, 0.50, 0.48) * noonW
+                 + vec3(0.60, 0.53, 0.43) * uDawn
+                 + vec3(0.52, 0.37, 0.34) * uDusk;
   vec3 groundCol = mix(dayGround, vec3(0.038, 0.045, 0.064), uNight);
   vec3 irradiance = mix(groundCol, skyCol, skyUp);
 
@@ -1041,7 +1072,8 @@ vec3 viewPos(vec2 uv) {
 
 void main() {
   float d0 = texture(uDepth, vUv).r;
-  if (d0 >= 0.99999) { outAO = vec4(1.0, 1e5, 0.0, 1.0); return; }
+  // Store a finite sky sentinel (< fp16 max 65504) so RG16F never overflows to +Inf -> NaN black bars
+  if (d0 >= 0.99999) { outAO = vec4(1.0, 1000.0, 0.0, 1.0); return; }
   vec3 C = viewPos(vUv);
   vec2 px = 1.0 / uRes;
   vec3 r = viewPos(vUv + vec2(px.x, 0.0)) - C, l = C - viewPos(vUv - vec2(px.x, 0.0));
@@ -1077,11 +1109,13 @@ uniform vec2 uDir;
 out vec4 outAO;
 void main() {
   vec2 c = texture(uSrc, vUv).rg;
+  if (c.g > 500.0) { outAO = vec4(1.0, c.g, 0.0, 1.0); return; }
   float sum = c.r * 0.2;
   float wsum = 0.2;
   for (int i = -4; i <= 4; i++) {
     if (i == 0) continue;
     vec2 s = texture(uSrc, vUv + uDir * float(i) * 1.5).rg;
+    if (s.g > 500.0) continue;
     float w = exp(-float(i * i) * 0.08) * max(0.0, 1.0 - abs(s.g - c.g) / (c.g * 0.04 + 0.02));
     sum += s.r * w;
     wsum += w;
@@ -1105,7 +1139,7 @@ void main() {
   float soft = clamp(br - uThreshold + 0.5, 0.0, 1.0);
   soft = soft * soft * 0.5;
   float contrib = max(soft, br - uThreshold) / max(br, 1e-4);
-  outColor = vec4(min(c * contrib, vec3(24.0)), 1.0);
+  outColor = vec4(min(c * contrib, vec3(4.5)), 1.0);
 }
 `
 
@@ -1142,14 +1176,14 @@ vec3 acesFilm(vec3 x) {
 }
 
 void main() {
-  vec3 c = texture(uScene, vUv).rgb;
-  float ao = texture(uAO, vUv).r;
+  vec3 c = max(texture(uScene, vUv).rgb, vec3(0.0));
+  float ao = clamp(texture(uAO, vUv).r, 0.0, 1.0);
   c *= mix(1.0, ao, uAOStrength);
   c += (texture(uBloomA, vUv).rgb * 0.6 + texture(uBloomB, vUv).rgb * 0.4) * uBloom;
   vec3 m = acesFilm(c * uExposure);
-  // Gentle photographic grade: a touch less saturation, lifted toe kept neutral
+  // Crisp photographic grade: vivid natural daylight (0.97) with neutral toe
   float lum = dot(m, vec3(0.2126, 0.7152, 0.0722));
-  m = mix(vec3(lum), m, mix(0.9, 0.96, uNight));
+  m = mix(vec3(lum), m, mix(0.97, 0.96, uNight));
   m = pow(m, vec3(1.0 / 2.2));
   vec2 q = vUv - 0.5;
   m *= 1.0 - dot(q, q) * mix(0.22, 0.38, uNight);
@@ -1186,15 +1220,30 @@ function compileProgram(gl, vsSrc, fsSrc) {
 export function renderInfiniteFloor(renderer, camera, nightBlend = 0, options = {}) {
   const target = camera?.target || [0, 0, 0]
   const dist = camera?.dist ?? 20
-  const floorSize = Math.max(180, dist * 9.5)
+  const floorSize = Math.max(320, dist * 14.0)
   const goldenBlend = options.goldenBlend ?? 0
-  const studioDay = options.dayColor || [0.80, 0.79, 0.765]
-  const goldenDay = options.goldenColor || [0.84, 0.79, 0.72]
-  const dayCol = [
-    studioDay[0] * (1 - goldenBlend) + goldenDay[0] * goldenBlend,
-    studioDay[1] * (1 - goldenBlend) + goldenDay[1] * goldenBlend,
-    studioDay[2] * (1 - goldenBlend) + goldenDay[2] * goldenBlend,
-  ]
+  const day = renderer?.daylight
+  const dawn = day ? (day.dawnBlend ?? 0) : 0
+  const dusk = day ? (day.duskBlend ?? 0) : 0
+  const studioDay = options.dayColor || [0.80, 0.795, 0.775]
+  const dawnDay = options.dawnColor || [0.835, 0.808, 0.755]
+  const duskDay = options.duskColor || [0.805, 0.742, 0.695]
+  const goldenDay = options.goldenColor || [0.83, 0.78, 0.72]
+  let dayCol
+  if (day && (dawn > 0.001 || dusk > 0.001)) {
+    const noonW = Math.max(0, 1 - (dawn + dusk))
+    dayCol = [
+      studioDay[0] * noonW + dawnDay[0] * dawn + duskDay[0] * dusk,
+      studioDay[1] * noonW + dawnDay[1] * dawn + duskDay[1] * dusk,
+      studioDay[2] * noonW + dawnDay[2] * dawn + duskDay[2] * dusk,
+    ]
+  } else {
+    dayCol = [
+      studioDay[0] * (1 - goldenBlend) + goldenDay[0] * goldenBlend,
+      studioDay[1] * (1 - goldenBlend) + goldenDay[1] * goldenBlend,
+      studioDay[2] * (1 - goldenBlend) + goldenDay[2] * goldenBlend,
+    ]
+  }
   // Deep nocturnal charcoal-slate (#222732 feel after ACES + gamma) for jewel-box pavilion contrast
   const nightCol = options.nightColor || [0.105, 0.122, 0.158]
   const col = [
@@ -1242,6 +1291,10 @@ export class CleanroomRenderer {
       uBgColor: gl.getUniformLocation(this.mainProg, 'uBgColor'),
       uNight: gl.getUniformLocation(this.mainProg, 'uNight'),
       uGolden: gl.getUniformLocation(this.mainProg, 'uGolden'),
+      uDawn: gl.getUniformLocation(this.mainProg, 'uDawn'),
+      uDusk: gl.getUniformLocation(this.mainProg, 'uDusk'),
+      uSunSide: gl.getUniformLocation(this.mainProg, 'uSunSide'),
+      uRimBoost: gl.getUniformLocation(this.mainProg, 'uRimBoost'),
       uKeyRadiance: gl.getUniformLocation(this.mainProg, 'uKeyRadiance'),
       uShadowSoft: gl.getUniformLocation(this.mainProg, 'uShadowSoft'),
       uTime: gl.getUniformLocation(this.mainProg, 'uTime'),
@@ -1257,7 +1310,11 @@ export class CleanroomRenderer {
 
     this.meshes = {}
     this._initMeshes()
-    this._initShadowFBO(4096)
+    this._initShadowFBO(2048)
+
+    this._smoothDawn = 0
+    this._smoothDusk = 0
+    this._lastRenderTime = null
 
     this.opaqueQueue = []
     this.transQueue = []
@@ -1470,7 +1527,7 @@ export class CleanroomRenderer {
       gl.uniformMatrix4fv(l.uInvProj, false, invProj)
       gl.uniform2f(l.uRes, t.ao.w, t.ao.h)
       gl.uniform1f(l.uProjScale, projScale)
-      const radius = Math.min(1.2, Math.max(0.22, dist * 0.022))
+      const radius = Math.min(0.65, Math.max(0.18, dist * 0.015))
       gl.uniform1f(l.uRadius, radius)
       gl.uniform1f(l.uIntensity, 0.55)
       gl.uniform1f(l.uBias, radius * 0.12)
@@ -1487,7 +1544,7 @@ export class CleanroomRenderer {
     this._pass(P.bright, t.bA, t.bA.w, t.bA.h, (l) => {
       this._bindTex(0, t.scene.tex, l.uSrc)
       gl.uniform2f(l.uTexel, 1 / width, 1 / height)
-      gl.uniform1f(l.uThreshold, 1.15)
+      gl.uniform1f(l.uThreshold, 1.45)
     })
     const blur2 = (src, tmp) => {
       this._pass(P.blur, tmp, src.w, src.h, (l) => {
@@ -1512,8 +1569,8 @@ export class CleanroomRenderer {
       this._bindTex(1, t.ao.tex, l.uAO)
       this._bindTex(2, t.bA.tex, l.uBloomA)
       this._bindTex(3, t.bB.tex, l.uBloomB)
-      gl.uniform1f(l.uAOStrength, 0.75)
-      gl.uniform1f(l.uBloom, 0.32 + nightBlend * 0.25)
+      gl.uniform1f(l.uAOStrength, 0.62 + nightBlend * 0.16)
+      gl.uniform1f(l.uBloom, 0.28 + nightBlend * 0.22)
       gl.uniform1f(l.uTime, time)
       gl.uniform1f(l.uNight, nightBlend)
       gl.uniform1f(l.uExposure, EXPOSURE)
@@ -1599,9 +1656,37 @@ export class CleanroomRenderer {
     const targets = this._ensureTargets(width, height)
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.msFbo)
     gl.viewport(0, 0, width, height)
-    const dayBgR = 0.885 * (1 - g) + 0.915 * g
-    const dayBgG = 0.887 * (1 - g) + 0.875 * g
-    const dayBgB = 0.893 * (1 - g) + 0.825 * g
+    const dayMask = Math.max(0, 1.0 - (nightBlend || 0) * 2.5)
+    const targetDawn = day ? (day.dawnBlend ?? 0) : 0
+    const targetDusk = day ? (day.duskBlend ?? 0) : 0
+    if (this._lastRenderTime === null) {
+      this._smoothDawn = targetDawn
+      this._smoothDusk = targetDusk
+    } else {
+      const rdt = Math.min(0.05, Math.max(0.001, time - this._lastRenderTime))
+      const rease = 1 - Math.exp(-rdt * 4.0)
+      this._smoothDawn += (targetDawn - this._smoothDawn) * rease
+      this._smoothDusk += (targetDusk - this._smoothDusk) * rease
+    }
+    this._lastRenderTime = time
+    const dawn = day ? this._smoothDawn * dayMask : 0
+    const dusk = day ? this._smoothDusk * dayMask : 0
+    const sunSide = day ? (day.sunSide ?? 1) : 1
+    const isStudioHero = !day && shadowExtent <= 4.5
+    const rimBoost = isStudioHero ? 1.2 : 1.0
+
+    let dayBgR, dayBgG, dayBgB
+    if (day) {
+      const noonW = Math.max(0, 1 - (dawn + dusk))
+      dayBgR = 0.885 * noonW + 0.905 * dawn + 0.838 * dusk
+      dayBgG = 0.888 * noonW + 0.890 * dawn + 0.785 * dusk
+      dayBgB = 0.895 * noonW + 0.858 * dawn + 0.778 * dusk
+    } else {
+      // Soft light gallery cyclorama backdrop for Studio Hero & All-25 Museum Shelf
+      dayBgR = 0.885 * (1 - g) + 0.905 * g
+      dayBgG = 0.887 * (1 - g) + 0.880 * g
+      dayBgB = 0.893 * (1 - g) + 0.845 * g
+    }
     const bgR = dayBgR * (1 - nightBlend) + 0.068 * nightBlend
     const bgG = dayBgG * (1 - nightBlend) + 0.078 * nightBlend
     const bgB = dayBgB * (1 - nightBlend) + 0.102 * nightBlend
@@ -1620,8 +1705,12 @@ export class CleanroomRenderer {
     gl.uniform3f(this.mLoc.uBgColor, bgR, bgG, bgB)
     gl.uniform1f(this.mLoc.uNight, nightBlend)
     gl.uniform1f(this.mLoc.uGolden, g)
+    gl.uniform1f(this.mLoc.uDawn, dawn)
+    gl.uniform1f(this.mLoc.uDusk, dusk)
+    gl.uniform1f(this.mLoc.uSunSide, sunSide)
+    gl.uniform1f(this.mLoc.uRimBoost, rimBoost)
     gl.uniform3fv(this.mLoc.uKeyRadiance, keyRadiance)
-    gl.uniform1f(this.mLoc.uShadowSoft, day ? day.shadowSoft : 2.0)
+    gl.uniform1f(this.mLoc.uShadowSoft, day ? day.shadowSoft * 0.56 : 1.15)
     gl.uniform1f(this.mLoc.uTime, time)
     gl.uniform1f(this.mLoc.uFogRange, fogRange)
     gl.uniform1f(this.mLoc.uExposure, EXPOSURE)
@@ -1678,7 +1767,7 @@ export class CleanroomRenderer {
   }
 }
 
-const EXPOSURE = 0.82
+const EXPOSURE = 0.88
 
 function invAcesScalar(y) {
   const v = Math.min(Math.max(y, 0), 0.985)
