@@ -440,3 +440,20 @@ describe('QuestionBlock · design-enhanced options', () => {
     expect(screen.queryByRole('button', { name: /倾向/ })).toBeNull()
   })
 })
+
+describe('QuestionBlock motion', () => {
+  const expired = set({ status: 'expired' })
+
+  it('fades the outcome in where the card settled while watched, not on an old settled card', () => {
+    const { container, rerender } = render(<QuestionBlock run={run()} />)
+    rerender(<QuestionBlock run={run({ status: 'running', questions: [expired] })} />)
+    const brief = container.querySelector('.question--brief') as HTMLElement
+    expect(brief.hasAttribute('data-settled')).toBe(true)
+    cleanup()
+
+    const { container: old } = render(
+      <QuestionBlock run={run({ status: 'running', questions: [expired] })} />,
+    )
+    expect((old.querySelector('.question--brief') as HTMLElement).hasAttribute('data-settled')).toBe(false)
+  })
+})

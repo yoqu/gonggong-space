@@ -12,6 +12,8 @@ export function ThreadTitle({ root, readOnly }: { root: MessageDto | undefined; 
   const name = root ? threadTitle(root) : t('话题')
   const [draft, setDraft] = useState<string | null>(null)
   const settled = useRef(false)
+  /** Once the field has shown, the name fades back in where it was (not on first show). */
+  const swapped = useRef(false)
   useEscape(() => {
     settled.current = true
     setDraft(null)
@@ -40,10 +42,12 @@ export function ThreadTitle({ root, readOnly }: { root: MessageDto | undefined; 
     <button
       type="button"
       className="thread-title thread-title--editable"
+      data-swap={swapped.current || undefined}
       aria-label={t('话题名称：{name}，点击修改', { name })}
       title={t('点击改名')}
       onClick={() => {
         settled.current = false
+        swapped.current = true
         setDraft(name)
       }}
     >

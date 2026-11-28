@@ -27,7 +27,6 @@ import {
   type TagTone,
   ThreadSummary,
 } from '../../ui'
-import { usePresence } from '../../ui/presence'
 import { MessageCanvasChips, RunArtifactsLine } from '../artifacts/CanvasRefs'
 import { messageCanvas, runArtifacts } from '../artifacts/runContext'
 import { MessageAttachments, MessageQuote } from '../attachments/MessageAttachments'
@@ -784,7 +783,6 @@ export const RunCard = memo(function RunCard({
   const sessionNote = newSessionNote(run.newSessionReason)
   const canFold = foldable && !AWAITING.includes(run.status) && run.interrupt !== 'pending'
   const folded = canFold && !expanded
-  const body = usePresence(!folded, { timeout: 700 })
   const thread = reply?.threadRootId ?? scope
   const query = reply ? (thread ? `thread=${thread}&msg=${reply.id}` : `msg=${reply.id}`) : `run=${run.id}`
   const target: ActionTarget = {
@@ -902,13 +900,9 @@ export const RunCard = memo(function RunCard({
                   </button>
                 ) : null}
               </div>
-              {body.mounted ? (
-                <div
-                  className="run-card__body"
-                  data-state={expanded === null ? undefined : body.state}
-                  inert={folded}
-                  onAnimationEnd={body.onAnimationEnd}
-                >
+              {/* Folding is instant (the chevron turns back); unfolding fades the content in. */}
+              {!folded ? (
+                <div className="run-card__body" data-state={expanded ? 'open' : undefined}>
                   <div>
                     <div className="pn-mcard__body">
                       {authError ? (

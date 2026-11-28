@@ -444,31 +444,8 @@
     height: 32px;
   }
 }
-.run-card__body {
-  display: grid;
-  grid-template-rows: 1fr;
-}
-.run-card__body > div {
-  min-height: 0;
-  overflow: hidden;
-}
 .run-card__body[data-state="open"] {
-  animation: run-card-expand var(--spring-smooth);
-}
-.run-card__body[data-state="closed"] {
-  animation: run-card-collapse var(--spring-smooth) forwards;
-}
-@keyframes run-card-expand {
-  from {
-    grid-template-rows: 0fr;
-    opacity: 0;
-  }
-}
-@keyframes run-card-collapse {
-  to {
-    grid-template-rows: 0fr;
-    opacity: 0;
-  }
+  animation: var(--fade-in) ui-fade-in;
 }
 .run-card__step {
   display: flex;
@@ -720,6 +697,7 @@
 }
 .thread-title--editable {
   appearance: none;
+  transition: background-color var(--fade-fast);
   align-self: flex-start;
   max-width: 100%;
   margin: 0 calc(-1 * var(--space-4));
@@ -742,13 +720,19 @@
 .thread-title__input {
   min-width: 0;
   margin: 0 calc(-1 * var(--space-4));
-  padding: 0 var(--space-4);
+  /* Less the border, so the text stays where the name's was. */
+  padding: 0 calc(var(--space-4) - 1px);
   border: 1px solid var(--accent);
   border-radius: var(--radius-small);
   background: var(--content-bg);
   color: var(--label);
   font: inherit;
   outline: none;
+}
+/* Name ↔ field swap in place: whichever replaces the other fades in, nothing moves. */
+.thread-title__input,
+.thread-title--editable[data-swap] {
+  animation: var(--fade-in) ui-fade-in;
 }
 
 /* The reply bar of a recalled root lines up with the one under a regular message: past the avatar column. */

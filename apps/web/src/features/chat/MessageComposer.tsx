@@ -745,15 +745,13 @@ export const MessageComposer = memo(function MessageComposer({
           canvasChat ? (
             <>
               <CanvasBotPicker bot={canvasPick.bot} options={canvasPick.options} onPick={canvasPick.pick} />
-              {targets.length ? (
-                <RunConfigChips
-                  group={group}
-                  bots={targets}
-                  picks={picks}
-                  onChange={setPicks}
-                  bare={targets.length === 1}
-                />
-              ) : null}
+              <RunConfigChips
+                group={group}
+                bots={targets}
+                picks={picks}
+                onChange={setPicks}
+                bare={targets.length === 1}
+              />
             </>
           ) : targets.length || thread ? (
             <>
@@ -764,9 +762,7 @@ export const MessageComposer = memo(function MessageComposer({
                   onChange={setAlsoSent}
                 />
               ) : null}
-              {targets.length ? (
-                <RunConfigChips group={group} bots={targets} picks={picks} onChange={setPicks} />
-              ) : null}
+              <RunConfigChips group={group} bots={targets} picks={picks} onChange={setPicks} />
             </>
           ) : undefined
         }

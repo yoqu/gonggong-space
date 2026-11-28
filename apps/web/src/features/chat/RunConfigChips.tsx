@@ -1,10 +1,12 @@
 import { type BotDto, fitEffort, type GroupDto, parseMentions, type RunConfigPick } from '@gonggong/protocol'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
+import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
-import { Icon, MenuButton, type MenuItem } from '../../ui'
+import { Icon, MenuButton, type MenuItem, useLeaving } from '../../ui'
 import { agentLabel, effortOptions, modelOptions, useBotCatalog, withModel } from '../bots/AgentConfig'
 import './run-config.css'
 
@@ -52,9 +54,11 @@ export function RunConfigChips({
     delete rest[botId]
     onChange(next ? { ...rest, [botId]: next } : rest)
   }
+  const { shown, leaving } = useDeparting(bots)
+  if (!shown.length) return null
   return (
     <span className="run-config">
-      {bots.map((bot) => (
+      {shown.map((bot) => (
         <RunConfigChip
           key={bot.id}
           group={group}
@@ -63,10 +67,38 @@ export function RunConfigChips({
           editable={canConfigure(bot)}
           onPick={(next) => set(bot.id, next)}
           bare={bare}
+          leaving={leaving.has(bot.id)}
         />
       ))}
     </span>
   )
+}
+
+/**
+ * A chip whose bot is no longer mentioned stays in its place a moment, shrinking away (`.ui-pop-out`). Only on a pure
+ * removal: when another bot takes its place, the newcomer pops in alone instead of both sharing the row.
+ */
+function useDeparting(bots: BotDto[]) {
+  const [lingering, setLingering] = useState<{ bot: BotDto; at: number }[]>([])
+  const last = useRef(bots)
+  const { leave } = useLeaving()
+  // Before paint, so the chip never blinks out for a frame before it starts leaving.
+  useLayoutEffect(() => {
+    const was = last.current
+    last.current = bots
+    const ids = new Set(bots.map((b) => b.id))
+    if (bots.some((b) => !was.some((w) => w.id === b.id))) {
+      setLingering((l) => (l.length ? [] : l))
+      return
+    }
+    const left = was.flatMap((bot, at) => (ids.has(bot.id) ? [] : [{ bot, at }]))
+    if (!left.length) return
+    setLingering((l) => [...l, ...left])
+    for (const { bot } of left) leave(bot.id, () => setLingering((l) => l.filter((x) => x.bot !== bot)))
+  }, [bots, leave])
+  const shown = [...bots]
+  for (const { bot, at } of lingering) shown.splice(Math.min(at, shown.length), 0, bot)
+  return { shown, leaving: new Set(lingering.map((x) => x.bot.id)) }
 }
 
 /**
@@ -81,6 +113,7 @@ export function RunConfigChip({
   onPick,
   scope = 'message',
   bare = false,
+  leaving = false,
 }: {
   group: GroupDto
   bot: BotDto
@@ -89,6 +122,8 @@ export function RunConfigChip({
   onPick: (next: RunConfigPick | null) => void
   scope?: 'message' | 'schedule' | 'webhook'
   bare?: boolean
+  /** On its way out (RunConfigChips): shrinks away in place. */
+  leaving?: boolean
 }) {
   const message = scope === 'message'
   const state = useWorkspace((s) => s.botStates[group.id]?.[bot.id])
@@ -103,7 +138,7 @@ export function RunConfigChip({
   if (!editable || !live)
     return (
       <MenuButton
-        className="run-config__chip ui-pop-in"
+        className={cx('run-config__chip', leaving ? 'ui-pop-out' : 'ui-pop-in')}
         aria-label={name}
         title={
           !editable ? READ_ONLY : !live ? t('正在读取可选模型…') : (live.error ?? t('电脑尚未上报可选模型'))
@@ -153,7 +188,7 @@ export function RunConfigChip({
   ]
   return (
     <MenuButton
-      className="run-config__chip ui-pop-in"
+      className={cx('run-config__chip', leaving ? 'ui-pop-out' : 'ui-pop-in')}
       aria-label={name}
       align="end"
       portal

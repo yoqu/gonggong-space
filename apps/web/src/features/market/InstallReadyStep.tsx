@@ -21,6 +21,7 @@ import { CliConnect } from '../connectors/CliConnect'
 import { loadConnectors, useConnectorStore } from '../connectors/store'
 import { secretsApi } from '../secrets/api'
 import { openPromptInGroup } from './meta'
+import { type CheckEntry, ReadyChecklist } from './ReadyChecklist'
 
 const READINESS_POLL_MS = 10_000
 
@@ -90,6 +91,8 @@ export function InstallReadyStep({
   const [inlineErr, setInlineErr] = useState('')
   // The ready check only celebrates when this dialog saw a pending step get finished, not when it opened ready.
   const sawPending = useRef(false)
+  /** Machines seen still to connect: one that connects later pops its 已就绪 in (one ready on open just shows). */
+  const waitedOn = useRef(new Set<string>())
 
   const groupId = data?.connector?.groupId ?? (scope === 'group' ? scopeId : undefined)
   const groupConnectors = useConnectorStore((s) => (groupId ? s.lists[groupId] : undefined))
@@ -144,6 +147,7 @@ export function InstallReadyStep({
   const pendingCount = data.pendingSteps || pendingStepsOf(data)
   const allReady = data.ready || pendingCount === 0
   if (!allReady) sawPending.current = true
+  for (const m of pendingConnector?.machines ?? []) if (m.state !== 'ready') waitedOn.current.add(m.machineId)
   const prompts = data.tryPrompts.length ? data.tryPrompts : fallbackExamples
   const displayTarget = data.targetLabel || targetLabel
 
@@ -354,155 +358,223 @@ export function InstallReadyStep({
     )
   }
 
-  return (
-    <>
-      {inlineErr ? <Alert variant="error" title={inlineErr} /> : null}
-      <div className="mkt-ready-banner">
-        <Icon name="check" size={15} />
-        <span>
-          {t('已添加到「{target}」，还差 {n} 步就能用', { target: displayTarget, n: pendingCount })}
-        </span>
-      </div>
-      <div className="mkt-row__meta">{t('只列出还没做的步骤，做完会自动打勾')}</div>
-
-      <div className="mkt-checklist">
-        <div className="mkt-check-item">
-          <span className="mkt-check-dot mkt-check-dot--ok" aria-hidden="true">
-            <Icon name="check" size={13} weight={2} />
-          </span>
-          <div>
-            <div className="mkt-check-title">{t('已添加到「{target}」', { target: displayTarget })}</div>
-            <div className="mkt-check-sub">{SCOPE_REACH[scope]}</div>
-          </div>
-        </div>
-
-        {missingSecrets.map((s) => {
-          const canFill =
-            s.action === 'fill_personal' || s.action === 'fill_shared' || s.action === 'create_and_fill'
-          return (
-            <div key={s.name} className="mkt-check-item">
-              <span className="mkt-check-dot" aria-hidden="true">
-                <Icon name="lock" size={13} />
-              </span>
-              <div>
-                <div className="mkt-check-title">
-                  {s.mode === 'personal'
-                    ? t('填写你的 {name}', { name: s.title || s.name })
-                    : t('填写 {name}', { name: s.title || s.name })}
-                </div>
-                <div className="mkt-check-sub">
-                  {s.mode === 'personal'
-                    ? t('每人填自己的，加密保存，别人看不到。')
-                    : scope === 'group'
-                      ? t('群内共用凭据，加密保存。')
-                      : t('团队共用凭据，加密保存。')}
-                  {s.url ? (
-                    <>
-                      {' '}
-                      <Link external href={s.url}>
-                        {t('如何获取')}
-                      </Link>
-                    </>
-                  ) : null}
-                </div>
-                {canFill ? (
-                  <>
-                    <div className="mkt-check-field">
-                      <SecureField
-                        aria-label={s.title || s.name}
-                        autoComplete="new-password"
-                        placeholder={s.placeholder ?? t('输入凭据值（至少 8 位）')}
-                        value={values[s.name] ?? ''}
-                        onChange={(e) => {
-                          setValues((v) => ({ ...v, [s.name]: e.target.value }))
-                          setInlineErr('')
-                        }}
-                      />
-                      <Button
-                        size="small"
-                        variant="primary"
-                        loading={savingSecret === s.name}
-                        disabled={savingSecret !== null}
-                        onClick={() => void saveSecret(s)}
-                      >
-                        {t('保存')}
-                      </Button>
-                    </div>
-                    {s.mode === 'personal' ? (
-                      <div className="mkt-check-sub">
-                        <Checkbox
-                          label={t('允许在他人的电脑上使用我的凭据')}
-                          checked={!!foreign[s.name]}
-                          onChange={(on) => setForeign((prev) => ({ ...prev, [s.name]: on }))}
-                        />
-                      </div>
-                    ) : null}
-                  </>
-                ) : (
-                  <div className="mkt-check-sub">
-                    {s.reason || t('请联系团队管理员先创建并填写这项凭据。')}
-                  </div>
-                )}
-              </div>
+  const entries: CheckEntry[] = [
+    ...missingSecrets.map((s): CheckEntry => {
+      const canFill =
+        s.action === 'fill_personal' || s.action === 'fill_shared' || s.action === 'create_and_fill'
+      return {
+        key: `secret:${s.name}`,
+        icon: 'lock',
+        body: (
+          <>
+            <div className="mkt-check-title">
+              {s.mode === 'personal'
+                ? t('填写你的 {name}', { name: s.title || s.name })
+                : t('填写 {name}', { name: s.title || s.name })}
             </div>
-          )
-        })}
-
-        {pendingConnector ? (
-          <div className="mkt-check-item">
-            <span className="mkt-check-dot" aria-hidden="true">
-              <Icon name="link" size={13} />
-            </span>
-            <div>
-              <div className="mkt-check-title">{t('连接你的外部账号')}</div>
-              <div className="mkt-check-sub">
-                {pendingConnector.loginPrompt ||
-                  t('每台电脑使用电脑主人本人的账号登录，授权仅保存在你的电脑本地，不会上传服务器。')}
-              </div>
-              {groupId && cliConnector?.cli ? (
-                <div style={{ marginTop: 'var(--space-10)' }}>
-                  <CliConnect
-                    groupId={groupId}
-                    c={cliConnector}
-                    cli={cliConnector.cli}
-                    onTry={(prompt) => {
-                      onDone()
-                      openPromptInGroup(prompt, groupId, navigate)
+            <div className="mkt-check-sub">
+              {s.mode === 'personal'
+                ? t('每人填自己的，加密保存，别人看不到。')
+                : scope === 'group'
+                  ? t('群内共用凭据，加密保存。')
+                  : t('团队共用凭据，加密保存。')}
+              {s.url ? (
+                <>
+                  {' '}
+                  <Link external href={s.url}>
+                    {t('如何获取')}
+                  </Link>
+                </>
+              ) : null}
+            </div>
+            {canFill ? (
+              <>
+                <div className="mkt-check-field">
+                  <SecureField
+                    aria-label={s.title || s.name}
+                    autoComplete="new-password"
+                    placeholder={s.placeholder ?? t('输入凭据值（至少 8 位）')}
+                    value={values[s.name] ?? ''}
+                    onChange={(e) => {
+                      setValues((v) => ({ ...v, [s.name]: e.target.value }))
+                      setInlineErr('')
                     }}
                   />
+                  <Button
+                    size="small"
+                    variant="primary"
+                    loading={savingSecret === s.name}
+                    disabled={savingSecret !== null}
+                    onClick={() => void saveSecret(s)}
+                  >
+                    {t('保存')}
+                  </Button>
                 </div>
-              ) : (
-                pendingConnector.machines.map((m) => {
-                  const notifyKey = `notify_connector:${m.machineId}`
+                {s.mode === 'personal' ? (
+                  <div className="mkt-check-sub">
+                    <Checkbox
+                      label={t('允许在他人的电脑上使用我的凭据')}
+                      checked={!!foreign[s.name]}
+                      onChange={(on) => setForeign((prev) => ({ ...prev, [s.name]: on }))}
+                    />
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <div className="mkt-check-sub">{s.reason || t('请联系团队管理员先创建并填写这项凭据。')}</div>
+            )}
+          </>
+        ),
+      }
+    }),
+    ...(pendingConnector
+      ? [
+          {
+            key: 'connector',
+            icon: 'link' as const,
+            body: (
+              <>
+                <div className="mkt-check-title">{t('连接你的外部账号')}</div>
+                <div className="mkt-check-sub">
+                  {pendingConnector.loginPrompt ||
+                    t('每台电脑使用电脑主人本人的账号登录，授权仅保存在你的电脑本地，不会上传服务器。')}
+                </div>
+                {groupId && cliConnector?.cli ? (
+                  <div style={{ marginTop: 'var(--space-10)' }}>
+                    <CliConnect
+                      groupId={groupId}
+                      c={cliConnector}
+                      cli={cliConnector.cli}
+                      onTry={(prompt) => {
+                        onDone()
+                        openPromptInGroup(prompt, groupId, navigate)
+                      }}
+                    />
+                  </div>
+                ) : (
+                  pendingConnector.machines.map((m) => {
+                    const notifyKey = `notify_connector:${m.machineId}`
+                    return (
+                      <div key={m.machineId} className="mkt-machine-row">
+                        <span className="mkt-machine-who">
+                          <Icon name="laptop" size={15} />
+                          <span>
+                            <strong className="mkt-row__name">{m.machineName}</strong>
+                            <span key={m.state} className="mkt-row__meta mkt-machine-state">
+                              {m.state === 'ready'
+                                ? m.account
+                                  ? t('已连接 · {account}', { account: m.account })
+                                  : t('已就绪')
+                                : m.own
+                                  ? t('待连接账号')
+                                  : t('需电脑主人 {owner} 连接', { owner: m.ownerName })}
+                            </span>
+                          </span>
+                        </span>
+                        {m.state === 'ready' ? (
+                          <span
+                            className={cx(
+                              'mkt-pcard__src mkt-pcard__src--official',
+                              waitedOn.current.has(m.machineId) && 'ui-pop-in',
+                            )}
+                          >
+                            {t('已就绪')}
+                          </span>
+                        ) : m.own ? (
+                          <Button
+                            size="small"
+                            variant="primary"
+                            onClick={() => {
+                              if (groupId) void loadConnectors(groupId)
+                              reload()
+                            }}
+                          >
+                            {t('去连接')}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="small"
+                            className="mkt-btn-soft"
+                            icon="bell"
+                            loading={actionBusy === notifyKey}
+                            disabled={actionBusy !== null || !!notified[notifyKey]}
+                            onClick={() =>
+                              void runReadinessAction(
+                                'notify_connector',
+                                m.machineId,
+                                m.machineName,
+                                m.ownerName,
+                              )
+                            }
+                          >
+                            {notified[notifyKey]
+                              ? t('已提醒')
+                              : t('提醒 {owner} 连接', { owner: m.ownerName || t('电脑主人') })}
+                          </Button>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </>
+            ),
+          },
+        ]
+      : []),
+    ...(codeDisabled
+      ? [
+          {
+            key: 'code',
+            icon: 'lock' as const,
+            body: (
+              <>
+                <div className="mkt-check-title">{t('需管理员开启「插件运行本机程序」')}</div>
+                <div className="mkt-check-sub">
+                  {t('当前系统未开启插件运行本机程序，请联系系统管理员在管理后台开启后再使用。')}
+                </div>
+              </>
+            ),
+          },
+        ]
+      : []),
+    ...(pendingTrusts.length
+      ? [
+          {
+            key: 'trusts',
+            icon: 'laptop' as const,
+            body: (
+              <>
+                <div className="mkt-check-title">{t('允许 Bot 所在的电脑使用这个插件')}</div>
+                <div className="mkt-check-sub">
+                  {t('含本机程序的插件需要电脑主人确认一次，版本不变不再询问')}
+                </div>
+                {pendingTrusts.map((m) => {
+                  const allowKey = `allow_trust:${m.machineId}`
+                  const notifyKey = `notify_trust:${m.machineId}`
                   return (
                     <div key={m.machineId} className="mkt-machine-row">
                       <span className="mkt-machine-who">
                         <Icon name="laptop" size={15} />
                         <span>
                           <strong className="mkt-row__name">{m.machineName}</strong>
-                          <span className="mkt-row__meta">
-                            {m.state === 'ready'
-                              ? m.account
-                                ? t('已连接 · {account}', { account: m.account })
-                                : t('已就绪')
-                              : m.own
-                                ? t('待连接账号')
-                                : t('需电脑主人 {owner} 连接', { owner: m.ownerName })}
-                          </span>
+                          {m.botNames.length ? (
+                            <span className="mkt-row__meta">
+                              {t('{bots} 运行在这台电脑上', { bots: m.botNames.join(t('、')) })}
+                            </span>
+                          ) : null}
                         </span>
                       </span>
-                      {m.state === 'ready' ? (
-                        <span className="mkt-pcard__src mkt-pcard__src--official">{t('已就绪')}</span>
-                      ) : m.own ? (
+                      {m.own ? (
                         <Button
                           size="small"
                           variant="primary"
-                          onClick={() => {
-                            if (groupId) void loadConnectors(groupId)
-                            reload()
-                          }}
+                          loading={actionBusy === allowKey}
+                          disabled={actionBusy !== null}
+                          onClick={() =>
+                            void runReadinessAction('allow_trust', m.machineId, m.machineName, m.ownerName)
+                          }
                         >
-                          {t('去连接')}
+                          {t('立即允许')}
                         </Button>
                       ) : (
                         <Button
@@ -512,102 +584,50 @@ export function InstallReadyStep({
                           loading={actionBusy === notifyKey}
                           disabled={actionBusy !== null || !!notified[notifyKey]}
                           onClick={() =>
-                            void runReadinessAction(
-                              'notify_connector',
-                              m.machineId,
-                              m.machineName,
-                              m.ownerName,
-                            )
+                            void runReadinessAction('notify_trust', m.machineId, m.machineName, m.ownerName)
                           }
                         >
                           {notified[notifyKey]
                             ? t('已提醒')
-                            : t('提醒 {owner} 连接', { owner: m.ownerName || t('电脑主人') })}
+                            : t('提醒 {owner} 授权', { owner: m.ownerName || t('电脑主人') })}
                         </Button>
                       )}
                     </div>
                   )
-                })
-              )}
-            </div>
-          </div>
-        ) : null}
+                })}
+              </>
+            ),
+          },
+        ]
+      : []),
+  ]
 
-        {codeDisabled ? (
-          <div className="mkt-check-item">
-            <span className="mkt-check-dot" aria-hidden="true">
-              <Icon name="lock" size={13} />
-            </span>
-            <div>
-              <div className="mkt-check-title">{t('需管理员开启「插件运行本机程序」')}</div>
-              <div className="mkt-check-sub">
-                {t('当前系统未开启插件运行本机程序，请联系系统管理员在管理后台开启后再使用。')}
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {pendingTrusts.length ? (
-          <div className="mkt-check-item">
-            <span className="mkt-check-dot" aria-hidden="true">
-              <Icon name="laptop" size={13} />
-            </span>
-            <div>
-              <div className="mkt-check-title">{t('允许 Bot 所在的电脑使用这个插件')}</div>
-              <div className="mkt-check-sub">
-                {t('含本机程序的插件需要电脑主人确认一次，版本不变不再询问')}
-              </div>
-              {pendingTrusts.map((m) => {
-                const allowKey = `allow_trust:${m.machineId}`
-                const notifyKey = `notify_trust:${m.machineId}`
-                return (
-                  <div key={m.machineId} className="mkt-machine-row">
-                    <span className="mkt-machine-who">
-                      <Icon name="laptop" size={15} />
-                      <span>
-                        <strong className="mkt-row__name">{m.machineName}</strong>
-                        {m.botNames.length ? (
-                          <span className="mkt-row__meta">
-                            {t('{bots} 运行在这台电脑上', { bots: m.botNames.join(t('、')) })}
-                          </span>
-                        ) : null}
-                      </span>
-                    </span>
-                    {m.own ? (
-                      <Button
-                        size="small"
-                        variant="primary"
-                        loading={actionBusy === allowKey}
-                        disabled={actionBusy !== null}
-                        onClick={() =>
-                          void runReadinessAction('allow_trust', m.machineId, m.machineName, m.ownerName)
-                        }
-                      >
-                        {t('立即允许')}
-                      </Button>
-                    ) : (
-                      <Button
-                        size="small"
-                        className="mkt-btn-soft"
-                        icon="bell"
-                        loading={actionBusy === notifyKey}
-                        disabled={actionBusy !== null || !!notified[notifyKey]}
-                        onClick={() =>
-                          void runReadinessAction('notify_trust', m.machineId, m.machineName, m.ownerName)
-                        }
-                      >
-                        {notified[notifyKey]
-                          ? t('已提醒')
-                          : t('提醒 {owner} 授权', { owner: m.ownerName || t('电脑主人') })}
-                      </Button>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        ) : null}
+  return (
+    <>
+      {inlineErr ? <Alert variant="error" title={inlineErr} /> : null}
+      <div className="mkt-ready-banner">
+        <Icon name="check" size={15} />
+        {/* Re-keyed: a step done (here or on a re-check) fades the new count in. */}
+        <span key={pendingCount} className="mkt-ready-banner__text">
+          {t('已添加到「{target}」，还差 {n} 步就能用', { target: displayTarget, n: pendingCount })}
+        </span>
       </div>
+      <div className="mkt-row__meta">{t('只列出还没做的步骤，做完会自动打勾')}</div>
+
+      <ReadyChecklist
+        first={
+          <div className="mkt-check-item">
+            <span className="mkt-check-dot mkt-check-dot--ok" aria-hidden="true">
+              <Icon name="check" size={13} weight={2} />
+            </span>
+            <div>
+              <div className="mkt-check-title">{t('已添加到「{target}」', { target: displayTarget })}</div>
+              <div className="mkt-check-sub">{SCOPE_REACH[scope]}</div>
+            </div>
+          </div>
+        }
+        entries={entries}
+      />
 
       <div className="mkt-create-foot">
         <Button onClick={onDone}>{t('稍后配置')}</Button>

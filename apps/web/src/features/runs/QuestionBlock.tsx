@@ -91,6 +91,8 @@ export function QuestionCard({ run, set }: { run: RunDto; set: QuestionSetDto })
   const uploads = useUploads(run.groupId)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
+  /** Seen pending here: its settling is a change to show (an old settled card just sits there). */
+  const [askedHere] = useState(pending)
   const fileInput = useRef<HTMLInputElement>(null)
   const assigned = (set.assigneeIds ?? []).map((id) => members?.find((m) => m.userId === id)?.name ?? '—')
   const canAnswer =
@@ -197,7 +199,7 @@ export function QuestionCard({ run, set }: { run: RunDto; set: QuestionSetDto })
   // Once settled, the card shrinks to what was decided; the questions stay one click away.
   if (!pending && !open)
     return (
-      <div className="question question--brief">
+      <div className="question question--brief" data-settled={askedHere || undefined}>
         <div className="question__title">
           <Icon name="bubble-question" size={14} />
           <span>{title}</span>

@@ -407,7 +407,7 @@ function Panel({
                     key={n.id}
                     className={cx(
                       'notif__row',
-                      leaving.has(n.id) && 'ui-leaving notif__row--collapse',
+                      leaving.has(n.id) && 'ui-leaving',
                       bulkClearing.has(n.id) && 'notif__row--bulk',
                     )}
                     data-new={arrived.current.some((x) => x.id === n.id) || undefined}

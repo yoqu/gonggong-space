@@ -65,6 +65,7 @@
   gap: 1px;
   min-height: 0;
   padding: var(--space-4) 6px;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 .notif__empty {
@@ -77,13 +78,8 @@
   font-size: var(--text-callout-size);
   color: var(--label-secondary);
 }
-.notif__row {
-  display: grid;
-  grid-template-rows: 1fr;
-}
 .notif__row-inner {
   position: relative;
-  min-height: 0;
   overflow: hidden;
 }
 /* Pushed while the panel is open: drops in on top of the list. */
@@ -93,17 +89,7 @@
     ui-enter var(--spring-snappy);
   --enter-y: -8px;
 }
-/* Single-row delete collapses row height smoothly; bulk clear fades out cleanly in place. */
-.notif__row.notif__row--collapse {
-  animation:
-    notif-row-collapse var(--spring-snappy) forwards,
-    ui-leave var(--fade-out) forwards;
-}
-@keyframes notif-row-collapse {
-  to {
-    grid-template-rows: 0fr;
-  }
-}
+/* A deleted row slides aside (.ui-leaving, transform and opacity only); bulk clear fades the rows out in place. */
 .notif__row.notif__row--bulk {
   pointer-events: none;
   animation: ui-fade-out var(--fade-out) forwards;

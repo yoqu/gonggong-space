@@ -123,10 +123,10 @@
     background-color var(--fade-fast),
     box-shadow var(--fade-fast);
 }
-/* The tick pops in when an option is picked. */
+/* The tick pops in when an option is picked (as .ui-check-pop). */
 .question__mark > svg,
 .qopt__check {
-  --enter-scale: 0.4;
+  --enter-scale: 0.6;
   animation:
     var(--fade-in) ui-fade-in,
     var(--spring-bouncy) ui-enter;
@@ -338,6 +338,10 @@
 .question--brief {
   gap: var(--space-6);
   padding: var(--space-8) var(--space-12);
+}
+/* The card answered (or timed out) while watched shrinks to its outcome, which fades in in its place. */
+.question--brief[data-settled] {
+  animation: var(--fade-in) ui-fade-in;
 }
 @media (pointer: coarse) {
   .question__opt {

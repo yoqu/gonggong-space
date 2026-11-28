@@ -22,6 +22,7 @@
 
 /* The project name, renamed by a click (蒋庆 2026-11-27). */
 .art-bar__title-btn {
+  transition: border-color var(--fade-fast);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -41,10 +42,20 @@
 .art-bar__title-btn:hover {
   border-color: var(--separator);
 }
+/* Name ↔ field swap in place: whichever replaces the other fades in; the field's text sits where the name
+   button's did (its border + 6px). */
+.art-bar__rename,
+.art-bar__title[data-swap] {
+  animation: var(--fade-in) ui-fade-in;
+}
+.art-bar:not(.art-shell__bar) .art-bar__rename {
+  padding: 0 7px;
+}
 .art-bar__title-edit {
   flex: none;
   color: var(--label-tertiary);
   opacity: 0;
+  transition: opacity var(--fade-fast);
 }
 .art-bar__title-btn:hover .art-bar__title-edit,
 .art-bar__title-btn:focus-visible .art-bar__title-edit {

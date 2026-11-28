@@ -592,6 +592,24 @@
   color: var(--on-accent);
 }
 
+/* A step that just got done (ReadyChecklist) ticks off in place: its dot turns green, the rest of the row fades
+   back, then it leaves. A count or a machine's state that changed fades its new words in. */
+.mkt-check-dot {
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
+}
+.mkt-check-item > div {
+  transition: opacity var(--fade-fast);
+}
+.mkt-check-item--done > div {
+  opacity: 0.5;
+}
+.mkt-ready-banner__text,
+.mkt-machine-state {
+  animation: var(--fade-in) ui-fade-in;
+}
+
 .mkt-check-title {
   font-weight: 600;
   font-size: var(--text-body-size);

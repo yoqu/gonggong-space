@@ -150,7 +150,8 @@ function PrototypeArtifactTab({
   const [sharing, setSharing] = useState(false)
   const [request, setRequest] = useState<CanvasRequest | null>(null)
   const ask = (what: CanvasRequest['what']) => setRequest((r) => ({ what, n: (r?.n ?? 0) + 1 }))
-  const [renaming, setRenaming] = useState(false)
+  /** null until first renamed: the name fades back in after the field, not on first show. */
+  const [renaming, setRenaming] = useState<boolean | null>(null)
   const [archiving, setArchiving] = useState(false)
   const [moving, setMoving] = useState(false)
   const manager = useArtifactManager(a?.groupId ?? '', a?.botId, a?.createdBy ?? null, a?.canManage)
@@ -371,7 +372,7 @@ function PrototypeArtifactTab({
         {renaming ? (
           <TitleField title={a.title} onDone={rename} />
         ) : (
-          <h2 className="art-bar__title" title={a.title}>
+          <h2 className="art-bar__title" title={a.title} data-swap={renaming === false || undefined}>
             {a.access === 'view' ? (
               a.title
             ) : (

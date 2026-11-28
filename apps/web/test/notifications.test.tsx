@@ -419,21 +419,18 @@ describe('notification center', () => {
 
     const row = deletes[1]!.closest('.notif__row') as HTMLElement
     fireEvent.click(deletes[1]!)
-    // Single-row removal slides out and collapses height smoothly via grid-template-rows.
-    await waitFor(() => {
-      expect(row.classList.contains('ui-leaving')).toBe(true)
-      expect(row.classList.contains('notif__row--collapse')).toBe(true)
-    })
+    // Single-row removal slides out on transform/opacity only (.ui-leaving), never animating its height.
+    await waitFor(() => expect(row.classList.contains('ui-leaving')).toBe(true))
     await waitFor(() => expect(within(list).queryByText('Bot 离线超时')).toBeNull())
     expect(useWorkspace.getState().notifCount).toBe(0)
     expect(screen.getByTestId('where').textContent).toBe('/')
 
     const readRows = [...list.querySelectorAll('.notif__row')]
     fireEvent.click(screen.getByRole('button', { name: '清除已读' }))
-    // Bulk clear fades smoothly without per-row height collapse.
+    // Bulk clear fades the rows out together in place.
     await waitFor(() => {
       expect(readRows[0]!.classList.contains('notif__row--bulk')).toBe(true)
-      expect(readRows[0]!.classList.contains('notif__row--collapse')).toBe(false)
+      expect(readRows[0]!.classList.contains('ui-leaving')).toBe(false)
     })
     expect(await screen.findByText('暂无通知')).toBeTruthy()
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
