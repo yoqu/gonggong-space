@@ -99,6 +99,9 @@
   font: inherit;
   text-align: left;
   cursor: default;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .plg-step:hover {
   background: var(--control-track);
@@ -227,6 +230,9 @@
   font: inherit;
   text-align: left;
   cursor: default;
+  transition:
+    background-color var(--fade-fast),
+    box-shadow var(--fade-fast);
 }
 .plg-card:hover {
   box-shadow: inset 0 0 0 1px var(--accent);

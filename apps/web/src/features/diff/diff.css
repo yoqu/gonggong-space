@@ -18,6 +18,7 @@
   font-size: var(--text-callout-size);
   text-align: left;
   cursor: default;
+  transition: background-color var(--fade-fast);
 }
 .diff__file > svg {
   flex: none;
@@ -114,8 +115,8 @@
   border-radius: 1.5px;
   background: var(--separator);
   transform-origin: left;
-  animation: diff-bar-grow var(--spring-smooth) backwards;
-  animation-delay: calc(var(--i) * 30ms);
+  animation: diff-bar-grow var(--motion-data) backwards;
+  animation-delay: calc(var(--i) * var(--stagger-step));
 }
 .diff-bar__cell[data-cell="add"] {
   background: var(--system-green);
@@ -194,6 +195,7 @@
   font-size: var(--text-subheadline-size);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .diff__fold:hover {
   background: color-mix(in srgb, var(--accent) 14%, var(--content-bg));
@@ -230,6 +232,10 @@
   color: var(--accent-text);
   cursor: pointer;
   opacity: 0;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    opacity var(--fade-fast);
 }
 .diff__block:hover .diff__revert,
 .diff__block[data-current] .diff__revert,
@@ -260,9 +266,11 @@
   text-decoration: underline;
 }
 /* Rows stretch to the longest line, so their tints reach across when the code scrolls sideways. */
+/* A new file, the unified/split swap, or the first read fades in: once on the container, never per line. */
 .diff__lines {
   display: grid;
   overflow-x: auto;
+  animation: ui-fade-in var(--fade-in);
 }
 .diff__line {
   display: grid;
@@ -421,6 +429,7 @@
 .diff__locate {
   flex: none;
   opacity: 0;
+  transition: opacity var(--fade-fast);
 }
 .diff__row:hover > .diff__locate,
 .diff__locate:focus-visible {

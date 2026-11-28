@@ -1,13 +1,16 @@
 import { AnimatePresence, m } from 'motion/react'
 import { Fragment } from 'react'
-import { SPRING } from '../../lib/motion'
+import { TRANSITION } from '../../lib/motion'
 import { Emoji } from '../../ui'
 import { UserCardTrigger } from '../users'
 import { type ReactionTarget, toggleReaction, useReactions } from './store'
 import './reactions.css'
 import { t } from '../../i18n'
 
-const POP = { opacity: 0, scale: 0.6 }
+// As `.ui-pop-in`: grows from .92 without overshoot; opacity rides the fades so it survives reduced motion.
+const POP = { opacity: 0, scale: 0.92 }
+const SHOW = { opacity: 1, scale: 1, transition: { ...TRANSITION.snappy, opacity: TRANSITION.fadeIn } }
+const HIDE = { ...POP, transition: { ...TRANSITION.snappy, opacity: TRANSITION.fadeOut } }
 /** Feishu shows up to three reactor names, then the total. */
 const SHOWN = 3
 
@@ -23,9 +26,8 @@ export function ReactionBar({ message }: { message: ReactionTarget }) {
           role="group"
           aria-label={t('表情回应')}
           initial={POP}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={POP}
-          transition={SPRING.snappy}
+          animate={SHOW}
+          exit={HIDE}
         >
           <AnimatePresence initial={false} mode="popLayout">
             {reactions.map((r) => (
@@ -35,9 +37,9 @@ export function ReactionBar({ message }: { message: ReactionTarget }) {
                 className="pn-reaction reaction-pill"
                 data-mine={r.mine || undefined}
                 initial={POP}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={POP}
-                transition={SPRING.snappy}
+                animate={SHOW}
+                exit={HIDE}
+                transition={TRANSITION.snappy}
               >
                 <button
                   type="button"

@@ -7,6 +7,8 @@
   --gt-untracked: var(--tint-red-text);
   --gt-conflict: var(--tint-red-text);
   font-size: var(--text-subheadline-size);
+  /* Loaded changes fade in where the spinner was. */
+  animation: ui-fade-in var(--fade-in);
 }
 .gt:focus-within {
   outline: none;
@@ -47,6 +49,7 @@
   cursor: pointer;
   /* ⇧-clicks pick a range of rows, not of text. */
   user-select: none;
+  transition: background-color var(--fade-fast);
 }
 .gt-file:hover,
 .gt-folder:hover {

@@ -52,6 +52,9 @@
   font-size: var(--text-subheadline-size);
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .gtb-btn--in {
   color: var(--tint-blue-text);
@@ -117,6 +120,15 @@
   flex: 1;
   min-width: 0;
 }
+/* 提交 / 日志 / 贮藏 swap as .ui-panel-swap does; the stash list also fades in once it has loaded. */
+.wb-git__main > .glog,
+.gc,
+.gs {
+  --enter-y: 4px;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
+}
 
 /* The commit view: tool row, the tree, the message area pinned under it. */
 .gc {
@@ -149,6 +161,9 @@
   background: transparent;
   color: var(--label-secondary);
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .gc-tool:hover:not(:disabled) {
   background: var(--quote-fill);
@@ -197,6 +212,7 @@
   background: transparent;
   color: var(--label-secondary);
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .gc-box__icon:hover:not(:disabled) {
   background: var(--quote-fill);
@@ -266,6 +282,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .gc-history__item:hover {
   background: var(--selection-fill);
@@ -311,6 +328,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .gs-row__main:hover {
   background: var(--quote-fill);

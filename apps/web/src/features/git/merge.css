@@ -216,6 +216,7 @@
   color: var(--accent-text);
   font: 600 13px / 1 var(--font-mono);
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .gm3-act:hover {
   background: var(--quote-fill);

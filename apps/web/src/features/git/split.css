@@ -28,6 +28,7 @@
   background: var(--separator);
   cursor: col-resize;
   touch-action: none;
+  transition: background-color var(--fade-fast);
 }
 .gsplit[data-dir="column"] > .gsplit__handle {
   width: auto;

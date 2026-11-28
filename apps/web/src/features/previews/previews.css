@@ -187,6 +187,7 @@
   color: var(--label);
   font-size: 12px;
   cursor: pointer;
+  transition: border-color var(--fade-fast);
 }
 .pv-tag:hover,
 .pv-tag[aria-expanded="true"] {

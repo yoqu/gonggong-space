@@ -387,6 +387,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: default;
+  transition: background-color var(--fade-fast);
 }
 .fv-outline__item:hover {
   background: var(--control-fill);
@@ -612,6 +613,7 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+  transition: color var(--fade-fast);
 }
 .pv-blame__btn:hover {
   color: var(--accent-text);
@@ -630,6 +632,7 @@
   background: transparent;
   color: var(--label-tertiary);
   cursor: pointer;
+  transition: color var(--fade-fast);
 }
 .pv-blame__previous:hover:not(:disabled) {
   color: var(--accent-text);
@@ -858,6 +861,9 @@
   font-size: var(--text-subheadline-size);
   text-align: left;
   cursor: default;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .ft__row:hover {
   background: var(--control-track);
@@ -888,6 +894,10 @@
   place-items: center;
   width: 12px;
   color: var(--label-tertiary);
+  transition: rotate var(--spring-interactive);
+}
+.ft__row[aria-expanded="true"] .ft__chevron {
+  rotate: 90deg;
 }
 .ft__name {
   flex: 1;
@@ -959,6 +969,7 @@
   background: transparent;
   color: var(--label-secondary);
   cursor: default;
+  transition: background-color var(--fade-fast);
 }
 .open-with__main {
   width: 30px;

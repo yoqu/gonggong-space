@@ -51,7 +51,9 @@
   font-size: var(--text-subheadline-size);
   cursor: default;
   user-select: none;
-  transition: background var(--fade-fast);
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .gtab:hover {
   background: var(--control-track);
@@ -106,6 +108,9 @@
   color: var(--label-secondary);
   font: inherit;
   font-size: var(--text-subheadline-size);
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .gtabs__add,
 .gtabs__manage {
@@ -118,6 +123,9 @@
   border-radius: var(--radius-control);
   background: none;
   color: var(--label-secondary);
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .gtabs__more:hover,
 .gtabs__add:hover:not(:disabled),

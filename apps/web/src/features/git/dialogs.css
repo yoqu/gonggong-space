@@ -74,6 +74,7 @@
   gap: var(--space-8);
   padding: 4px var(--space-12);
   font-size: var(--text-subheadline-size);
+  transition: background-color var(--fade-fast);
 }
 .git-push__commit:hover {
   background: var(--selection-fill);
@@ -156,6 +157,7 @@
   font: inherit;
   text-decoration: underline dotted;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .git-push__target:hover {
   background: var(--selection-fill);
@@ -223,6 +225,9 @@ button.git-push__commit {
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--label-secondary);
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .git-push__tool:hover {
   background: var(--selection-fill);

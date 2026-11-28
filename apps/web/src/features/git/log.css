@@ -74,6 +74,9 @@
   background: transparent;
   color: var(--label-secondary);
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .glog-tool:hover:not(:disabled),
 .glog-tool[aria-expanded="true"] {
@@ -156,6 +159,9 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .glf-flag:hover {
   background: var(--quote-fill);
@@ -179,6 +185,7 @@
   font-size: var(--text-callout-size);
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .glf-goto:hover {
   background: color-mix(in srgb, var(--accent) 24%, transparent);
@@ -209,6 +216,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .glf-btn:hover,
 .glf-btn[aria-expanded="true"] {
@@ -239,6 +249,7 @@
   background: transparent;
   color: var(--accent-text);
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .glf-clear:hover {
   background: color-mix(in srgb, var(--accent) 26%, transparent);
@@ -257,6 +268,7 @@
   font-size: var(--text-callout-size);
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .glf-reset:hover {
   background: var(--quote-fill);
@@ -288,6 +300,9 @@
   font-size: var(--text-callout-size);
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .glf-option > svg {
   flex: none;
@@ -365,6 +380,7 @@
   cursor: default;
   content-visibility: auto;
   contain-intrinsic-size: auto 26px;
+  transition: background-color var(--fade-fast);
 }
 .glog-row:hover {
   --git-graph-ring: var(--glog-hover);
@@ -562,6 +578,7 @@
   display: flex;
   align-items: center;
   padding-right: 4px;
+  transition: background-color var(--fade-fast);
 }
 .glb-item:hover {
   background: var(--selection-fill);
@@ -586,6 +603,7 @@
   font-size: var(--text-callout-size);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .glb-row:hover {
   background: var(--selection-fill);
@@ -850,6 +868,9 @@
   color: var(--label-secondary);
   font-size: 15px;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .gcmp__swap:hover {
   background: var(--quote-fill);

@@ -39,6 +39,9 @@
   stroke: var(--git-graph-ring, var(--content-bg));
   stroke-width: 2;
   paint-order: stroke;
+  transition:
+    fill var(--fade-fast),
+    stroke var(--fade-fast);
 }
 .git-graph__node--merge {
   fill: var(--git-graph-ring, var(--content-bg));

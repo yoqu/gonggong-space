@@ -13,6 +13,7 @@
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .gb-trigger:hover,
 .gb-trigger[aria-expanded="true"] {
@@ -171,6 +172,7 @@
   color: var(--label-tertiary);
   cursor: pointer;
   visibility: hidden;
+  transition: background-color var(--fade-fast);
 }
 .gb__item[data-active] .gb__star,
 .gb__star:focus-visible {
@@ -242,6 +244,7 @@
   background: transparent;
   color: var(--label-secondary);
   cursor: pointer;
+  transition: background-color var(--fade-fast);
 }
 .gb__back:hover {
   background: var(--quote-fill);

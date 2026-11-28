@@ -5,6 +5,15 @@
 .reaction-pill {
   max-width: 100%;
   padding: 0 var(--space-8) 0 var(--space-2);
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    box-shadow var(--fade-fast),
+    scale var(--spring-interactive);
+}
+/* Toggling presses the whole chip, not just its emoji. */
+.reaction-pill:has(> .reaction-pill__emoji:active) {
+  scale: var(--press-button);
 }
 .reaction-pill[data-mine] {
   background: var(--tint-blue);
@@ -23,7 +32,6 @@
   font-size: 14px;
   line-height: 1;
   cursor: default;
-  transition: scale var(--spring-interactive);
 }
 @media (pointer: coarse) {
   .reaction-pill__emoji {
@@ -32,13 +40,13 @@
     min-width: 32px;
   }
 }
-.reaction-pill__emoji:active {
-  scale: var(--press-icon);
-}
 .reaction-pill__users {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.reaction-pill__user {
+  transition: color var(--fade-fast);
 }
 .reaction-pill__user:hover {
   color: var(--label);

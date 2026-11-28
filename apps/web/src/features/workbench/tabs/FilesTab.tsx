@@ -404,7 +404,7 @@ export function FilesTab({ tab, tabKey }: TabProps<'files'>) {
           onClick={() => (e.dir ? toggleDir(path) : pickFile(path))}
         >
           <span className="ft__chevron">
-            {e.dir ? <Icon name={open ? 'chevron-down' : 'chevron-right'} size={11} weight={2} /> : null}
+            {e.dir ? <Icon name="chevron-right" size={11} weight={2} /> : null}
           </span>
           {e.dir ? (
             <Icon name={open ? 'folder-open' : 'folder'} size={14} />

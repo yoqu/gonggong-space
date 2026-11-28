@@ -9,6 +9,9 @@
   border-radius: var(--radius-capsule);
   background: none;
   font-size: inherit;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .git-bar__branch-btn:hover {
   background: var(--selection-fill);
@@ -63,6 +66,7 @@
   color: var(--label);
   font-size: var(--text-subheadline-size);
   text-align: left;
+  transition: background-color var(--fade-fast);
 }
 .git-refs__item:hover {
   background: var(--selection-fill);
@@ -177,6 +181,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-subheadline-size);
   text-align: left;
+  transition: background-color var(--fade-fast);
 }
 .git-change:hover,
 .git-change[aria-current="true"] {
@@ -229,6 +234,7 @@
   align-items: center;
   gap: var(--space-2);
   border-radius: var(--radius-check);
+  transition: background-color var(--fade-fast);
 }
 .git-tree__row:hover {
   background: var(--selection-fill);
@@ -264,6 +270,9 @@
   background: none;
   color: var(--accent);
   font-size: var(--text-caption-size);
+  transition:
+    background-color var(--fade-fast),
+    opacity var(--fade-fast);
 }
 .git-tree__act:hover {
   background: var(--selection-fill);
@@ -372,6 +381,7 @@
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  transition: filter var(--fade-fast);
 }
 .git-bar__ongoing:hover {
   filter: brightness(0.96);

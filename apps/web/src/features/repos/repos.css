@@ -12,6 +12,7 @@
   color: var(--label);
   font: inherit;
   cursor: default;
+  transition: background-color var(--fade-fast);
 }
 .repo-picker__trigger:hover,
 .repo-picker__trigger[aria-expanded="true"] {
@@ -85,6 +86,7 @@
   font: inherit;
   text-align: left;
   cursor: default;
+  transition: background-color var(--fade-fast);
 }
 .repo-panel__action:hover {
   background: var(--control-track);
