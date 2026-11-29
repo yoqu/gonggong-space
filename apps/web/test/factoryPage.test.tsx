@@ -109,8 +109,7 @@ describe('FactoryPage', () => {
     expect(screen.queryByRole('complementary')).toBeNull()
   })
 
-  it('shows idle bots and quiet groups in the drawer with their own way out', () => {
-    useWorkspace.setState({ groups: [group, { ...group, id: 'g2', name: '静默的群' }] })
+  it('shows idle bots in the drawer with their own way out', () => {
     window.innerWidth = 1280
     show()
     fireEvent.click(screen.getByRole('button', { name: /Codex 助手/ }))
@@ -119,21 +118,18 @@ describe('FactoryPage', () => {
     expect(screen.getByTestId('where').textContent).toBe('/bot/b2')
   })
 
-  it('opens a quiet group in the drawer', () => {
-    useWorkspace.setState({ groups: [group, { ...group, id: 'g2', name: '静默的群' }] })
+  it('leaves groups without work off the campus', () => {
+    useWorkspace.setState({ groups: [group, { ...group, id: 'g2', name: '空闲的群' }] })
     window.innerWidth = 1280
     show()
-    fireEvent.click(screen.getByRole('button', { name: '静默的群' }))
-    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '进入群聊' }))
-    expect(screen.getByTestId('where').textContent).toBe('/g/g2')
+    expect(screen.queryByRole('button', { name: '空闲的群' })).toBeNull()
   })
 
-  it('opens as a list on narrow screens without touching WebGL, and offers 3D', () => {
+  it('tries 3D on narrow screens too, with no view switch', () => {
     window.innerWidth = 600
     show()
-    expect(HTMLCanvasElement.prototype.getContext).not.toHaveBeenCalled()
-    expect(screen.getByRole('radio', { name: '3D 视图' })).toBeTruthy()
-    expect(screen.getByRole('radio', { name: '列表' }).getAttribute('aria-checked')).toBe('true')
+    expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalled()
+    expect(screen.queryByRole('radio')).toBeNull()
   })
 
   it('shows the live step of the selected bot as run.step arrives', () => {

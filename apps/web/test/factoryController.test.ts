@@ -23,7 +23,7 @@ vi.mock('../src/features/factory/engine/scene', () => ({
   pickFigure: () => (gpu.miss ? null : { kind: 'lounge', botId: 'b1', name: 'Claude', x: 0, z: 0 }),
 }))
 
-const model: FactoryModel = { workshops: [], folded: [], lounge: [], idleOverflow: 0, owners: [] }
+const model: FactoryModel = { workshops: [], lounge: [], idleOverflow: 0, owners: [] }
 
 let stage: HTMLDivElement
 let onPick: ReturnType<typeof vi.fn<(target: unknown) => void>>

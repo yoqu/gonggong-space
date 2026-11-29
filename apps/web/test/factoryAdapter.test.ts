@@ -60,7 +60,7 @@ describe('buildFactory', () => {
   it('turns groups with work into workshops and threads into stations', () => {
     const m = buildFactory(
       input({
-        groups: [group({ id: 'g1' }), group({ id: 'g2', name: '静默群' })],
+        groups: [group({ id: 'g1' }), group({ id: 'g2', name: '空闲群' })],
         bots: [bot({ id: 'b1' }), bot({ id: 'b2', name: 'Codex', agentKind: 'codex', ownerId: 'u2' })],
         runs: [
           run({ id: 'r1', botId: 'b1', threadRootId: 'm1' }),
@@ -72,7 +72,6 @@ describe('buildFactory', () => {
       'u1',
     )
     expect(m.workshops.map((w) => w.id)).toEqual(['g1'])
-    expect(m.folded).toEqual([{ id: 'g2', name: '静默群' }])
     const [ws] = m.workshops
     expect(ws?.attention).toBe('approval')
     expect(ws?.stations.map((s) => [s.title, s.figures.map((f) => [f.botId, f.status])])).toEqual([
@@ -196,7 +195,6 @@ describe('buildFactory', () => {
       ['g1', 0],
       ['d2', 1],
     ])
-    expect(m.folded).toEqual([])
   })
 
   it('reads context occupancy per group, the load-time live context when the group has none', () => {

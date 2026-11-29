@@ -296,8 +296,7 @@
 }
 .factory-list__head,
 .factory-list__title,
-.factory-list__bot,
-.factory-list__folded {
+.factory-list__bot {
   min-width: 0;
   display: flex;
   align-items: center;
@@ -313,8 +312,7 @@
 }
 .factory-list__head:hover,
 .factory-list__title:hover,
-.factory-list__bot:hover,
-.factory-list__folded:hover {
+.factory-list__bot:hover {
   background: var(--selection-fill);
 }
 .factory-list__name {

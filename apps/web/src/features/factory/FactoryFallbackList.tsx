@@ -8,7 +8,7 @@ import { FIGURE_STATUS } from './summary'
 export const stationTitle = (s: Pick<FactoryStation, 'title' | 'threadRootId'>) =>
   s.title ?? (s.threadRootId ? t('话题') : t('主线'))
 
-/** The campus as cards: where 3D is unavailable, on narrow screens, or when picked. Selects like the 3D view. */
+/** The campus as cards: where 3D is unavailable. Selects like the 3D view. */
 export function FactoryFallbackList({
   model,
   selected,
@@ -68,24 +68,6 @@ export function FactoryFallbackList({
             {model.idleOverflow > 0 ? (
               <li className="factory-list__more">{t('另有 {n} 个空闲', { n: model.idleOverflow })}</li>
             ) : null}
-          </ul>
-        </section>
-      ) : null}
-      {model.folded.length > 0 ? (
-        <section className="factory-list__card" aria-label={t('静默群')}>
-          <h2 className="factory-list__name factory-list__section">{t('静默群')}</h2>
-          <ul className="factory-list__chips">
-            {model.folded.map((g) => (
-              <li key={g.id}>
-                <button
-                  type="button"
-                  className="factory-list__folded"
-                  {...pick({ kind: 'group', groupId: g.id })}
-                >
-                  {g.name}
-                </button>
-              </li>
-            ))}
           </ul>
         </section>
       ) : null}

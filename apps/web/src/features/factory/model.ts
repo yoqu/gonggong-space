@@ -70,8 +70,6 @@ export interface FactoryIdleBot {
 
 export interface FactoryModel {
   workshops: FactoryWorkshop[]
-  /** Groups without work, folded into small bricks at the campus edge. */
-  folded: { id: string; name: string }[]
   /** Idle bots seated in the lounge (at most LOUNGE_SEATS). */
   lounge: FactoryIdleBot[]
   /** Idle bots beyond the lounge seats. */

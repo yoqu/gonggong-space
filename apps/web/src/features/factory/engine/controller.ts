@@ -15,12 +15,11 @@ export type FactoryTarget =
   | { kind: 'lounge'; botId: string; name: string }
   | { kind: 'desk'; station: FactoryStation }
   | { kind: 'workshop'; groupId: string; name: string }
-  | { kind: 'folded'; groupId: string; name: string }
 
 export interface ControllerOptions {
   /** A tap: on a target, or on nothing (null) to clear the selection. */
   onPick: (target: FactoryTarget | null) => void
-  /** The GL context is gone (driver reset, too many contexts): the page falls back to the 2D list. */
+  /** The GL context is gone (driver reset, too many contexts): the page falls back to the card list. */
   onLost: () => void
   theme: 'light' | 'dark'
 }
@@ -223,7 +222,6 @@ export class FactoryController {
       night: this.night,
       hovered: this.hovered ? pickId(this.hovered) : null,
       selected: this.selected,
-      hoveredFolded: this.hoveredGround?.kind === 'folded' ? this.hoveredGround.groupId : null,
       owners: this.owners,
       model: (key) => this.glb.get(key),
     })
@@ -343,9 +341,7 @@ export class FactoryController {
     const hit = g && pickGround(this.layout, g.x, g.z)
     if (!hit) return null
     if (hit.kind === 'desk') return { kind: 'desk', station: hit.desk.station }
-    if (hit.kind === 'workshop')
-      return { kind: 'workshop', groupId: hit.workshop.workshop.id, name: hit.workshop.workshop.name }
-    return { kind: 'folded', groupId: hit.folded.id, name: hit.folded.name }
+    return { kind: 'workshop', groupId: hit.workshop.workshop.id, name: hit.workshop.workshop.name }
   }
 
   private hoverAt(x: number, y: number) {
@@ -416,7 +412,7 @@ export class FactoryController {
       ? this.hovered.kind === 'figure'
         ? { kind: 'figure', figure: this.hovered.figure }
         : { kind: 'lounge', botId: this.hovered.botId, name: this.hovered.name }
-      : this.hoveredGround?.kind === 'desk' || this.hoveredGround?.kind === 'folded'
+      : this.hoveredGround?.kind === 'desk'
         ? this.hoveredGround
         : null
     if (hover) {
@@ -433,10 +429,6 @@ export class FactoryController {
     }
     const layout = this.layout
     if (!layout) return null
-    if (t.kind === 'folded') {
-      const f = layout.folded.find((b) => b.id === t.groupId)
-      return f ? [f.x, 0.4, f.z] : null
-    }
     if (t.kind === 'desk')
       for (const ws of layout.workshops) {
         const d = ws.desks.find((dk) => dk.station.id === t.station.id)

@@ -49,18 +49,16 @@ export const campusStats = (m: FactoryModel) => ({
   groups: m.workshops.filter((w) => w.stations.length > 0).length,
 })
 
-/** The campus with only the viewer's bots; groups left without any fold away. */
+/** The campus with only the viewer's bots; groups left without any drop out. */
 export function onlyMine(m: FactoryModel): FactoryModel {
   const workshops: FactoryWorkshop[] = []
-  const folded = [...m.folded]
   for (const ws of m.workshops) {
     const stations = ws.stations
       .map((s) => ({ ...s, figures: s.figures.filter((f) => f.mine) }))
       .filter((s) => s.figures.length > 0)
     if (stations.length) workshops.push({ ...ws, stations })
-    else if (ws.stations.length) folded.push({ id: ws.id, name: ws.name })
   }
-  return { ...m, workshops, folded, lounge: m.lounge.filter((b) => b.mine), idleOverflow: 0 }
+  return { ...m, workshops, lounge: m.lounge.filter((b) => b.mine), idleOverflow: 0 }
 }
 
 export const pendingFigures = (m: FactoryModel) => allFigures(m).filter((f) => f.needsMe)

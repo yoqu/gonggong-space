@@ -2,10 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useNavigate } from 'react-router'
 import { useShallow } from 'zustand/shallow'
 import { useSession } from '../../app/session'
-import { useIsMobile } from '../../app/viewport'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { Button, EmptyState, SegmentedControl } from '../../ui'
+import { Button, EmptyState } from '../../ui'
 import { TeamSwitcher } from '../teams/TeamSwitcher'
 import { buildFactory } from './adapter'
 import type { FactoryController, FactoryTarget } from './engine/controller'
@@ -17,8 +16,6 @@ import { type FactorySelection, runSelection, selectionKey, selectionOf } from '
 import { useFactoryData, useFactoryLive } from './store'
 import { campusStats, onlyMine, pendingFigures } from './summary'
 import './factory.css'
-
-type View = '3d' | '2d'
 
 const subscribeTheme = (cb: () => void) => {
   const mo = new MutationObserver(cb)
@@ -44,11 +41,8 @@ export function FactoryPage() {
     const all = buildFactory({ ...board, groups, bots }, me)
     return mineOnly ? onlyMine(all) : all
   }, [board, groups, bots, me, mineOnly])
-  const mobile = useIsMobile()
-  const [picked, setPicked] = useState<View | null>(null)
   const [glFailed, setGlFailed] = useState(false)
   const theme = useSyncExternalStore(subscribeTheme, currentTheme)
-  const view: View = glFailed ? '2d' : (picked ?? (mobile ? '2d' : '3d'))
   const open = useCallback((href: string) => navigate(href), [navigate])
   const [selection, setSelection] = useState<FactorySelection | null>(null)
   const selected = selection && selectionKey(selection)
@@ -66,7 +60,7 @@ export function FactoryPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [selection])
   const onUnavailable = useCallback(() => setGlFailed(true), [])
-  const empty = !model.workshops.length && !model.lounge.length && !model.folded.length
+  const empty = !model.workshops.length && !model.lounge.length
   const stats = campusStats(model)
   const pending = pendingFigures(model)
   const tour = useRef(0)
@@ -96,18 +90,6 @@ export function FactoryPage() {
         >
           {t('只看我的 Bot')}
         </Button>
-        {glFailed ? null : (
-          <SegmentedControl<View>
-            aria-label={t('视图')}
-            size="small"
-            value={view}
-            onChange={setPicked}
-            items={[
-              { value: '3d', icon: 'layers', 'aria-label': t('3D 视图') },
-              { value: '2d', icon: 'list', 'aria-label': t('列表') },
-            ]}
-          />
-        )}
       </header>
       {!loaded ? null : empty ? (
         <div className="factory__center">
@@ -116,7 +98,7 @@ export function FactoryPage() {
       ) : (
         <div className="factory__body">
           <div className="factory__main">
-            {view === '3d' ? (
+            {!glFailed ? (
               <FactoryStage
                 model={model}
                 selected={selected}
@@ -128,11 +110,7 @@ export function FactoryPage() {
             ) : (
               <FactoryFallbackList model={model} selected={selected} onSelect={setSelection} />
             )}
-            <FactoryStatusBar
-              model={model}
-              onSelect={setSelection}
-              camera={view === '3d' ? controller : null}
-            />
+            <FactoryStatusBar model={model} onSelect={setSelection} camera={glFailed ? null : controller} />
           </div>
           {selection ? (
             <FactoryDrawer

@@ -375,29 +375,3 @@ export function drawEnclosure(
     )
   }
 }
-
-/** A folded idle group: a low brick with a dim LED, clickable like a workshop. */
-export function drawFoldedBrick(
-  renderer: DrawSink,
-  f: { x: number; z: number; w: number; d: number },
-  hovered: boolean,
-  night: number,
-) {
-  renderer.add(
-    'slab',
-    TRS(f.x, 0.09, f.z, 0, f.w, 0.18, f.d),
-    mix3([0.8, 0.81, 0.83], [0.2, 0.22, 0.27], night),
-    MAT.WORKSHOP_FLOOR,
-  )
-  const em: Vec3 = hovered ? [0.3, 1.6, 2.6] : [0.1, 0.45, 0.6]
-  renderer.add(
-    'sharpBox',
-    TRS(f.x, 0.12, f.z + f.d * 0.5 + 0.01, 0, f.w - 0.2, 0.02, 0.02),
-    [1, 1, 1],
-    MAT.EMISSIVE,
-    em,
-    1,
-    0,
-    false,
-  )
-}

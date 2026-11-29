@@ -79,7 +79,6 @@ export function buildFactory(input: FactoryInput, me: string): FactoryModel {
 
   const working = new Set<string>()
   const workshops: FactoryWorkshop[] = []
-  const folded: FactoryModel['folded'] = []
   const groups = input.groups
     .filter((g) => g.kind !== 'works')
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -126,11 +125,7 @@ export function buildFactory(input: FactoryInput, me: string): FactoryModel {
       working.add(bot.id)
     }
     const list = [...stations.values()]
-    if (list.length === 0 && !g.pinned) {
-      if (g.kind === 'group') folded.push({ id: g.id, name: g.name })
-      continue
-    }
-    if (list.length === 0 && g.kind === 'dm') continue
+    if (list.length === 0 && (!g.pinned || g.kind === 'dm')) continue
     let attention: Attention | null = null
     for (const f of list.flatMap((s) => s.figures)) {
       const a = figureAttention(f.status)
@@ -162,7 +157,7 @@ export function buildFactory(input: FactoryInput, me: string): FactoryModel {
     mine: b.ownerId === me,
   }))
   const owners = [me, ...new Set(input.bots.map((b) => b.ownerId).filter((id) => id !== me))]
-  return { workshops, folded, lounge, idleOverflow: Math.max(0, idle.length - LOUNGE_SEATS), owners }
+  return { workshops, lounge, idleOverflow: Math.max(0, idle.length - LOUNGE_SEATS), owners }
 }
 
 /** A run.updated event applied to the loaded runs: ended runs leave, live ones are added or replaced. */

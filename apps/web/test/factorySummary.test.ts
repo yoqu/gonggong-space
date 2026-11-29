@@ -48,7 +48,6 @@ const ws = (id: string, figures: FactoryFigure[]): FactoryWorkshop => ({
 
 const model = (workshops: FactoryWorkshop[], o: Partial<FactoryModel> = {}): FactoryModel => ({
   workshops,
-  folded: [],
   lounge: [],
   idleOverflow: 0,
   owners: ['u1'],
@@ -94,11 +93,10 @@ describe('campus helpers', () => {
     expect(campusStats(m)).toEqual({ working: 3, idle: 5, groups: 2 })
   })
 
-  it('keeps only the viewer’s bots, folding groups left without them', () => {
+  it('keeps only the viewer’s bots, dropping groups left without them', () => {
     const mine = onlyMine(m)
     expect(mine.workshops.map((w) => w.id)).toEqual(['g1'])
     expect(mine.workshops[0]?.stations.flatMap((s) => s.figures).map((f) => f.id)).toEqual(['a'])
-    expect(mine.folded).toEqual([{ id: 'g2', name: 'g2' }])
     expect(mine.lounge.map((b) => b.botId)).toEqual(['x'])
   })
 

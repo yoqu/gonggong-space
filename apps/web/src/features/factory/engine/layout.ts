@@ -31,13 +31,6 @@ export const LOUNGE = {
   ] satisfies { dx: number; dz: number; facing: number; action: LoungeAction; type: SeatType }[],
 } as const
 
-export const LOUNGE_BOUNDS: Bounds2D = {
-  minX: LOUNGE_CX - LOUNGE.w / 2,
-  maxX: LOUNGE_CX + LOUNGE.w / 2,
-  minZ: LOUNGE_CZ - LOUNGE.d / 2,
-  maxZ: LOUNGE_CZ + LOUNGE.d / 2,
-}
-
 export interface PlacedFigure {
   figure: FactoryFigure
   x: number
@@ -72,19 +65,9 @@ export interface PlacedLoungeBot {
   seat: SeatType
 }
 
-export interface PlacedFolded {
-  id: string
-  name: string
-  x: number
-  z: number
-  w: number
-  d: number
-}
-
 export interface CampusLayout {
   workshops: PlacedWorkshop[]
   lounge: PlacedLoungeBot[]
-  folded: PlacedFolded[]
   bounds: Bounds2D
 }
 
@@ -155,35 +138,19 @@ export function layoutCampus(model: FactoryModel): CampusLayout {
     return { bot, x: LOUNGE_CX + s.dx, z: LOUNGE_CZ + s.dz, facing: s.facing, action: s.action, seat: s.type }
   })
 
-  const right = Math.max(LOUNGE_BOUNDS.maxX, ...workshops.map((p) => p.cx + p.w / 2))
-  const top = Math.min(-5.5, ...workshops.map((p) => p.cz - p.d / 2))
-  const folded: PlacedFolded[] = model.folded.map((g, i) => ({
-    id: g.id,
-    name: g.name,
-    x: right + 3 + (i % 4) * 1.7,
-    z: top + 0.45 + Math.floor(i / 4) * 1.2,
-    w: 1.4,
-    d: 0.9,
-  }))
-
-  const rects: Rect[] = [
-    LOUNGE_RECT,
-    ...workshops,
-    ...folded.map((f) => ({ cx: f.x, cz: f.z, w: f.w, d: f.d })),
-  ]
+  const rects: Rect[] = [LOUNGE_RECT, ...workshops]
   const bounds: Bounds2D = {
     minX: Math.min(...rects.map((r) => r.cx - r.w / 2)) - 1.5,
     maxX: Math.max(...rects.map((r) => r.cx + r.w / 2)) + 1.5,
     minZ: Math.min(...rects.map((r) => r.cz - r.d / 2)) - 1.5,
     maxZ: Math.max(...rects.map((r) => r.cz + r.d / 2)) + 1.5,
   }
-  return { workshops, lounge, folded, bounds }
+  return { workshops, lounge, bounds }
 }
 
 export type GroundPick =
   | { kind: 'desk'; desk: PlacedDesk; workshop: PlacedWorkshop }
   | { kind: 'workshop'; workshop: PlacedWorkshop }
-  | { kind: 'folded'; folded: PlacedFolded }
 
 /** What lies on the floor at (x, z): a desk beats the workshop around it. */
 export function pickGround(layout: CampusLayout, x: number, z: number): GroundPick | null {
@@ -192,8 +159,7 @@ export function pickGround(layout: CampusLayout, x: number, z: number): GroundPi
     const desk = ws.desks.find((dk) => Math.hypot(x - dk.x, z - dk.z) < (dk.round ? 0.9 : 0.75))
     return desk ? { kind: 'desk', desk, workshop: ws } : { kind: 'workshop', workshop: ws }
   }
-  const folded = layout.folded.find((f) => Math.abs(x - f.x) <= f.w / 2 && Math.abs(z - f.z) <= f.d / 2)
-  return folded ? { kind: 'folded', folded } : null
+  return null
 }
 
 /** Where a selection key (`run:` / `bot:` / `group:` + id, or `lounge`) stands, with a camera distance that shows it whole. */
@@ -210,9 +176,7 @@ export function placeOf(layout: CampusLayout, key: string): { x: number; z: numb
   }
   if (kind === 'group') {
     const ws = layout.workshops.find((w) => w.workshop.id === id)
-    if (ws) return { x: ws.cx, z: ws.cz, dist: Math.max(10, Math.max(ws.w, ws.d) * 1.5) }
-    const f = layout.folded.find((b) => b.id === id)
-    return f ? { x: f.x, z: f.z, dist: 10 } : null
+    return ws ? { x: ws.cx, z: ws.cz, dist: Math.max(10, Math.max(ws.w, ws.d) * 1.5) } : null
   }
   return null
 }

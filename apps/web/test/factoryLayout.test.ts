@@ -47,7 +47,6 @@ const workshop = (id: string, stations: FactoryStation[]): FactoryWorkshop => ({
 
 const model = (o: Partial<FactoryModel>): FactoryModel => ({
   workshops: [],
-  folded: [],
   lounge: [],
   idleOverflow: 0,
   owners: ['u1'],
@@ -99,7 +98,7 @@ describe('layoutCampus', () => {
     }
   })
 
-  it('fills lounge seats in order and folds idle groups at the edge', () => {
+  it('fills lounge seats in order', () => {
     const layout = layoutCampus(
       model({
         workshops: [workshop('g', [station('s', [figure('b1')])])],
@@ -107,26 +106,18 @@ describe('layoutCampus', () => {
           { botId: 'i1', name: 'i1', figurine: 'codex', ownerId: 'u1', mine: true },
           { botId: 'i2', name: 'i2', figurine: 'kimi', ownerId: 'u2', mine: false },
         ],
-        folded: [
-          { id: 'f1', name: 'f1' },
-          { id: 'f2', name: 'f2' },
-        ],
       }),
     )
     expect(layout.lounge.map((s) => s.bot.botId)).toEqual(['i1', 'i2'])
     expect(new Set(layout.lounge.map((s) => `${s.x},${s.z}`)).size).toBe(2)
-    expect(layout.folded).toHaveLength(2)
-    const ws = layout.workshops[0]!
-    for (const f of layout.folded) expect(overlap({ cx: f.x, cz: f.z, w: f.w, d: f.d }, ws)).toBe(false)
   })
 })
 
 describe('pickGround', () => {
-  it('finds the desk, then the workshop, then a folded brick under a floor point', () => {
+  it('finds the desk, then the workshop, or nothing under a floor point', () => {
     const layout = layoutCampus(
       model({
         workshops: [workshop('g', [station('s', [figure('b1')])])],
-        folded: [{ id: 'f1', name: 'f1' }],
       }),
     )
     const ws = layout.workshops[0]!
@@ -136,8 +127,6 @@ describe('pickGround', () => {
       kind: 'workshop',
       workshop: { workshop: { id: 'g' } },
     })
-    const brick = layout.folded[0]!
-    expect(pickGround(layout, brick.x, brick.z)).toMatchObject({ kind: 'folded', folded: { id: 'f1' } })
     expect(pickGround(layout, 500, 500)).toBeNull()
   })
 })

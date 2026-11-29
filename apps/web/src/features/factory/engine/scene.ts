@@ -9,7 +9,7 @@ import type { FigurineKey, GlbModel } from './glbLoader'
 import { type CampusLayout, LOUNGE, type PlacedWorkshop } from './layout'
 import { mix3, projectWorldToScreen, TRS, type Vec3 } from './math'
 import { type DrawSink, MAT } from './renderer'
-import { drawEnclosure, drawFoldedBrick, drawLounge } from './workshop'
+import { drawEnclosure, drawLounge } from './workshop'
 
 /** Draws the whole campus for one frame, and answers what sits under the pointer. */
 
@@ -332,7 +332,6 @@ export interface FrameView {
   night: number
   /** Hovered figure: a station figure id or `lounge:<botId>`. */
   hovered: string | null
-  hoveredFolded: string | null
   /** Selection key (`run:` / `bot:` / `group:` + id), drawn like a hover. */
   selected: string | null
   owners: string[]
@@ -398,11 +397,7 @@ function drawWorkshop(renderer: DrawSink, ws: PlacedWorkshop, v: FrameView, lod:
 export function drawCampus(renderer: DrawSink, layout: CampusLayout, camera: SpringCamera, v: FrameView) {
   const lod = camera.dist > FAR ? 'low' : 'high'
   drawFloor(renderer, camera, v.night)
-  const rects: Rect[] = [
-    ...layout.workshops,
-    ...layout.folded.map((f) => ({ cx: f.x, cz: f.z, w: f.w, d: f.d })),
-  ]
-  drawCourtyard(renderer, rects, v.time, v.night)
+  drawCourtyard(renderer, layout.workshops, v.time, v.night)
   drawLounge(renderer, v.time, v.night, layout.lounge.length)
   layout.lounge.forEach((s, i) => {
     let { x, z, facing } = s
@@ -432,8 +427,6 @@ export function drawCampus(renderer: DrawSink, layout: CampusLayout, camera: Spr
     })
   })
   for (const ws of layout.workshops) drawWorkshop(renderer, ws, v, lod)
-  for (const f of layout.folded)
-    drawFoldedBrick(renderer, f, v.hoveredFolded === f.id || v.selected === `group:${f.id}`, v.night)
 }
 
 export type FigurePick =
