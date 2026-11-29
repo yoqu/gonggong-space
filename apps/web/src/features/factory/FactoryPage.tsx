@@ -5,15 +5,17 @@ import { useSession } from '../../app/session'
 import { useIsMobile } from '../../app/viewport'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { EmptyState, SegmentedControl } from '../../ui'
+import { Button, EmptyState, SegmentedControl } from '../../ui'
 import { TeamSwitcher } from '../teams/TeamSwitcher'
 import { buildFactory } from './adapter'
 import type { FactoryController, FactoryTarget } from './engine/controller'
 import { FactoryDrawer } from './FactoryDrawer'
-import { FactoryFallbackList, stationTitle } from './FactoryFallbackList'
+import { FactoryFallbackList } from './FactoryFallbackList'
 import { FactoryStage } from './FactoryStage'
-import { type FactorySelection, selectionKey, selectionOf } from './selection'
+import { FactoryStatusBar } from './FactoryStatusBar'
+import { type FactorySelection, runSelection, selectionKey, selectionOf } from './selection'
 import { useFactoryData, useFactoryLive } from './store'
+import { campusStats, onlyMine, pendingFigures } from './summary'
 import './factory.css'
 
 type View = '3d' | '2d'
@@ -24,17 +26,6 @@ const subscribeTheme = (cb: () => void) => {
   return () => mo.disconnect()
 }
 const currentTheme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
-
-function labelOf(target: FactoryTarget) {
-  switch (target.kind) {
-    case 'figure':
-      return target.figure.name
-    case 'desk':
-      return stationTitle(target.station)
-    default:
-      return target.name
-  }
-}
 
 /**
  * 沙盘: the team's groups, threads and bots as a 3D campus (or a card list where 3D can't run). A click selects and
@@ -48,7 +39,11 @@ export function FactoryPage() {
   )
   const board = useFactoryData()
   useFactoryLive()
-  const model = useMemo(() => buildFactory({ ...board, groups, bots }, me), [board, groups, bots, me])
+  const [mineOnly, setMineOnly] = useState(false)
+  const model = useMemo(() => {
+    const all = buildFactory({ ...board, groups, bots }, me)
+    return mineOnly ? onlyMine(all) : all
+  }, [board, groups, bots, me, mineOnly])
   const mobile = useIsMobile()
   const [picked, setPicked] = useState<View | null>(null)
   const [glFailed, setGlFailed] = useState(false)
@@ -72,13 +67,35 @@ export function FactoryPage() {
   }, [selection])
   const onUnavailable = useCallback(() => setGlFailed(true), [])
   const empty = !model.workshops.length && !model.lounge.length && !model.folded.length
+  const stats = campusStats(model)
+  const pending = pendingFigures(model)
+  const tour = useRef(0)
+  const nextPending = () => {
+    const f = pending[tour.current++ % pending.length]
+    if (f) setSelection(runSelection(f))
+  }
 
   return (
     <section className="factory" aria-label={t('沙盘')}>
       <header className="factory__head">
         <TeamSwitcher redirectPath="/sandbox" />
         <h1 className="factory__title">{t('沙盘')}</h1>
+        <span className="factory__stats">{t('{working} 施工 · {idle} 休闲 · {groups} 活跃群', stats)}</span>
         <span className="spacer" />
+        {pending.length ? (
+          <Button size="small" variant="primary" icon="bell" onClick={nextPending}>
+            {t('待处理 {n} 项', { n: pending.length })}
+          </Button>
+        ) : null}
+        <Button
+          size="small"
+          variant={mineOnly ? 'default' : 'plain'}
+          icon="person"
+          aria-pressed={mineOnly}
+          onClick={() => setMineOnly(!mineOnly)}
+        >
+          {t('只看我的 Bot')}
+        </Button>
         {glFailed ? null : (
           <SegmentedControl<View>
             aria-label={t('视图')}
@@ -98,19 +115,25 @@ export function FactoryPage() {
         </div>
       ) : (
         <div className="factory__body">
-          {view === '3d' ? (
-            <FactoryStage
+          <div className="factory__main">
+            {view === '3d' ? (
+              <FactoryStage
+                model={model}
+                selected={selected}
+                controllerRef={controller}
+                theme={theme}
+                onPick={onPick}
+                onUnavailable={onUnavailable}
+              />
+            ) : (
+              <FactoryFallbackList model={model} selected={selected} onSelect={setSelection} />
+            )}
+            <FactoryStatusBar
               model={model}
-              selected={selected}
-              controllerRef={controller}
-              theme={theme}
-              onPick={onPick}
-              label={labelOf}
-              onUnavailable={onUnavailable}
+              onSelect={setSelection}
+              camera={view === '3d' ? controller : null}
             />
-          ) : (
-            <FactoryFallbackList model={model} selected={selected} onSelect={setSelection} />
-          )}
+          </div>
           {selection ? (
             <FactoryDrawer
               selection={selection}

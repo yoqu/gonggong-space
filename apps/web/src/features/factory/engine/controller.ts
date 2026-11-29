@@ -1,11 +1,13 @@
-import type { FactoryFigure, FactoryModel, FactoryStation } from '../model'
+import { type FactoryFigure, type FactoryModel, type FactoryStation, figureAttention } from '../model'
+import { plateLevel, tallyWorkshop } from '../summary'
 import { SpringCamera } from './camera'
 import { type Point, twoFinger } from './gesture'
 import { GlbLibrary } from './glbLoader'
-import { type CampusLayout, layoutCampus, pickGround, placeOf } from './layout'
+import { type CampusLayout, LOUNGE, layoutCampus, pickGround, placeOf } from './layout'
 import { projectWorldToScreen, type Vec3 } from './math'
+import { PlatePool, type PlateSpec } from './plates'
 import { CleanroomRenderer, LIGHTING } from './renderer'
-import { drawCampus, FAR, type FigurePick, pickFigure, pickId } from './scene'
+import { drawCampus, type FigurePick, pickFigure, pickId } from './scene'
 
 /** What a click or hover lands on. */
 export type FactoryTarget =
@@ -20,12 +22,10 @@ export interface ControllerOptions {
   onPick: (target: FactoryTarget | null) => void
   /** The GL context is gone (driver reset, too many contexts): the page falls back to the 2D list. */
   onLost: () => void
-  /** Plate text of a target, from the page so it can translate. */
-  label: (target: FactoryTarget) => string
   theme: 'light' | 'dark'
 }
 
-/** Name plates shown at once; bots' only up close. */
+/** Name plates shown at once; bots' nearest the centre first. */
 const MAX_WORKSHOP_PLATES = 40
 const MAX_BOT_PLATES = 24
 const CLICK_SLOP = 5
@@ -41,6 +41,7 @@ export class FactoryController {
   private readonly glb: GlbLibrary
   private layout: CampusLayout | null = null
   private owners: string[] = []
+  private idle = { idle: 0, overflow: 0 }
   /** Frames the campus whenever it changes until the viewer moves the camera themselves. */
   private autoFit = true
   private firstFit = true
@@ -72,7 +73,7 @@ export class FactoryController {
   /** A gesture took part in this touch: lifting the last finger is not a click. */
   private gestured = false
   private gestureScale = 1
-  private readonly plates = new Map<string, HTMLElement>()
+  private readonly plates: PlatePool
   private readonly cleanup: (() => void)[] = []
 
   /**
@@ -81,7 +82,7 @@ export class FactoryController {
    */
   constructor(
     stage: HTMLElement,
-    private readonly overlay: HTMLElement,
+    overlay: HTMLElement,
     private readonly opts: ControllerOptions,
   ) {
     const canvas = document.createElement('canvas')
@@ -94,6 +95,10 @@ export class FactoryController {
       canvas.remove()
       throw err
     }
+    this.plates = new PlatePool(overlay, (key, target) => {
+      if (key === 'lounge') this.focus('lounge')
+      else this.opts.onPick(target)
+    })
     this.glb = new GlbLibrary((name, geo) => this.renderer.uploadMesh(name, geo))
     this.night = this.targetNight = LIGHTING[opts.theme].night
     const on = (el: EventTarget, type: string, fn: (e: Event) => void, options?: AddEventListenerOptions) => {
@@ -132,6 +137,7 @@ export class FactoryController {
   setModel(model: FactoryModel) {
     this.layout = layoutCampus(model)
     this.owners = model.owners
+    this.idle = { idle: model.lounge.length, overflow: model.idleOverflow }
     this.hovered = null
     this.hoveredGround = null
     if (this.autoFit) this.needsFit = true
@@ -355,69 +361,56 @@ export class FactoryController {
     this.canvas.style.cursor = fig || ground ? 'pointer' : ''
   }
 
-  private plate(key: string, cls: string, text: string, x: number, y: number) {
-    let el = this.plates.get(key)
-    if (!el) {
-      el = document.createElement('div')
-      this.overlay.appendChild(el)
-      this.plates.set(key, el)
-    }
-    if (el.className !== cls) el.className = cls
-    if (el.textContent !== text) el.textContent = text
-    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`
-    el.hidden = false
-  }
-
-  /** DOM name plates over the canvas: workshop names always, bot names up close (nearest the center first). */
+  /** DOM plates over the canvas: workshops and the lounge always, bots by distance (only alerts from afar). */
   private syncPlates() {
     const layout = this.layout
     if (!layout) return
     const cam = this.camera
-    const shown = new Set<string>()
+    const pool = this.plates
+    pool.begin()
     const project = (p: Vec3) => {
       const s = projectWorldToScreen(p, cam.vp, cam.width, cam.height)
       return s && s.x > -40 && s.x < cam.width + 40 && s.y > 0 && s.y < cam.height + 20 ? s : null
     }
-    const put = (key: string, cls: string, target: FactoryTarget, p: Vec3) => {
+    const put = (key: string, spec: PlateSpec, target: FactoryTarget | null, p: Vec3) => {
       const s = project(p)
-      if (!s) return
-      this.plate(key, cls, this.opts.label(target), s.x, s.y)
-      shown.add(key)
+      if (s) pool.put(key, spec, target, s.x, s.y)
     }
     for (const ws of layout.workshops.slice(0, MAX_WORKSHOP_PLATES)) {
-      const { id, name } = ws.workshop
-      const sel = this.selected === `group:${id}` ? ' factory-plate--hover' : ''
-      put(`w:${id}`, `factory-plate factory-plate--workshop${sel}`, { kind: 'workshop', groupId: id, name }, [
-        ws.cx,
-        0.95,
-        ws.cz - ws.d / 2,
-      ])
-    }
-    if (cam.dist < FAR) {
-      const cx = cam.width / 2
-      const cy = cam.height / 2
-      const bots = layout.workshops
-        .flatMap((ws) => ws.desks.flatMap((d) => d.figures))
-        .flatMap((p) => {
-          const s = project([p.x, 1.05, p.z])
-          return s ? [{ p, d: Math.hypot(s.x - cx, s.y - cy) }] : []
-        })
-        .sort((a, b) => a.d - b.d)
-        .slice(0, MAX_BOT_PLATES)
-      for (const { p } of bots)
-        put(`f:${p.figure.id}`, 'factory-plate', { kind: 'figure', figure: p.figure }, [p.x, 1.05, p.z])
-    }
-    const sel = this.selected?.startsWith('run:')
-      ? layout.workshops
-          .flatMap((ws) => ws.desks.flatMap((d) => d.figures))
-          .find((p) => `run:${p.figure.runId}` === this.selected)
-      : undefined
-    if (sel)
+      const w = ws.workshop
       put(
-        `f:${sel.figure.id}`,
-        'factory-plate factory-plate--hover',
-        { kind: 'figure', figure: sel.figure },
-        [sel.x, 1.05, sel.z],
+        `w:${w.id}`,
+        {
+          kind: 'workshop',
+          name: w.name,
+          tally: tallyWorkshop(w),
+          selected: this.selected === `group:${w.id}`,
+        },
+        { kind: 'workshop', groupId: w.id, name: w.name },
+        [ws.cx, 0.95, ws.cz - ws.d / 2],
+      )
+    }
+    if (this.idle.idle > 0)
+      put('lounge', { kind: 'lounge', ...this.idle }, null, [LOUNGE.cx, 1.4, LOUNGE.cz - LOUNGE.d / 2])
+    const cx = cam.width / 2
+    const cy = cam.height / 2
+    const bots = layout.workshops
+      .flatMap((ws) => ws.desks.flatMap((d) => d.figures))
+      .flatMap((p) => {
+        const selected = this.selected === `run:${p.figure.runId}`
+        const level = plateLevel(cam.dist, selected)
+        if (level === 'far' && !p.figure.needsMe && !figureAttention(p.figure.status)) return []
+        const s = project([p.x, 1.05, p.z])
+        return s ? [{ p, selected, level, d: selected ? -1 : Math.hypot(s.x - cx, s.y - cy) }] : []
+      })
+      .sort((a, b) => a.d - b.d)
+      .slice(0, MAX_BOT_PLATES)
+    for (const { p, selected, level } of bots)
+      put(
+        `f:${p.figure.id}`,
+        { kind: 'bot', level, figure: p.figure, selected },
+        { kind: 'figure', figure: p.figure },
+        [p.x, 1.05, p.z],
       )
     const hover: FactoryTarget | null = this.hovered
       ? this.hovered.kind === 'figure'
@@ -426,11 +419,11 @@ export class FactoryController {
       : this.hoveredGround?.kind === 'desk' || this.hoveredGround?.kind === 'folded'
         ? this.hoveredGround
         : null
-    if (hover && !(hover.kind === 'figure' && shown.has(`f:${hover.figure.id}`))) {
+    if (hover) {
       const at = this.hoverPoint(hover)
-      if (at) put('hover', 'factory-plate factory-plate--hover', hover, at)
+      if (at) put('hover', { kind: 'card', target: hover }, hover, at)
     }
-    for (const [key, el] of this.plates) if (!shown.has(key)) el.hidden = true
+    pool.end()
   }
 
   private hoverPoint(t: FactoryTarget): Vec3 | null {
@@ -458,8 +451,7 @@ export class FactoryController {
     this.glb.dispose()
     this.renderer.dispose()
     this.renderer.gl.getExtension('WEBGL_lose_context')?.loseContext()
-    for (const el of this.plates.values()) el.remove()
-    this.plates.clear()
+    this.plates.dispose()
     this.canvas.remove()
   }
 }

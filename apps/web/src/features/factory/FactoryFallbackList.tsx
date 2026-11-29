@@ -1,18 +1,9 @@
 import { t } from '../../i18n'
-import { Tag, type TagTone } from '../../ui'
+import { Tag } from '../../ui'
 import { BotAvatar } from '../bots/avatars'
-import type { FactoryModel, FactoryStation, FigureStatus } from './model'
+import type { FactoryModel, FactoryStation } from './model'
 import { type FactorySelection, runSelection, selectionKey, stationSelection } from './selection'
-
-export const FIGURE_STATUS: Record<FigureStatus, { label: () => string; tone: TagTone }> = {
-  working: { label: () => t('工作中'), tone: 'blue' },
-  subagents: { label: () => t('子代理协同'), tone: 'blue' },
-  queued: { label: () => t('排队中'), tone: 'gray' },
-  offline_wait: { label: () => t('等待上线'), tone: 'gray' },
-  approval: { label: () => t('待审批'), tone: 'orange' },
-  question: { label: () => t('待回答'), tone: 'purple' },
-  auth: { label: () => t('登录过期'), tone: 'red' },
-}
+import { FIGURE_STATUS } from './summary'
 
 export const stationTitle = (s: Pick<FactoryStation, 'title' | 'threadRootId'>) =>
   s.title ?? (s.threadRootId ? t('话题') : t('主线'))

@@ -13,12 +13,12 @@ interface Props extends Omit<ControllerOptions, 'onLost'> {
 }
 
 /** The 3D campus: the engine adds its canvas here and keeps the DOM name plates above it. */
-export function FactoryStage({ model, selected, controllerRef, theme, onPick, label, onUnavailable }: Props) {
+export function FactoryStage({ model, selected, controllerRef, theme, onPick, onUnavailable }: Props) {
   const stageRef = useRef<HTMLDivElement>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
   const controller = useRef<FactoryController | null>(null)
-  const latest = useRef({ onPick, label, onUnavailable, model, theme, controllerRef })
-  latest.current = { onPick, label, onUnavailable, model, theme, controllerRef }
+  const latest = useRef({ onPick, onUnavailable, model, theme, controllerRef })
+  latest.current = { onPick, onUnavailable, model, theme, controllerRef }
 
   useEffect(() => {
     const stage = stageRef.current
@@ -29,7 +29,6 @@ export function FactoryStage({ model, selected, controllerRef, theme, onPick, la
       c = new FactoryController(stage, overlay, {
         theme: latest.current.theme,
         onPick: (target) => latest.current.onPick(target),
-        label: (target) => latest.current.label(target),
         onLost: () => latest.current.onUnavailable(),
       })
     } catch (err) {

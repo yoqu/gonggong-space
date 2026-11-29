@@ -50,7 +50,7 @@ beforeEach(() => {
   stage.appendChild(overlay)
   onPick = vi.fn()
   onLost = vi.fn()
-  c = new FactoryController(stage, overlay, { onPick, onLost, label: () => '', theme: 'light' })
+  c = new FactoryController(stage, overlay, { onPick, onLost, theme: 'light' })
   c.setModel(model)
 })
 
@@ -124,5 +124,61 @@ describe('FactoryController GPU failure', () => {
     frame?.(32)
     expect(onLost).toHaveBeenCalledOnce()
     expect(frame).toBeNull()
+  })
+})
+
+describe('FactoryController plates', () => {
+  const figure = {
+    id: 'f1',
+    botId: 'b1',
+    name: 'Claude',
+    figurine: 'claude',
+    ownerId: 'u1',
+    mine: true,
+    status: 'working',
+    runId: 'r1',
+    groupId: 'g1',
+    threadRootId: null,
+    subagents: 0,
+    ctxPercent: 40,
+    step: '读取 a.ts',
+    planDone: 1,
+    planTotal: 2,
+    needsMe: false,
+    lastActivityAt: null,
+  } as const
+  const busy: FactoryModel = {
+    ...model,
+    workshops: [
+      {
+        id: 'g1',
+        name: '支付重构',
+        kind: 'group',
+        force: false,
+        attention: null,
+        stations: [{ id: 's1', groupId: 'g1', threadRootId: null, title: null, figures: [figure] }],
+      },
+    ],
+  }
+
+  it('keeps one element per plate across frames and picks the workshop from its plate', () => {
+    c.setModel(busy)
+    frame?.(16)
+    const plate = stage.querySelector<HTMLElement>('[data-plate="w:g1"]')
+    expect(plate?.textContent).toContain('支付重构')
+    expect(plate?.textContent).toContain('1 施工')
+    frame?.(32)
+    expect(stage.querySelector('[data-plate="w:g1"]')).toBe(plate)
+    plate?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(onPick).toHaveBeenCalledWith({ kind: 'workshop', groupId: 'g1', name: '支付重构' })
+  })
+
+  it('shows the selected bot’s step and context', () => {
+    c.setModel(busy)
+    c.setSelected('run:r1')
+    frame?.(16)
+    const plate = stage.querySelector<HTMLElement>('[data-plate="f:f1"]')
+    expect(plate?.textContent).toContain('读取 a.ts')
+    expect(plate?.textContent).toContain('40%')
   })
 })

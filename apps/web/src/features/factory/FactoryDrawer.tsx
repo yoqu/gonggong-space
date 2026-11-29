@@ -3,9 +3,10 @@ import { t } from '../../i18n'
 import { Button, CloseButton, Tag } from '../../ui'
 import { BotAvatar } from '../bots/avatars'
 import { stepText } from '../runs/mcp'
-import { FIGURE_STATUS, stationTitle } from './FactoryFallbackList'
+import { stationTitle } from './FactoryFallbackList'
 import type { FactoryFigure, FactoryModel } from './model'
 import { allFigures, type FactorySelection, runSelection, selectionHref } from './selection'
+import { FIGURE_STATUS } from './summary'
 
 interface Props {
   selection: FactorySelection

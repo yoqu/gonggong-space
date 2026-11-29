@@ -142,6 +142,43 @@ describe('FactoryPage', () => {
     expect(within(screen.getByRole('complementary')).getByText('编辑 b.ts')).toBeTruthy()
   })
 
+  it('sums up the campus in the header and narrows it to my bots', () => {
+    window.innerWidth = 1280
+    show()
+    expect(screen.getByText('1 施工 · 1 休闲 · 1 活跃群')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '只看我的 Bot' }))
+    expect(screen.queryByRole('button', { name: /Codex 助手/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /小王的 Claude/ })).toBeTruthy()
+  })
+
+  it('walks through what waits on me, one click per item', () => {
+    useFactoryData.setState({
+      runs: [
+        run({
+          status: 'awaiting_approval',
+          originUserId: 'u1',
+          approvals: [{ status: 'pending', title: 'Bash', detail: 'rm' }],
+          questions: [],
+        } as unknown as Partial<RunDto>),
+      ],
+    })
+    window.innerWidth = 1280
+    show()
+    fireEvent.click(screen.getByRole('button', { name: '待处理 1 项' }))
+    expect(within(screen.getByRole('complementary')).getByText('小王的 Claude')).toBeTruthy()
+    expect(screen.getByTestId('where').textContent).toBe('/sandbox')
+  })
+
+  it('leads from the latest activity in the status bar to its bot', () => {
+    useFactoryData.setState({
+      runs: [run({ step: '编辑 b.ts', lastActivityAt: '2026-11-29T01:00:00.000Z' })],
+    })
+    window.innerWidth = 1280
+    show()
+    fireEvent.click(screen.getByRole('button', { name: /编辑 b.ts/ }))
+    expect(within(screen.getByRole('complementary')).getByText('小王的 Claude')).toBeTruthy()
+  })
+
   it('moves a bot when run.updated arrives', () => {
     window.innerWidth = 1280
     show()

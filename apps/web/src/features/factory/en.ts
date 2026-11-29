@@ -13,4 +13,14 @@ export default {
   登录过期: 'Signed out',
   '还没有群和 Bot': 'No groups or bots yet',
   '另有 {n} 个空闲': '{n} more idle',
+  '{n} 施工': '{n} working',
+  '{n} 待审': '{n} waiting',
+  '{n} 异常': '{n} failing',
+  '{n} 休闲': '{n} idle',
+  '{n} 休闲 · +{m} 候场': '{n} idle · +{m} waiting',
+  休闲: 'Idle',
+  '{working} 施工 · {idle} 休闲 · {groups} 活跃群':
+    '{working} working · {idle} idle · {groups} active groups',
+  '只看我的 Bot': 'Only my bots',
+  全景: 'Overview',
 }

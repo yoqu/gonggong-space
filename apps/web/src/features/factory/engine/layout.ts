@@ -196,8 +196,9 @@ export function pickGround(layout: CampusLayout, x: number, z: number): GroundPi
   return folded ? { kind: 'folded', folded } : null
 }
 
-/** Where a selection key (`run:` / `bot:` / `group:` + id) stands, with a camera distance that shows it whole. */
+/** Where a selection key (`run:` / `bot:` / `group:` + id, or `lounge`) stands, with a camera distance that shows it whole. */
 export function placeOf(layout: CampusLayout, key: string): { x: number; z: number; dist: number } | null {
+  if (key === 'lounge') return { x: LOUNGE.cx, z: LOUNGE.cz, dist: 13 }
   const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
   if (kind === 'run')
     for (const ws of layout.workshops)
