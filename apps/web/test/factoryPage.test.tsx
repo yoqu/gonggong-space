@@ -58,7 +58,8 @@ beforeEach(() => {
   useFactoryData.setState({
     runs: [run({})],
     threads: { m1: { groupId: 'g1', title: '退款对账' } },
-    botStates: [],
+    botStates: {},
+    liveContexts: {},
   })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
 })

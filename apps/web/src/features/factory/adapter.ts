@@ -1,8 +1,9 @@
 import {
   type BotDto,
-  type GroupBotStateDto,
+  type ContextUsage,
   type GroupDto,
   LIVE_RUN_STATUSES,
+  type LiveBoardDto,
   type RunDto,
   type RunStatus,
 } from '@gonggong/protocol'
@@ -18,12 +19,9 @@ import {
   figureAttention,
 } from './model'
 
-export interface FactoryInput {
+export type FactoryInput = Pick<LiveBoardDto, 'runs' | 'threads' | 'botStates' | 'liveContexts'> & {
   groups: GroupDto[]
   bots: BotDto[]
-  runs: RunDto[]
-  threads: Record<string, { groupId: string; title: string }>
-  botStates: GroupBotStateDto[]
 }
 
 export const LOUNGE_SEATS = 12
@@ -50,16 +48,18 @@ function statusOf(run: RunLike): FigureStatus | null {
 export const figurineOf = (bot: Pick<BotDto, 'followAgent' | 'agentKind' | 'avatar'>): FigurineKey =>
   bot.followAgent ? bot.agentKind : bot.avatar
 
-const contextPercent = (s: GroupBotStateDto | undefined) =>
-  s?.context && s.context.size > 0 ? Math.round((s.context.used / s.context.size) * 100) : null
+const contextPercent = (c: ContextUsage | null | undefined) =>
+  c && c.size > 0 ? Math.round((c.used / c.size) * 100) : null
 
 const sleeping = (b: BotDto) => b.presence !== 'online' && b.presence !== 'running'
 
 /** Real workspace data → campus model; `me` is the viewer, whose bots wear the gold ring and sit first. */
 export function buildFactory(input: FactoryInput, me: string): FactoryModel {
   const bots = new Map(input.bots.map((b) => [b.id, b]))
-  const ctx = new Map<string, number | null>()
-  for (const s of input.botStates) if (!ctx.has(s.botId)) ctx.set(s.botId, contextPercent(s))
+  const ctxOf = (groupId: string, botId: string, runId: string) =>
+    contextPercent(
+      input.liveContexts[runId] ?? input.botStates[groupId]?.find((s) => s.botId === botId)?.context,
+    )
   const runsByGroup = new Map<string, RunLike[]>()
   const known = new Set<string>()
   for (const r of input.runs) {
@@ -104,7 +104,7 @@ export function buildFactory(input: FactoryInput, me: string): FactoryModel {
         groupId: g.id,
         threadRootId: thread,
         subagents: run.delegation?.subagentsRunning ?? 0,
-        ctxPercent: ctx.get(bot.id) ?? null,
+        ctxPercent: ctxOf(g.id, bot.id, run.id),
       }
       const same = station.figures.findIndex((f) => f.botId === bot.id)
       if (same < 0) station.figures.push(figure)

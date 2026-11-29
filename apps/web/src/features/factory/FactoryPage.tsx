@@ -58,12 +58,9 @@ export function FactoryPage() {
   const { groups, bots, loaded } = useWorkspace(
     useShallow((s) => ({ groups: s.groups, bots: s.bots, loaded: s.loaded })),
   )
-  const { runs, threads, botStates } = useFactoryData()
+  const board = useFactoryData()
   useFactoryLive()
-  const model = useMemo(
-    () => buildFactory({ groups, bots, runs, threads, botStates }, me),
-    [groups, bots, runs, threads, botStates, me],
-  )
+  const model = useMemo(() => buildFactory({ ...board, groups, bots }, me), [board, groups, bots, me])
   const mobile = useIsMobile()
   const [picked, setPicked] = useState<View | null>(null)
   const [glFailed, setGlFailed] = useState(false)

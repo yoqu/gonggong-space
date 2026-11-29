@@ -1,0 +1,37 @@
+import type { GroupBotStateDto, LiveBoardDto, RunDto } from '@gonggong/protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { applyFactoryEvent, loadLiveRuns, useFactoryData } from '../src/features/factory/store'
+import { api } from '../src/lib/api'
+
+const run = { id: 'r1', groupId: 'g1', botId: 'b1', status: 'running' } as RunDto
+const state = (used: number) => ({ botId: 'b1', context: { used, size: 100 } }) as GroupBotStateDto
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  useFactoryData.setState({ runs: [], threads: {}, botStates: {}, liveContexts: {} })
+})
+
+describe('factory store', () => {
+  it('loads the live board', async () => {
+    const board: LiveBoardDto = {
+      runs: [run],
+      threads: { m1: { groupId: 'g1', title: '退款对账' } },
+      botStates: { g1: [state(10)] },
+      liveContexts: { r1: { used: 5, size: 100 } },
+    }
+    const get = vi.spyOn(api, 'get').mockResolvedValue(board)
+    await loadLiveRuns()
+    expect(get).toHaveBeenCalledWith('/runs/live', undefined)
+    expect(useFactoryData.getState()).toMatchObject(board)
+  })
+
+  it('replaces a bot state of its group on group.botState', () => {
+    useFactoryData.setState({ botStates: { g1: [state(10), { ...state(20), botId: 'b2' }] } })
+    applyFactoryEvent({ t: 'group.botState', groupId: 'g1', state: state(30) })
+    applyFactoryEvent({ t: 'group.botState', groupId: 'g2', state: state(40) })
+    expect(useFactoryData.getState().botStates).toEqual({
+      g1: [state(30), { ...state(20), botId: 'b2' }],
+      g2: [state(40)],
+    })
+  })
+})

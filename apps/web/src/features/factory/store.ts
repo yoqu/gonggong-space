@@ -1,40 +1,48 @@
-import type { GroupBotStateDto, RunDto, WebEvent } from '@gonggong/protocol'
+import type { LiveBoardDto, WebEvent } from '@gonggong/protocol'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { api } from '../../lib/api'
 import { realtime } from '../../lib/realtime'
 import { mergeRun } from './adapter'
 
-/** Runs of the campus beyond what the group list carries: threads, delegation, context. */
-interface FactoryData {
-  runs: RunDto[]
-  threads: Record<string, { groupId: string; title: string }>
-  botStates: GroupBotStateDto[]
-}
+/** The campus beyond what the group list carries: full runs, thread titles, workspace and context states. */
+export const useFactoryData = create<LiveBoardDto>()(() => ({
+  runs: [],
+  threads: {},
+  botStates: {},
+  liveContexts: {},
+}))
 
-export const useFactoryData = create<FactoryData>()(() => ({ runs: [], threads: {}, botStates: [] }))
-
-interface LiveRunsDto extends FactoryData {
-  liveContexts?: unknown
-}
-
-/**
- * GET /api/runs/live: every live run of the team with its thread titles and bot states.
- * TODO: call from useFactoryLive once the endpoint ships; until then figures come from the group list's liveRuns.
- */
+/** GET /api/runs/live: the team's live and just-ended runs with their threads and bot states. */
 export async function loadLiveRuns(signal?: AbortSignal) {
-  const { runs, threads, botStates } = await api.get<LiveRunsDto>('/runs/live', signal)
-  useFactoryData.setState({ runs, threads, botStates })
+  useFactoryData.setState(await api.get<LiveBoardDto>('/runs/live', signal))
 }
 
 export function applyFactoryEvent(e: WebEvent) {
-  if (e.t !== 'run.updated') return
   const s = useFactoryData.getState()
-  const runs = mergeRun(s.runs, e.run)
-  if (runs !== s.runs) useFactoryData.setState({ runs })
+  if (e.t === 'run.updated') {
+    const runs = mergeRun(s.runs, e.run)
+    if (runs !== s.runs) useFactoryData.setState({ runs })
+  } else if (e.t === 'group.botState') {
+    const list = s.botStates[e.groupId] ?? []
+    const i = list.findIndex((b) => b.botId === e.state.botId)
+    const next = i < 0 ? [...list, e.state] : list.map((b, j) => (j === i ? e.state : b))
+    useFactoryData.setState({ botStates: { ...s.botStates, [e.groupId]: next } })
+  }
 }
 
-/** Keeps the campus runs fresh from run.updated while the page is open. */
+/** Loads the board while the page is open, follows realtime events and reloads after a reconnect lost some. */
 export function useFactoryLive() {
-  useEffect(() => realtime.subscribe(applyFactoryEvent), [])
+  useEffect(() => {
+    const ctl = new AbortController()
+    const load = () => void loadLiveRuns(ctl.signal).catch(() => {})
+    load()
+    const off = realtime.subscribe(applyFactoryEvent)
+    const offReconnect = realtime.onReconnect(load)
+    return () => {
+      ctl.abort()
+      off()
+      offReconnect()
+    }
+  }, [])
 }
