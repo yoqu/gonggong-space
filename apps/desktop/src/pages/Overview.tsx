@@ -109,9 +109,7 @@ export function OverviewPage(_: PageProps) {
       <Section title={t('正在运行')}>
         <GroupBox>
           <div data-testid="running">
-            {running.length === 0 ? (
-              <EmptyState compact icon="bot" title={t('没有进行中的运行')} />
-            ) : null}
+            {running.length === 0 ? <EmptyState compact icon="bot" title={t('没有进行中的运行')} /> : null}
             {running.map((r) => {
               const badge = runBadge(r.status)
               return (
