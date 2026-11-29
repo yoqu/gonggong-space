@@ -13,12 +13,27 @@ export const useFactoryData = create<LiveBoardDto>()(() => ({
   liveContexts: {},
 }))
 
-/** GET /api/runs/live: the team's live and just-ended runs with their threads and bot states. */
+/** Events that came while a load was in flight, replayed over its result so the snapshot does not undo them. */
+let pending: WebEvent[] | null = null
+
+/** GET /api/runs/live: the team's live runs with their threads and bot states. */
 export async function loadLiveRuns(signal?: AbortSignal) {
-  useFactoryData.setState(await api.get<LiveBoardDto>('/runs/live', signal))
+  pending = []
+  try {
+    const board = await api.get<LiveBoardDto>('/runs/live', signal)
+    useFactoryData.setState(board)
+    for (const e of pending) apply(e)
+  } finally {
+    pending = null
+  }
 }
 
 export function applyFactoryEvent(e: WebEvent) {
+  pending?.push(e)
+  apply(e)
+}
+
+function apply(e: WebEvent) {
   const s = useFactoryData.getState()
   if (e.t === 'run.updated') {
     const runs = mergeRun(s.runs, e.run)

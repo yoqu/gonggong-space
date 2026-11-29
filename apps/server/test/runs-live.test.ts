@@ -59,22 +59,19 @@ async function world() {
 }
 
 describe('GET /api/runs/live', () => {
-  it("returns the current team's unfinished and recently ended runs of the caller's groups", async () => {
+  it("returns the current team's unfinished runs of the caller's groups", async () => {
     const w = await world()
     const running = await w.run(w.mine.id, 'running')
     const approving = await w.run(w.mine.id, 'awaiting_approval')
     const waiting = await w.run(w.mine.id, 'offline_wait')
     const queued = await w.run(w.mine.id, 'queued')
-    const recent = await w.run(w.mine.id, 'completed', { endedAgo: 2 * MIN })
-    const older = await w.run(w.mine.id, 'failed', { endedAgo: 5 * MIN })
-    await w.run(w.mine.id, 'completed', { endedAgo: 11 * MIN })
+    await w.run(w.mine.id, 'completed', { endedAgo: 2 * MIN })
     await w.run(w.others.id, 'running')
     await w.run(w.awayGroup.id, 'running')
 
     const b = await w.board()
     const ids = b.runs.map((r) => r.id)
-    expect(new Set(ids.slice(0, 4))).toEqual(new Set([running.id, approving.id, waiting.id, queued.id]))
-    expect(ids.slice(4)).toEqual([recent.id, older.id])
+    expect(new Set(ids)).toEqual(new Set([running.id, approving.id, waiting.id, queued.id]))
     expect(b.runs.find((r) => r.id === approving.id)).toMatchObject({
       status: 'awaiting_approval',
       approvals: [],
@@ -100,14 +97,6 @@ describe('GET /api/runs/live', () => {
     expect(b.botStates[w.mine.id]?.map((s) => s.botId)).toEqual([w.bot.id])
     expect(b.botStates[quiet.id]).toBeUndefined()
     expect(b.liveContexts).toEqual({ [a.id]: { used: 1200, size: 200_000 } })
-  })
-
-  it('keeps the newest 50 recently ended runs', async () => {
-    const w = await world()
-    const ended = []
-    for (let i = 0; i < 52; i++) ended.push(await w.run(w.mine.id, 'completed', { endedAgo: (i + 1) * 1000 }))
-    const b = await w.board()
-    expect(b.runs.map((r) => r.id)).toEqual(ended.slice(0, 50).map((r) => r.id))
   })
 
   it('leaves out groups the caller has left', async () => {

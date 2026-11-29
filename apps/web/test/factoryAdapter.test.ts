@@ -199,15 +199,15 @@ describe('buildFactory', () => {
     expect(m.folded).toEqual([])
   })
 
-  it('reads context occupancy per group, live context of the run first', () => {
+  it('reads context occupancy per group, the load-time live context when the group has none', () => {
     const state = (used: number) => ({ botId: 'b1', context: { used, size: 200_000 } }) as GroupBotStateDto
     const m = buildFactory(
       input({
         groups: [group({ id: 'g1' }), group({ id: 'g2', name: '二群' })],
         bots: [bot({ id: 'b1' })],
         runs: [run({ id: 'r1', groupId: 'g1' }), run({ id: 'r2', groupId: 'g2' })],
-        botStates: { g1: [state(50_000)], g2: [state(100_000)] },
-        liveContexts: { r2: { used: 150_000, size: 200_000 } },
+        botStates: { g1: [state(50_000)], g2: [{ botId: 'b1', context: null } as GroupBotStateDto] },
+        liveContexts: { r1: { used: 10_000, size: 200_000 }, r2: { used: 150_000, size: 200_000 } },
       }),
       'u1',
     )

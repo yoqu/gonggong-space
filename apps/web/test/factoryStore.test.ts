@@ -25,6 +25,17 @@ describe('factory store', () => {
     expect(useFactoryData.getState()).toMatchObject(board)
   })
 
+  it('replays events that arrive while the board loads', async () => {
+    let resolve: (b: LiveBoardDto) => void = () => {}
+    vi.spyOn(api, 'get').mockReturnValue(new Promise((r) => (resolve = r)))
+    const loading = loadLiveRuns()
+    applyFactoryEvent({ t: 'run.updated', run: { ...run, status: 'completed' } })
+    applyFactoryEvent({ t: 'group.botState', groupId: 'g1', state: state(30) })
+    resolve({ runs: [run], threads: {}, botStates: { g1: [state(10)] }, liveContexts: {} })
+    await loading
+    expect(useFactoryData.getState()).toMatchObject({ runs: [], botStates: { g1: [state(30)] } })
+  })
+
   it('replaces a bot state of its group on group.botState', () => {
     useFactoryData.setState({ botStates: { g1: [state(10), { ...state(20), botId: 'b2' }] } })
     applyFactoryEvent({ t: 'group.botState', groupId: 'g1', state: state(30) })

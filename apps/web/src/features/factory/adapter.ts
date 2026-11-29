@@ -58,7 +58,7 @@ export function buildFactory(input: FactoryInput, me: string): FactoryModel {
   const bots = new Map(input.bots.map((b) => [b.id, b]))
   const ctxOf = (groupId: string, botId: string, runId: string) =>
     contextPercent(
-      input.liveContexts[runId] ?? input.botStates[groupId]?.find((s) => s.botId === botId)?.context,
+      input.botStates[groupId]?.find((s) => s.botId === botId)?.context ?? input.liveContexts[runId],
     )
   const runsByGroup = new Map<string, RunLike[]>()
   const known = new Set<string>()

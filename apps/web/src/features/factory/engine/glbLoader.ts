@@ -460,7 +460,7 @@ export class GlbLibrary {
 
   constructor(
     private readonly upload: (name: string, geo: MeshData) => void,
-    private readonly base = '/factory/models/',
+    private readonly base = '/factory-assets/models/',
   ) {}
 
   get(key: FigurineKey): GlbModel | null {
