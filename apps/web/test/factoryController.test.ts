@@ -59,8 +59,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const fire = (type: string, x: number, y = 100, pointerId = 1, button = 0) => {
-  const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button })
+const fire = (type: string, x: number, y = 100, pointerId = 1, button = 0, mods: MouseEventInit = {}) => {
+  const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button, ...mods })
   Object.assign(e, { pointerId })
   stage.querySelector('canvas')?.dispatchEvent(e)
 }
@@ -83,6 +83,14 @@ describe('FactoryController taps', () => {
   it('does not pick on a right click, which orbits', () => {
     fire('pointerdown', 100, 100, 1, 2)
     fire('pointerup', 100, 100, 1, 2)
+    expect(onPick).not.toHaveBeenCalled()
+  })
+})
+
+describe('FactoryController modified clicks', () => {
+  it.each([{ ctrlKey: true }, { metaKey: true }])('does not pick with %o held', (mods) => {
+    fire('pointerdown', 100, 100, 1, 0, mods)
+    fire('pointerup', 100, 100, 1, 0, mods)
     expect(onPick).not.toHaveBeenCalled()
   })
 })

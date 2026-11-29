@@ -234,7 +234,7 @@ export class FactoryController {
       startX: p.x,
       startY: p.y,
       moved: false,
-      tap: !orbit && e.button === 0,
+      tap: !orbit && e.button === 0 && !e.ctrlKey && !e.metaKey,
     }
   }
 
