@@ -33,8 +33,15 @@ export const FIGURINE_KEYS = [
 ] as const
 export type FigurineKey = (typeof FIGURINE_KEYS)[number]
 
-/** Bump with the models' export round (models/manifest.json `round`) so browsers refetch. */
-const GLB_VERSION = 'b5'
+// Bundled so the build emits them under assets/ with content-hashed names: deploys copy that directory, and a new
+// export round refetches by itself.
+const MODEL_URLS = import.meta.glob<string>('../models/*.glb', {
+  query: '?url&no-inline',
+  import: 'default',
+  eager: true,
+})
+
+export const modelUrl = (key: FigurineKey) => MODEL_URLS[`../models/${key}.glb`]
 const GLB_MAGIC = 0x46546c67
 const CHUNK_JSON = 0x4e4f534a
 const CHUNK_BIN = 0x004e4942
@@ -437,10 +444,10 @@ export interface GlbModel {
 /** Parsed models outlive a page visit: coming back to /factory doesn't download them again. */
 const parsed = new Map<FigurineKey, Promise<ParsedGlb | null>>()
 
-function fetchModel(key: FigurineKey, base: string) {
+function fetchModel(key: FigurineKey) {
   let p = parsed.get(key)
   if (!p) {
-    p = fetch(`${base}${key}.glb?v=${GLB_VERSION}`)
+    p = fetch(modelUrl(key) ?? '')
       .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then(parseGLB)
       .catch((err: Error) => {
@@ -458,17 +465,14 @@ export class GlbLibrary {
   private readonly requested = new Set<FigurineKey>()
   private disposed = false
 
-  constructor(
-    private readonly upload: (name: string, geo: MeshData) => void,
-    private readonly base = '/factory-assets/models/',
-  ) {}
+  constructor(private readonly upload: (name: string, geo: MeshData) => void) {}
 
   get(key: FigurineKey): GlbModel | null {
     const model = this.ready.get(key)
     if (model) return model
     if (!this.requested.has(key)) {
       this.requested.add(key)
-      fetchModel(key, this.base).then((data) => {
+      fetchModel(key).then((data) => {
         if (!data || this.disposed) return
         this.ready.set(key, {
           bounds: data.bounds,
