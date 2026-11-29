@@ -123,6 +123,36 @@ describe('ReactionBar', () => {
     expect(calls[0]).toMatchObject({ method: 'DELETE', path: path('🎉') })
   })
 
+  it('ends on my last click when the same emoji is clicked 5 times fast and replies come back out of order', async () => {
+    const mineOn = thumbs({ count: 3, mine: true, users: u('李建国', '赵敏', '王磊') })
+    const held: { method: string; resolve: () => void }[] = []
+    const hold = (method: string, reactions: ReactionDto[]) => () =>
+      new Promise((resolve) =>
+        held.push({ method, resolve: () => resolve({ groupId: 'g1', messageId: id, reactions }) }),
+      )
+    const calls = mockApi({
+      [`PUT ${path('👍')}`]: hold('PUT', [mineOn]),
+      [`DELETE ${path('👍')}`]: hold('DELETE', [thumbs()]),
+    })
+    render(<ReactionBar message={msg([thumbs()])} />)
+    for (let i = 0; i < 5; i++) fireEvent.click(pill('👍'))
+    expect(count('👍')).toBe('3')
+    // Slow network: removals answer only after every pending add has answered.
+    for (let guard = 0; guard < 20 && (held.length || calls.length < 5); guard++) {
+      await act(async () => {
+        const next = held.find((h) => h.method === 'PUT') ?? held[0]
+        if (next) {
+          held.splice(held.indexOf(next), 1)
+          next.resolve()
+        }
+        await new Promise((r) => setTimeout(r, 0))
+      })
+    }
+    expect(calls.map((c) => c.method)).toEqual(['PUT', 'DELETE', 'PUT', 'DELETE', 'PUT'])
+    expect(count('👍')).toBe('3')
+    expect(pill('👍').getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('rolls back when the server refuses', async () => {
     mockApi({})
     render(<ReactionBar message={msg([thumbs()])} />)

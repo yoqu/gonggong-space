@@ -200,7 +200,7 @@ describe('/stop command', () => {
     })
 
     await w.say(w.as.zhao, '/stop @小王的 Claude')
-    expect(await w.events()).toEqual(['赵敏 /stop · 停止 小王的 Claude 的 2 个轮次'])
+    expect(await w.events()).toEqual(['赵敏 /stop · 停止 小王的 Claude 的 2 个运行'])
     expect(w.sent.filter((m) => m.t === 'run.cancel')).toEqual([{ t: 'run.cancel', runId: first!.id }])
     expect(await w.run(second!.id)).toMatchObject({
       status: 'interrupted',
@@ -398,7 +398,7 @@ describe('/stop command', () => {
     expect(await isChainStopped(t.ctx, hop2)).toBe(false)
 
     await w.say(w.as.wang, '/stop')
-    expect(await w.events()).toEqual(['王磊 /stop · 未 @ Bot，停止本群全部 2 个轮次（含接力链，整条链终止）'])
+    expect(await w.events()).toEqual(['王磊 /stop · 未 @ Bot，停止本群全部 2 个运行（含接力链，整条链终止）'])
     expect(
       w.sent
         .filter((m) => m.t === 'run.cancel')
@@ -425,9 +425,9 @@ describe('/stop command', () => {
     await w.say(w.as.li, '/stop @小王的 Claude')
     await w.say(w.as.li, '/stop')
     expect(await w.events()).toEqual([
-      '没有运行中的轮次',
-      '李建国 /stop · 停止 小王的 Claude 的 1 个轮次',
-      '没有运行中的轮次',
+      '没有进行中的运行',
+      '李建国 /stop · 停止 小王的 Claude 的 1 个运行',
+      '没有进行中的运行',
     ])
     expect(await w.run(r!.id)).toMatchObject({ status: 'interrupted', endedAt: expect.any(Date) })
   })

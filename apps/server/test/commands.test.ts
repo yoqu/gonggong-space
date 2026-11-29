@@ -145,7 +145,7 @@ describe('system commands', () => {
     await w.say(w.asWang, '/hold')
     await w.say(w.asWang, '/release')
     await w.say(w.asWang, '/stop')
-    expect(await w.eventsText()).toEqual(['没有运行中的轮次'])
+    expect(await w.eventsText()).toEqual(['没有进行中的运行'])
   })
 })
 
@@ -180,7 +180,7 @@ describe('commands in a thread', () => {
         threadRootId: root.id,
       },
       { body: '已请求 小王的 Claude 绑定到 /tmp/x，等待所在电脑校验…', threadRootId: root.id },
-      { body: '王磊 /stop · 停止 小王的 Claude 的 1 个轮次', threadRootId: root.id },
+      { body: '王磊 /stop · 停止 小王的 Claude 的 1 个运行', threadRootId: root.id },
     ])
     const after = await w.allRuns()
     expect(after.find((r) => r.id === thread.id)?.stoppedBy).toBe(w.wang.id)

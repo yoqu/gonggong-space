@@ -46,15 +46,31 @@ function applyMine(list: ReactionDto[], emoji: ReactionEmoji, on: boolean, me: R
   return list.map((r) => (r === hit ? { ...r, count: r.count - 1, mine: false, users } : r))
 }
 
-/** Flips my `emoji` on the message: shown at once, then replaced by the server's result (or rolled back). */
+/** Per message: requests go out one at a time, so the server applies clicks in order. */
+const queues = new Map<string, { tail: Promise<void>; pending: number; confirmed: ReactionDto[] }>()
+
+/**
+ * Flips my `emoji` on the message: shown at once, then replaced by the server's result once every queued click
+ * has answered (a failed click falls back to the last confirmed state).
+ */
 export async function toggleReaction(messageId: string, current: ReactionDto[], emoji: ReactionEmoji) {
   const on = !current.find((r) => r.emoji === emoji)?.mine
   const user = useSession.getState().user
   put(messageId, applyMine(current, emoji, on, { id: user?.id ?? '', name: user?.name ?? '' }))
-  try {
-    put(messageId, (await setReaction(messageId, emoji, on)).reactions)
-  } catch (e) {
-    put(messageId, current)
-    toastError(e)
+  const q = queues.get(messageId) ?? { tail: Promise.resolve(), pending: 0, confirmed: current }
+  queues.set(messageId, q)
+  const send = async () => {
+    try {
+      q.confirmed = (await setReaction(messageId, emoji, on)).reactions
+    } catch (e) {
+      toastError(e)
+    }
+    if (--q.pending > 0) return
+    queues.delete(messageId)
+    put(messageId, q.confirmed)
   }
+  // The first click goes out at once; later ones wait for the one before.
+  const run = q.pending++ === 0 ? send() : q.tail.then(send)
+  q.tail = run
+  await run
 }

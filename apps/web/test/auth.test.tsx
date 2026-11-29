@@ -452,6 +452,25 @@ describe('account menu', () => {
     })
   })
 
+  it('asks before Esc or 取消 drops a half-typed password change', async () => {
+    mockApi({ 'GET /me': me })
+    renderAt('/')
+    const settings = await openSettings()
+    fireEvent.click(within(settings).getByRole('button', { name: /账户/ }))
+    fireEvent.click(within(settings).getByRole('button', { name: '修改密码…' }))
+    const dialog = await screen.findByRole('dialog', { name: '修改密码' })
+    fill('当前密码', 'old-pass-1')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    const guard = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(guard).getByRole('button', { name: '继续编辑' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(screen.getByRole('dialog', { name: '修改密码' })).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    const guard2 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(guard2).getByRole('button', { name: '放弃更改' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '修改密码' })).toBeNull())
+  })
+
   it('shows my account name on the account page', async () => {
     mockApi({ 'GET /me': me })
     renderAt('/')

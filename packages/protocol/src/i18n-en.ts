@@ -147,12 +147,18 @@ export const protocolEn = {
     '{user} switched {bot} back to an automatic clone of {repo} in this group',
   '{user} 将 {bot} 在本群的模型恢复为跟随 Bot 默认':
     "{user} reset the model of {bot} in this group to follow the Bot's default",
-  '{user} /stop · 停止 {bots} 的 {n} 个轮次{chain}':
-    '{user} /stop · stopped {n} {n:turn|turns} of {bots}{chain}',
-  '{user} /stop · 未 @ Bot，停止本群全部 {n} 个轮次{chain}':
-    '{user} /stop · no Bot mentioned, stopped all {n} {n:turn|turns} in this group{chain}',
+  '{user} /stop · 停止 {bots} 的 {n} 个运行{chain}':
+    '{user} /stop · stopped {n} {n:run|runs} of {bots}{chain}',
+  '{user} /stop · 未 @ Bot，停止本群全部 {n} 个运行{chain}':
+    '{user} /stop · no Bot mentioned, stopped all {n} {n:run|runs} in this group{chain}',
   '（含接力链，整条链终止）': ' (including relays; the whole chain was ended)',
-  没有运行中的轮次: 'No turns are running',
+  没有进行中的运行: 'Nothing is running',
+  // legacy
+  '{user} /stop · 停止 {bots} 的 {n} 个轮次{chain}':
+    '{user} /stop · stopped {n} {n:run|runs} of {bots}{chain}',
+  '{user} /stop · 未 @ Bot，停止本群全部 {n} 个轮次{chain}':
+    '{user} /stop · no Bot mentioned, stopped all {n} {n:run|runs} in this group{chain}',
+  没有运行中的轮次: 'Nothing is running',
   '/new 需要同时 @ 一个 Bot，如 /new @{bot}': '/new needs a Bot mention, e.g. /new @{bot}',
   '{bot} 下一轮将开新会话': '{bot} will start a new session next turn',
   '{bot} 已自动压缩上下文：{pre} → {post}': '{bot} compacted its context automatically: {pre} → {post}',

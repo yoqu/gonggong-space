@@ -533,3 +533,30 @@ describe('R3B P1-5: BotsView row MenuButton uses portal and ghost icon button', 
     expect(foot).not.toContain('本群为「完全允许」时仅指定名单可触发')
   })
 })
+
+describe('GroupInfo 通知 select: locked while saving, rolled back on failure', () => {
+  it('shows the picked level at once, locks the select until the server answers, and rolls back when it fails', async () => {
+    let reject = () => {}
+    const calls = mockApi({
+      'GET /groups/g1/params': { approvalTimeoutMin: 30, chainMaxHops: 3, offlineWaitMin: 30 },
+      'PUT /groups/g1/prefs': () =>
+        new Promise((resolve) => (reject = () => resolve(apiError(500, 'internal', '服务异常')))),
+    })
+    render(
+      <MemoryRouter>
+        <GroupInfo group={group()} onClose={() => {}} onSettings={() => {}} />
+      </MemoryRouter>,
+    )
+    const select = screen.getByRole('button', { name: '通知' })
+    fireEvent.click(select)
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /关闭/ }))
+    await waitFor(() => expect(select.hasAttribute('disabled')).toBe(true))
+    expect(select.textContent).toContain('关闭')
+    fireEvent.click(select)
+    expect(screen.queryByRole('menu', { name: '通知' })).toBeNull()
+    expect(calls.filter((c) => c.path === '/groups/g1/prefs')).toHaveLength(1)
+    reject()
+    await waitFor(() => expect(select.hasAttribute('disabled')).toBe(false))
+    expect(select.textContent).toContain('仅@')
+  })
+})

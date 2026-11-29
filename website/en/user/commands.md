@@ -44,10 +44,10 @@ Stops running and queued turns.
 /stop
 ```
 
-- With @: stops only the unfinished turns of those Bots.
-- Without @: stops the unfinished turns of every Bot in the group.
+- With @: stops only the unfinished runs of those Bots.
+- Without @: stops the unfinished runs of every Bot in the group.
 - If a Bot hand-off chain is involved, the whole chain is terminated.
-- The group shows a notice such as 「王磊 /stop · 停止 后端助手 的 1 个轮次」 ("王磊 /stop · stopped 1 turn of 后端助手"); if there's nothing to stop, it shows 「没有运行中的轮次」 ("No turns are running").
+- The group shows a notice such as 「王磊 /stop · 停止 后端助手 的 1 个运行」 ("王磊 /stop · stopped 1 run of 后端助手"); if there's nothing to stop, it shows 「没有进行中的运行」 ("Nothing is running").
 - The action is written to the audit log.
 
 ### /new

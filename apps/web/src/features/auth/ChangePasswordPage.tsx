@@ -5,7 +5,7 @@ import { useLocation } from 'react-router'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { api, errorText } from '../../lib/api'
-import { Alert, Dialog, Icon, SecureField, toast } from '../../ui'
+import { Alert, Dialog, Icon, SecureField, toast, useDiscardGuard } from '../../ui'
 import { AuthCard, AuthSubmit, type SubmitPhase } from './AuthCard'
 import { logout } from './logout'
 
@@ -201,29 +201,34 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
     onClose()
   })
   const busy = pc.phase !== 'idle'
+  const guard = useDiscardGuard(!!(pc.form.old || pc.form.next || pc.form.confirm), onClose)
+  const close = busy ? () => {} : guard.requestClose
   return (
-    <Dialog
-      open
-      title={t('修改密码')}
-      message={t('修改后，其他设备上的登录会失效。')}
-      onClose={busy ? () => {} : onClose}
-      closeOnBackdrop={false}
-      width={420}
-      actions={[
-        { label: t('取消'), disabled: busy, onClick: onClose },
-        {
-          label: pc.phase === 'busy' ? t('保存中…') : t('保存新密码'),
-          variant: 'primary',
-          type: 'submit',
-          form: 'change-password',
-          loading: pc.phase === 'busy',
-          disabled: busy,
-        },
-      ]}
-    >
-      <form id="change-password" className="auth-dialog" onSubmit={pc.submit} noValidate>
-        <PasswordChangeFields pc={pc} oldLabel={t('当前密码')} />
-      </form>
-    </Dialog>
+    <>
+      <Dialog
+        open
+        title={t('修改密码')}
+        message={t('修改后，其他设备上的登录会失效。')}
+        onClose={close}
+        closeOnBackdrop={false}
+        width={420}
+        actions={[
+          { label: t('取消'), disabled: busy, onClick: close },
+          {
+            label: pc.phase === 'busy' ? t('保存中…') : t('保存新密码'),
+            variant: 'primary',
+            type: 'submit',
+            form: 'change-password',
+            loading: pc.phase === 'busy',
+            disabled: busy,
+          },
+        ]}
+      >
+        <form id="change-password" className="auth-dialog" onSubmit={pc.submit} noValidate>
+          <PasswordChangeFields pc={pc} oldLabel={t('当前密码')} />
+        </form>
+      </Dialog>
+      {guard.dialog}
+    </>
   )
 }

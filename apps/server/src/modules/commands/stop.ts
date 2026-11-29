@@ -17,7 +17,7 @@ export const stop: CommandHandler = async (ctx, input) => {
     user,
   )
   const say = (key: ProtocolKey, params?: I18nParams) => postEvent(ctx, group.id, key, params, {}, thread)
-  if (!stopped.length) return void (await say('没有运行中的轮次'))
+  if (!stopped.length) return void (await say('没有进行中的运行'))
   await audit(ctx, {
     category: 'run',
     actorUserId: user.id,
@@ -39,8 +39,8 @@ export const stop: CommandHandler = async (ctx, input) => {
   }
   await say(
     named.length
-      ? '{user} /stop · 停止 {bots} 的 {n} 个轮次{chain}'
-      : '{user} /stop · 未 @ Bot，停止本群全部 {n} 个轮次{chain}',
+      ? '{user} /stop · 停止 {bots} 的 {n} 个运行{chain}'
+      : '{user} /stop · 未 @ Bot，停止本群全部 {n} 个运行{chain}',
     params,
   )
 }

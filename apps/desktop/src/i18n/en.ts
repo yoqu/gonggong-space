@@ -92,7 +92,7 @@ export const en = {
   '{n} 个': '{n}',
   '统计中…': 'Counting…',
   正在运行: 'Running',
-  当前没有运行中的轮次: 'No runs in progress',
+  没有进行中的运行: 'No runs in progress',
   '{group} · {user} 触发': '{group} · triggered by {user}',
   本机队列: 'Local queue',
   本机队列为空: 'Local queue is empty',

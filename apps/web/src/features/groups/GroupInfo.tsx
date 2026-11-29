@@ -88,7 +88,7 @@ export type InfoView =
   | 'schedules'
   | 'knowledge'
 
-type GroupPrefs = Partial<Pick<GroupDto, 'pinned' | 'foldRuns'>>
+type GroupPrefs = Partial<Pick<GroupDto, 'pinned' | 'foldRuns' | 'notifyLevel'>>
 
 /** Confirms a removal; the dialog stays locked while the request is in flight. */
 function ConfirmRemove({
@@ -285,13 +285,13 @@ function MainView({
   }, [group.id])
   useEffect(loadParams, [loadParams])
 
-  // Optimistic: the switch flips at once and is locked until the server answers; a failure rolls it back.
+  // Optimistic: the switch or select changes at once and is locked until the server answers; a failure rolls it back.
   const prefs = async (body: GroupPrefs) => {
     setPending(body)
     await attempt(() => groupsApi.prefs(group.id, body))
     setPending(null)
   }
-  const pref = (k: keyof GroupPrefs, name: string, description?: string): ChatInfoRow => ({
+  const pref = (k: 'pinned' | 'foldRuns', name: string, description?: string): ChatInfoRow => ({
     label: name,
     description,
     control: (
@@ -428,8 +428,9 @@ function MainView({
                   <Select
                     label={t('通知')}
                     options={NOTIFY_LEVELS}
-                    value={group.notifyLevel}
-                    onChange={(notifyLevel) => void attempt(() => groupsApi.prefs(group.id, { notifyLevel }))}
+                    value={pending?.notifyLevel ?? group.notifyLevel}
+                    disabled={!!pending}
+                    onChange={(notifyLevel) => void prefs({ notifyLevel })}
                   />
                 ),
               },

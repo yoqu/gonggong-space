@@ -10,7 +10,7 @@ import { useBotDialog } from '../src/features/bots/dialogStore'
 import { SearchOverlay } from '../src/features/search/SearchOverlay'
 import { useSettings } from '../src/features/settings/store'
 import { realtime } from '../src/lib/realtime'
-import { listTime } from '../src/ui'
+import { Icon, listTime } from '../src/ui'
 import { apiError, mockApi } from './mockApi'
 
 const me: UserDto = {
@@ -439,13 +439,13 @@ describe('notification center', () => {
     ])
   })
 
-  it('disables the bulk actions when there is nothing to act on', async () => {
+  it('leaves out the bulk actions while there is nothing to act on', async () => {
     mockApi({ 'GET /notifications': [] })
     renderShell()
     fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
     await screen.findByText('暂无通知')
-    expect(screen.getByRole('button', { name: '全部标为已读' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: '清除已读' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('button', { name: '全部标为已读' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '清除已读' })).toBeNull()
   })
 
   it('offers a shortcut to the 飞书通知 setting once Feishu is linked', async () => {
@@ -497,6 +497,30 @@ describe('notification center', () => {
     fail = false
     fireEvent.click(within(list).getByRole('button', { name: '重试' }))
     expect(await within(list).findByText('待审批')).toBeTruthy()
+  })
+
+  it('sends 全部标为已读 / 清除已读 once while the first request is still on a slow network', async () => {
+    const done = new Date().toISOString()
+    let release = () => {}
+    const calls = mockApi({
+      'GET /notifications': [note({ id: 'n1' }), note({ id: 'n2', readAt: done, type: 'chain_done' })],
+      'POST /notifications/read-all': () => new Promise<void>((r) => (release = r)),
+      'DELETE /notifications/read': () => new Promise<void>(() => {}),
+    })
+    renderShell()
+    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    await screen.findByText('待审批')
+    const readAll = screen.getByRole('button', { name: '全部标为已读' })
+    fireEvent.click(readAll)
+    fireEvent.click(readAll)
+    fireEvent.click(screen.getByRole('button', { name: '清除已读' }))
+    expect(readAll.hasAttribute('disabled')).toBe(true)
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => c.path)).toEqual(['/notifications/read-all'])
+    await act(async () => release())
+    await waitFor(() => expect(useWorkspace.getState().notifCount).toBe(0))
+    fireEvent.click(screen.getByRole('button', { name: '清除已读' }))
+    fireEvent.click(screen.getByRole('button', { name: '清除已读' }))
+    expect(calls.filter((c) => c.path === '/notifications/read')).toHaveLength(1)
   })
 
   it('toasts when marking all read fails and keeps the count', async () => {
@@ -572,6 +596,42 @@ describe('⌘K search', () => {
     runId: null,
     at: '2026-09-23T02:21:00.000Z',
     ...o,
+  })
+
+  it('marks a purged run by its flag, whatever its note says', async () => {
+    mockApi({
+      'GET /search?q=%E5%9F%8B%E7%82%B9&tab=run': [
+        hit({
+          kind: 'run',
+          title: '小王的 Claude · 埋点',
+          sub: 'Run details expired',
+          runId: 'r8',
+          purged: true,
+        }),
+        hit({
+          kind: 'run',
+          title: '小王的 Claude · 埋点二期',
+          sub: '支付服务重构',
+          runId: 'r9',
+          purged: false,
+        }),
+      ],
+    })
+    renderShell()
+    fireEvent.keyDown(document, { key: 'k', metaKey: true })
+    const input = await screen.findByPlaceholderText('搜索会话、消息、文件、运行')
+    fireEvent.click(screen.getByRole('tab', { name: '运行' }))
+    fireEvent.change(input, { target: { value: '埋点' } })
+    const results = screen.getByTestId('search-results')
+    await waitFor(() => expect(within(results).getAllByRole('option')).toHaveLength(2))
+    const [purged, live] = within(results)
+      .getAllByRole('option')
+      .map((o) => o.querySelector('.search__icon path')?.getAttribute('d'))
+    const archive = render(<Icon name="archive" />)
+      .container.querySelector('path')
+      ?.getAttribute('d')
+    expect(purged).toBe(archive)
+    expect(live).not.toBe(archive)
   })
 
   it('opens with ⌘K or Ctrl+K, searches the selected tab, navigates to a hit and closes on Escape', async () => {

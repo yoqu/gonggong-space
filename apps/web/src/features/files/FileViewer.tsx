@@ -789,7 +789,14 @@ export function FileViewer({
     return (
       <>
         {annotate?.error ? (
-          <div className="fv__note">{t('无法读取注解：{error}', { error: annotate.error })}</div>
+          <div className="fv__note fv__note--cut">
+            <span>{t('无法读取注解：{error}', { error: annotate.error })}</span>
+            {git ? (
+              <Button size="small" onClick={() => showAnnotations(git)}>
+                {t('重试')}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
         <Lines
           text={text.text}

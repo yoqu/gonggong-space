@@ -2,6 +2,7 @@ import {
   findUiBlocks,
   type MessageDto,
   type ProgressCard as ProgressCardDto,
+  type ProtocolKey,
   parseMentions,
   type RunDto,
   type RunStatus,
@@ -213,7 +214,18 @@ export function fmtUsage(u: RunDto['usage']) {
   return total >= 1000 ? `${(total / 1000).toFixed(1)}k tokens` : `${total} tokens`
 }
 
-function eventIcon(body: string): IconName {
+// Current and pre-rename wording, so older /stop notices keep their icon.
+const STOP_KEYS: ReadonlySet<string> = new Set([
+  '没有进行中的运行',
+  '{user} /stop · 停止 {bots} 的 {n} 个运行{chain}',
+  '{user} /stop · 未 @ Bot，停止本群全部 {n} 个运行{chain}',
+  '没有运行中的轮次',
+  '{user} /stop · 停止 {bots} 的 {n} 个轮次{chain}',
+  '{user} /stop · 未 @ Bot，停止本群全部 {n} 个轮次{chain}',
+] satisfies ProtocolKey[])
+
+function eventIcon({ body, i18n }: Pick<MessageDto, 'body' | 'i18n'>): IconName {
+  if (i18n && STOP_KEYS.has(i18n.key)) return 'stop'
   if (body.includes('创建了私聊')) return 'person-add'
   if (body.includes('创建了群')) return 'person-2'
   if (body.startsWith('群绑定仓库') || body.startsWith('群更换仓库')) return 'git-branch'
@@ -222,7 +234,6 @@ function eventIcon(body: string): IconName {
   if (body.includes(' 加入') || /已 clone 到托管工作区|工作区创建失败/.test(body)) return 'bot'
   if (body.includes('下一轮将开新会话')) return 'arrow-clockwise'
   if (/\/cd|绑定到|绑定工作区|托管工作区|默认工作区/.test(body)) return 'folder-open'
-  if (body === '没有运行中的轮次' || body.includes(' /stop · ')) return 'stop'
   if (/ 切换到 | 拉取了更新| 的改动：| 推送到 /.test(body)) return 'git-branch'
   return 'info'
 }
@@ -234,7 +245,7 @@ export const EventRow = memo(function EventRow({ m }: { m: MessageDto }) {
   return (
     <ChatNotice>
       <span className="tl-event" title={text}>
-        <Icon name={eventIcon(m.body)} size={13} />
+        <Icon name={eventIcon(m)} size={13} />
         <span className="tl-event__text">{text}</span>
         <Time iso={m.createdAt} />
       </span>

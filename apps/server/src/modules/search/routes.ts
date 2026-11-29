@@ -197,6 +197,7 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
       messageId: null,
       runId: r.id,
       at: r.queuedAt.toISOString(),
+      purged: !!r.purgedAt,
     }))
   }
 

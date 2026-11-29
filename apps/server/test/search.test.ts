@@ -194,11 +194,13 @@ describe('⌘K search', () => {
       groupId: w.mine.id,
       messageId: null,
       runId: live.id,
+      purged: false,
       at: expect.any(String),
     })
     const exp = await w.search('埋点', 'run')
     expect(exp.map((h) => h.runId)).toEqual([expired.id])
     expect(exp[0]!.sub).toBe('支付服务重构 · 首页埋点改造 · 运行过程已过期，仅保留卡片摘要')
+    expect(exp[0]!.purged).toBe(true)
     expect((await w.search('小王', 'run')).map((h) => h.runId)).toEqual([sealed.id, expired.id, live.id])
     // Ciphertext never matches: sealed output is not searchable.
     expect(await w.search('v1:', 'run')).toEqual([])

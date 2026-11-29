@@ -239,7 +239,7 @@ describe('overview', () => {
   it('warns while offline with the next retry', () => {
     show(status({ conn: { state: 'offline', retryAtMs: Date.now() + 16_000, error: 'refused' } }))
     expect(screen.getByRole('alert').textContent).toMatch(/连不上服务器 · 1[56] 秒后自动重连/)
-    expect(screen.getByText('当前没有运行中的轮次')).toBeTruthy()
+    expect(screen.getByText('没有进行中的运行')).toBeTruthy()
     expect(screen.getByText('本机队列为空')).toBeTruthy()
   })
 

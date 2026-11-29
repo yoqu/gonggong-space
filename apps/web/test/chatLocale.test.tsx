@@ -36,6 +36,30 @@ describe('chat in English', () => {
     expect(eventText(event({}))).toBe('小王 撤回了一条消息')
   })
 
+  it('marks /stop events by their key, old wording included, and words them as runs', async () => {
+    const { EventRow } = await import('../src/features/chat/TimelineItems')
+    const { Icon } = await import('../src/ui')
+    const stopPath = render(<Icon name="stop" />)
+      .container.querySelector('path')
+      ?.getAttribute('d')
+    const iconOf = (m: MessageDto) =>
+      render(<EventRow m={m} />)
+        .container.querySelector('.tl-event path')
+        ?.getAttribute('d')
+    expect(iconOf(event({ body: '没有进行中的运行', i18n: { key: '没有进行中的运行' } }))).toBe(stopPath)
+    expect(screen.getByText('Nothing is running')).toBeTruthy()
+    expect(iconOf(event({ body: '没有运行中的轮次', i18n: { key: '没有运行中的轮次' } }))).toBe(stopPath)
+    const stopped = event({
+      body: '王磊 /stop · 停止 小王 的 2 个运行',
+      i18n: {
+        key: '{user} /stop · 停止 {bots} 的 {n} 个运行{chain}',
+        params: { user: '王磊', bots: '小王', n: 2, chain: '' },
+      },
+    })
+    expect(iconOf(stopped)).toBe(stopPath)
+    expect(screen.getByText('王磊 /stop · stopped 2 runs of 小王')).toBeTruthy()
+  })
+
   it('shows the group-list preview and a run step from their translatable sources', async () => {
     const { lastText } = await import('../src/app/workspace')
     const { stepText } = await import('../src/features/runs/mcp')

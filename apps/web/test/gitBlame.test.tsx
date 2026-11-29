@@ -70,6 +70,23 @@ describe('annotate (git blame) and history in the file viewer', () => {
     expect(document.querySelectorAll('.pv-line__blame')).toHaveLength(0)
   })
 
+  it('retries a failed annotate in place', async () => {
+    useWorkspace.setState({ botStates: { g1: { b1: state() } } })
+    let fail = true
+    const calls = mockApi({
+      'GET /groups/g1/bots/b1/files/text?path=src%2Fa.ts': TEXT,
+      [`GET ${BASE}/blame?path=src%2Fa.ts`]: () => (fail ? apiError(500, 'internal', '服务异常') : BLAME),
+    })
+    render(<BotFileViewer botId="b1" path="src/a.ts" />)
+    fireEvent.click(await screen.findByRole('button', { name: '注解（Git Blame）' }))
+    expect(await screen.findByText('无法读取注解：服务异常')).toBeTruthy()
+    fail = false
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(document.querySelectorAll('.pv-line__blame')).toHaveLength(4))
+    expect(screen.queryByText(/无法读取注解/)).toBeNull()
+    expect(calls.filter((c) => c.path === `${BASE}/blame?path=src%2Fa.ts`)).toHaveLength(2)
+  })
+
   it('annotates a sub-repo file against its own repo, and a version at its revision', async () => {
     useWorkspace.setState({
       botStates: {

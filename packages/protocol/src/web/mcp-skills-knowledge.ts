@@ -185,5 +185,7 @@ export const SearchResultDto = z.object({
   runId: z.string().nullable(),
   /** When the message was sent / the run was queued; null for base-branch files. */
   at: z.string().nullable(),
+  /** A run whose process has been purged, only its card summary left (runs only). */
+  purged: z.boolean().optional(),
 })
 export type SearchResultDto = z.infer<typeof SearchResultDto>

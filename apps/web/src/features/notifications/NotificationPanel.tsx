@@ -290,25 +290,34 @@ function Panel({
     [],
   )
 
-  const readAll = async () => {
+  // One bulk request at a time: a slow network must not turn repeated clicks into repeated requests.
+  const [bulk, setBulk] = useState<'read' | 'clear' | null>(null)
+  const bulkRef = useRef(false)
+  const runBulk = async (kind: 'read' | 'clear', request: () => Promise<unknown>, failure: string) => {
+    if (bulkRef.current) return false
+    bulkRef.current = true
+    setBulk(kind)
     try {
-      await api.post('/notifications/read-all')
+      await request()
+      return true
     } catch (e) {
-      toastError(e, t('标记已读失败'))
-      return
+      toastError(e, failure)
+      return false
+    } finally {
+      bulkRef.current = false
+      setBulk(null)
     }
+  }
+
+  const readAll = async () => {
+    if (!(await runBulk('read', () => api.post('/notifications/read-all'), t('标记已读失败')))) return
     const now = new Date().toISOString()
     setItems((list) => list?.map((n) => ({ ...n, readAt: n.readAt ?? now })) ?? null)
     useWorkspace.setState({ notifCount: 0 })
   }
 
   const clearRead = async () => {
-    try {
-      await api.del('/notifications/read')
-    } catch (e) {
-      toastError(e, t('清除已读失败'))
-      return
-    }
+    if (!(await runBulk('clear', () => api.del('/notifications/read'), t('清除已读失败')))) return
     const ids = new Set((items ?? []).filter((n) => n.readAt && !awaitsAction(n)).map((n) => n.id))
     const kept = (items ?? []).filter((n) => n.readAt && awaitsAction(n)).length
     if (kept)
@@ -369,23 +378,29 @@ function Panel({
           <span className="notif__title">{t('通知')}</span>
           <Badge count={unread} />
           <span className="spacer" />
-          <Button
-            size="small"
-            variant="plain"
-            disabled={!items?.some((n) => !n.readAt)}
-            onClick={() => void readAll()}
-          >
-            {t('全部标为已读')}
-          </Button>
-          <Button
-            size="small"
-            variant="plain"
-            disabled={!items?.some((n) => n.readAt && !awaitsAction(n))}
-            title={t('待处理的请求不会随已读清除')}
-            onClick={() => void clearRead()}
-          >
-            {t('清除已读')}
-          </Button>
+          {items?.length ? (
+            <>
+              <Button
+                size="small"
+                variant="plain"
+                disabled={!!bulk || !items.some((n) => !n.readAt)}
+                loading={bulk === 'read'}
+                onClick={() => void readAll()}
+              >
+                {t('全部标为已读')}
+              </Button>
+              <Button
+                size="small"
+                variant="plain"
+                disabled={!!bulk || !items.some((n) => n.readAt && !awaitsAction(n))}
+                loading={bulk === 'clear'}
+                title={t('待处理的请求不会随已读清除')}
+                onClick={() => void clearRead()}
+              >
+                {t('清除已读')}
+              </Button>
+            </>
+          ) : null}
         </div>
         <div className="notif__list" data-testid="notification-list" ref={glide}>
           {failed ? (

@@ -31,8 +31,6 @@ const TABS: { value: Tab; label: string }[] = [
   { value: 'run', label: t('运行') },
 ]
 const ICON: Record<Tab, IconName> = { msg: 'bubble', file: 'doc-code', run: 'play' }
-/** The server's note on a purged run, in the reader's language. */
-const EXPIRED = t('运行过程已过期，仅保留卡片摘要')
 const DEBOUNCE_MS = 200
 const MAX_CONVERSATIONS = 5
 const TABBABLE =
@@ -324,7 +322,7 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
                   </div>
                 ) : null}
                 {results.map((r, j) => {
-                  const icon = r.kind === 'run' && r.sub.includes(EXPIRED) ? 'archive' : ICON[r.kind]
+                  const icon = r.purged ? 'archive' : ICON[r.kind]
                   const title = r.kind === 'file' ? r.title : plainText(r.title)
                   return row(
                     `${r.groupId}:${r.messageId ?? r.runId}:${r.title}`,

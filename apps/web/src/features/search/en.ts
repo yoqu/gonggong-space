@@ -18,5 +18,4 @@ export default {
     'File search covers runs whose diffs are still kept; search expired runs under Runs',
   '去「运行」里搜': 'Search in Runs',
   // Must match the server's translation of the same note (apps/server/src/i18n/en.ts).
-  '运行过程已过期，仅保留卡片摘要': 'Run details expired, only the card summary is kept',
 } satisfies Record<string, string>
