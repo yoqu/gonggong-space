@@ -36,6 +36,21 @@ describe('factory store', () => {
     expect(useFactoryData.getState()).toMatchObject({ runs: [], botStates: { g1: [state(30)] } })
   })
 
+  it('keeps only the latest load when an older one answers last', async () => {
+    const answers: ((b: LiveBoardDto) => void)[] = []
+    vi.spyOn(api, 'get').mockImplementation(
+      () => new Promise((r) => answers.push(r as (b: LiveBoardDto) => void)),
+    )
+    const first = loadLiveRuns()
+    const second = loadLiveRuns()
+    applyFactoryEvent({ t: 'run.updated', run: { ...run, status: 'completed' } })
+    answers[1]?.({ runs: [run], threads: {}, botStates: {}, liveContexts: {} })
+    await second
+    answers[0]?.({ runs: [run, { ...run, id: 'r0' }], threads: {}, botStates: {}, liveContexts: {} })
+    await first
+    expect(useFactoryData.getState().runs).toEqual([])
+  })
+
   it('replaces a bot state of its group on group.botState', () => {
     useFactoryData.setState({ botStates: { g1: [state(10), { ...state(20), botId: 'b2' }] } })
     applyFactoryEvent({ t: 'group.botState', groupId: 'g1', state: state(30) })

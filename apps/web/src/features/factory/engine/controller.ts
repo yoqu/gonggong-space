@@ -43,6 +43,9 @@ export class FactoryController {
   /** Frames the campus whenever it changes until the viewer moves the camera themselves. */
   private autoFit = true
   private firstFit = true
+  /** Canvas size of the last framing: a rotation or resize frames again while auto-fit holds. */
+  private fitW = 0
+  private fitH = 0
   private needsFit = false
   private night: number
   private targetNight: number
@@ -51,7 +54,14 @@ export class FactoryController {
   private hovered: FigurePick | null = null
   private hoveredGround: FactoryTarget | null = null
   private readonly pointers = new Map<number, Point>()
-  private drag: { mode: 'pan' | 'orbit'; x: number; y: number; startX: number; startY: number } | null = null
+  private drag: {
+    mode: 'pan' | 'orbit'
+    x: number
+    y: number
+    startX: number
+    startY: number
+    moved: boolean
+  } | null = null
   /** Two fingers down: their previous positions. */
   private touchPair: [Point, Point] | null = null
   /** A gesture took part in this touch: lifting the last finger is not a click. */
@@ -151,7 +161,10 @@ export class FactoryController {
     const h = this.canvas.clientHeight
     if (!this.layout || w === 0 || h === 0) return
     const cam = this.camera
+    if (this.autoFit && (w !== this.fitW || h !== this.fitH)) this.needsFit = true
     if (this.needsFit) {
+      this.fitW = w
+      this.fitH = h
       cam.update(dt, w, h)
       cam.fit(this.layout.bounds, this.firstFit)
       this.firstFit = false
@@ -198,7 +211,7 @@ export class FactoryController {
       return
     }
     const orbit = e.button === 2 || e.altKey || e.shiftKey
-    this.drag = { mode: orbit ? 'orbit' : 'pan', x: p.x, y: p.y, startX: p.x, startY: p.y }
+    this.drag = { mode: orbit ? 'orbit' : 'pan', x: p.x, y: p.y, startX: p.x, startY: p.y, moved: false }
   }
 
   private onMove(e: PointerEvent) {
@@ -222,7 +235,10 @@ export class FactoryController {
     }
     const d = this.drag
     if (!d) return
-    if (Math.hypot(p.x - d.startX, p.y - d.startY) >= CLICK_SLOP) this.userMoved()
+    if (!d.moved && Math.hypot(p.x - d.startX, p.y - d.startY) >= CLICK_SLOP) {
+      d.moved = true
+      this.userMoved()
+    }
     if (d.mode === 'orbit') this.camera.orbit(p.x - d.x, p.y - d.y)
     else this.camera.pan(d.x, d.y, p.x, p.y)
     d.x = p.x
@@ -238,10 +254,10 @@ export class FactoryController {
       // The finger left behind keeps panning from where it is, without a jump.
       const [rest] = this.pointers.values()
       if (!this.touchPair && rest)
-        this.drag = { mode: 'pan', x: rest.x, y: rest.y, startX: rest.x, startY: rest.y }
+        this.drag = { mode: 'pan', x: rest.x, y: rest.y, startX: rest.x, startY: rest.y, moved: true }
       return
     }
-    if (cancelled || !d || this.gestured) return
+    if (cancelled || !d || d.moved || this.gestured) return
     const p = this.local(e)
     if (Math.hypot(p.x - d.startX, p.y - d.startY) >= CLICK_SLOP) return
     const target = this.targetAt(p.x, p.y)

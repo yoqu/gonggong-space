@@ -13,23 +13,25 @@ export const useFactoryData = create<LiveBoardDto>()(() => ({
   liveContexts: {},
 }))
 
-/** Events that came while a load was in flight, replayed over its result so the snapshot does not undo them. */
-let pending: WebEvent[] | null = null
+/** The latest load in flight and the events that came since it started, replayed over its result. */
+let loading: { events: WebEvent[] } | null = null
 
-/** GET /api/runs/live: the team's live runs with their threads and bot states. */
+/** GET /api/runs/live: the team's live runs with their threads and bot states. Only the latest load lands. */
 export async function loadLiveRuns(signal?: AbortSignal) {
-  pending = []
+  const mine = { events: [] as WebEvent[] }
+  loading = mine
   try {
     const board = await api.get<LiveBoardDto>('/runs/live', signal)
+    if (loading !== mine) return
     useFactoryData.setState(board)
-    for (const e of pending) apply(e)
+    for (const e of mine.events) apply(e)
   } finally {
-    pending = null
+    if (loading === mine) loading = null
   }
 }
 
 export function applyFactoryEvent(e: WebEvent) {
-  pending?.push(e)
+  loading?.events.push(e)
   apply(e)
 }
 
