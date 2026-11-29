@@ -26,7 +26,7 @@ import { ApiError, api } from '../lib/api'
 import { named } from '../lib/lazy'
 import { realtime } from '../lib/realtime'
 import { Button, DeniedArt, EmptyState, FailedArt, Mascot, PickChatArt, Presence, toast } from '../ui'
-import { AppRail, isMarketPath, isWorksPath } from './AppRail'
+import { AppRail, isFactoryPath, isMarketPath, isWorksPath } from './AppRail'
 import { ShellBar } from './AppShell'
 import { useBackLayer } from './backLayer'
 import { ChatLayout } from './ChatLayout'
@@ -45,6 +45,7 @@ const NewGroupDialog = named(() => import('../features/chat/NewGroupDialog'), 'N
 const FeishuGroupDialog = named(() => import('../features/feishu/FeishuGroupDialog'), 'FeishuGroupDialog')
 const Workbench = named(() => import('../features/workbench/Workbench'), 'Workbench')
 const TerminalSpacePage = named(() => import('../features/terminal/TerminalSpacePage'), 'TerminalSpacePage')
+const FactoryPage = named(() => import('../features/factory/FactoryPage'), 'FactoryPage')
 
 const LAST_GROUP_KEY = 'gonggong.lastGroup'
 
@@ -254,6 +255,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const unreads = pathname === '/unreads'
   const later = pathname === '/later'
   const market = isMarketPath(pathname)
+  const factory = isFactoryPath(pathname)
   const mobile = useIsMobile()
   const me = useSession((s) => s.user)
   const { groups, bots, machines, workspaceLoaded } = useWorkspace(
@@ -290,7 +292,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   useEffect(() => useWorkbench.getState().setGroup(benchGroup), [benchGroup])
   const benchShown = useWorkbench((s) => !!benchGroup && s.groupId === benchGroup && s.open)
   const sidebarCollapsed = useSidebarCollapse((s) => s.collapsed)
-  const inChat = !managing && !works && !market
+  const inChat = !managing && !works && !market && !factory
   useSidebarShortcut(!mobile && inChat && !benchShown)
   useBackLayer('inspector', !!inspector, () => useInspector.getState().close(), mobile)
   useBackLayer('bench', benchShown, () => useWorkbench.getState().setOpen(false), mobile)
@@ -309,6 +311,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
       unreads ||
       later ||
       market ||
+      factory ||
       mobile ||
       groupsState !== 'ready' ||
       !groups.length
@@ -326,6 +329,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
     unreads,
     later,
     market,
+    factory,
     mobile,
     groupsState,
     groups,
@@ -344,6 +348,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           spaceId ||
           works ||
           market ||
+          factory ||
           threads ||
           unreads ||
           later
@@ -372,8 +377,8 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
               : 'run'
         }
         sidebar={
-          // 市场 and 作品 are pages of their own: the conversation list beside them is noise, so they take the full width.
-          market || works ? null : managing ? (
+          // 市场, 作品 and 工厂 are pages of their own: the conversation list beside them is noise, so they take the full width.
+          market || works || factory ? null : managing ? (
             <MachineSidebar
               bots={myBots}
               sharedBots={sharedBots}
@@ -410,6 +415,10 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           </div>
         ) : market ? (
           <MarketPage />
+        ) : factory ? (
+          <Suspense fallback={null}>
+            <FactoryPage />
+          </Suspense>
         ) : threads ? (
           <ThreadInbox onBack={mobile ? () => navigate('/') : undefined} />
         ) : unreads ? (

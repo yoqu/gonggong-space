@@ -52,6 +52,7 @@ export function App() {
             <Route path="later" element={<ChatPage />} />
             <Route path="works/:artifactId" element={<ChatPage />} />
             <Route path="market" element={<ChatPage />} />
+            <Route path="factory" element={<ChatPage />} />
             <Route path="t/:spaceId" element={<ChatPage />} />
             <Route path="*" element={<ChatPage notFound />} />
           </Route>

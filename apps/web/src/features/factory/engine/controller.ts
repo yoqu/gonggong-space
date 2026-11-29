@@ -1,0 +1,332 @@
+import type { FactoryFigure, FactoryModel, FactoryStation } from '../model'
+import { SpringCamera } from './camera'
+import { GlbLibrary } from './glbLoader'
+import { type CampusLayout, layoutCampus, pickGround } from './layout'
+import { projectWorldToScreen, type Vec3 } from './math'
+import { CleanroomRenderer, LIGHTING } from './renderer'
+import { drawCampus, FAR, type FigurePick, pickFigure, pickId } from './scene'
+
+/** What a click or hover lands on. */
+export type FactoryTarget =
+  | { kind: 'figure'; figure: FactoryFigure }
+  | { kind: 'lounge'; botId: string; name: string }
+  | { kind: 'desk'; station: FactoryStation }
+  | { kind: 'workshop'; groupId: string; name: string }
+  | { kind: 'folded'; groupId: string; name: string }
+
+export interface ControllerOptions {
+  onPick: (target: FactoryTarget) => void
+  /** The GL context is gone (driver reset, too many contexts): the page falls back to the 2D list. */
+  onLost: () => void
+  /** Plate text of a target, from the page so it can translate. */
+  label: (target: FactoryTarget) => string
+  theme: 'light' | 'dark'
+}
+
+/** Name plates shown at once; bots' only up close. */
+const MAX_WORKSHOP_PLATES = 40
+const MAX_BOT_PLATES = 24
+const CLICK_SLOP = 5
+
+/**
+ * Owns the renderer, camera and input of one canvas: pan (left drag), orbit (right / Alt / Shift drag), zoom (wheel
+ * or pinch), hover plates and clicks. Draws on requestAnimationFrame while the page is visible.
+ */
+export class FactoryController {
+  private readonly canvas: HTMLCanvasElement
+  private readonly renderer: CleanroomRenderer
+  private readonly camera = new SpringCamera()
+  private readonly glb: GlbLibrary
+  private layout: CampusLayout | null = null
+  private owners: string[] = []
+  private fitted = false
+  private night: number
+  private targetNight: number
+  private frame = 0
+  private last = 0
+  private hovered: FigurePick | null = null
+  private hoveredGround: FactoryTarget | null = null
+  private readonly pointers = new Map<number, { x: number; y: number }>()
+  private drag: { mode: 'pan' | 'orbit'; x: number; y: number; startX: number; startY: number } | null = null
+  private pinch = 0
+  private readonly plates = new Map<string, HTMLElement>()
+  private readonly cleanup: (() => void)[] = []
+
+  /**
+   * Adds its own canvas to `stage` (a fresh one per controller: a canvas whose context was released can't get a new
+   * one, and React mounts twice in development). Throws when WebGL2 is unavailable.
+   */
+  constructor(
+    stage: HTMLElement,
+    private readonly overlay: HTMLElement,
+    private readonly opts: ControllerOptions,
+  ) {
+    const canvas = document.createElement('canvas')
+    canvas.className = 'factory__canvas'
+    stage.insertBefore(canvas, overlay)
+    this.canvas = canvas
+    try {
+      this.renderer = new CleanroomRenderer(canvas)
+    } catch (err) {
+      canvas.remove()
+      throw err
+    }
+    this.glb = new GlbLibrary((name, geo) => this.renderer.uploadMesh(name, geo))
+    this.night = this.targetNight = LIGHTING[opts.theme].night
+    const on = (el: EventTarget, type: string, fn: (e: Event) => void, options?: AddEventListenerOptions) => {
+      el.addEventListener(type, fn, options)
+      this.cleanup.push(() => el.removeEventListener(type, fn, options))
+    }
+    on(canvas, 'pointerdown', (e) => this.onDown(e as PointerEvent))
+    on(canvas, 'pointermove', (e) => this.onMove(e as PointerEvent))
+    on(canvas, 'pointerup', (e) => this.onUp(e as PointerEvent))
+    on(canvas, 'pointercancel', (e) => this.onUp(e as PointerEvent, true))
+    on(canvas, 'pointerleave', () => this.setHover(null, null))
+    on(canvas, 'contextmenu', (e) => e.preventDefault())
+    on(canvas, 'wheel', (e) => this.onWheel(e as WheelEvent), { passive: false })
+    on(canvas, 'webglcontextlost', (e) => {
+      e.preventDefault()
+      this.stop()
+      this.opts.onLost()
+    })
+    on(document, 'visibilitychange', () => (document.hidden ? this.stop() : this.start()))
+    this.start()
+  }
+
+  setModel(model: FactoryModel) {
+    this.layout = layoutCampus(model)
+    this.owners = model.owners
+    this.hovered = null
+    this.hoveredGround = null
+    if (!this.fitted) {
+      this.camera.update(0.016, this.canvas.clientWidth, this.canvas.clientHeight)
+      this.camera.fit(this.layout.bounds, true)
+      this.fitted = true
+    }
+  }
+
+  setTheme(theme: 'light' | 'dark') {
+    this.targetNight = LIGHTING[theme].night
+  }
+
+  private start() {
+    if (this.frame || document.hidden) return
+    this.last = performance.now()
+    this.frame = requestAnimationFrame(this.tick)
+  }
+
+  private stop() {
+    cancelAnimationFrame(this.frame)
+    this.frame = 0
+  }
+
+  private readonly tick = (now: number) => {
+    this.frame = requestAnimationFrame(this.tick)
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.last) / 1000))
+    this.last = now
+    this.night += (this.targetNight - this.night) * (1 - Math.exp(-dt * 4))
+    const w = this.canvas.clientWidth
+    const h = this.canvas.clientHeight
+    if (!this.layout || w === 0 || h === 0) return
+    const cam = this.camera
+    cam.update(dt, w, h)
+    const time = now / 1000
+    const r = this.renderer
+    r.beginFrame()
+    drawCampus(r, this.layout, cam, {
+      time,
+      night: this.night,
+      hovered: this.hovered ? pickId(this.hovered) : null,
+      hoveredFolded: this.hoveredGround?.kind === 'folded' ? this.hoveredGround.groupId : null,
+      owners: this.owners,
+      model: (key) => this.glb.get(key),
+    })
+    const bg = LIGHTING.light.background.map(
+      (v, i) => v + ((LIGHTING.dark.background[i] ?? 0) - v) * this.night,
+    ) as Vec3
+    r.draw(cam, { night: this.night, background: bg }, time, Math.min(34, Math.max(15, cam.dist * 0.9)))
+    this.syncPlates()
+  }
+
+  private local(e: { clientX: number; clientY: number }) {
+    const rect = this.canvas.getBoundingClientRect()
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+
+  private onDown(e: PointerEvent) {
+    this.canvas.setPointerCapture(e.pointerId)
+    const p = this.local(e)
+    this.pointers.set(e.pointerId, p)
+    if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }]
+      this.pinch = Math.hypot(a.x - b.x, a.y - b.y)
+      this.drag = null
+      return
+    }
+    const orbit = e.button === 2 || e.altKey || e.shiftKey
+    this.drag = { mode: orbit ? 'orbit' : 'pan', x: p.x, y: p.y, startX: p.x, startY: p.y }
+  }
+
+  private onMove(e: PointerEvent) {
+    const p = this.local(e)
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p)
+    if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }]
+      const dist = Math.hypot(a.x - b.x, a.y - b.y)
+      if (this.pinch > 0) this.camera.zoomAt((this.pinch - dist) * 4, (a.x + b.x) / 2, (a.y + b.y) / 2)
+      this.pinch = dist
+      return
+    }
+    const d = this.drag
+    if (d) {
+      if (d.mode === 'orbit') this.camera.orbit(p.x - d.x, p.y - d.y)
+      else this.camera.pan(d.x, d.y, p.x, p.y)
+      d.x = p.x
+      d.y = p.y
+      return
+    }
+    this.hoverAt(p.x, p.y)
+  }
+
+  private onUp(e: PointerEvent, cancelled = false) {
+    this.pointers.delete(e.pointerId)
+    if (this.pointers.size < 2) this.pinch = 0
+    const d = this.drag
+    this.drag = null
+    if (cancelled || !d) return
+    const p = this.local(e)
+    if (Math.hypot(p.x - d.startX, p.y - d.startY) >= CLICK_SLOP) return
+    const target = this.targetAt(p.x, p.y)
+    if (target) this.opts.onPick(target)
+  }
+
+  private onWheel(e: WheelEvent) {
+    e.preventDefault()
+    const p = this.local(e)
+    this.camera.zoomAt(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY, p.x, p.y)
+  }
+
+  private targetAt(x: number, y: number): FactoryTarget | null {
+    if (!this.layout) return null
+    const fig = pickFigure(this.layout, this.camera, x, y)
+    if (fig)
+      return fig.kind === 'figure'
+        ? { kind: 'figure', figure: fig.figure }
+        : { kind: 'lounge', botId: fig.botId, name: fig.name }
+    const g = this.camera.ground(x, y)
+    const hit = g && pickGround(this.layout, g.x, g.z)
+    if (!hit) return null
+    if (hit.kind === 'desk') return { kind: 'desk', station: hit.desk.station }
+    if (hit.kind === 'workshop')
+      return { kind: 'workshop', groupId: hit.workshop.workshop.id, name: hit.workshop.workshop.name }
+    return { kind: 'folded', groupId: hit.folded.id, name: hit.folded.name }
+  }
+
+  private hoverAt(x: number, y: number) {
+    if (!this.layout) return
+    const fig = pickFigure(this.layout, this.camera, x, y)
+    const target = fig ? null : this.targetAt(x, y)
+    this.setHover(fig, target)
+  }
+
+  private setHover(fig: FigurePick | null, ground: FactoryTarget | null) {
+    this.hovered = fig
+    this.hoveredGround = ground
+    this.canvas.style.cursor = fig || ground ? 'pointer' : ''
+  }
+
+  private plate(key: string, cls: string, text: string, x: number, y: number) {
+    let el = this.plates.get(key)
+    if (!el) {
+      el = document.createElement('div')
+      this.overlay.appendChild(el)
+      this.plates.set(key, el)
+    }
+    if (el.className !== cls) el.className = cls
+    if (el.textContent !== text) el.textContent = text
+    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`
+    el.hidden = false
+  }
+
+  /** DOM name plates over the canvas: workshop names always, bot names up close (nearest the center first). */
+  private syncPlates() {
+    const layout = this.layout
+    if (!layout) return
+    const cam = this.camera
+    const shown = new Set<string>()
+    const project = (p: Vec3) => {
+      const s = projectWorldToScreen(p, cam.vp, cam.width, cam.height)
+      return s && s.x > -40 && s.x < cam.width + 40 && s.y > 0 && s.y < cam.height + 20 ? s : null
+    }
+    const put = (key: string, cls: string, target: FactoryTarget, p: Vec3) => {
+      const s = project(p)
+      if (!s) return
+      this.plate(key, cls, this.opts.label(target), s.x, s.y)
+      shown.add(key)
+    }
+    for (const ws of layout.workshops.slice(0, MAX_WORKSHOP_PLATES)) {
+      const { id, name } = ws.workshop
+      put(`w:${id}`, 'factory-plate factory-plate--workshop', { kind: 'workshop', groupId: id, name }, [
+        ws.cx,
+        0.95,
+        ws.cz - ws.d / 2,
+      ])
+    }
+    if (cam.dist < FAR) {
+      const cx = cam.width / 2
+      const cy = cam.height / 2
+      const bots = layout.workshops
+        .flatMap((ws) => ws.desks.flatMap((d) => d.figures))
+        .flatMap((p) => {
+          const s = project([p.x, 1.05, p.z])
+          return s ? [{ p, d: Math.hypot(s.x - cx, s.y - cy) }] : []
+        })
+        .sort((a, b) => a.d - b.d)
+        .slice(0, MAX_BOT_PLATES)
+      for (const { p } of bots)
+        put(`f:${p.figure.id}`, 'factory-plate', { kind: 'figure', figure: p.figure }, [p.x, 1.05, p.z])
+    }
+    const hover: FactoryTarget | null = this.hovered
+      ? this.hovered.kind === 'figure'
+        ? { kind: 'figure', figure: this.hovered.figure }
+        : { kind: 'lounge', botId: this.hovered.botId, name: this.hovered.name }
+      : this.hoveredGround?.kind === 'desk' || this.hoveredGround?.kind === 'folded'
+        ? this.hoveredGround
+        : null
+    if (hover && !(hover.kind === 'figure' && shown.has(`f:${hover.figure.id}`))) {
+      const at = this.hoverPoint(hover)
+      if (at) put('hover', 'factory-plate factory-plate--hover', hover, at)
+    }
+    for (const [key, el] of this.plates) if (!shown.has(key)) el.hidden = true
+  }
+
+  private hoverPoint(t: FactoryTarget): Vec3 | null {
+    if (t.kind === 'figure' || t.kind === 'lounge') {
+      const h = this.hovered
+      return h ? [h.x, 1.25, h.z] : null
+    }
+    const layout = this.layout
+    if (!layout) return null
+    if (t.kind === 'folded') {
+      const f = layout.folded.find((b) => b.id === t.groupId)
+      return f ? [f.x, 0.4, f.z] : null
+    }
+    if (t.kind === 'desk')
+      for (const ws of layout.workshops) {
+        const d = ws.desks.find((dk) => dk.station.id === t.station.id)
+        if (d) return [d.x, 1.0, d.z]
+      }
+    return null
+  }
+
+  dispose() {
+    this.stop()
+    for (const off of this.cleanup) off()
+    this.glb.dispose()
+    this.renderer.dispose()
+    this.renderer.gl.getExtension('WEBGL_lose_context')?.loseContext()
+    for (const el of this.plates.values()) el.remove()
+    this.plates.clear()
+    this.canvas.remove()
+  }
+}

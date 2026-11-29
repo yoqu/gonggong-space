@@ -11,6 +11,7 @@ import config from '../features/config/en'
 import connectors from '../features/connectors/en'
 import conversationStats from '../features/conversation-stats/en'
 import diff from '../features/diff/en'
+import factory from '../features/factory/en'
 import feishu from '../features/feishu/en'
 import files from '../features/files/en'
 import git from '../features/git/en'
@@ -60,6 +61,7 @@ export const en = {
   ...connectors,
   ...conversationStats,
   ...diff,
+  ...factory,
   ...feishu,
   ...files,
   ...git,

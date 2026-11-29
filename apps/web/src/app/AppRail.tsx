@@ -12,7 +12,7 @@ import { useWorkbench } from './workbench'
 import { alertCount, useWorkspace } from './workspace'
 
 /**
- * Chat window NavRail (D12): 消息 / 作品 (with a creation plugin on) / 市场 / 机器与 Bot / 通知 / 管理后台 (sysadmin)
+ * Chat window NavRail (D12): 消息 / 作品 (with a creation plugin on) / 市场 / 工厂 / 机器与 Bot / 通知 / 管理后台 (sysadmin)
  * and the account menu. 市场 is visible to all signed-in members; 机器与 Bot is a builder tool hidden from people
  * who only @ bots (its route stays open).
  */
@@ -22,6 +22,7 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
   const machines = isMachinesPath(pathname)
   const works = isWorksPath(pathname)
   const market = isMarketPath(pathname)
+  const factory = isFactoryPath(pathname)
   const worksShown = useWorksShown()
   const builder = useIsBuilder()
   const admin = useSession((s) => s.user?.role === 'sysadmin')
@@ -30,7 +31,7 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
   const { overlay, set } = useShellOverlay()
   const sidebarCollapsed = useSidebarCollapse((s) => s.collapsed)
   const workbenchFull = useWorkbench((s) => !!s.groupId && s.open && s.mode === 'full')
-  const inChat = !machines && !works && !market
+  const inChat = !machines && !works && !market && !factory
   const bar = orientation === 'horizontal'
   const canToggleSidebar = !bar && inChat && overlay !== 'notif'
   const sidebarVisible = !workbenchFull && !sidebarCollapsed
@@ -50,6 +51,7 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
     // A hidden entry still shows, selected, while its page is opened directly.
     ...(worksShown || works ? [{ id: 'works', label: t('作品'), icon: 'grid' as const }] : []),
     { id: 'market', label: t('市场'), icon: 'tag' as const },
+    { id: 'factory', label: t('工厂'), icon: 'layers' as const },
     ...(builder || machines ? [{ id: 'machines', label: t('电脑与 Bot#nav'), icon: 'server' as const }] : []),
     { id: 'notif', label: t('通知'), icon: 'bell', badge: notifCount },
   ]
@@ -65,6 +67,7 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
       if (id === 'machines' && !machines) navigate('/machines')
       else if (id === 'works' && !works) navigate('/works')
       else if (id === 'market' && !market) navigate('/market')
+      else if (id === 'factory' && !factory) navigate('/factory')
       else if (id === 'chat') {
         if (!inChat) navigate('/')
         else if (!wasNotif && !bar) {
@@ -84,7 +87,17 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
       items={bar ? [...items, ...adminItems] : items}
       footer={!bar && admin ? adminItems : undefined}
       selected={
-        overlay === 'notif' ? 'notif' : machines ? 'machines' : works ? 'works' : market ? 'market' : 'chat'
+        overlay === 'notif'
+          ? 'notif'
+          : machines
+            ? 'machines'
+            : works
+              ? 'works'
+              : market
+                ? 'market'
+                : factory
+                  ? 'factory'
+                  : 'chat'
       }
       onSelect={select}
       trailing={<AccountMenu size={bar ? 24 : 32} align={bar ? 'end' : 'start'} placement="above" />}
@@ -94,3 +107,4 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
 
 export const isWorksPath = (pathname: string) => /^\/works(\/|$)/.test(pathname)
 export const isMarketPath = (pathname: string) => /^\/market(\/|$)/.test(pathname)
+export const isFactoryPath = (pathname: string) => /^\/factory(\/|$)/.test(pathname)
