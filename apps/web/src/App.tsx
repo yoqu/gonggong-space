@@ -1,5 +1,5 @@
 import { lazy, type ReactNode, Suspense } from 'react'
-import { Route, Routes } from 'react-router'
+import { Navigate, Route, Routes } from 'react-router'
 import { AppShell } from './app/AppShell'
 import { ChatPage } from './app/ChatPage'
 import { RequireSession } from './app/RequireSession'
@@ -52,7 +52,8 @@ export function App() {
             <Route path="later" element={<ChatPage />} />
             <Route path="works/:artifactId" element={<ChatPage />} />
             <Route path="market" element={<ChatPage />} />
-            <Route path="factory" element={<ChatPage />} />
+            <Route path="sandbox" element={<ChatPage />} />
+            <Route path="factory" element={<Navigate to="/sandbox" replace />} />
             <Route path="t/:spaceId" element={<ChatPage />} />
             <Route path="*" element={<ChatPage notFound />} />
           </Route>

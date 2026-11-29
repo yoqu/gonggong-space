@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FactoryController } from '../src/features/factory/engine/controller'
 import type { FactoryModel } from '../src/features/factory/model'
 
-const gpu = vi.hoisted(() => ({ fail: false }))
+const gpu = vi.hoisted(() => ({ fail: false, miss: false }))
 
 vi.mock('../src/features/factory/engine/renderer', () => ({
   LIGHTING: { light: { night: 0, background: [1, 1, 1] }, dark: { night: 1, background: [0, 0, 0] } },
@@ -20,7 +20,7 @@ vi.mock('../src/features/factory/engine/scene', () => ({
   FAR: 22,
   drawCampus: () => {},
   pickId: () => 'f1',
-  pickFigure: () => ({ kind: 'lounge', botId: 'b1', name: 'Claude', x: 0, z: 0 }),
+  pickFigure: () => (gpu.miss ? null : { kind: 'lounge', botId: 'b1', name: 'Claude', x: 0, z: 0 }),
 }))
 
 const model: FactoryModel = { workshops: [], folded: [], lounge: [], idleOverflow: 0, owners: [] }
@@ -33,6 +33,7 @@ let frame: FrameRequestCallback | null
 
 beforeEach(() => {
   gpu.fail = false
+  gpu.miss = false
   frame = null
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
     frame = cb
@@ -87,12 +88,32 @@ describe('FactoryController taps', () => {
   })
 })
 
-describe('FactoryController modified clicks', () => {
-  it.each([{ ctrlKey: true }, { metaKey: true }])('does not pick with %o held', (mods) => {
-    fire('pointerdown', 100, 100, 1, 0, mods)
-    fire('pointerup', 100, 100, 1, 0, mods)
+describe('FactoryController empty taps', () => {
+  it('reports a tap on nothing as null so the page can clear its selection', () => {
+    gpu.miss = true
+    fire('pointerdown', 100)
+    fire('pointerup', 100)
+    expect(onPick).toHaveBeenCalledWith(null)
+  })
+
+  it('does not report a drag over nothing', () => {
+    gpu.miss = true
+    fire('pointerdown', 100)
+    fire('pointermove', 160)
+    fire('pointerup', 160)
     expect(onPick).not.toHaveBeenCalled()
   })
+})
+
+describe('FactoryController modified clicks', () => {
+  it.each([{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }])(
+    'does not pick with %o held',
+    (mods) => {
+      fire('pointerdown', 100, 100, 1, 0, mods)
+      fire('pointerup', 100, 100, 1, 0, mods)
+      expect(onPick).not.toHaveBeenCalled()
+    },
+  )
 })
 
 describe('FactoryController GPU failure', () => {

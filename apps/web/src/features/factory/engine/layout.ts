@@ -195,3 +195,23 @@ export function pickGround(layout: CampusLayout, x: number, z: number): GroundPi
   const folded = layout.folded.find((f) => Math.abs(x - f.x) <= f.w / 2 && Math.abs(z - f.z) <= f.d / 2)
   return folded ? { kind: 'folded', folded } : null
 }
+
+/** Where a selection key (`run:` / `bot:` / `group:` + id) stands, with a camera distance that shows it whole. */
+export function placeOf(layout: CampusLayout, key: string): { x: number; z: number; dist: number } | null {
+  const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
+  if (kind === 'run')
+    for (const ws of layout.workshops)
+      for (const d of ws.desks)
+        for (const p of d.figures) if (p.figure.runId === id) return { x: p.x, z: p.z, dist: 9 }
+  if (kind === 'bot') {
+    const s = layout.lounge.find((b) => b.bot.botId === id)
+    return s ? { x: s.x, z: s.z, dist: 9 } : null
+  }
+  if (kind === 'group') {
+    const ws = layout.workshops.find((w) => w.workshop.id === id)
+    if (ws) return { x: ws.cx, z: ws.cz, dist: Math.max(10, Math.max(ws.w, ws.d) * 1.5) }
+    const f = layout.folded.find((b) => b.id === id)
+    return f ? { x: f.x, z: f.z, dist: 10 } : null
+  }
+  return null
+}

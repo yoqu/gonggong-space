@@ -232,6 +232,50 @@ describe('mergeRun', () => {
 })
 
 describe('stationHref', () => {
+  it('carries the live step, plan progress, last activity and whether the viewer must act', () => {
+    const m = buildFactory(
+      input({
+        groups: [
+          group({ id: 'g1' }),
+          group({
+            id: 'g2',
+            liveRuns: [{ id: 'r9', botId: 'b2', status: 'awaiting_approval', needsMe: true }],
+          }),
+        ],
+        bots: [bot({ id: 'b1', ownerId: 'u1' }), bot({ id: 'b2', ownerId: 'u2' })],
+        runs: [
+          run({
+            id: 'r1',
+            step: '读取 a.ts',
+            stepI18n: { key: '读取 {path}', params: { path: 'a.ts' } },
+            lastActivityAt: '2026-11-29T01:00:00.000Z',
+            plan: [
+              { content: 'a', status: 'completed' },
+              { content: 'b', status: 'in_progress' },
+              { content: 'c', status: 'pending' },
+            ],
+            status: 'awaiting_approval',
+            originUserId: 'u3',
+            approvals: [{ status: 'pending', title: 'Bash', detail: 'rm -rf' }],
+            questions: [],
+          } as unknown as Partial<RunDto>),
+        ],
+      }),
+      'u1',
+    )
+    const [f] = m.workshops[0]?.stations[0]?.figures ?? []
+    expect(f).toMatchObject({
+      step: '读取 a.ts',
+      stepI18n: { key: '读取 {path}', params: { path: 'a.ts' } },
+      planDone: 1,
+      planTotal: 3,
+      needsMe: true,
+      lastActivityAt: '2026-11-29T01:00:00.000Z',
+    })
+    const [other] = m.workshops[1]?.stations[0]?.figures ?? []
+    expect(other).toMatchObject({ step: '', planDone: 0, planTotal: 0, needsMe: true, lastActivityAt: null })
+  })
+
   it('links into the thread and run when known', () => {
     expect(stationHref('g1', 'm1', 'r1')).toBe('/g/g1?thread=m1&run=r1')
     expect(stationHref('g1', null, 'r1')).toBe('/g/g1?run=r1')

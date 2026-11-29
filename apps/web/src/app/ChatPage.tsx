@@ -377,7 +377,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
               : 'run'
         }
         sidebar={
-          // 市场, 作品 and 工厂 are pages of their own: the conversation list beside them is noise, so they take the full width.
+          // 市场, 作品 and 沙盘 are pages of their own: the conversation list beside them is noise, so they take the full width.
           market || works || factory ? null : managing ? (
             <MachineSidebar
               bots={myBots}

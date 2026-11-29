@@ -2,7 +2,7 @@ import type { FactoryFigure, FactoryModel, FactoryStation } from '../model'
 import { SpringCamera } from './camera'
 import { type Point, twoFinger } from './gesture'
 import { GlbLibrary } from './glbLoader'
-import { type CampusLayout, layoutCampus, pickGround } from './layout'
+import { type CampusLayout, layoutCampus, pickGround, placeOf } from './layout'
 import { projectWorldToScreen, type Vec3 } from './math'
 import { CleanroomRenderer, LIGHTING } from './renderer'
 import { drawCampus, FAR, type FigurePick, pickFigure, pickId } from './scene'
@@ -16,7 +16,8 @@ export type FactoryTarget =
   | { kind: 'folded'; groupId: string; name: string }
 
 export interface ControllerOptions {
-  onPick: (target: FactoryTarget) => void
+  /** A tap: on a target, or on nothing (null) to clear the selection. */
+  onPick: (target: FactoryTarget | null) => void
   /** The GL context is gone (driver reset, too many contexts): the page falls back to the 2D list. */
   onLost: () => void
   /** Plate text of a target, from the page so it can translate. */
@@ -53,6 +54,8 @@ export class FactoryController {
   private last = 0
   private hovered: FigurePick | null = null
   private hoveredGround: FactoryTarget | null = null
+  /** Selection key (see `selectionKey`): drawn as hovered and its plate kept. */
+  private selected: string | null = null
   private readonly pointers = new Map<number, Point>()
   private drag: {
     mode: 'pan' | 'orbit'
@@ -134,6 +137,24 @@ export class FactoryController {
     if (this.autoFit) this.needsFit = true
   }
 
+  setSelected(key: string | null) {
+    this.selected = key
+  }
+
+  /** Eases the camera onto a selection, closer only when it is far out; the viewer's framing wins from then on. */
+  focus(key: string) {
+    const at = this.layout && placeOf(this.layout, key)
+    if (!at) return
+    this.userMoved()
+    this.camera.flyTo([at.x, 0.4, at.z], { dist: Math.min(this.camera.goalDist, at.dist) })
+  }
+
+  /** Frames the whole campus again and lets it follow changes, as on first open. */
+  overview() {
+    this.autoFit = true
+    this.needsFit = true
+  }
+
   private userMoved() {
     this.autoFit = false
     this.needsFit = false
@@ -195,6 +216,7 @@ export class FactoryController {
       time,
       night: this.night,
       hovered: this.hovered ? pickId(this.hovered) : null,
+      selected: this.selected,
       hoveredFolded: this.hoveredGround?.kind === 'folded' ? this.hoveredGround.groupId : null,
       owners: this.owners,
       model: (key) => this.glb.get(key),
@@ -292,8 +314,7 @@ export class FactoryController {
     if (cancelled || !d || !d.tap || d.moved || this.gestured) return
     const p = this.local(e)
     if (Math.hypot(p.x - d.startX, p.y - d.startY) >= CLICK_SLOP) return
-    const target = this.targetAt(p.x, p.y)
-    if (target) this.opts.onPick(target)
+    this.opts.onPick(this.targetAt(p.x, p.y))
   }
 
   private onWheel(e: WheelEvent) {
@@ -365,7 +386,8 @@ export class FactoryController {
     }
     for (const ws of layout.workshops.slice(0, MAX_WORKSHOP_PLATES)) {
       const { id, name } = ws.workshop
-      put(`w:${id}`, 'factory-plate factory-plate--workshop', { kind: 'workshop', groupId: id, name }, [
+      const sel = this.selected === `group:${id}` ? ' factory-plate--hover' : ''
+      put(`w:${id}`, `factory-plate factory-plate--workshop${sel}`, { kind: 'workshop', groupId: id, name }, [
         ws.cx,
         0.95,
         ws.cz - ws.d / 2,
@@ -385,6 +407,18 @@ export class FactoryController {
       for (const { p } of bots)
         put(`f:${p.figure.id}`, 'factory-plate', { kind: 'figure', figure: p.figure }, [p.x, 1.05, p.z])
     }
+    const sel = this.selected?.startsWith('run:')
+      ? layout.workshops
+          .flatMap((ws) => ws.desks.flatMap((d) => d.figures))
+          .find((p) => `run:${p.figure.runId}` === this.selected)
+      : undefined
+    if (sel)
+      put(
+        `f:${sel.figure.id}`,
+        'factory-plate factory-plate--hover',
+        { kind: 'figure', figure: sel.figure },
+        [sel.x, 1.05, sel.z],
+      )
     const hover: FactoryTarget | null = this.hovered
       ? this.hovered.kind === 'figure'
         ? { kind: 'figure', figure: this.hovered.figure }

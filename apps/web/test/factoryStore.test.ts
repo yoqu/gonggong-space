@@ -60,4 +60,35 @@ describe('factory store', () => {
       g2: [state(40)],
     })
   })
+
+  it('applies run.step to the loaded run', () => {
+    useFactoryData.setState({ runs: [{ ...run, step: '' }] })
+    applyFactoryEvent({
+      t: 'run.step',
+      runId: 'r1',
+      groupId: 'g1',
+      botId: 'b1',
+      step: '编辑 b.ts',
+      usage: null,
+      lastActivityAt: '2026-11-29T01:00:00.000Z',
+    })
+    applyFactoryEvent({
+      t: 'run.step',
+      runId: 'r404',
+      groupId: 'g1',
+      botId: 'b1',
+      step: 'x',
+      usage: null,
+      lastActivityAt: '2026-11-29T01:00:00.000Z',
+    })
+    expect(useFactoryData.getState().runs).toEqual([
+      {
+        ...run,
+        step: '编辑 b.ts',
+        stepI18n: undefined,
+        usage: null,
+        lastActivityAt: '2026-11-29T01:00:00.000Z',
+      },
+    ])
+  })
 })

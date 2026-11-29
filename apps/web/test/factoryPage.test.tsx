@@ -1,5 +1,5 @@
 import type { BotDto, GroupDto, RunDto, UserDto } from '@gonggong/protocol'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
@@ -46,7 +46,7 @@ function Where() {
 
 const show = () =>
   render(
-    <MemoryRouter initialEntries={['/factory']}>
+    <MemoryRouter initialEntries={['/sandbox']}>
       <FactoryPage />
       <Where />
     </MemoryRouter>,
@@ -70,22 +70,49 @@ afterEach(() => {
 })
 
 describe('FactoryPage', () => {
-  it('falls back to the card list without WebGL2 and links bots to their thread and run', () => {
+  it('falls back to the card list without WebGL2; a click selects, only the explicit button leaves', () => {
     window.innerWidth = 1280
     show()
+    expect(screen.getByRole('heading', { name: '沙盘' })).toBeTruthy()
     expect(screen.queryByRole('radio', { name: '3D 视图' })).toBeNull()
     expect(screen.getByRole('button', { name: '退款对账' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+    const bot = screen.getByRole('button', { name: /小王的 Claude/ })
+    fireEvent.click(bot)
+    expect(screen.getByTestId('where').textContent).toBe('/sandbox')
+    expect(bot.getAttribute('aria-pressed')).toBe('true')
+    const drawer = screen.getByRole('complementary')
+    expect(within(drawer).getByText('小王的 Claude')).toBeTruthy()
+    fireEvent.click(within(drawer).getByRole('button', { name: '进入群聊' }))
     expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1&run=r1')
   })
 
-  it('sends idle bots to their page and quiet groups to the group', () => {
+  it('closes the drawer on Esc and on the close button', () => {
+    window.innerWidth = 1280
+    show()
+    fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('complementary')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '支付重构' }))
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '关闭' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('shows idle bots and quiet groups in the drawer with their own way out', () => {
     useWorkspace.setState({ groups: [group, { ...group, id: 'g2', name: '静默的群' }] })
     window.innerWidth = 1280
     show()
     fireEvent.click(screen.getByRole('button', { name: /Codex 助手/ }))
+    expect(screen.getByTestId('where').textContent).toBe('/sandbox')
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '查看 Bot' }))
     expect(screen.getByTestId('where').textContent).toBe('/bot/b2')
+  })
+
+  it('opens a quiet group in the drawer', () => {
+    useWorkspace.setState({ groups: [group, { ...group, id: 'g2', name: '静默的群' }] })
+    window.innerWidth = 1280
+    show()
     fireEvent.click(screen.getByRole('button', { name: '静默的群' }))
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '进入群聊' }))
     expect(screen.getByTestId('where').textContent).toBe('/g/g2')
   })
 
@@ -95,6 +122,24 @@ describe('FactoryPage', () => {
     expect(HTMLCanvasElement.prototype.getContext).not.toHaveBeenCalled()
     expect(screen.getByRole('radio', { name: '3D 视图' })).toBeTruthy()
     expect(screen.getByRole('radio', { name: '列表' }).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('shows the live step of the selected bot as run.step arrives', () => {
+    window.innerWidth = 1280
+    show()
+    fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+    act(() =>
+      applyFactoryEvent({
+        t: 'run.step',
+        runId: 'r1',
+        groupId: 'g1',
+        botId: 'b1',
+        step: '编辑 b.ts',
+        usage: null,
+        lastActivityAt: '2026-11-29T01:00:00.000Z',
+      }),
+    )
+    expect(within(screen.getByRole('complementary')).getByText('编辑 b.ts')).toBeTruthy()
   })
 
   it('moves a bot when run.updated arrives', () => {

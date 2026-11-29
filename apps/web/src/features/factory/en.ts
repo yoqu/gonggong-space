@@ -1,5 +1,9 @@
 export default {
-  工厂: 'Factory',
+  沙盘: 'Sandbox',
+  返回群: 'Back to group',
+  进入群聊: 'Open chat',
+  已结束: 'Ended',
+  没有进行中的工作: 'No work in progress',
   '3D 视图': '3D view',
   主线: 'Main timeline',
   休闲区: 'Lounge',

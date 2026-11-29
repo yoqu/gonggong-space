@@ -4,6 +4,7 @@ import {
   type GroupDto,
   LIVE_RUN_STATUSES,
   type LiveBoardDto,
+  liveRunOf,
   type RunDto,
   type RunStatus,
 } from '@gonggong/protocol'
@@ -29,9 +30,15 @@ export const LOUNGE_SEATS = 12
 const ATTENTION_RANK: Record<Attention, number> = { error: 3, approval: 2, question: 1 }
 const rank = (a: Attention | null) => (a ? ATTENTION_RANK[a] : 0)
 
-/** The run fields the campus reads; a group's `liveRuns` entry provides them too, without thread or error. */
+/** A full run, or a group's `liveRuns` entry: only id, bot, status and needsMe. */
 type RunLike = Pick<RunDto, 'id' | 'botId' | 'status'> &
-  Partial<Pick<RunDto, 'groupId' | 'threadRootId' | 'errorKind' | 'delegation'>>
+  Partial<Omit<RunDto, 'id' | 'botId' | 'status'>> & { needsMe?: boolean }
+
+function needsMe(run: RunLike, me: string, ownerId: string) {
+  if (run.needsMe !== undefined) return run.needsMe
+  const { approvals = [], questions = [], originUserId = '' } = run
+  return liveRunOf({ ...run, approvals, questions, originUserId }, me, ownerId).needsMe
+}
 
 function statusOf(run: RunLike): FigureStatus | null {
   if (!LIVE_RUN_STATUSES.includes(run.status) && run.status !== 'offline_wait') return null
@@ -105,6 +112,12 @@ export function buildFactory(input: FactoryInput, me: string): FactoryModel {
         threadRootId: thread,
         subagents: run.delegation?.subagentsRunning ?? 0,
         ctxPercent: ctxOf(g.id, bot.id, run.id),
+        step: run.step ?? '',
+        ...(run.stepI18n && { stepI18n: run.stepI18n }),
+        planDone: run.plan?.filter((p) => p.status === 'completed').length ?? 0,
+        planTotal: run.plan?.length ?? 0,
+        needsMe: needsMe(run, me, bot.ownerId),
+        lastActivityAt: run.lastActivityAt ?? null,
       }
       const same = station.figures.findIndex((f) => f.botId === bot.id)
       if (same < 0) station.figures.push(figure)

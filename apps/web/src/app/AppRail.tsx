@@ -12,7 +12,7 @@ import { useWorkbench } from './workbench'
 import { alertCount, useWorkspace } from './workspace'
 
 /**
- * Chat window NavRail (D12): 消息 / 作品 (with a creation plugin on) / 市场 / 工厂 / 机器与 Bot / 通知 / 管理后台 (sysadmin)
+ * Chat window NavRail (D12): 消息 / 作品 (with a creation plugin on) / 市场 / 沙盘 / 机器与 Bot / 通知 / 管理后台 (sysadmin)
  * and the account menu. 市场 is visible to all signed-in members; 机器与 Bot is a builder tool hidden from people
  * who only @ bots (its route stays open).
  */
@@ -51,7 +51,7 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
     // A hidden entry still shows, selected, while its page is opened directly.
     ...(worksShown || works ? [{ id: 'works', label: t('作品'), icon: 'grid' as const }] : []),
     { id: 'market', label: t('市场'), icon: 'tag' as const },
-    { id: 'factory', label: t('工厂'), icon: 'layers' as const },
+    { id: 'factory', label: t('沙盘'), icon: 'layers' as const },
     ...(builder || machines ? [{ id: 'machines', label: t('电脑与 Bot#nav'), icon: 'server' as const }] : []),
     { id: 'notif', label: t('通知'), icon: 'bell', badge: notifCount },
   ]
@@ -67,7 +67,7 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
       if (id === 'machines' && !machines) navigate('/machines')
       else if (id === 'works' && !works) navigate('/works')
       else if (id === 'market' && !market) navigate('/market')
-      else if (id === 'factory' && !factory) navigate('/factory')
+      else if (id === 'factory' && !factory) navigate('/sandbox')
       else if (id === 'chat') {
         if (!inChat) navigate('/')
         else if (!wasNotif && !bar) {
@@ -107,4 +107,4 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
 
 export const isWorksPath = (pathname: string) => /^\/works(\/|$)/.test(pathname)
 export const isMarketPath = (pathname: string) => /^\/market(\/|$)/.test(pathname)
-export const isFactoryPath = (pathname: string) => /^\/factory(\/|$)/.test(pathname)
+export const isFactoryPath = (pathname: string) => /^\/sandbox(\/|$)/.test(pathname)

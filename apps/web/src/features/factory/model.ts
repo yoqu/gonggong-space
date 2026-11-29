@@ -1,3 +1,4 @@
+import type { I18nText } from '@gonggong/protocol'
 import type { FigurineKey } from './engine/glbLoader'
 
 /** The campus as the 3D view and its 2D fallback draw it: workshops (groups), stations (threads), figures (bots). */
@@ -28,6 +29,16 @@ export interface FactoryFigure {
   subagents: number
   /** Context occupancy of the bot's session, 0–100; null when unknown. */
   ctxPercent: number | null
+  /** What the run does now (its card's step); empty while unknown. */
+  step: string
+  stepI18n?: I18nText
+  /** The agent's plan: entries done of all; 0 / 0 without one. */
+  planDone: number
+  planTotal: number
+  /** The viewer has to decide its approval or answer its question. */
+  needsMe: boolean
+  /** Latest activity of the run; null for a group-list entry not loaded in full. */
+  lastActivityAt: string | null
 }
 
 /** A thread with live work, or one main-timeline run (threadRootId null). */

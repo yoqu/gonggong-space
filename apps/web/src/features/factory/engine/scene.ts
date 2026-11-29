@@ -333,6 +333,8 @@ export interface FrameView {
   /** Hovered figure: a station figure id or `lounge:<botId>`. */
   hovered: string | null
   hoveredFolded: string | null
+  /** Selection key (`run:` / `bot:` / `group:` + id), drawn like a hover. */
+  selected: string | null
   owners: string[]
   model: (key: FigurineKey) => GlbModel | null
 }
@@ -378,7 +380,7 @@ function drawWorkshop(renderer: DrawSink, ws: PlacedWorkshop, v: FrameView, lod:
         ctxPercent: f.ctxPercent ?? 0,
         time: v.time,
         phase: (i * 3 + j) * 0.72,
-        hovered: v.hovered === f.id,
+        hovered: v.hovered === f.id || v.selected === `run:${f.runId}`,
         lod,
       })
     })
@@ -425,12 +427,13 @@ export function drawCampus(renderer: DrawSink, layout: CampusLayout, camera: Spr
       ctxPercent: 0,
       time: v.time,
       phase: i * 1.15,
-      hovered: v.hovered === `lounge:${s.bot.botId}`,
+      hovered: v.hovered === `lounge:${s.bot.botId}` || v.selected === `bot:${s.bot.botId}`,
       lod,
     })
   })
   for (const ws of layout.workshops) drawWorkshop(renderer, ws, v, lod)
-  for (const f of layout.folded) drawFoldedBrick(renderer, f, v.hoveredFolded === f.id, v.night)
+  for (const f of layout.folded)
+    drawFoldedBrick(renderer, f, v.hoveredFolded === f.id || v.selected === `group:${f.id}`, v.night)
 }
 
 export type FigurePick =

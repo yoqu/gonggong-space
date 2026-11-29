@@ -172,3 +172,131 @@
   color: var(--label-secondary);
   font-size: var(--text-subheadline-size);
 }
+
+.factory__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.factory__body > .factory__stage,
+.factory__body > .factory-list {
+  flex: 1;
+  min-width: 0;
+}
+
+.factory-drawer {
+  width: 420px;
+  max-width: 100%;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--separator);
+  background: var(--content-bg);
+}
+@media (max-width: 760px) {
+  .factory-drawer {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    border-left: 0;
+    z-index: 2;
+  }
+}
+.factory-drawer__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--toolbar-height);
+  padding: var(--space-4) var(--space-8) var(--space-4) var(--space-16);
+  border-bottom: 1px solid var(--separator);
+}
+.factory-drawer__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-headline-size);
+  line-height: var(--text-headline-line);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.factory-drawer__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+}
+.factory-drawer__foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--separator);
+}
+.factory-drawer__muted {
+  margin: 0;
+  color: var(--label-secondary);
+}
+.factory-drawer__run {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8);
+}
+.factory-drawer__step {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.factory-drawer__subtitle {
+  margin: 0 0 var(--space-4);
+  color: var(--label-secondary);
+  font-size: var(--text-subheadline-size);
+  font-weight: 500;
+}
+.factory-drawer__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.factory-drawer__row {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-6);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--label);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.factory-drawer__row:hover {
+  background: var(--selection-fill);
+}
+.factory-drawer__name {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.factory-drawer__rowstep {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-secondary);
+  font-size: var(--text-subheadline-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.factory-list [aria-pressed="true"] {
+  background: var(--selection-fill);
+}

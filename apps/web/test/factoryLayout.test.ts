@@ -20,6 +20,11 @@ const figure = (botId: string, o: Partial<FactoryFigure> = {}): FactoryFigure =>
   threadRootId: null,
   subagents: 0,
   ctxPercent: null,
+  step: '',
+  planDone: 0,
+  planTotal: 0,
+  needsMe: false,
+  lastActivityAt: null,
   ...o,
 })
 

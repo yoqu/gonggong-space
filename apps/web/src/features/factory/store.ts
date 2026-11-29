@@ -1,4 +1,4 @@
-import type { LiveBoardDto, WebEvent } from '@gonggong/protocol'
+import { type LiveBoardDto, type WebEvent, withRunStep } from '@gonggong/protocol'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { api } from '../../lib/api'
@@ -40,6 +40,9 @@ function apply(e: WebEvent) {
   if (e.t === 'run.updated') {
     const runs = mergeRun(s.runs, e.run)
     if (runs !== s.runs) useFactoryData.setState({ runs })
+  } else if (e.t === 'run.step') {
+    if (s.runs.some((r) => r.id === e.runId))
+      useFactoryData.setState({ runs: s.runs.map((r) => (r.id === e.runId ? withRunStep(r, e) : r)) })
   } else if (e.t === 'group.botState') {
     const list = s.botStates[e.groupId] ?? []
     const i = list.findIndex((b) => b.botId === e.state.botId)

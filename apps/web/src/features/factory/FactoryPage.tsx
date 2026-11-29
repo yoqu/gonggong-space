@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router'
 import { useShallow } from 'zustand/shallow'
 import { useSession } from '../../app/session'
@@ -7,10 +7,12 @@ import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { EmptyState, SegmentedControl } from '../../ui'
 import { TeamSwitcher } from '../teams/TeamSwitcher'
-import { buildFactory, stationHref } from './adapter'
-import type { FactoryTarget } from './engine/controller'
+import { buildFactory } from './adapter'
+import type { FactoryController, FactoryTarget } from './engine/controller'
+import { FactoryDrawer } from './FactoryDrawer'
 import { FactoryFallbackList, stationTitle } from './FactoryFallbackList'
 import { FactoryStage } from './FactoryStage'
+import { type FactorySelection, selectionKey, selectionOf } from './selection'
 import { useFactoryData, useFactoryLive } from './store'
 import './factory.css'
 
@@ -23,23 +25,6 @@ const subscribeTheme = (cb: () => void) => {
 }
 const currentTheme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 
-function hrefOf(target: FactoryTarget) {
-  switch (target.kind) {
-    case 'figure':
-      return stationHref(target.figure.groupId, target.figure.threadRootId, target.figure.runId)
-    case 'desk':
-      return stationHref(
-        target.station.groupId,
-        target.station.threadRootId,
-        target.station.figures[0]?.runId ?? null,
-      )
-    case 'lounge':
-      return `/bot/${target.botId}`
-    default:
-      return `/g/${target.groupId}`
-  }
-}
-
 function labelOf(target: FactoryTarget) {
   switch (target.kind) {
     case 'figure':
@@ -51,7 +36,10 @@ function labelOf(target: FactoryTarget) {
   }
 }
 
-/** 工厂: the team's groups, threads and bots as a read-only 3D campus (or a card list where 3D can't run). */
+/**
+ * 沙盘: the team's groups, threads and bots as a 3D campus (or a card list where 3D can't run). A click selects and
+ * opens the drawer; only its explicit button leaves the page.
+ */
 export function FactoryPage() {
   const navigate = useNavigate()
   const me = useSession((s) => s.user?.id ?? '')
@@ -67,15 +55,29 @@ export function FactoryPage() {
   const theme = useSyncExternalStore(subscribeTheme, currentTheme)
   const view: View = glFailed ? '2d' : (picked ?? (mobile ? '2d' : '3d'))
   const open = useCallback((href: string) => navigate(href), [navigate])
-  const onPick = useCallback((target: FactoryTarget) => navigate(hrefOf(target)), [navigate])
+  const [selection, setSelection] = useState<FactorySelection | null>(null)
+  const selected = selection && selectionKey(selection)
+  const onPick = useCallback(
+    (target: FactoryTarget | null) => setSelection(target && selectionOf(target)),
+    [],
+  )
+  const controller = useRef<FactoryController | null>(null)
+  useEffect(() => {
+    if (!selection) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) setSelection(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selection])
   const onUnavailable = useCallback(() => setGlFailed(true), [])
   const empty = !model.workshops.length && !model.lounge.length && !model.folded.length
 
   return (
-    <section className="factory" aria-label={t('工厂')}>
+    <section className="factory" aria-label={t('沙盘')}>
       <header className="factory__head">
-        <TeamSwitcher redirectPath="/factory" />
-        <h1 className="factory__title">{t('工厂')}</h1>
+        <TeamSwitcher redirectPath="/sandbox" />
+        <h1 className="factory__title">{t('沙盘')}</h1>
         <span className="spacer" />
         {glFailed ? null : (
           <SegmentedControl<View>
@@ -94,16 +96,31 @@ export function FactoryPage() {
         <div className="factory__center">
           <EmptyState icon="layers" title={t('还没有群和 Bot')} />
         </div>
-      ) : view === '3d' ? (
-        <FactoryStage
-          model={model}
-          theme={theme}
-          onPick={onPick}
-          label={labelOf}
-          onUnavailable={onUnavailable}
-        />
       ) : (
-        <FactoryFallbackList model={model} onOpen={open} />
+        <div className="factory__body">
+          {view === '3d' ? (
+            <FactoryStage
+              model={model}
+              selected={selected}
+              controllerRef={controller}
+              theme={theme}
+              onPick={onPick}
+              label={labelOf}
+              onUnavailable={onUnavailable}
+            />
+          ) : (
+            <FactoryFallbackList model={model} selected={selected} onSelect={setSelection} />
+          )}
+          {selection ? (
+            <FactoryDrawer
+              selection={selection}
+              model={model}
+              onSelect={setSelection}
+              onClose={() => setSelection(null)}
+              onOpen={open}
+            />
+          ) : null}
+        </div>
       )}
     </section>
   )
