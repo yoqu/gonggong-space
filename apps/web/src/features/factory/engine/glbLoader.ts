@@ -66,7 +66,7 @@ export interface GlbMaterial {
   isPrimaryShell: boolean
 }
 
-interface ParsedPart {
+export interface ParsedPart {
   slot: Slot
   worldMatrix: Mat4
   geometry: MeshData
@@ -438,7 +438,50 @@ export function parseGLB(buffer: ArrayBuffer): ParsedGlb {
 export interface GlbModel {
   bounds: Box3
   slotPivots: Partial<Record<Slot, Vec3>>
-  parts: { mesh: string; slot: Slot; worldMatrix: Mat4; mat: GlbMaterial }[]
+  /** One mesh per slot and material, its parts baked into the slot's space. */
+  parts: { mesh: string; slot: Slot; mat: GlbMaterial }[]
+}
+
+/**
+ * Parts sharing a slot and a material become one mesh (one draw instead of one per part), their vertices baked
+ * through the part's matrix. `locals` keeps each part's own coordinates, which the material patterns follow.
+ */
+export function mergeParts(parts: ParsedPart[]): { slot: Slot; mat: GlbMaterial; geometry: MeshData }[] {
+  const groups = new Map<string, ParsedPart[]>()
+  for (const part of parts) {
+    const key = JSON.stringify([part.slot, part.mat])
+    groups.set(key, [...(groups.get(key) ?? []), part])
+  }
+  return [...groups.values()].map((group) => {
+    const verts = group.reduce((n, p) => n + p.geometry.positions.length / 3, 0)
+    const tris = group.reduce((n, p) => n + p.geometry.indices.length, 0)
+    const positions = new Float32Array(verts * 3)
+    const normals = new Float32Array(verts * 3)
+    const locals = new Float32Array(verts * 3)
+    const indices = verts > 65535 ? new Uint32Array(tris) : new Uint16Array(tris)
+    let v = 0
+    let t = 0
+    for (const { worldMatrix: W, geometry: g } of group) {
+      const m = (i: number) => W[i] ?? 0
+      for (let i = 0; i < g.positions.length; i += 3) {
+        const [x, y, z] = [g.positions[i] ?? 0, g.positions[i + 1] ?? 0, g.positions[i + 2] ?? 0]
+        const [nx, ny, nz] = [g.normals[i] ?? 0, g.normals[i + 1] ?? 0, g.normals[i + 2] ?? 0]
+        const o = v * 3 + i
+        positions[o] = m(0) * x + m(4) * y + m(8) * z + m(12)
+        positions[o + 1] = m(1) * x + m(5) * y + m(9) * z + m(13)
+        positions[o + 2] = m(2) * x + m(6) * y + m(10) * z + m(14)
+        // The shader takes mat3(model) * normal like the part matrix would, and normalizes once at the end.
+        normals[o] = m(0) * nx + m(4) * ny + m(8) * nz
+        normals[o + 1] = m(1) * nx + m(5) * ny + m(9) * nz
+        normals[o + 2] = m(2) * nx + m(6) * ny + m(10) * nz
+      }
+      locals.set(g.locals ?? g.positions, v * 3)
+      for (const idx of g.indices) indices[t++] = idx + v
+      v += g.positions.length / 3
+    }
+    const first = group[0] as ParsedPart
+    return { slot: first.slot, mat: first.mat, geometry: { positions, normals, indices, locals } }
+  })
 }
 
 /** Parsed models outlive a page visit: coming back to /factory doesn't download them again. */
@@ -477,10 +520,10 @@ export class GlbLibrary {
         this.ready.set(key, {
           bounds: data.bounds,
           slotPivots: data.slotPivots,
-          parts: data.parts.map((part, i) => {
+          parts: mergeParts(data.parts).map((part, i) => {
             const mesh = `glb:${key}:${i}`
             this.upload(mesh, part.geometry)
-            return { mesh, slot: part.slot, worldMatrix: part.worldMatrix, mat: part.mat }
+            return { mesh, slot: part.slot, mat: part.mat }
           }),
         })
       })

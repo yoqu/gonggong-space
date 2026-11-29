@@ -5,6 +5,8 @@ export interface MeshData {
   positions: Float32Array
   normals: Float32Array
   indices: Uint16Array | Uint32Array
+  /** Positions the material patterns follow (`vLocalPos`) when they differ from `positions`. */
+  locals?: Float32Array
 }
 
 type FaceMap = (u: number, v: number, w: number) => [number, number, number, number, number, number]

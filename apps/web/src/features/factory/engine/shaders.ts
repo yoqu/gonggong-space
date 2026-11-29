@@ -1,43 +1,61 @@
-// GLSL sources ported unchanged from the factory-workbench design demo (docs/design/factory-workbench).
-export const SHADOW_VS = `#version 300 es
-layout(location = 0) in vec3 aPos;
+// GLSL 3 sources from the factory-workbench design demo (docs/design/factory-workbench), hosted by three.js
+// RawShaderMaterials (which prepend `#version 300 es`). Per-draw values arrive as instance attributes.
+export const SHADOW_VS = `in vec3 position;
+in mat4 aModel;
+in vec4 aParams;
 uniform mat4 uLightVP;
-uniform mat4 uModel;
 void main() {
-  gl_Position = uLightVP * uModel * vec4(aPos, 1.0);
+  // aParams.w: casts a shadow; others are moved outside the clip volume.
+  gl_Position = aParams.w > 0.5 ? uLightVP * aModel * vec4(position, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }
 `
 
-export const SHADOW_FS = `#version 300 es
-precision highp float;
-void main() {}
+// three.js render targets always carry a color attachment, which WebGL requires an output for.
+export const SHADOW_FS = `precision highp float;
+out vec4 fragColor;
+void main() {
+  fragColor = vec4(0.0);
+}
 `
 
-export const MAIN_VS = `#version 300 es
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec3 aNormal;
+export const MAIN_VS = `in vec3 position;
+in vec3 normal;
+in vec3 aLocal;
+in mat4 aModel;
+in vec3 aColor;
+in vec3 aEmissive;
+// x: material id, y: alpha, z: extra, w: casts a shadow
+in vec4 aParams;
 
 uniform mat4 uVP;
 uniform mat4 uLightVP;
-uniform mat4 uModel;
 
 out vec3 vWorldPos;
 out vec3 vNormal;
 out vec3 vLocalPos;
 out vec4 vShadowCoord;
+flat out vec3 vBaseColor;
+flat out vec3 vEmissive;
+flat out int vMatType;
+flat out float vAlpha;
+flat out float vExtra;
 
 void main() {
-  vec4 wp = uModel * vec4(aPos, 1.0);
+  vBaseColor = aColor;
+  vEmissive = aEmissive;
+  vMatType = int(aParams.x + 0.5);
+  vAlpha = aParams.y;
+  vExtra = aParams.z;
+  vec4 wp = aModel * vec4(position, 1.0);
   vWorldPos = wp.xyz;
-  vLocalPos = aPos;
-  vNormal = normalize(mat3(uModel) * aNormal);
+  vLocalPos = aLocal;
+  vNormal = normalize(mat3(aModel) * normal);
   vShadowCoord = uLightVP * wp;
   gl_Position = uVP * wp;
 }
 `
 
-export const MAIN_FS = `#version 300 es
-precision highp float;
+export const MAIN_FS = `precision highp float;
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -60,11 +78,16 @@ uniform float uExposure;
 uniform vec3 uKeyRadiance;
 uniform float uShadowSoft;
 
-uniform vec3 uBaseColor;
-uniform vec3 uEmissive;
-uniform int uMatType;
-uniform float uAlpha;
-uniform float uExtra;
+flat in vec3 vBaseColor;
+flat in vec3 vEmissive;
+flat in int vMatType;
+flat in float vAlpha;
+flat in float vExtra;
+#define uBaseColor vBaseColor
+#define uEmissive vEmissive
+#define uMatType vMatType
+#define uAlpha vAlpha
+#define uExtra vExtra
 
 uniform highp sampler2DShadow uShadowMap;
 
@@ -595,8 +618,7 @@ void main() {
 }
 `
 
-export const FS_VS = `#version 300 es
-out vec2 vUv;
+export const FS_VS = `out vec2 vUv;
 void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
   vUv = p;
@@ -604,9 +626,18 @@ void main() {
 }
 `
 
+// RGBA8 tier: the resolved scene, already tonemapped, onto the canvas.
+export const COPY_FS = `precision highp float;
+in vec2 vUv;
+uniform sampler2D uSrc;
+out vec4 fragColor;
+void main() {
+  fragColor = texture(uSrc, vUv);
+}
+`
+
 // Scalable Ambient Obscurance (McGuire 2012) on the resolved depth buffer. Output: R = AO, G = view depth.
-export const SSAO_FS = `#version 300 es
-precision highp float;
+export const SSAO_FS = `precision highp float;
 in vec2 vUv;
 uniform sampler2D uDepth;
 uniform mat4 uInvProj;
@@ -654,8 +685,7 @@ void main() {
 }
 `
 
-export const AO_BLUR_FS = `#version 300 es
-precision highp float;
+export const AO_BLUR_FS = `precision highp float;
 in vec2 vUv;
 uniform sampler2D uSrc;
 uniform vec2 uDir;
@@ -677,8 +707,7 @@ void main() {
 }
 `
 
-export const BRIGHT_FS = `#version 300 es
-precision highp float;
+export const BRIGHT_FS = `precision highp float;
 in vec2 vUv;
 uniform sampler2D uSrc;
 uniform vec2 uTexel;
@@ -696,8 +725,7 @@ void main() {
 }
 `
 
-export const BLUR_FS = `#version 300 es
-precision highp float;
+export const BLUR_FS = `precision highp float;
 in vec2 vUv;
 uniform sampler2D uSrc;
 uniform vec2 uDir;
@@ -710,8 +738,7 @@ void main() {
 }
 `
 
-export const COMPOSITE_FS = `#version 300 es
-precision highp float;
+export const COMPOSITE_FS = `precision highp float;
 in vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uAO;

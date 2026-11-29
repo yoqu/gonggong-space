@@ -397,16 +397,7 @@ export function drawFigure(renderer: DrawSink, model: GlbModel | null, o: Figure
     const m = part.mat
     const shadow = m.alpha >= 0.98 && m.matType !== MAT.EMISSIVE
     const castShadow = lod === 'low' ? shadow && part.slot === 'Body' && !m.isEyeOrGlow : shadow
-    renderer.add(
-      part.mesh,
-      mat4Mul(slotMatrices[part.slot], part.worldMatrix),
-      m.color,
-      m.matType,
-      m.emissive,
-      m.alpha,
-      0,
-      castShadow,
-    )
+    renderer.add(part.mesh, slotMatrices[part.slot], m.color, m.matType, m.emissive, m.alpha, 0, castShadow)
   }
 
   const topY = Math.max(0.88, model.bounds.maxY + groundLift)

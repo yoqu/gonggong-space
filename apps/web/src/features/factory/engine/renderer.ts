@@ -1,3 +1,36 @@
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Camera,
+  CustomBlending,
+  DepthTexture,
+  DoubleSide,
+  DynamicDrawUsage,
+  FrontSide,
+  GLSL3,
+  HalfFloatType,
+  InstancedBufferGeometry,
+  InstancedInterleavedBuffer,
+  InterleavedBufferAttribute,
+  LessDepth,
+  LessEqualCompare,
+  LinearFilter,
+  Mesh,
+  NearestFilter,
+  OneMinusSrcAlphaFactor,
+  type PixelFormat,
+  RawShaderMaterial,
+  RGBAFormat,
+  RGFormat,
+  Scene,
+  SrcAlphaFactor,
+  type Texture,
+  Color as ThreeColor,
+  UnsignedByteType,
+  UnsignedIntType,
+  WebGLRenderer,
+  WebGLRenderTarget,
+} from 'three'
 import type { SpringCamera } from './camera'
 import {
   createBroadLeaf,
@@ -18,6 +51,7 @@ import {
   BLUR_FS,
   BRIGHT_FS,
   COMPOSITE_FS,
+  COPY_FS,
   FS_VS,
   MAIN_FS,
   MAIN_VS,
@@ -82,32 +116,6 @@ interface DrawItem {
   castShadow: boolean
 }
 
-interface GpuMesh {
-  vao: WebGLVertexArrayObject
-  buffers: WebGLBuffer[]
-  count: number
-  indexType: number
-}
-
-interface Target {
-  tex: WebGLTexture
-  fbo: WebGLFramebuffer
-  w: number
-  h: number
-}
-
-interface Targets {
-  w: number
-  h: number
-  msFbo: WebGLFramebuffer
-  msColor: WebGLRenderbuffer
-  msDepth: WebGLRenderbuffer
-  /** Float tier only: resolved scene, depth, AO and bloom chain. */
-  post: Record<'scene' | 'depth' | 'ao' | 'aoTmp' | 'bA' | 'bAt' | 'bB' | 'bBt', Target> | null
-  /** RGBA8 tier: the MSAA resolve. Resolving straight into the canvas fails, its format (RGB8) differs. */
-  resolve: Target | null
-}
-
 /** Light rig: one studio key for both themes; `night` darkens the scene and turns lamps on. */
 export interface Lighting {
   night: number
@@ -122,69 +130,7 @@ export const LIGHTING: Record<'light' | 'dark', Lighting> = {
 const KEY_DIR: Vec3 = [0.52, 0.86, 0.44]
 const KEY_RADIANCE: Vec3 = [2.55, 2.5, 2.42]
 const EXPOSURE = 0.88
-
-const MAIN_UNIFORMS = [
-  'uVP',
-  'uLightVP',
-  'uModel',
-  'uCamPos',
-  'uCamTarget',
-  'uLightDir',
-  'uBgColor',
-  'uNight',
-  'uGolden',
-  'uDawn',
-  'uDusk',
-  'uSunSide',
-  'uRimBoost',
-  'uKeyRadiance',
-  'uShadowSoft',
-  'uTime',
-  'uFogRange',
-  'uExposure',
-  'uBaseColor',
-  'uEmissive',
-  'uMatType',
-  'uAlpha',
-  'uExtra',
-  'uShadowMap',
-] as const
-
-type Locations<K extends string> = Record<K, WebGLUniformLocation | null>
-
-interface PostPass<K extends string> {
-  prog: WebGLProgram
-  loc: Locations<K>
-}
-
-function compileProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string): WebGLProgram {
-  const compile = (type: number, src: string) => {
-    const sh = gl.createShader(type)
-    if (!sh) throw new Error('createShader failed')
-    gl.shaderSource(sh, src)
-    gl.compileShader(sh)
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS))
-      throw new Error(gl.getShaderInfoLog(sh) ?? 'compile failed')
-    return sh
-  }
-  const prog = gl.createProgram()
-  const vs = compile(gl.VERTEX_SHADER, vsSrc)
-  const fs = compile(gl.FRAGMENT_SHADER, fsSrc)
-  gl.attachShader(prog, vs)
-  gl.attachShader(prog, fs)
-  gl.linkProgram(prog)
-  gl.deleteShader(vs)
-  gl.deleteShader(fs)
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS))
-    throw new Error(gl.getProgramInfoLog(prog) ?? 'link failed')
-  return prog
-}
-
-function locations<K extends string>(gl: WebGL2RenderingContext, prog: WebGLProgram, names: readonly K[]) {
-  const loc = {} as Locations<K>
-  for (const n of names) loc[n] = gl.getUniformLocation(prog, n)
-  return loc
-}
+const SHADOW_SIZE = 2048
 
 function invAcesScalar(y: number) {
   const v = Math.min(Math.max(y, 0), 0.985)
@@ -194,116 +140,173 @@ function invAcesScalar(y: number) {
   return (-B + Math.sqrt(B * B - 4 * A * C)) / (2 * A)
 }
 
+/** Floats per instance: model matrix, color, emissive, then material id, alpha, extra, casts a shadow. */
+const STRIDE = 26
+
+/** The draws of one mesh in one frame, as a single instanced draw. */
+interface Batch {
+  geo: InstancedBufferGeometry
+  obj: Mesh
+  cap: number
+  data: InstancedInterleavedBuffer
+  count: number
+}
+
+interface MeshEntry {
+  base: BufferGeometry
+  /** [0] for the opaque draws, then one per run of transparent draws. */
+  batches: Batch[]
+  used: number
+}
+
+type PostName = 'ssao' | 'aoBlur' | 'bright' | 'blur' | 'composite' | 'copy'
+
+interface Targets {
+  w: number
+  h: number
+  /** MSAA scene (HDR when float targets exist), resolved into its texture and, in HDR, its depth texture. */
+  scene: WebGLRenderTarget
+  /** HDR only: AO and the two-level bloom chain. */
+  post: Record<'ao' | 'aoTmp' | 'bA' | 'bAt' | 'bB' | 'bBt', WebGLRenderTarget> | null
+}
+
 /**
- * WebGL2 shadow-mapped PBR renderer. With float color buffers it renders HDR into an MSAA target and runs
- * SSAO + bloom + ACES; without them (`hdr` false) it tonemaps in the main shader into an RGBA8 target.
+ * Shadow-mapped PBR renderer on three.js: every mesh's draws of a frame go out as one instanced draw. With float
+ * color buffers it renders HDR into an MSAA target and runs SSAO + bloom + ACES; without them (`hdr` false) it
+ * tonemaps in the main shader into an RGBA8 target.
  */
 export class CleanroomRenderer implements DrawSink {
-  readonly gl: WebGL2RenderingContext
+  readonly three: WebGLRenderer
   readonly hdr: boolean
-  private readonly meshes = new Map<string, GpuMesh>()
+  private readonly meshes = new Map<string, MeshEntry>()
   private readonly opaque: DrawItem[] = []
   private readonly transparent: DrawItem[] = []
-  private readonly shadowProg: WebGLProgram
-  private readonly mainProg: WebGLProgram
-  private readonly sLoc: Locations<'uLightVP' | 'uModel'>
-  private readonly mLoc: Locations<(typeof MAIN_UNIFORMS)[number]>
-  private readonly shadowSize = 2048
-  private readonly shadowTex: WebGLTexture
-  private readonly shadowFBO: WebGLFramebuffer
-  private readonly emptyVao: WebGLVertexArrayObject
-  private readonly post: {
-    ssao: PostPass<'uDepth' | 'uInvProj' | 'uRes' | 'uProjScale' | 'uRadius' | 'uIntensity' | 'uBias'>
-    aoBlur: PostPass<'uSrc' | 'uDir'>
-    bright: PostPass<'uSrc' | 'uTexel' | 'uThreshold'>
-    blur: PostPass<'uSrc' | 'uDir'>
-    composite: PostPass<
-      'uScene' | 'uAO' | 'uBloomA' | 'uBloomB' | 'uAOStrength' | 'uBloom' | 'uTime' | 'uNight' | 'uExposure'
-    >
-  } | null
+  private readonly scene = new Scene()
+  private readonly quadScene = new Scene()
+  private readonly quad: Mesh
+  private readonly camera = new Camera()
+  private readonly uniforms: Record<string, { value: unknown }>
+  private readonly opaqueMat: RawShaderMaterial
+  private readonly transparentMat: RawShaderMaterial
+  private readonly shadowMat: RawShaderMaterial
+  private readonly shadow: WebGLRenderTarget
+  private readonly post: Record<PostName, RawShaderMaterial>
   private targets: Targets | null = null
-  /** An arrow property, not a method: biome reads `gl.useProgram` in a method body as a misplaced React hook. */
-  private readonly bindProgram = (p: WebGLProgram) => this.gl.useProgram(p)
 
   /** Throws when WebGL2 is unavailable; the page then shows the 2D list. */
   constructor(readonly canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', {
+    const three = new WebGLRenderer({
+      canvas,
       antialias: false,
       alpha: false,
       powerPreference: 'high-performance',
     })
-    if (!gl) throw new Error('WebGL2 not supported')
-    this.gl = gl
-    this.hdr = !!gl.getExtension('EXT_color_buffer_float')
-    const mainFs = this.hdr
-      ? MAIN_FS
-      : MAIN_FS.replace('#version 300 es\n', '#version 300 es\n#define LDR_OUTPUT\n')
-    this.shadowProg = compileProgram(gl, SHADOW_VS, SHADOW_FS)
-    this.mainProg = compileProgram(gl, MAIN_VS, mainFs)
-    this.sLoc = locations(gl, this.shadowProg, ['uLightVP', 'uModel'])
-    this.mLoc = locations(gl, this.mainProg, MAIN_UNIFORMS)
-    this.post = this.hdr ? this.initPost() : null
-    this.emptyVao = gl.createVertexArray()
-    const shadow = this.initShadow()
-    this.shadowTex = shadow.tex
-    this.shadowFBO = shadow.fbo
+    three.autoClear = false
+    three.sortObjects = false
+    three.setPixelRatio(1)
+    this.three = three
+    this.hdr = three.extensions.has('EXT_color_buffer_float')
+    this.scene.matrixWorldAutoUpdate = false
+    this.quadScene.matrixWorldAutoUpdate = false
+
+    const depth = new DepthTexture(SHADOW_SIZE, SHADOW_SIZE, UnsignedIntType)
+    depth.compareFunction = LessEqualCompare
+    depth.minFilter = depth.magFilter = LinearFilter
+    this.shadow = new WebGLRenderTarget(SHADOW_SIZE, SHADOW_SIZE, {
+      depthTexture: depth,
+      generateMipmaps: false,
+    })
+
+    this.uniforms = {
+      uVP: { value: mat4Identity() },
+      uLightVP: { value: mat4Identity() },
+      uCamPos: { value: [0, 0, 0] },
+      uCamTarget: { value: [0, 0, 0] },
+      uLightDir: { value: [0, 1, 0] },
+      uBgColor: { value: [0, 0, 0] },
+      uNight: { value: 0 },
+      uGolden: { value: 0 },
+      uDawn: { value: 0 },
+      uDusk: { value: 0 },
+      uSunSide: { value: 1 },
+      uRimBoost: { value: 1 },
+      uKeyRadiance: { value: KEY_RADIANCE },
+      uShadowSoft: { value: 1.15 },
+      uTime: { value: 0 },
+      uFogRange: { value: 68 },
+      uExposure: { value: EXPOSURE },
+      uShadowMap: { value: depth },
+    }
+    const main = (transparent: boolean) =>
+      new RawShaderMaterial({
+        glslVersion: GLSL3,
+        vertexShader: MAIN_VS,
+        fragmentShader: MAIN_FS,
+        uniforms: this.uniforms,
+        defines: this.hdr ? {} : { LDR_OUTPUT: '' },
+        depthFunc: LessDepth,
+        side: transparent ? DoubleSide : FrontSide,
+        transparent,
+        depthWrite: !transparent,
+        ...(transparent && {
+          blending: CustomBlending,
+          blendSrc: SrcAlphaFactor,
+          blendDst: OneMinusSrcAlphaFactor,
+        }),
+      })
+    this.opaqueMat = main(false)
+    this.transparentMat = main(true)
+    this.shadowMat = new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: SHADOW_VS,
+      fragmentShader: SHADOW_FS,
+      uniforms: { uLightVP: this.uniforms.uLightVP as { value: unknown } },
+      depthFunc: LessDepth,
+      side: FrontSide,
+    })
+
+    const pass = (fs: string, uniforms: Record<string, unknown>) =>
+      new RawShaderMaterial({
+        glslVersion: GLSL3,
+        vertexShader: FS_VS,
+        fragmentShader: fs,
+        uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])),
+        depthTest: false,
+        depthWrite: false,
+      })
+    this.post = {
+      ssao: pass(SSAO_FS, {
+        uDepth: null,
+        uInvProj: mat4Identity(),
+        uRes: [1, 1],
+        uProjScale: 1,
+        uRadius: 0.3,
+        uIntensity: 0.55,
+        uBias: 0.03,
+      }),
+      aoBlur: pass(AO_BLUR_FS, { uSrc: null, uDir: [0, 0] }),
+      bright: pass(BRIGHT_FS, { uSrc: null, uTexel: [0, 0], uThreshold: 1.45 }),
+      blur: pass(BLUR_FS, { uSrc: null, uDir: [0, 0] }),
+      composite: pass(COMPOSITE_FS, {
+        uScene: null,
+        uAO: null,
+        uBloomA: null,
+        uBloomB: null,
+        uAOStrength: 0,
+        uBloom: 0,
+        uTime: 0,
+        uNight: 0,
+        uExposure: EXPOSURE,
+      }),
+      copy: pass(COPY_FS, { uSrc: null }),
+    }
+    // FS_VS builds its triangle from gl_VertexID; the attribute only sets the vertex count.
+    const tri = new BufferGeometry()
+    tri.setAttribute('position', new BufferAttribute(new Float32Array(9), 3))
+    this.quad = new Mesh(tri, this.post.copy)
+    this.quad.frustumCulled = false
+    this.quadScene.add(this.quad)
     this.initMeshes()
-  }
-
-  private initPost() {
-    const gl = this.gl
-    const pass = <K extends string>(fs: string, names: readonly K[]): PostPass<K> => {
-      const prog = compileProgram(gl, FS_VS, fs)
-      return { prog, loc: locations(gl, prog, names) }
-    }
-    return {
-      ssao: pass(SSAO_FS, ['uDepth', 'uInvProj', 'uRes', 'uProjScale', 'uRadius', 'uIntensity', 'uBias']),
-      aoBlur: pass(AO_BLUR_FS, ['uSrc', 'uDir']),
-      bright: pass(BRIGHT_FS, ['uSrc', 'uTexel', 'uThreshold']),
-      blur: pass(BLUR_FS, ['uSrc', 'uDir']),
-      composite: pass(COMPOSITE_FS, [
-        'uScene',
-        'uAO',
-        'uBloomA',
-        'uBloomB',
-        'uAOStrength',
-        'uBloom',
-        'uTime',
-        'uNight',
-        'uExposure',
-      ]),
-    }
-  }
-
-  private initShadow() {
-    const gl = this.gl
-    const size = this.shadowSize
-    const tex = gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, tex)
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.DEPTH_COMPONENT24,
-      size,
-      size,
-      0,
-      gl.DEPTH_COMPONENT,
-      gl.UNSIGNED_INT,
-      null,
-    )
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL)
-    const fbo = gl.createFramebuffer()
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0)
-    gl.drawBuffers([gl.NONE])
-    gl.readBuffer(gl.NONE)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    return { tex, fbo }
   }
 
   private initMeshes() {
@@ -327,33 +330,23 @@ export class CleanroomRenderer implements DrawSink {
   }
 
   uploadMesh(name: string, geo: MeshData) {
-    const gl = this.gl
     this.deleteMesh(name)
-    const vao = gl.createVertexArray()
-    gl.bindVertexArray(vao)
-    const attribute = (index: number, data: Float32Array) => {
-      const buf = gl.createBuffer()
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf)
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
-      gl.enableVertexAttribArray(index)
-      gl.vertexAttribPointer(index, 3, gl.FLOAT, false, 0, 0)
-      return buf
-    }
-    const pos = attribute(0, geo.positions)
-    const nrm = attribute(1, geo.normals)
-    const idx = gl.createBuffer()
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idx)
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW)
-    gl.bindVertexArray(null)
-    const indexType = geo.indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT
-    this.meshes.set(name, { vao, buffers: [pos, nrm, idx], count: geo.indices.length, indexType })
+    const base = new BufferGeometry()
+    base.setAttribute('position', new BufferAttribute(geo.positions, 3))
+    base.setAttribute('normal', new BufferAttribute(geo.normals, 3))
+    base.setAttribute(
+      'aLocal',
+      geo.locals ? new BufferAttribute(geo.locals, 3) : base.getAttribute('position'),
+    )
+    base.setIndex(new BufferAttribute(geo.indices, 1))
+    this.meshes.set(name, { base, batches: [], used: 0 })
   }
 
   private deleteMesh(name: string) {
-    const mesh = this.meshes.get(name)
-    if (!mesh) return
-    this.gl.deleteVertexArray(mesh.vao)
-    for (const b of mesh.buffers) this.gl.deleteBuffer(b)
+    const entry = this.meshes.get(name)
+    if (!entry) return
+    for (const b of entry.batches) b.geo.dispose()
+    entry.base.dispose()
     this.meshes.delete(name)
   }
 
@@ -377,104 +370,161 @@ export class CleanroomRenderer implements DrawSink {
     else this.opaque.push(item)
   }
 
+  private batch(entry: MeshEntry, n: number): Batch {
+    const i = entry.used++
+    let b = entry.batches[i]
+    if (b && b.cap >= n) return b
+    b?.geo.dispose()
+    let cap = 8
+    while (cap < n) cap *= 2
+    const geo = new InstancedBufferGeometry()
+    geo.setIndex(entry.base.index)
+    geo.setAttribute('position', entry.base.getAttribute('position'))
+    geo.setAttribute('normal', entry.base.getAttribute('normal'))
+    geo.setAttribute('aLocal', entry.base.getAttribute('aLocal'))
+    const data = new InstancedInterleavedBuffer(new Float32Array(cap * STRIDE), STRIDE).setUsage(
+      DynamicDrawUsage,
+    )
+    geo.setAttribute('aModel', new InterleavedBufferAttribute(data, 16, 0))
+    geo.setAttribute('aColor', new InterleavedBufferAttribute(data, 3, 16))
+    geo.setAttribute('aEmissive', new InterleavedBufferAttribute(data, 3, 19))
+    geo.setAttribute('aParams', new InterleavedBufferAttribute(data, 4, 22))
+    const obj = new Mesh(geo, this.opaqueMat)
+    obj.frustumCulled = false
+    obj.matrixAutoUpdate = false
+    b = { geo, obj, cap, data, count: 0 }
+    entry.batches[i] = b
+    return b
+  }
+
+  /** Adds one instanced draw of `items` (all of one mesh) to the frame's scene, in order. */
+  private push(items: DrawItem[], transparent: boolean) {
+    const first = items[0]
+    const entry = first && this.meshes.get(first.mesh)
+    if (!entry) return
+    const b = this.batch(entry, items.length)
+    const a = b.data.array as Float32Array
+    // Most of the campus stands still: an unchanged batch keeps its GPU copy (an upload stalls the next draw).
+    let changed = b.count !== items.length
+    const put = (o: number, v: number) => {
+      if (a[o] !== v) {
+        a[o] = v
+        changed = true
+      }
+    }
+    items.forEach((it, i) => {
+      const o = i * STRIDE
+      for (let k = 0; k < 16; k++) put(o + k, it.model[k] ?? 0)
+      for (let k = 0; k < 3; k++) {
+        put(o + 16 + k, it.color[k] ?? 0)
+        put(o + 19 + k, it.emissive[k] ?? 0)
+      }
+      put(o + 22, it.matType)
+      put(o + 23, it.alpha)
+      put(o + 24, it.extra)
+      put(o + 25, it.castShadow ? 1 : 0)
+    })
+    if (changed) {
+      b.data.clearUpdateRanges()
+      b.data.addUpdateRange(0, items.length * STRIDE)
+      b.data.needsUpdate = true
+    }
+    b.count = items.length
+    b.geo.instanceCount = items.length
+    b.obj.material = transparent ? this.transparentMat : this.opaqueMat
+    b.obj.visible = true
+    this.scene.add(b.obj)
+  }
+
+  /** Opaque draws grouped by mesh in first-use order; transparent ones back to front, a run of one mesh per draw. */
+  private buildScene(eye: Vec3) {
+    this.scene.clear()
+    for (const entry of this.meshes.values()) entry.used = 0
+    const groups = new Map<string, DrawItem[]>()
+    for (const it of this.opaque) {
+      const g = groups.get(it.mesh)
+      if (g) g.push(it)
+      else groups.set(it.mesh, [it])
+    }
+    for (const g of groups.values()) this.push(g, false)
+    const opaqueCount = this.scene.children.length
+    if (this.transparent.length > 0) {
+      const [ex, ey, ez] = eye
+      const d2 = (mm: Mat4) =>
+        ((mm[12] ?? 0) - ex) ** 2 + ((mm[13] ?? 0) - ey) ** 2 + ((mm[14] ?? 0) - ez) ** 2
+      this.transparent.sort((a, b) => d2(b.model) - d2(a.model))
+      let run: DrawItem[] = []
+      for (const it of this.transparent) {
+        if (run.length && run[0]?.mesh !== it.mesh) {
+          this.push(run, true)
+          run = []
+        }
+        run.push(it)
+      }
+      this.push(run, true)
+    }
+    return opaqueCount
+  }
+
   private resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr))
     const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr))
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w
-      this.canvas.height = h
-    }
+    if (this.canvas.width !== w || this.canvas.height !== h) this.three.setSize(w, h, false)
     return { width: w, height: h }
   }
 
-  private makeTarget(
-    w: number,
-    h: number,
-    internal: number,
-    format: number,
-    type: number,
-    filter: number,
-  ): Target {
-    const gl = this.gl
-    const tex = gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, tex)
-    gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, null)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    const fbo = gl.createFramebuffer()
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
-    const attach = format === gl.DEPTH_COMPONENT ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, attach, gl.TEXTURE_2D, tex, 0)
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-      gl.deleteFramebuffer(fbo)
-      gl.deleteTexture(tex)
-      throw new Error('render target incomplete')
-    }
-    return { tex, fbo, w, h }
-  }
-
-  private deleteTargets() {
-    const gl = this.gl
-    const t = this.targets
-    if (!t) return
-    for (const target of [...Object.values(t.post ?? {}), ...(t.resolve ? [t.resolve] : [])]) {
-      gl.deleteTexture(target.tex)
-      gl.deleteFramebuffer(target.fbo)
-    }
-    gl.deleteFramebuffer(t.msFbo)
-    gl.deleteRenderbuffer(t.msColor)
-    gl.deleteRenderbuffer(t.msDepth)
-    this.targets = null
-  }
-
   private ensureTargets(w: number, h: number): Targets {
-    const gl = this.gl
     if (this.targets && this.targets.w === w && this.targets.h === h) return this.targets
     this.deleteTargets()
-    const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number)
-    const msFbo = gl.createFramebuffer()
-    gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo)
-    const msColor = gl.createRenderbuffer()
-    gl.bindRenderbuffer(gl.RENDERBUFFER, msColor)
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, this.hdr ? gl.RGBA16F : gl.RGBA8, w, h)
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msColor)
-    const msDepth = gl.createRenderbuffer()
-    gl.bindRenderbuffer(gl.RENDERBUFFER, msDepth)
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h)
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msDepth)
+    const samples = Math.min(4, this.three.capabilities.maxSamples)
+    const color = (tw: number, th: number, format: PixelFormat = RGBAFormat) =>
+      new WebGLRenderTarget(tw, th, {
+        type: HalfFloatType,
+        format,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        depthBuffer: false,
+        generateMipmaps: false,
+      })
     let post: Targets['post'] = null
+    let depthTexture: DepthTexture | undefined
     if (this.hdr) {
+      depthTexture = new DepthTexture(w, h, UnsignedIntType)
+      depthTexture.minFilter = depthTexture.magFilter = NearestFilter
       const half = (n: number, s: number) => Math.max(1, n >> s)
-      const color = (tw: number, th: number, internal: number, format: number) =>
-        this.makeTarget(tw, th, internal, format, gl.HALF_FLOAT, gl.LINEAR)
       post = {
-        scene: color(w, h, gl.RGBA16F, gl.RGBA),
-        depth: this.makeTarget(w, h, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST),
-        ao: color(half(w, 1), half(h, 1), gl.RG16F, gl.RG),
-        aoTmp: color(half(w, 1), half(h, 1), gl.RG16F, gl.RG),
-        bA: color(half(w, 2), half(h, 2), gl.RGBA16F, gl.RGBA),
-        bAt: color(half(w, 2), half(h, 2), gl.RGBA16F, gl.RGBA),
-        bB: color(half(w, 3), half(h, 3), gl.RGBA16F, gl.RGBA),
-        bBt: color(half(w, 3), half(h, 3), gl.RGBA16F, gl.RGBA),
+        ao: color(half(w, 1), half(h, 1), RGFormat),
+        aoTmp: color(half(w, 1), half(h, 1), RGFormat),
+        bA: color(half(w, 2), half(h, 2)),
+        bAt: color(half(w, 2), half(h, 2)),
+        bB: color(half(w, 3), half(h, 3)),
+        bBt: color(half(w, 3), half(h, 3)),
       }
     }
-    const resolve = this.hdr ? null : this.makeTarget(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST)
-    this.targets = { w, h, msFbo, msColor, msDepth, post, resolve }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo)
-    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    if (!complete) {
-      this.deleteTargets()
-      throw new Error('scene framebuffer incomplete')
-    }
+    const scene = new WebGLRenderTarget(w, h, {
+      type: this.hdr ? HalfFloatType : UnsignedByteType,
+      samples,
+      minFilter: this.hdr ? LinearFilter : NearestFilter,
+      magFilter: this.hdr ? LinearFilter : NearestFilter,
+      generateMipmaps: false,
+      ...(depthTexture && { depthTexture }),
+    })
+    this.targets = { w, h, scene, post }
     return this.targets
   }
 
+  private deleteTargets() {
+    const t = this.targets
+    if (!t) return
+    t.scene.depthTexture?.dispose()
+    t.scene.dispose()
+    for (const target of Object.values(t.post ?? {})) target.dispose()
+    this.targets = null
+  }
+
   draw(camera: SpringCamera, lighting: Lighting, time: number, shadowExtent: number) {
-    const gl = this.gl
+    const three = this.three
     const { width, height } = this.resize()
     const night = lighting.night
     const lLen = Math.hypot(...KEY_DIR)
@@ -490,219 +540,131 @@ export class CleanroomRenderer implements DrawSink {
       mat4Ortho(-shadowExtent, shadowExtent, -shadowExtent, shadowExtent, 2.0, lightDist * 2.4),
       mat4LookAt(lightEye, center),
     )
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFBO)
-    gl.viewport(0, 0, this.shadowSize, this.shadowSize)
-    gl.enable(gl.DEPTH_TEST)
-    gl.depthMask(true)
-    gl.enable(gl.CULL_FACE)
-    gl.cullFace(gl.BACK)
-    gl.clear(gl.DEPTH_BUFFER_BIT)
-    this.bindProgram(this.shadowProg)
-    gl.uniformMatrix4fv(this.sLoc.uLightVP, false, lightVP)
-    let lastVao: WebGLVertexArrayObject | null = null
-    for (const item of this.opaque) {
-      if (!item.castShadow) continue
-      const mesh = this.meshes.get(item.mesh)
-      if (!mesh) continue
-      if (mesh.vao !== lastVao) {
-        gl.bindVertexArray(mesh.vao)
-        lastVao = mesh.vao
-      }
-      gl.uniformMatrix4fv(this.sLoc.uModel, false, item.model)
-      gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0)
+    const opaqueCount = this.buildScene(camera.eye)
+    const u = this.uniforms
+    const set = (k: string, value: unknown) => {
+      ;(u[k] as { value: unknown }).value = value
     }
+    set('uVP', camera.vp)
+    set('uLightVP', lightVP)
+    set('uCamPos', camera.eye)
+    set('uCamTarget', center)
+    set('uLightDir', [lx, ly, lz])
+    set('uBgColor', lighting.background)
+    set('uNight', night)
+    set('uTime', time)
+    set('uFogRange', Math.max(68, camera.dist * 3.8))
+
+    // Shadow pass: opaque draws only.
+    const children = this.scene.children
+    children.forEach((o, i) => {
+      o.visible = i < opaqueCount
+    })
+    this.scene.overrideMaterial = this.shadowMat
+    three.setRenderTarget(this.shadow)
+    three.clear(false, true, false)
+    three.render(this.scene, this.camera)
+    this.scene.overrideMaterial = null
+    for (const o of children) o.visible = true
 
     const targets = this.ensureTargets(width, height)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, targets.msFbo)
-    gl.viewport(0, 0, width, height)
-    const [bgR, bgG, bgB] = lighting.background
-    const bgLin = lighting.background.map((v) => invAcesScalar(v ** 2.2) / EXPOSURE)
-    if (this.hdr) gl.clearColor(bgLin[0] ?? 0, bgLin[1] ?? 0, bgLin[2] ?? 0, 1)
-    else gl.clearColor(bgR, bgG, bgB, 1)
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    three.setRenderTarget(targets.scene)
+    const bg = this.hdr
+      ? lighting.background.map((v) => invAcesScalar(v ** 2.2) / EXPOSURE)
+      : lighting.background
+    three.setClearColor(new ThreeColor(bg[0] ?? 0, bg[1] ?? 0, bg[2] ?? 0), 1)
+    three.clear(true, true, false)
+    three.render(this.scene, this.camera)
 
-    const m = this.mLoc
-    this.bindProgram(this.mainProg)
-    gl.uniformMatrix4fv(m.uVP, false, camera.vp)
-    gl.uniformMatrix4fv(m.uLightVP, false, lightVP)
-    gl.uniform3fv(m.uCamPos, camera.eye)
-    gl.uniform3fv(m.uCamTarget, center)
-    gl.uniform3f(m.uLightDir, lx, ly, lz)
-    gl.uniform3f(m.uBgColor, bgR, bgG, bgB)
-    gl.uniform1f(m.uNight, night)
-    gl.uniform1f(m.uGolden, 0)
-    gl.uniform1f(m.uDawn, 0)
-    gl.uniform1f(m.uDusk, 0)
-    gl.uniform1f(m.uSunSide, 1)
-    gl.uniform1f(m.uRimBoost, 1)
-    gl.uniform3fv(m.uKeyRadiance, KEY_RADIANCE)
-    gl.uniform1f(m.uShadowSoft, 1.15)
-    gl.uniform1f(m.uTime, time)
-    gl.uniform1f(m.uFogRange, Math.max(68, camera.dist * 3.8))
-    gl.uniform1f(m.uExposure, EXPOSURE)
-    gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, this.shadowTex)
-    gl.uniform1i(m.uShadowMap, 0)
-    gl.disable(gl.BLEND)
-    gl.depthMask(true)
-    lastVao = null
-    const draw = (item: DrawItem) => {
-      const mesh = this.meshes.get(item.mesh)
-      if (!mesh) return
-      if (mesh.vao !== lastVao) {
-        gl.bindVertexArray(mesh.vao)
-        lastVao = mesh.vao
-      }
-      gl.uniformMatrix4fv(m.uModel, false, item.model)
-      gl.uniform3fv(m.uBaseColor, item.color as number[])
-      gl.uniform3fv(m.uEmissive, item.emissive as number[])
-      gl.uniform1i(m.uMatType, item.matType)
-      gl.uniform1f(m.uAlpha, item.alpha)
-      gl.uniform1f(m.uExtra, item.extra)
-      gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0)
-    }
-    for (const item of this.opaque) draw(item)
-    if (this.transparent.length > 0) {
-      const [ex, ey, ez] = camera.eye
-      const d2 = (mm: Mat4) =>
-        ((mm[12] ?? 0) - ex) ** 2 + ((mm[13] ?? 0) - ey) ** 2 + ((mm[14] ?? 0) - ez) ** 2
-      this.transparent.sort((a, b) => d2(b.model) - d2(a.model))
-      gl.enable(gl.BLEND)
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-      gl.depthMask(false)
-      gl.disable(gl.CULL_FACE)
-      for (const item of this.transparent) draw(item)
-      gl.depthMask(true)
-      gl.disable(gl.BLEND)
-      gl.enable(gl.CULL_FACE)
-    }
+    if (targets.post) this.postProcess(camera, targets.scene, targets.post, width, height, time, night)
+    else
+      this.pass('copy', null, (u) => {
+        ;(u.uSrc as { value: unknown }).value = targets.scene.texture
+      })
+  }
 
-    if (targets.post && this.post)
-      this.postProcess(camera, targets.post, this.post, width, height, time, night)
-    else if (targets.resolve) {
-      const blit = (from: WebGLFramebuffer, to: WebGLFramebuffer | null) => {
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from)
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to)
-        gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST)
-      }
-      blit(targets.msFbo, targets.resolve.fbo)
-      blit(targets.resolve.fbo, null)
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
-    }
-    gl.bindVertexArray(null)
+  private pass(
+    name: PostName,
+    target: WebGLRenderTarget | null,
+    setup: (u: Record<string, { value: unknown }>) => void,
+  ) {
+    const mat = this.post[name]
+    setup(mat.uniforms)
+    this.quad.material = mat
+    this.three.setRenderTarget(target)
+    this.three.render(this.quadScene, this.camera)
   }
 
   private postProcess(
     camera: SpringCamera,
+    scene: WebGLRenderTarget,
     t: NonNullable<Targets['post']>,
-    P: NonNullable<CleanroomRenderer['post']>,
     width: number,
     height: number,
     time: number,
     night: number,
   ) {
-    const gl = this.gl
-    const targets = this.targets as Targets
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, targets.msFbo)
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.scene.fbo)
-    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR)
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.depth.fbo)
-    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.DEPTH_BUFFER_BIT, gl.NEAREST)
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
-    gl.disable(gl.DEPTH_TEST)
-    gl.disable(gl.BLEND)
-    gl.disable(gl.CULL_FACE)
-    gl.depthMask(false)
-    gl.bindVertexArray(this.emptyVao)
-
-    const pass = <K extends string>(
-      p: PostPass<K>,
-      target: Target | null,
-      w: number,
-      h: number,
-      setup: (l: Locations<K>) => void,
-    ) => {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null)
-      gl.viewport(0, 0, w, h)
-      gl.useProgram(p.prog)
-      setup(p.loc)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-    }
-    const bind = (unit: number, tex: WebGLTexture, loc: WebGLUniformLocation | null) => {
-      gl.activeTexture(gl.TEXTURE0 + unit)
-      gl.bindTexture(gl.TEXTURE_2D, tex)
-      gl.uniform1i(loc, unit)
-    }
-
+    const tex = (target: WebGLRenderTarget): Texture => target.texture
     const invProj = mat4Invert(camera.proj) ?? mat4Identity()
-    const projScale = t.ao.h / (2 * Math.tan((camera.fovDeg * Math.PI) / 360))
+    const projScale = t.ao.height / (2 * Math.tan((camera.fovDeg * Math.PI) / 360))
     const radius = Math.min(0.65, Math.max(0.18, camera.dist * 0.015))
-    pass(P.ssao, t.ao, t.ao.w, t.ao.h, (l) => {
-      bind(0, t.depth.tex, l.uDepth)
-      gl.uniformMatrix4fv(l.uInvProj, false, invProj)
-      gl.uniform2f(l.uRes, t.ao.w, t.ao.h)
-      gl.uniform1f(l.uProjScale, projScale)
-      gl.uniform1f(l.uRadius, radius)
-      gl.uniform1f(l.uIntensity, 0.55)
-      gl.uniform1f(l.uBias, radius * 0.12)
+    const v = (u: Record<string, { value: unknown }>, k: string, value: unknown) => {
+      ;(u[k] as { value: unknown }).value = value
+    }
+    this.pass('ssao', t.ao, (u) => {
+      v(u, 'uDepth', scene.depthTexture)
+      v(u, 'uInvProj', invProj)
+      v(u, 'uRes', [t.ao.width, t.ao.height])
+      v(u, 'uProjScale', projScale)
+      v(u, 'uRadius', radius)
+      v(u, 'uBias', radius * 0.12)
     })
-    pass(P.aoBlur, t.aoTmp, t.ao.w, t.ao.h, (l) => {
-      bind(0, t.ao.tex, l.uSrc)
-      gl.uniform2f(l.uDir, 1 / t.ao.w, 0)
-    })
-    pass(P.aoBlur, t.ao, t.ao.w, t.ao.h, (l) => {
-      bind(0, t.aoTmp.tex, l.uSrc)
-      gl.uniform2f(l.uDir, 0, 1 / t.ao.h)
-    })
-    pass(P.bright, t.bA, t.bA.w, t.bA.h, (l) => {
-      bind(0, t.scene.tex, l.uSrc)
-      gl.uniform2f(l.uTexel, 1 / width, 1 / height)
-      gl.uniform1f(l.uThreshold, 1.45)
-    })
-    const blur2 = (src: Target, tmp: Target) => {
-      pass(P.blur, tmp, src.w, src.h, (l) => {
-        bind(0, src.tex, l.uSrc)
-        gl.uniform2f(l.uDir, 1 / src.w, 0)
+    const blurAO = (src: WebGLRenderTarget, dst: WebGLRenderTarget, dir: [number, number]) =>
+      this.pass('aoBlur', dst, (u) => {
+        v(u, 'uSrc', tex(src))
+        v(u, 'uDir', dir)
       })
-      pass(P.blur, src, src.w, src.h, (l) => {
-        bind(0, tmp.tex, l.uSrc)
-        gl.uniform2f(l.uDir, 0, 1 / src.h)
+    blurAO(t.ao, t.aoTmp, [1 / t.ao.width, 0])
+    blurAO(t.aoTmp, t.ao, [0, 1 / t.ao.height])
+    this.pass('bright', t.bA, (u) => {
+      v(u, 'uSrc', tex(scene))
+      v(u, 'uTexel', [1 / width, 1 / height])
+    })
+    const blur = (src: WebGLRenderTarget, dst: WebGLRenderTarget, dir: [number, number]) =>
+      this.pass('blur', dst, (u) => {
+        v(u, 'uSrc', tex(src))
+        v(u, 'uDir', dir)
       })
+    const blur2 = (src: WebGLRenderTarget, tmp: WebGLRenderTarget) => {
+      blur(src, tmp, [1 / src.width, 0])
+      blur(tmp, src, [0, 1 / src.height])
     }
     blur2(t.bA, t.bAt)
-    pass(P.blur, t.bB, t.bB.w, t.bB.h, (l) => {
-      bind(0, t.bA.tex, l.uSrc)
-      gl.uniform2f(l.uDir, 0.5 / t.bA.w, 0.5 / t.bA.h)
-    })
+    blur(t.bA, t.bB, [0.5 / t.bA.width, 0.5 / t.bA.height])
     blur2(t.bB, t.bBt)
     blur2(t.bB, t.bBt)
-    pass(P.composite, null, width, height, (l) => {
-      bind(0, t.scene.tex, l.uScene)
-      bind(1, t.ao.tex, l.uAO)
-      bind(2, t.bA.tex, l.uBloomA)
-      bind(3, t.bB.tex, l.uBloomB)
-      gl.uniform1f(l.uAOStrength, 0.62 + night * 0.16)
-      gl.uniform1f(l.uBloom, 0.28 + night * 0.22)
-      gl.uniform1f(l.uTime, time)
-      gl.uniform1f(l.uNight, night)
-      gl.uniform1f(l.uExposure, EXPOSURE)
+    this.pass('composite', null, (u) => {
+      v(u, 'uScene', tex(scene))
+      v(u, 'uAO', tex(t.ao))
+      v(u, 'uBloomA', tex(t.bA))
+      v(u, 'uBloomB', tex(t.bB))
+      v(u, 'uAOStrength', 0.62 + night * 0.16)
+      v(u, 'uBloom', 0.28 + night * 0.22)
+      v(u, 'uTime', time)
+      v(u, 'uNight', night)
     })
-    gl.depthMask(true)
-    gl.enable(gl.DEPTH_TEST)
   }
 
-  /** Frees every GPU object; the context itself is released by the controller. */
+  /** Frees every GPU object and releases the context. */
   dispose() {
-    const gl = this.gl
     this.deleteTargets()
     for (const name of [...this.meshes.keys()]) this.deleteMesh(name)
-    gl.deleteTexture(this.shadowTex)
-    gl.deleteFramebuffer(this.shadowFBO)
-    gl.deleteVertexArray(this.emptyVao)
-    gl.deleteProgram(this.shadowProg)
-    gl.deleteProgram(this.mainProg)
-    for (const p of Object.values(this.post ?? {})) gl.deleteProgram(p.prog)
+    this.shadow.depthTexture?.dispose()
+    this.shadow.dispose()
+    for (const m of [this.opaqueMat, this.transparentMat, this.shadowMat, ...Object.values(this.post)])
+      m.dispose()
+    this.quad.geometry.dispose()
+    this.three.dispose()
+    this.three.forceContextLoss()
   }
 }

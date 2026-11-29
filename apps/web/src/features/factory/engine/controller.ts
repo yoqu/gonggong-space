@@ -446,7 +446,6 @@ export class FactoryController {
     for (const off of this.cleanup) off()
     this.glb.dispose()
     this.renderer.dispose()
-    this.renderer.gl.getExtension('WEBGL_lose_context')?.loseContext()
     this.plates.dispose()
     this.canvas.remove()
   }
