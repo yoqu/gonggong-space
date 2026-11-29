@@ -8,6 +8,7 @@ import {
   mat4LookAt,
   mat4Mul,
   mat4Perspective,
+  projectWorldToScreen,
   screenToGround,
   type Vec3,
 } from './math'
@@ -75,8 +76,22 @@ export class SpringCamera {
 
   /** Zooms by `deltaY` (wheel units) toward the ground point under (x, y). */
   zoomAt(deltaY: number, x: number, y: number) {
+    this.zoomTo(this.goalDist * Math.exp(deltaY * 0.0011), x, y)
+  }
+
+  /** Pinch zoom: fingers spread `scale` times apart bring the camera that much closer, toward (x, y). */
+  pinch(scale: number, x: number, y: number) {
+    if (scale > 0) this.zoomTo(this.goalDist / scale, x, y)
+  }
+
+  /** Twist: turns the view with the fingers. */
+  twist(radians: number) {
+    this.goalYaw -= radians
+  }
+
+  private zoomTo(dist: number, x: number, y: number) {
     const prev = this.goalDist
-    const next = clamp(prev * Math.exp(deltaY * 0.0011), this.minDist, this.maxDist)
+    const next = clamp(dist, this.minDist, this.maxDist)
     this.goalDist = next
     const hit = this.ground(x, y)
     if (!hit) return
@@ -102,16 +117,37 @@ export class SpringCamera {
     }
   }
 
-  /** Frames a world XZ rectangle from the current yaw and pitch. */
+  /** Frames a world XZ rectangle from the current yaw and pitch: the nearest distance keeping its corners in view. */
   fit(b: Bounds2D, instant = false) {
-    const spanX = Math.max(8, b.maxX - b.minX)
-    const spanZ = Math.max(8, b.maxZ - b.minZ)
-    const halfTanV = Math.tan((this.fovDeg * Math.PI) / 360)
-    const halfTanH = halfTanV * Math.max(0.8, this.width / this.height)
-    const distH = (spanX * 0.52 * 1.12) / halfTanH
-    const distV = (spanZ * 0.55 * 1.12) / (halfTanV * Math.max(0.45, Math.sin(this.goalPitch)))
-    const dist = clamp(Math.max(distH, distV), 12, this.maxDist)
-    this.flyTo([(b.minX + b.maxX) * 0.5, 0.2, (b.minZ + b.maxZ) * 0.5], { dist, instant })
+    const target: Vec3 = [(b.minX + b.maxX) * 0.5, 0.2, (b.minZ + b.maxZ) * 0.5]
+    const margin = 0.05
+    const corners: Vec3[] = [
+      [b.minX, 0, b.minZ],
+      [b.maxX, 0, b.minZ],
+      [b.minX, 0, b.maxZ],
+      [b.maxX, 0, b.maxZ],
+    ]
+    const fits = (dist: number) => {
+      const { vp } = this.matrices(this.goalYaw, this.goalPitch, dist, target)
+      return corners.every((c) => {
+        const s = projectWorldToScreen(c, vp, this.width, this.height)
+        return (
+          !!s &&
+          s.x >= this.width * margin &&
+          s.x <= this.width * (1 - margin) &&
+          s.y >= this.height * margin &&
+          s.y <= this.height * (1 - margin)
+        )
+      })
+    }
+    let lo = this.minDist
+    let hi = this.maxDist
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2
+      if (fits(mid)) hi = mid
+      else lo = mid
+    }
+    this.flyTo(target, { dist: hi, instant })
   }
 
   ground(x: number, y: number): GroundHit | null {
@@ -135,16 +171,23 @@ export class SpringCamera {
     }
     this.width = Math.max(1, width)
     this.height = Math.max(1, height)
-    const cp = Math.cos(this.pitch)
-    const sp = Math.sin(this.pitch)
-    this.eye = [
-      this.target[0] + this.dist * cp * Math.sin(this.yaw),
-      this.target[1] + this.dist * sp,
-      this.target[2] + this.dist * cp * Math.cos(this.yaw),
-    ]
-    this.view = mat4LookAt(this.eye, this.target)
-    this.proj = mat4Perspective((this.fovDeg * Math.PI) / 180, this.width / this.height, this.near, this.far)
-    this.vp = mat4Mul(this.proj, this.view)
+    const m = this.matrices(this.yaw, this.pitch, this.dist, this.target)
+    this.eye = m.eye
+    this.view = m.view
+    this.proj = m.proj
+    this.vp = m.vp
     this.invVP = mat4Invert(this.vp) ?? mat4Identity()
+  }
+
+  private matrices(yaw: number, pitch: number, dist: number, target: Vec3) {
+    const cp = Math.cos(pitch)
+    const eye: Vec3 = [
+      target[0] + dist * cp * Math.sin(yaw),
+      target[1] + dist * Math.sin(pitch),
+      target[2] + dist * cp * Math.cos(yaw),
+    ]
+    const view = mat4LookAt(eye, target)
+    const proj = mat4Perspective((this.fovDeg * Math.PI) / 180, this.width / this.height, this.near, this.far)
+    return { eye, view, proj, vp: mat4Mul(proj, view) }
   }
 }

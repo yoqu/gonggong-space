@@ -1,5 +1,6 @@
 import type { FactoryFigure, FactoryModel, FactoryStation } from '../model'
 import { SpringCamera } from './camera'
+import { type Point, twoFinger } from './gesture'
 import { GlbLibrary } from './glbLoader'
 import { type CampusLayout, layoutCampus, pickGround } from './layout'
 import { projectWorldToScreen, type Vec3 } from './math'
@@ -29,8 +30,8 @@ const MAX_BOT_PLATES = 24
 const CLICK_SLOP = 5
 
 /**
- * Owns the renderer, camera and input of one canvas: pan (left drag), orbit (right / Alt / Shift drag), zoom (wheel
- * or pinch), hover plates and clicks. Draws on requestAnimationFrame while the page is visible.
+ * Owns the renderer, camera and input of one canvas: pan (left drag or one finger), orbit (right / Alt / Shift drag or
+ * two-finger twist), zoom (wheel, trackpad or two-finger pinch), hover plates and clicks. Draws on requestAnimationFrame while the page is visible.
  */
 export class FactoryController {
   private readonly canvas: HTMLCanvasElement
@@ -39,16 +40,23 @@ export class FactoryController {
   private readonly glb: GlbLibrary
   private layout: CampusLayout | null = null
   private owners: string[] = []
-  private fitted = false
+  /** Frames the campus whenever it changes until the viewer moves the camera themselves. */
+  private autoFit = true
+  private firstFit = true
+  private needsFit = false
   private night: number
   private targetNight: number
   private frame = 0
   private last = 0
   private hovered: FigurePick | null = null
   private hoveredGround: FactoryTarget | null = null
-  private readonly pointers = new Map<number, { x: number; y: number }>()
+  private readonly pointers = new Map<number, Point>()
   private drag: { mode: 'pan' | 'orbit'; x: number; y: number; startX: number; startY: number } | null = null
-  private pinch = 0
+  /** Two fingers down: their previous positions. */
+  private touchPair: [Point, Point] | null = null
+  /** A gesture took part in this touch: lifting the last finger is not a click. */
+  private gestured = false
+  private gestureScale = 1
   private readonly plates = new Map<string, HTMLElement>()
   private readonly cleanup: (() => void)[] = []
 
@@ -84,6 +92,19 @@ export class FactoryController {
     on(canvas, 'pointerleave', () => this.setHover(null, null))
     on(canvas, 'contextmenu', (e) => e.preventDefault())
     on(canvas, 'wheel', (e) => this.onWheel(e as WheelEvent), { passive: false })
+    // Safari reports trackpad pinch as gesture events (and would zoom the page); other browsers as ctrl+wheel.
+    on(canvas, 'gesturestart', (e) => {
+      e.preventDefault()
+      this.gestureScale = 1
+    })
+    on(canvas, 'gesturechange', (e) => {
+      e.preventDefault()
+      const g = e as Event & { scale: number; clientX: number; clientY: number }
+      const p = this.local(g)
+      this.userMoved()
+      this.camera.pinch(g.scale / this.gestureScale, p.x, p.y)
+      this.gestureScale = g.scale
+    })
     on(canvas, 'webglcontextlost', (e) => {
       e.preventDefault()
       this.stop()
@@ -98,11 +119,12 @@ export class FactoryController {
     this.owners = model.owners
     this.hovered = null
     this.hoveredGround = null
-    if (!this.fitted) {
-      this.camera.update(0.016, this.canvas.clientWidth, this.canvas.clientHeight)
-      this.camera.fit(this.layout.bounds, true)
-      this.fitted = true
-    }
+    if (this.autoFit) this.needsFit = true
+  }
+
+  private userMoved() {
+    this.autoFit = false
+    this.needsFit = false
   }
 
   setTheme(theme: 'light' | 'dark') {
@@ -129,6 +151,12 @@ export class FactoryController {
     const h = this.canvas.clientHeight
     if (!this.layout || w === 0 || h === 0) return
     const cam = this.camera
+    if (this.needsFit) {
+      cam.update(dt, w, h)
+      cam.fit(this.layout.bounds, this.firstFit)
+      this.firstFit = false
+      this.needsFit = false
+    }
     cam.update(dt, w, h)
     const time = now / 1000
     const r = this.renderer
@@ -153,14 +181,20 @@ export class FactoryController {
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
   }
 
+  private pair(): [Point, Point] | null {
+    const [a, b] = [...this.pointers.values()]
+    return a && b ? [a, b] : null
+  }
+
   private onDown(e: PointerEvent) {
     this.canvas.setPointerCapture(e.pointerId)
     const p = this.local(e)
+    if (this.pointers.size === 0) this.gestured = false
     this.pointers.set(e.pointerId, p)
-    if (this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }]
-      this.pinch = Math.hypot(a.x - b.x, a.y - b.y)
+    if (this.pointers.size >= 2) {
+      this.touchPair = this.pair()
       this.drag = null
+      this.gestured = true
       return
     }
     const orbit = e.button === 2 || e.altKey || e.shiftKey
@@ -169,31 +203,45 @@ export class FactoryController {
 
   private onMove(e: PointerEvent) {
     const p = this.local(e)
-    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p)
-    if (this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()] as [{ x: number; y: number }, { x: number; y: number }]
-      const dist = Math.hypot(a.x - b.x, a.y - b.y)
-      if (this.pinch > 0) this.camera.zoomAt((this.pinch - dist) * 4, (a.x + b.x) / 2, (a.y + b.y) / 2)
-      this.pinch = dist
+    if (!this.pointers.has(e.pointerId)) {
+      this.hoverAt(p.x, p.y)
+      return
+    }
+    this.pointers.set(e.pointerId, p)
+    const prev = this.touchPair
+    if (prev) {
+      const next = this.pair()
+      if (!next) return
+      const g = twoFinger(prev, next)
+      this.userMoved()
+      this.camera.pan(g.from.x, g.from.y, g.to.x, g.to.y)
+      this.camera.pinch(g.scale, g.to.x, g.to.y)
+      this.camera.twist(g.rotate)
+      this.touchPair = next
       return
     }
     const d = this.drag
-    if (d) {
-      if (d.mode === 'orbit') this.camera.orbit(p.x - d.x, p.y - d.y)
-      else this.camera.pan(d.x, d.y, p.x, p.y)
-      d.x = p.x
-      d.y = p.y
-      return
-    }
-    this.hoverAt(p.x, p.y)
+    if (!d) return
+    if (Math.hypot(p.x - d.startX, p.y - d.startY) >= CLICK_SLOP) this.userMoved()
+    if (d.mode === 'orbit') this.camera.orbit(p.x - d.x, p.y - d.y)
+    else this.camera.pan(d.x, d.y, p.x, p.y)
+    d.x = p.x
+    d.y = p.y
   }
 
   private onUp(e: PointerEvent, cancelled = false) {
     this.pointers.delete(e.pointerId)
-    if (this.pointers.size < 2) this.pinch = 0
     const d = this.drag
     this.drag = null
-    if (cancelled || !d) return
+    if (this.touchPair) {
+      this.touchPair = this.pointers.size >= 2 ? this.pair() : null
+      // The finger left behind keeps panning from where it is, without a jump.
+      const [rest] = this.pointers.values()
+      if (!this.touchPair && rest)
+        this.drag = { mode: 'pan', x: rest.x, y: rest.y, startX: rest.x, startY: rest.y }
+      return
+    }
+    if (cancelled || !d || this.gestured) return
     const p = this.local(e)
     if (Math.hypot(p.x - d.startX, p.y - d.startY) >= CLICK_SLOP) return
     const target = this.targetAt(p.x, p.y)
@@ -203,7 +251,10 @@ export class FactoryController {
   private onWheel(e: WheelEvent) {
     e.preventDefault()
     const p = this.local(e)
-    this.camera.zoomAt(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY, p.x, p.y)
+    this.userMoved()
+    // A trackpad pinch arrives as ctrl+wheel in small pixel steps.
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.ctrlKey ? e.deltaY * 8 : e.deltaY
+    this.camera.zoomAt(dy, p.x, p.y)
   }
 
   private targetAt(x: number, y: number): FactoryTarget | null {
