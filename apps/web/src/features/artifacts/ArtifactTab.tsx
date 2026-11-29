@@ -265,9 +265,10 @@ function PrototypeArtifactTab({
         openArtifact(copy.id, copy.title)
       })
   }
-  const rename = (next: string | null) => {
-    setRenaming(false)
-    if (next && next !== a.title) void attempt(() => renameArtifact(a.id, next))
+  const rename = async (next: string | null) => {
+    const saved = !next || next === a.title || (await attempt(() => renameArtifact(a.id, next)))
+    if (saved) setRenaming(false)
+    return saved
   }
 
   const versions = [...entry.versions].reverse()
@@ -379,7 +380,7 @@ function PrototypeArtifactTab({
               <button
                 type="button"
                 className="art-bar__title-btn"
-                title={t('点击修改名称')}
+                title={t('点击改名')}
                 onClick={() => setRenaming(true)}
               >
                 <span>{a.title}</span>
@@ -680,14 +681,24 @@ function Runner({ status, name }: { status: RunnerStatus; name: string | undefin
   )
 }
 
-/** The artifact's title, renamed in place: Enter saves, Esc or leaving cancels. */
-function TitleField({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+/**
+ * The artifact's title, renamed in place: Enter or leaving the field saves, Esc cancels. The field stays with the
+ * typed name until it is saved; a failed save keeps it there to try again.
+ */
+export function TitleField({
+  title,
+  onDone,
+}: {
+  title: string
+  /** `null`: cancelled. Resolves whether it is done (the field goes). */
+  onDone: (title: string | null) => Promise<boolean>
+}) {
   const [value, setValue] = useState(title)
   const done = useRef(false)
-  const finish = (next: string | null) => {
+  const finish = async (next: string | null) => {
     if (done.current) return
     done.current = true
-    onDone(next)
+    if (!(await onDone(next))) done.current = false
   }
   return (
     <input
@@ -701,14 +712,15 @@ function TitleField({ title, onDone }: { title: string; onDone: (title: string |
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229)
-          finish(value.trim() || null)
+          void finish(value.trim() || null)
         else if (e.key === 'Escape') {
           e.stopPropagation()
-          finish(null)
+          done.current = false
+          void finish(null)
         }
       }}
       // Leaving the field is done renaming (蒋庆 2026-11-27): no Enter needed.
-      onBlur={() => finish(value.trim() || null)}
+      onBlur={() => void finish(value.trim() || null)}
     />
   )
 }

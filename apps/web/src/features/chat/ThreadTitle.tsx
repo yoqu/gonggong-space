@@ -65,7 +65,7 @@ export function ThreadTitle({ root, readOnly }: { root: MessageDto | undefined; 
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
           e.preventDefault()
           void save()
         }

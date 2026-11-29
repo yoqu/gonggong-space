@@ -65,7 +65,6 @@ export default {
   水平居中: 'Center horizontally',
   靠右: 'To the right',
   靠左: 'To the left',
-  点击修改名称: 'Click to rename',
   等宽: 'Monospace',
   系统字体: 'System font',
   '苹方 / 微软雅黑': 'PingFang / Microsoft YaHei',
@@ -84,8 +83,7 @@ export default {
   拖动标题栏移动文档: 'Drag the header to move the doc',
   编辑文档: 'Edit document',
   还没有文档: 'No document yet',
-  '还没有文档。点右上角铅笔开始写，或让 AI 帮你写':
-    'No document yet. Click the pencil to write it, or have AI write it',
+  写文档: 'Write document',
   '页面文档 · {title}': 'Page doc · {title}',
   页面文档: 'Page doc',
   旧版本上的: 'on an earlier version',
@@ -94,7 +92,6 @@ export default {
     'Click the block this rule is about on the page, or choose "whole page" in the bar above',
   规则挂在: 'Rule on',
   规则说明: 'Rule',
-  '还没有规则。点「添加规则」后在页面上点选模块': 'No rules yet. Click "Add rule", then a block on the page',
   '页面规则（{n}）': 'Page rules ({n})',
   '第 {n} 条规则': 'Rule {n}',
 }

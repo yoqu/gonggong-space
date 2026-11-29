@@ -6,7 +6,7 @@ import { cx } from '../../lib/cx'
 import { Button, IconButton, Textarea, useLeaving } from '../../ui'
 import { Markdown } from '../chat/Markdown'
 import type { PageDocBox } from './geometry'
-import { type PageRulesProps, PageRulesSection } from './pageRules'
+import { type PageRulesProps, PageRulesSection, useSavedText } from './pageRules'
 
 /** Every page's document (docs/<id>.md) of the shown version, read once per version. */
 export function usePageDocs(
@@ -91,21 +91,26 @@ export function PageDocNode({
   onMove: (by: { dx: number; dy: number }, done: boolean) => void
 }) {
   const me = useSession((s) => s.user?.id ?? null)
-  /** A note's 删除 asks once more, in place. */
+  /** A note's 删除 asks once more, in place; a press anywhere else or Esc takes it back. */
   const [confirming, setConfirming] = useState<string | null>(null)
-  const { leaving, leave } = useLeaving()
-  const [editing, setEditing] = useState(start && canEdit && !md)
-  const [draft, setDraft] = useState(md)
+  const confirmRef = useRef<HTMLButtonElement | null>(null)
   useEffect(() => {
-    if (!editing) setDraft(md)
-  }, [md, editing])
-  const done = async () => {
-    setEditing(false)
-    if (draft === md || (await onSave(draft))) return
-    // Not saved: the typing stays, to try again.
-    setDraft(draft)
-    setEditing(true)
-  }
+    if (!confirming) return
+    const press = (e: PointerEvent) => {
+      if (!confirmRef.current?.contains(e.target as Node)) setConfirming(null)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirming(null)
+    }
+    document.addEventListener('pointerdown', press, true)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', press, true)
+      document.removeEventListener('keydown', key)
+    }
+  }, [confirming])
+  const { leaving, leave } = useLeaving()
+  const { editing, draft, setDraft, text, edit, done } = useSavedText(md, start && canEdit && !md, onSave)
   const open = notes.filter((n) => n.status === 'open')
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: keeps the canvas from panning or zooming while reading or typing
@@ -138,7 +143,7 @@ export function PageDocNode({
       >
         <strong>{t('页面文档')}</strong>
         <span className="art-pagedoc__file">{docFileOf(screenId)}</span>
-        {canEdit && !editing ? (
+        {canEdit && !editing && text.trim() ? (
           <>
             <Button
               size="small"
@@ -150,7 +155,7 @@ export function PageDocNode({
             >
               {t('AI 帮我写')}
             </Button>
-            <IconButton size="small" title={t('编辑文档')} onClick={() => setEditing(true)}>
+            <IconButton size="small" title={t('编辑文档')} onClick={edit}>
               {'pencil' as const}
             </IconButton>
           </>
@@ -175,11 +180,28 @@ export function PageDocNode({
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => void done()}
           />
-        ) : md.trim() ? (
-          <Markdown text={md} />
+        ) : text.trim() ? (
+          <Markdown text={text} />
         ) : (
           <p className="art-pagedoc__empty">
-            {canEdit ? t('还没有文档。点右上角铅笔开始写，或让 AI 帮你写') : t('还没有文档')}
+            {t('还没有文档')}
+            {canEdit ? (
+              <span className="art-pagedoc__acts">
+                <Button size="small" variant="plain" icon="pencil" onClick={edit}>
+                  {t('写文档')}
+                </Button>
+                <Button
+                  size="small"
+                  variant="plain"
+                  icon="sparkle"
+                  disabled={!!ai}
+                  title={ai ?? undefined}
+                  onClick={onAi}
+                >
+                  {t('AI 帮我写')}
+                </Button>
+              </span>
+            ) : null}
           </p>
         )}
         {rules ? <PageRulesSection rules={rules} canEdit={canEdit} /> : null}
@@ -241,8 +263,9 @@ export function PageDocNode({
                       {n.authorId === me ? (
                         confirming === n.id ? (
                           <Button
+                            ref={confirmRef}
                             size="small"
-                            variant="plain"
+                            variant="destructive"
                             onClick={() => leave(n.id, () => onDelete(n.id))}
                           >
                             {t('确认删除')}

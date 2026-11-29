@@ -546,7 +546,6 @@ export default {
   '已登录账号：{user}': 'Signed in as {user}',
   登录失败: 'Sign-in failed',
   一键打开终端登录: 'Open terminal to sign in',
-  '自动加载共工托管的 Node.js 与 Agent 路径': 'Preloads Gonggong-managed Node.js and Agent paths',
   打开终端登录: 'Open terminal to sign in',
   在桌面端一键登录: 'Sign in with Gonggong Desktop',
   '升级这台 Windows 电脑上的共工客户端后，也支持直接在网页端扫码登录':

@@ -353,11 +353,21 @@ export function AgentLoginDialog({
       if (onAddProvider) {
         list.push({ label: t('改用 API Key 供应商'), onClick: switchToProvider })
       }
+      list.push({ label: t('关闭#close'), onClick: handleClose })
       list.push({ label: t('重试'), variant: 'primary', onClick: () => void startAcpLogin() })
       return list
     }
 
     const list: ModalAction[] = []
+    if (supportsAcp) {
+      list.push({
+        label: t('返回'),
+        onClick: () => {
+          setPhase('idle')
+          setManualFallback(false)
+        },
+      })
+    }
     if (onAddProvider) {
       list.push({ label: t('改用 API Key 供应商'), onClick: switchToProvider })
     }
@@ -369,7 +379,11 @@ export function AgentLoginDialog({
         onClick: () => void handleManualRefresh(),
       })
     }
-    list.push({ label: t('完成'), variant: 'primary', onClick: handleClose })
+    list.push(
+      agentState?.loginState === 'logged_in'
+        ? { label: t('完成'), variant: 'primary', onClick: handleClose }
+        : { label: t('关闭#close'), onClick: handleClose },
+    )
     return list
   })()
 
@@ -479,11 +493,9 @@ export function AgentLoginDialog({
                   </span>
                   <span className="ag-login__error-body">{errorMsg}</span>
                   <div className="ag-login__alt-links">
-                    {isDesktop && loginDriver?.launchTerminal ? (
-                      <button type="button" className="mx-link" onClick={() => setManualFallback(true)}>
-                        {t('在终端中手动登录')}
-                      </button>
-                    ) : null}
+                    <button type="button" className="mx-link" onClick={() => setManualFallback(true)}>
+                      {t('在终端中手动登录')}
+                    </button>
                   </div>
                 </div>
               )}
@@ -500,7 +512,6 @@ export function AgentLoginDialog({
               <div className="ag-login__callout">
                 <span className="ag-login__callout-text">
                   <span className="mx-strong">{t('一键打开终端登录')}</span>
-                  <span className="mx-sub">{t('自动加载共工托管的 Node.js 与 Agent 路径')}</span>
                 </span>
                 <Button
                   variant="primary"

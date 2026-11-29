@@ -1,3 +1,4 @@
+import { parseRules } from '@gonggong/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
@@ -31,9 +32,9 @@ export interface PageRulesProps {
  * each block's rule is found by its number; a click outlines its block. Their Markdown is editable as a whole.
  */
 export function PageRulesSection({ rules, canEdit }: { rules: PageRulesProps; canEdit: boolean }) {
-  const list = rules.page?.rules ?? []
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(rules.page?.md ?? '')
+  const page = rules.page
+  const { editing, draft, setDraft, text, edit, done } = useSavedText(page?.md ?? '', false, rules.saveMd)
+  const list = text === (page?.md ?? '') ? (page?.rules ?? []) : parseRules(text).rules
   const items = useRef<(HTMLLIElement | null)[]>([])
   useEffect(() => {
     if (rules.selected !== null)
@@ -42,22 +43,17 @@ export function PageRulesSection({ rules, canEdit }: { rules: PageRulesProps; ca
         behavior: prefersReducedMotion() ? 'auto' : 'smooth',
       })
   }, [rules.selected])
-  const done = async () => {
-    setEditing(false)
-    if (draft === (rules.page?.md ?? '') || (await rules.saveMd(draft))) return
-    // Not saved: the typing stays, to try again.
-    setDraft(draft)
-    setEditing(true)
-  }
   return (
     <section className="art-pagedoc__rules" aria-label={t('页面规则')}>
       <header>
         <h4>{t('页面规则（{n}）', { n: list.length })}</h4>
         {canEdit && !editing ? (
           <span className="art-pagedoc__acts">
-            <Button size="small" variant="plain" icon="plus" onClick={rules.add}>
-              {t('添加规则')}
-            </Button>
+            {list.length ? (
+              <Button size="small" variant="plain" icon="plus" onClick={rules.add}>
+                {t('添加规则')}
+              </Button>
+            ) : null}
             <Button
               size="small"
               variant="plain"
@@ -69,15 +65,7 @@ export function PageRulesSection({ rules, canEdit }: { rules: PageRulesProps; ca
               {t('AI 补全')}
             </Button>
             {list.length ? (
-              <Button
-                size="small"
-                variant="plain"
-                icon="pencil"
-                onClick={() => {
-                  setDraft(rules.page?.md ?? '')
-                  setEditing(true)
-                }}
-              >
+              <Button size="small" variant="plain" icon="pencil" onClick={edit}>
                 {t('编辑')}
               </Button>
             ) : null}
@@ -127,11 +115,50 @@ export function PageRulesSection({ rules, canEdit }: { rules: PageRulesProps; ca
           ))}
         </ol>
       ) : (
-        <p className="art-pagedoc__empty">{t('还没有规则。点「添加规则」后在页面上点选模块')}</p>
+        <p className="art-pagedoc__empty">
+          {t('还没有规则')}
+          {canEdit && !rules.adding ? (
+            <span className="art-pagedoc__acts">
+              <Button size="small" variant="plain" icon="plus" onClick={rules.add}>
+                {t('添加规则')}
+              </Button>
+            </span>
+          ) : null}
+        </p>
       )}
       {rules.adding ? <AddRule rules={rules} n={list.length + 1} /> : null}
     </section>
   )
+}
+
+/**
+ * A Markdown editor's save: one per edit (完成 blurs the box first, both finish it), and the text just saved shows,
+ * and is what editing starts from, until a new `md` (its version, or another's edit) takes the place of the one it
+ * was saved over. A failed save goes back to the typing.
+ */
+export function useSavedText(md: string, startEditing: boolean, save: (text: string) => Promise<boolean>) {
+  const [editing, setEditing] = useState(startEditing)
+  const [draft, setDraft] = useState(md)
+  const [saved, setSaved] = useState<{ text: string; over: string } | null>(null)
+  const text = saved && saved.over === md ? saved.text : md
+  const open = useRef(editing)
+  const edit = () => {
+    open.current = true
+    setDraft(text)
+    setEditing(true)
+  }
+  const done = async () => {
+    if (!open.current) return
+    open.current = false
+    setEditing(false)
+    if (draft === text) return
+    setSaved({ text: draft, over: md })
+    if (await save(draft)) return
+    setSaved(null)
+    open.current = true
+    setEditing(true)
+  }
+  return { editing, draft, setDraft, text, edit, done }
 }
 
 function AddRule({ rules, n }: { rules: PageRulesProps; n: number }) {

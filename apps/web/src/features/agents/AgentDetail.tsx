@@ -8,7 +8,14 @@ import { AgentSettingsBox } from '../machines/AgentSettingsPanel'
 import { OfficialEditor } from '../machines/ProviderEditor'
 import { SwitchNote, switchLines, useProviderSwitch } from '../machines/providers'
 import { SaveStatus, useSaves } from '../machines/save'
-import { botProviderText, choiceValue, loginDisplay, machineDefault, parseChoice } from './model'
+import {
+  botProviderText,
+  choiceValue,
+  loginDisplay,
+  machineDefault,
+  needsOfficialLogin,
+  parseChoice,
+} from './model'
 import { ProviderModelPicker } from './ProviderModelPicker'
 import type { AgentBotRef, AgentLocal, AgentsSource } from './source'
 
@@ -150,7 +157,7 @@ export function AgentDetail({
                   login.state === 'logged_out' ? (
                     <span className="ag-value">
                       <Tag tone="orange">{login.text}</Tag>
-                      {onOpenLogin ? (
+                      {onOpenLogin && !needsOfficialLogin(a, view) ? (
                         <Button size="small" variant="primary" onClick={onOpenLogin}>
                           {t('去登录')}
                         </Button>
