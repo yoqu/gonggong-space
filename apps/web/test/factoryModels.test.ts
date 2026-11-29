@@ -7,11 +7,16 @@ import {
   type ParsedPart,
 } from '../src/features/factory/engine/glbLoader'
 import { mat4Mul, mat4Scale, mat4Translate } from '../src/features/factory/engine/math'
+import { PROP_KEYS, propUrl } from '../src/features/factory/engine/props'
 import { MAT } from '../src/features/factory/engine/renderer'
 
 describe('figurine models', () => {
   it('bundles every figurine so the build emits it under assets/', () => {
     for (const key of FIGURINE_KEYS) expect(modelUrl(key), key).toMatch(/\/[a-z-]+[^/]*\.glb(\?|$)/)
+  })
+
+  it('bundles every prop the scene draws', () => {
+    for (const key of PROP_KEYS) expect(propUrl(key), key).toMatch(/\/[a-zA-Z]+[^/]*\.glb(\?|$)/)
   })
 })
 

@@ -39,8 +39,15 @@ flat out vec3 vEmissive;
 flat out int vMatType;
 flat out float vAlpha;
 flat out float vExtra;
+#ifdef USE_MAP
+in vec2 uv;
+out vec2 vUv;
+#endif
 
 void main() {
+#ifdef USE_MAP
+  vUv = uv;
+#endif
   vBaseColor = aColor;
   vEmissive = aEmissive;
   vMatType = int(aParams.x + 0.5);
@@ -90,6 +97,11 @@ flat in float vExtra;
 #define uExtra vExtra
 
 uniform highp sampler2DShadow uShadowMap;
+#ifdef USE_MAP
+// A prop's base-color texture (sRGB values, linearized below like every base color).
+uniform sampler2D uMap;
+in vec2 vUv;
+#endif
 
 out vec4 fragColor;
 
@@ -179,11 +191,19 @@ void main() {
   }
 
   vec3 N = normalize(vNormal);
+#ifdef USE_MAP
+  // Props are double-sided (leaves): light the back of a face from its own side.
+  if (!gl_FrontFacing) N = -N;
+#endif
   vec3 V = normalize(uCamPos - vWorldPos);
   vec3 L = normalize(uLightDir);
   vec3 H = normalize(V + L);
 
+#ifdef USE_MAP
+  vec3 albedo = pow(uBaseColor * texture(uMap, vUv).rgb, vec3(2.2));
+#else
   vec3 albedo = pow(uBaseColor, vec3(2.2));
+#endif
   float metallic = 0.05;
   float roughness = 0.45;
   float clearcoat = 0.0;
@@ -487,6 +507,11 @@ void main() {
     albedo = clamp(albedo * mix(0.95, 1.04, mc), 0.015, 0.92);
     metallic = 0.0;
     roughness = clamp(0.72 + (mc - 0.5) * 0.06, 0.68, 0.78);
+  } else if (uMatType == 23) {
+    // Textured prop: its texture carries the detail; uExtra sets the roughness (default matte).
+    metallic = 0.0;
+    roughness = uExtra > 0.0 ? uExtra : 0.7;
+    wrapDiffuse = 0.2;
   }
 
   float NdotL = max(dot(N, L), 0.0);

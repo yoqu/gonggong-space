@@ -7,6 +7,7 @@ import { GlbLibrary } from './glbLoader'
 import { type CampusLayout, LOUNGE, layoutCampus, pickGround, placeOf } from './layout'
 import { projectWorldToScreen, type Vec3 } from './math'
 import { PlatePool, type PlateSpec } from './plates'
+import { loadProps } from './props'
 import { CleanroomRenderer, LIGHTING } from './renderer'
 import { drawCampus, type FigurePick, pickFigure, pickId } from './scene'
 
@@ -100,6 +101,7 @@ export class FactoryController {
       else this.opts.onPick(target)
     })
     this.glb = new GlbLibrary((name, geo) => this.renderer.uploadMesh(name, geo))
+    this.cleanup.push(loadProps((name, parts) => this.renderer.uploadProp(name, parts)))
     this.night = this.targetNight = LIGHTING[opts.theme].night
     const on = (el: EventTarget, type: string, fn: (e: Event) => void, options?: AddEventListenerOptions) => {
       el.addEventListener(type, fn, options)

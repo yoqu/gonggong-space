@@ -84,6 +84,8 @@ export const MAT = {
   CRYSTAL_GLASS: 20,
   BRUSHED_BRASS: 21,
   WORKSHOP_FLOOR: 22,
+  /** A textured prop (see props.ts); `extra` sets its roughness. */
+  PROP: 23,
 } as const
 
 export type MatType = (typeof MAT)[keyof typeof MAT]
@@ -157,6 +159,25 @@ interface MeshEntry {
   /** [0] for the opaque draws, then one per run of transparent draws. */
   batches: Batch[]
   used: number
+  /** A prop part's textured, double-sided materials. */
+  opaque?: RawShaderMaterial
+  shadow?: RawShaderMaterial
+}
+
+/** One textured part of a prop. */
+export interface PropPart {
+  geo: MeshData & { uvs: Float32Array }
+  /** Base color, uploaded as sRGB values (NoColorSpace): the shader linearizes it like every base color. */
+  map: Texture
+}
+
+function baseGeometry(geo: MeshData) {
+  const base = new BufferGeometry()
+  base.setAttribute('position', new BufferAttribute(geo.positions, 3))
+  base.setAttribute('normal', new BufferAttribute(geo.normals, 3))
+  base.setAttribute('aLocal', geo.locals ? new BufferAttribute(geo.locals, 3) : base.getAttribute('position'))
+  base.setIndex(new BufferAttribute(geo.indices, 1))
+  return base
 }
 
 type PostName = 'ssao' | 'aoBlur' | 'bright' | 'blur' | 'composite' | 'copy'
@@ -179,6 +200,7 @@ export class CleanroomRenderer implements DrawSink {
   readonly three: WebGLRenderer
   readonly hdr: boolean
   private readonly meshes = new Map<string, MeshEntry>()
+  private readonly props = new Map<string, string[]>()
   private readonly opaque: DrawItem[] = []
   private readonly transparent: DrawItem[] = []
   private readonly scene = new Scene()
@@ -237,33 +259,9 @@ export class CleanroomRenderer implements DrawSink {
       uExposure: { value: EXPOSURE },
       uShadowMap: { value: depth },
     }
-    const main = (transparent: boolean) =>
-      new RawShaderMaterial({
-        glslVersion: GLSL3,
-        vertexShader: MAIN_VS,
-        fragmentShader: MAIN_FS,
-        uniforms: this.uniforms,
-        defines: this.hdr ? {} : { LDR_OUTPUT: '' },
-        depthFunc: LessDepth,
-        side: transparent ? DoubleSide : FrontSide,
-        transparent,
-        depthWrite: !transparent,
-        ...(transparent && {
-          blending: CustomBlending,
-          blendSrc: SrcAlphaFactor,
-          blendDst: OneMinusSrcAlphaFactor,
-        }),
-      })
-    this.opaqueMat = main(false)
-    this.transparentMat = main(true)
-    this.shadowMat = new RawShaderMaterial({
-      glslVersion: GLSL3,
-      vertexShader: SHADOW_VS,
-      fragmentShader: SHADOW_FS,
-      uniforms: { uLightVP: this.uniforms.uLightVP as { value: unknown } },
-      depthFunc: LessDepth,
-      side: FrontSide,
-    })
+    this.opaqueMat = this.mainMaterial(false)
+    this.transparentMat = this.mainMaterial(true)
+    this.shadowMat = this.shadowMaterial(false)
 
     const pass = (fs: string, uniforms: Record<string, unknown>) =>
       new RawShaderMaterial({
@@ -309,6 +307,37 @@ export class CleanroomRenderer implements DrawSink {
     this.initMeshes()
   }
 
+  private mainMaterial(transparent: boolean, map?: Texture) {
+    return new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: MAIN_VS,
+      fragmentShader: MAIN_FS,
+      // A prop adds its texture; the shared uniform objects keep it in step with the frame.
+      uniforms: map ? { ...this.uniforms, uMap: { value: map } } : this.uniforms,
+      defines: { ...(!this.hdr && { LDR_OUTPUT: '' }), ...(map && { USE_MAP: '' }) },
+      depthFunc: LessDepth,
+      side: transparent || map ? DoubleSide : FrontSide,
+      transparent,
+      depthWrite: !transparent,
+      ...(transparent && {
+        blending: CustomBlending,
+        blendSrc: SrcAlphaFactor,
+        blendDst: OneMinusSrcAlphaFactor,
+      }),
+    })
+  }
+
+  private shadowMaterial(doubleSided: boolean) {
+    return new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: SHADOW_VS,
+      fragmentShader: SHADOW_FS,
+      uniforms: { uLightVP: this.uniforms.uLightVP as { value: unknown } },
+      depthFunc: LessDepth,
+      side: doubleSided ? DoubleSide : FrontSide,
+    })
+  }
+
   private initMeshes() {
     this.uploadMesh('plane', createPlane(1, 1))
     this.uploadMesh('slab', createChamferBox(1, 1, 1, 0.012))
@@ -331,15 +360,26 @@ export class CleanroomRenderer implements DrawSink {
 
   uploadMesh(name: string, geo: MeshData) {
     this.deleteMesh(name)
-    const base = new BufferGeometry()
-    base.setAttribute('position', new BufferAttribute(geo.positions, 3))
-    base.setAttribute('normal', new BufferAttribute(geo.normals, 3))
-    base.setAttribute(
-      'aLocal',
-      geo.locals ? new BufferAttribute(geo.locals, 3) : base.getAttribute('position'),
-    )
-    base.setIndex(new BufferAttribute(geo.indices, 1))
-    this.meshes.set(name, { base, batches: [], used: 0 })
+    this.meshes.set(name, { base: baseGeometry(geo), batches: [], used: 0 })
+  }
+
+  /** A textured prop drawn by its name (`add('prop:…', …)`): one mesh per textured part. */
+  uploadProp(name: string, parts: PropPart[]) {
+    for (const part of this.props.get(name) ?? []) this.deleteMesh(part)
+    const names = parts.map(({ geo, map }, i) => {
+      const part = `${name}#${i}`
+      const base = baseGeometry(geo)
+      base.setAttribute('uv', new BufferAttribute(geo.uvs, 2))
+      this.meshes.set(part, {
+        base,
+        batches: [],
+        used: 0,
+        opaque: this.mainMaterial(false, map),
+        shadow: this.shadowMaterial(true),
+      })
+      return part
+    })
+    this.props.set(name, names)
   }
 
   private deleteMesh(name: string) {
@@ -347,6 +387,9 @@ export class CleanroomRenderer implements DrawSink {
     if (!entry) return
     for (const b of entry.batches) b.geo.dispose()
     entry.base.dispose()
+    entry.opaque?.dispose()
+    entry.shadow?.dispose()
+    ;(entry.opaque?.uniforms.uMap?.value as Texture | undefined)?.dispose()
     this.meshes.delete(name)
   }
 
@@ -365,6 +408,11 @@ export class CleanroomRenderer implements DrawSink {
     extra = 0,
     castShadow = true,
   ) {
+    const parts = this.props.get(mesh)
+    if (parts) {
+      for (const part of parts) this.add(part, model, color, matType, emissive, alpha, extra, castShadow)
+      return
+    }
     const item = { mesh, model, color, matType, emissive, alpha, extra, castShadow }
     if (alpha < 0.99) this.transparent.push(item)
     else this.opaque.push(item)
@@ -431,7 +479,8 @@ export class CleanroomRenderer implements DrawSink {
     }
     b.count = items.length
     b.geo.instanceCount = items.length
-    b.obj.material = transparent ? this.transparentMat : this.opaqueMat
+    b.obj.material = transparent ? this.transparentMat : (entry.opaque ?? this.opaqueMat)
+    b.obj.userData.shadow = entry.shadow ?? this.shadowMat
     b.obj.visible = true
     this.scene.add(b.obj)
   }
@@ -560,12 +609,15 @@ export class CleanroomRenderer implements DrawSink {
     children.forEach((o, i) => {
       o.visible = i < opaqueCount
     })
-    this.scene.overrideMaterial = this.shadowMat
+    const lit = children.map((o) => (o as Mesh).material)
+    for (const o of children) (o as Mesh).material = o.userData.shadow
     three.setRenderTarget(this.shadow)
     three.clear(false, true, false)
     three.render(this.scene, this.camera)
-    this.scene.overrideMaterial = null
-    for (const o of children) o.visible = true
+    children.forEach((o, i) => {
+      ;(o as Mesh).material = lit[i] as RawShaderMaterial
+      o.visible = true
+    })
 
     const targets = this.ensureTargets(width, height)
     three.setRenderTarget(targets.scene)
