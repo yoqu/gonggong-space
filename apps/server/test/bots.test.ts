@@ -366,7 +366,9 @@ describe('agents.update', () => {
     ws.send(JSON.stringify({ t: 'hello', machine: { name: 'm', os: 'macos', arch: 'aarch64' }, ...hello }))
     expect(await box.next()).toMatchObject({ t: 'welcome' })
     // The online publish is async: let it land first, or it can arrive after the agents.update one.
-    await vi.waitFor(() => expect(botEvents(seen).at(-1)).toMatchObject({ id: bot.id, presence: 'agent_missing' }))
+    await vi.waitFor(() =>
+      expect(botEvents(seen).at(-1)).toMatchObject({ id: bot.id, presence: 'agent_missing' }),
+    )
     const presence = async () => (await wang.req('GET', `/api/bots/${bot.id}`)).json<BotDto>().presence
     expect(await presence()).toBe('agent_missing')
     seen.length = 0
