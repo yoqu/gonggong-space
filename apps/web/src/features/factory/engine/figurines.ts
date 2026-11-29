@@ -1,9 +1,10 @@
 import type { FigureStatus } from '../model'
 import { airAt } from './decorPlants'
-import type { GlbModel, Slot } from './glbLoader'
+import { FIGURE_SLOTS, type GlbModel, type Slot } from './glbLoader'
 import type { LoungeAction } from './layout'
 import {
   type Mat4,
+  mat4Identity,
   mat4Mul,
   mat4RotateX,
   mat4RotateY,
@@ -15,6 +16,8 @@ import {
   type Vec3,
 } from './math'
 import { type DrawSink, MAT } from './renderer'
+
+const IDENTITY = mat4Identity()
 
 /** Animated figurines: GLB parts posed per slot (Body / Arm_L / Arm_R / Leg_L / Leg_R / Accessory) plus status props. */
 
@@ -392,6 +395,11 @@ export function drawFigure(renderer: DrawSink, model: GlbModel | null, o: Figure
       root,
       mat4Mul(bodyAnim, pivotRot(pivots.Accessory ?? [0, 0.92, 0], 0, p.accSpin, 0, 0, p.accBob, 0)),
     ),
+  }
+  const row = renderer.figureRow(FIGURE_SLOTS.map((slot) => slotMatrices[slot]))
+  for (const body of model.bodies) {
+    const castShadow = body.cast === 'always' || (body.cast === 'high' && lod !== 'low')
+    renderer.add(body.mesh, IDENTITY, [1, 1, 1], MAT.FIGURINE, [0, 0, 0], 1, row, castShadow)
   }
   for (const part of model.parts) {
     const m = part.mat

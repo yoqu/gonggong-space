@@ -3,9 +3,11 @@ import {
   BufferGeometry,
   Camera,
   CustomBlending,
+  DataTexture,
   DepthTexture,
   DoubleSide,
   DynamicDrawUsage,
+  FloatType,
   FrontSide,
   GLSL3,
   HalfFloatType,
@@ -108,6 +110,8 @@ export interface DrawSink {
     extra?: number,
     castShadow?: boolean,
   ): void
+  /** Stores a figure's slot matrices (FIGURE_SLOTS order) for this frame; its batched meshes get the row as `extra`. */
+  figureRow(slots: readonly Mat4[]): number
 }
 
 interface DrawItem {
@@ -166,6 +170,8 @@ interface MeshEntry {
   opaque?: RawShaderMaterial
   shadow?: RawShaderMaterial
   depth?: RawShaderMaterial
+  /** Extra per-vertex attributes a batch shares with the base (a batched figure's slots and materials). */
+  perVertex?: string[]
 }
 
 /** One textured part of a prop. */
@@ -173,6 +179,21 @@ export interface PropPart {
   geo: MeshData & { uvs: Float32Array }
   /** Base color, uploaded as sRGB values (NoColorSpace): the shader linearizes it like every base color. */
   map: Texture
+}
+
+/** Texels per figure row: six slot matrices of four columns. */
+const SLOT_TEXELS = 24
+
+function slotTexture(data: Float32Array) {
+  const t = new DataTexture(data, SLOT_TEXELS, data.length / (SLOT_TEXELS * 4), RGBAFormat, FloatType)
+  t.minFilter = t.magFilter = NearestFilter
+  t.generateMipmaps = false
+  return t
+}
+
+function slotRows() {
+  const texture = slotTexture(new Float32Array(SLOT_TEXELS * 4 * 32))
+  return { texture, uniform: { value: texture as unknown }, rows: 0 }
 }
 
 function baseGeometry(geo: MeshData) {
@@ -217,6 +238,8 @@ export class CleanroomRenderer implements DrawSink {
   private readonly shadowMat: RawShaderMaterial
   private readonly depthMat: RawShaderMaterial
   private readonly depthVP: { value: unknown } = { value: mat4Identity() }
+  /** This frame's figure slot matrices, one figure per row. */
+  private readonly slots = slotRows()
   private readonly shadow: WebGLRenderTarget
   private readonly post: Record<PostName, RawShaderMaterial>
   private targets: Targets | null = null
@@ -314,14 +337,22 @@ export class CleanroomRenderer implements DrawSink {
     this.initMeshes()
   }
 
-  private mainMaterial(transparent: boolean, map?: Texture) {
+  /** A prop adds its texture, a batched figure the slot matrices; the shared uniform objects keep them in step. */
+  private mainMaterial(transparent: boolean, map?: Texture, figure = false) {
     return new RawShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: MAIN_VS,
       fragmentShader: MAIN_FS,
-      // A prop adds its texture; the shared uniform objects keep it in step with the frame.
-      uniforms: map ? { ...this.uniforms, uMap: { value: map } } : this.uniforms,
-      defines: { ...(!this.hdr && { LDR_OUTPUT: '' }), ...(map && { USE_MAP: '' }) },
+      uniforms: {
+        ...this.uniforms,
+        ...(map && { uMap: { value: map } }),
+        ...(figure && { uSlots: this.slots.uniform }),
+      },
+      defines: {
+        ...(!this.hdr && { LDR_OUTPUT: '' }),
+        ...(map && { USE_MAP: '' }),
+        ...(figure && { FIGURE: '' }),
+      },
       depthFunc: LessDepth,
       side: transparent || map ? DoubleSide : FrontSide,
       transparent,
@@ -335,13 +366,16 @@ export class CleanroomRenderer implements DrawSink {
   }
 
   /** Depth only: from the light (shadow casters), or from the camera (`camera`: every opaque draw). */
-  private shadowMaterial(doubleSided: boolean, camera = false) {
+  private shadowMaterial(doubleSided: boolean, camera = false, figure = false) {
     return new RawShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: SHADOW_VS,
       fragmentShader: SHADOW_FS,
-      uniforms: { uLightVP: camera ? this.depthVP : (this.uniforms.uLightVP as { value: unknown }) },
-      defines: camera ? { EVERY_INSTANCE: '' } : {},
+      uniforms: {
+        uLightVP: camera ? this.depthVP : (this.uniforms.uLightVP as { value: unknown }),
+        ...(figure && { uSlots: this.slots.uniform }),
+      },
+      defines: { ...(camera && { EVERY_INSTANCE: '' }), ...(figure && { FIGURE: '' }) },
       depthFunc: LessDepth,
       side: doubleSided ? DoubleSide : FrontSide,
     })
@@ -369,7 +403,42 @@ export class CleanroomRenderer implements DrawSink {
 
   uploadMesh(name: string, geo: MeshData) {
     this.deleteMesh(name)
-    this.meshes.set(name, { base: baseGeometry(geo), batches: [], used: 0 })
+    const base = baseGeometry(geo)
+    const fig = geo.figure
+    if (!fig) {
+      this.meshes.set(name, { base, batches: [], used: 0 })
+      return
+    }
+    base.setAttribute('aSlot', new BufferAttribute(fig.slots, 1))
+    base.setAttribute('aVColor', new BufferAttribute(fig.colors, 3))
+    base.setAttribute('aVEmissive', new BufferAttribute(fig.emissive, 3))
+    base.setAttribute('aVMat', new BufferAttribute(fig.mats, 1))
+    this.meshes.set(name, {
+      base,
+      batches: [],
+      used: 0,
+      opaque: this.mainMaterial(false, undefined, true),
+      shadow: this.shadowMaterial(false, false, true),
+      depth: this.shadowMaterial(false, true, true),
+      perVertex: ['aSlot', 'aVColor', 'aVEmissive', 'aVMat'],
+    })
+  }
+
+  figureRow(slots: readonly Mat4[]) {
+    const s = this.slots
+    const row = s.rows++
+    if (row >= s.texture.image.height) {
+      const grown = new Float32Array(SLOT_TEXELS * 4 * s.texture.image.height * 2)
+      grown.set(s.texture.image.data as Float32Array)
+      s.texture.dispose()
+      s.texture = slotTexture(grown)
+      s.uniform.value = s.texture
+    }
+    const data = s.texture.image.data as Float32Array
+    slots.forEach((m, i) => {
+      data.set(m, (row * SLOT_TEXELS + i * 4) * 4)
+    })
+    return row
   }
 
   /** A textured prop drawn by its name (`add('prop:…', …)`): one mesh per textured part. */
@@ -407,6 +476,7 @@ export class CleanroomRenderer implements DrawSink {
   beginFrame() {
     this.opaque.length = 0
     this.transparent.length = 0
+    this.slots.rows = 0
   }
 
   add(
@@ -441,6 +511,7 @@ export class CleanroomRenderer implements DrawSink {
     geo.setAttribute('position', entry.base.getAttribute('position'))
     geo.setAttribute('normal', entry.base.getAttribute('normal'))
     geo.setAttribute('aLocal', entry.base.getAttribute('aLocal'))
+    for (const name of entry.perVertex ?? []) geo.setAttribute(name, entry.base.getAttribute(name))
     const data = new InstancedInterleavedBuffer(new Float32Array(cap * STRIDE), STRIDE).setUsage(
       DynamicDrawUsage,
     )
@@ -514,8 +585,12 @@ export class CleanroomRenderer implements DrawSink {
       const d2 = (mm: Mat4) =>
         ((mm[12] ?? 0) - ex) ** 2 + ((mm[13] ?? 0) - ey) ** 2 + ((mm[14] ?? 0) - ez) ** 2
       this.transparent.sort((a, b) => d2(b.model) - d2(a.model))
+      // Floor decals (contact shadows, light pools) go first: whatever shares a pixel with the floor and lies
+      // farther is under it, so nothing see-through needs drawing before them. In their own back-to-front order
+      // they are one run of planes, one draw.
+      const decal = (it: DrawItem) => it.matType === MAT.SHADOW_BLOB || it.matType === MAT.GLOW_POOL
       let run: DrawItem[] = []
-      for (const it of this.transparent) {
+      for (const it of [...this.transparent.filter(decal), ...this.transparent.filter((it) => !decal(it))]) {
         if (run.length && run[0]?.mesh !== it.mesh) {
           this.push(run, true)
           run = []
@@ -552,17 +627,19 @@ export class CleanroomRenderer implements DrawSink {
     let post: Targets['post'] = null
     if (this.hdr) {
       const half = (n: number, s: number) => Math.max(1, n >> s)
+      // AO at the CSS pixel's half on any screen: a 2x screen's own half resolution would be twice the work.
+      const aoShift = window.devicePixelRatio >= 2 ? 2 : 1
       // SSAO reads its own half-resolution depth pass: resolving the MSAA depth costs far more (~5 ms at 2560 px).
-      const depthTexture = new DepthTexture(half(w, 1), half(h, 1), UnsignedIntType)
+      const depthTexture = new DepthTexture(half(w, aoShift), half(h, aoShift), UnsignedIntType)
       depthTexture.minFilter = depthTexture.magFilter = NearestFilter
       post = {
-        depth: new WebGLRenderTarget(half(w, 1), half(h, 1), {
+        depth: new WebGLRenderTarget(half(w, aoShift), half(h, aoShift), {
           format: RedFormat,
           depthTexture,
           generateMipmaps: false,
         }),
-        ao: color(half(w, 1), half(h, 1), RGFormat),
-        aoTmp: color(half(w, 1), half(h, 1), RGFormat),
+        ao: color(half(w, aoShift), half(h, aoShift), RGFormat),
+        aoTmp: color(half(w, aoShift), half(h, aoShift), RGFormat),
         bA: color(half(w, 2), half(h, 2)),
         bAt: color(half(w, 2), half(h, 2)),
         bB: color(half(w, 3), half(h, 3)),
@@ -612,6 +689,7 @@ export class CleanroomRenderer implements DrawSink {
       mat4LookAt(lightEye, center),
     )
     const opaqueCount = this.buildScene(camera.eye)
+    if (this.slots.rows) this.slots.texture.needsUpdate = true
     const u = this.uniforms
     const set = (k: string, value: unknown) => {
       ;(u[k] as { value: unknown }).value = value
@@ -743,6 +821,7 @@ export class CleanroomRenderer implements DrawSink {
     for (const name of [...this.meshes.keys()]) this.deleteMesh(name)
     this.shadow.depthTexture?.dispose()
     this.shadow.dispose()
+    this.slots.texture.dispose()
     for (const m of [
       this.opaqueMat,
       this.transparentMat,

@@ -47,6 +47,10 @@ const CHUNK_JSON = 0x4e4f534a
 const CHUNK_BIN = 0x004e4942
 
 export type Slot = 'Body' | 'Arm_L' | 'Arm_R' | 'Leg_L' | 'Leg_R' | 'Accessory'
+/** A figure's slot matrices go to the renderer in this order. */
+export const FIGURE_SLOTS: readonly Slot[] = ['Body', 'Arm_L', 'Arm_R', 'Leg_L', 'Leg_R', 'Accessory']
+/** Which opaque parts cast a shadow: all of them in close view, only the body shell from afar (lod low). */
+export type ShadowClass = 'always' | 'high' | 'none'
 
 export interface Box3 {
   minX: number
@@ -438,8 +442,62 @@ export function parseGLB(buffer: ArrayBuffer): ParsedGlb {
 export interface GlbModel {
   bounds: Box3
   slotPivots: Partial<Record<Slot, Vec3>>
-  /** One mesh per slot and material, its parts baked into the slot's space. */
+  /** The opaque parts as one mesh per shadow class, drawn with the figure's slot matrices. */
+  bodies: { mesh: string; cast: ShadowClass }[]
+  /** See-through parts, one mesh per slot and material (they are sorted with the scene's other glass). */
   parts: { mesh: string; slot: Slot; mat: GlbMaterial }[]
+}
+
+type Merged = ReturnType<typeof mergeParts>[number]
+
+const shadowClass = ({ slot, mat }: Merged): ShadowClass =>
+  mat.matType === MAT.EMISSIVE ? 'none' : slot === 'Body' && !mat.isEyeOrGlow ? 'always' : 'high'
+
+/**
+ * A figure's opaque parts joined per shadow class, each vertex carrying its slot and material: every figure of a
+ * model then draws in one instanced call per class whatever its pose. See-through parts stay apart.
+ */
+export function batchFigure(merged: Merged[]) {
+  const groups = new Map<ShadowClass, Merged[]>()
+  const parts: Merged[] = []
+  for (const m of merged) {
+    if (m.mat.alpha < 0.99) parts.push(m)
+    else groups.set(shadowClass(m), [...(groups.get(shadowClass(m)) ?? []), m])
+  }
+  const bodies = [...groups].map(([cast, group]) => {
+    const verts = group.reduce((n, g) => n + g.geometry.positions.length / 3, 0)
+    const tris = group.reduce((n, g) => n + g.geometry.indices.length, 0)
+    const geo = {
+      positions: new Float32Array(verts * 3),
+      normals: new Float32Array(verts * 3),
+      locals: new Float32Array(verts * 3),
+      indices: verts > 65535 ? new Uint32Array(tris) : new Uint16Array(tris),
+    }
+    const figure = {
+      slots: new Float32Array(verts),
+      colors: new Float32Array(verts * 3),
+      emissive: new Float32Array(verts * 3),
+      mats: new Float32Array(verts),
+    }
+    let v = 0
+    let t = 0
+    for (const { slot, mat, geometry: g } of group) {
+      const n = g.positions.length / 3
+      geo.positions.set(g.positions, v * 3)
+      geo.normals.set(g.normals, v * 3)
+      geo.locals.set(g.locals ?? g.positions, v * 3)
+      for (const idx of g.indices) geo.indices[t++] = idx + v
+      figure.slots.fill(FIGURE_SLOTS.indexOf(slot), v, v + n)
+      figure.mats.fill(mat.matType, v, v + n)
+      for (let i = v; i < v + n; i++) {
+        figure.colors.set(mat.color, i * 3)
+        figure.emissive.set(mat.emissive, i * 3)
+      }
+      v += n
+    }
+    return { cast, geometry: { ...geo, figure } }
+  })
+  return { bodies, parts }
 }
 
 /**
@@ -520,11 +578,18 @@ export class GlbLibrary {
         this.ready.set(key, {
           bounds: data.bounds,
           slotPivots: data.slotPivots,
-          parts: mergeParts(data.parts).map((part, i) => {
-            const mesh = `glb:${key}:${i}`
-            this.upload(mesh, part.geometry)
-            return { mesh, slot: part.slot, mat: part.mat }
-          }),
+          ...((batch) => ({
+            bodies: batch.bodies.map((body) => {
+              const mesh = `glb:${key}:${body.cast}`
+              this.upload(mesh, body.geometry)
+              return { mesh, cast: body.cast }
+            }),
+            parts: batch.parts.map((part, i) => {
+              const mesh = `glb:${key}:${i}`
+              this.upload(mesh, part.geometry)
+              return { mesh, slot: part.slot, mat: part.mat }
+            }),
+          }))(batchFigure(mergeParts(data.parts))),
         })
       })
     }

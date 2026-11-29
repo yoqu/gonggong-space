@@ -1,16 +1,42 @@
 // GLSL 3 sources from the factory-workbench design demo (docs/design/factory-workbench), hosted by three.js
 // RawShaderMaterials (which prepend `#version 300 es`). Per-draw values arrive as instance attributes.
+// FIGURE: a batched figure (glbLoader batchFigure). Each vertex carries its slot and material; each figure's six
+// slot matrices sit in one row of uSlots (aParams.z), four texels (columns) per matrix.
+const FIGURE_VS = `#ifdef FIGURE
+in float aSlot;
+in vec3 aVColor;
+in vec3 aVEmissive;
+in float aVMat;
+uniform highp sampler2D uSlots;
+mat4 slotMatrix(float row) {
+  ivec2 at = ivec2(int(aSlot + 0.5) * 4, int(row + 0.5));
+  return mat4(
+    texelFetch(uSlots, at, 0),
+    texelFetch(uSlots, at + ivec2(1, 0), 0),
+    texelFetch(uSlots, at + ivec2(2, 0), 0),
+    texelFetch(uSlots, at + ivec2(3, 0), 0)
+  );
+}
+#endif
+`
+
 export const SHADOW_VS = `in vec3 position;
 in mat4 aModel;
 in vec4 aParams;
 uniform mat4 uLightVP;
+${FIGURE_VS}
 void main() {
+#ifdef FIGURE
+  mat4 model = slotMatrix(aParams.z);
+#else
+  mat4 model = aModel;
+#endif
   // aParams.w: casts a shadow; others are moved outside the clip volume. EVERY_INSTANCE (the camera depth pass
   // for SSAO, uLightVP then being the camera's) keeps them all.
 #ifdef EVERY_INSTANCE
-  gl_Position = uLightVP * aModel * vec4(position, 1.0);
+  gl_Position = uLightVP * model * vec4(position, 1.0);
 #else
-  gl_Position = aParams.w > 0.5 ? uLightVP * aModel * vec4(position, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+  gl_Position = aParams.w > 0.5 ? uLightVP * model * vec4(position, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 #endif
 }
 `
@@ -48,20 +74,29 @@ flat out float vExtra;
 in vec2 uv;
 out vec2 vUv;
 #endif
-
+${FIGURE_VS}
 void main() {
 #ifdef USE_MAP
   vUv = uv;
 #endif
+#ifdef FIGURE
+  mat4 model = slotMatrix(aParams.z);
+  vBaseColor = aVColor;
+  vEmissive = aVEmissive;
+  vMatType = int(aVMat + 0.5);
+  vExtra = 0.0;
+#else
+  mat4 model = aModel;
   vBaseColor = aColor;
   vEmissive = aEmissive;
   vMatType = int(aParams.x + 0.5);
-  vAlpha = aParams.y;
   vExtra = aParams.z;
-  vec4 wp = aModel * vec4(position, 1.0);
+#endif
+  vAlpha = aParams.y;
+  vec4 wp = model * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   vLocalPos = aLocal;
-  vNormal = normalize(mat3(aModel) * normal);
+  vNormal = normalize(mat3(model) * normal);
   vShadowCoord = uLightVP * wp;
   gl_Position = uVP * wp;
 }

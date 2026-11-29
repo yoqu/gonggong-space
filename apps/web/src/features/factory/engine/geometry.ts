@@ -7,6 +7,8 @@ export interface MeshData {
   indices: Uint16Array | Uint32Array
   /** Positions the material patterns follow (`vLocalPos`) when they differ from `positions`. */
   locals?: Float32Array
+  /** A batched figure: each vertex's slot (index into FIGURE_SLOTS) and material. */
+  figure?: { slots: Float32Array; colors: Float32Array; emissive: Float32Array; mats: Float32Array }
 }
 
 type FaceMap = (u: number, v: number, w: number) => [number, number, number, number, number, number]
