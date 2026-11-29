@@ -6,6 +6,16 @@ import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { FactoryPage } from '../src/features/factory/FactoryPage'
 import { applyFactoryEvent, useFactoryData } from '../src/features/factory/store'
+import type { RunInspectorProps } from '../src/features/runs/RunInspector'
+import { realtime } from '../src/lib/realtime'
+
+const inspector = vi.hoisted(() => ({ props: null as RunInspectorProps | null }))
+vi.mock('../src/features/runs/RunInspector', () => ({
+  RunInspector: (p: RunInspectorProps) => {
+    inspector.props = p
+    return <div data-testid="inspector">{`${p.runId}:${p.view}`}</div>
+  },
+}))
 
 const me = { id: 'u1', name: '王磊', role: 'member' } as UserDto
 
@@ -62,6 +72,7 @@ beforeEach(() => {
     liveContexts: {},
   })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  inspector.props = null
 })
 
 afterEach(() => {
@@ -187,4 +198,74 @@ describe('FactoryPage', () => {
     act(() => applyFactoryEvent({ t: 'run.updated', run: run({ status: 'completed' }) } as never))
     expect(screen.queryByRole('button', { name: '退款对账' })).toBeNull()
   })
+
+  describe('FactoryPage drawer process', () => {
+    it('streams the selected run’s group while its process is shown, and stops on close, switch and leave', () => {
+      const focus = vi.spyOn(realtime, 'focus')
+      window.innerWidth = 1280
+      const { unmount } = show()
+      fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+      expect(screen.getByTestId('inspector').textContent).toBe('r1:process')
+      expect(focus).toHaveBeenLastCalledWith('g1')
+      fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '关闭' }))
+      expect(focus).toHaveBeenLastCalledWith(null)
+      fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+      expect(focus).toHaveBeenLastCalledWith('g1')
+      fireEvent.click(screen.getByRole('button', { name: '支付重构' }))
+      expect(focus).toHaveBeenLastCalledWith(null)
+      fireEvent.click(screen.getAllByRole('button', { name: /小王的 Claude/ })[0] as HTMLElement)
+      expect(focus).toHaveBeenLastCalledWith('g1')
+      unmount()
+      expect(focus).toHaveBeenLastCalledWith(null)
+    })
+
+    it('switches views in place and opens files in the group', () => {
+      window.innerWidth = 1280
+      show()
+      fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+      act(() => inspector.props?.onChange({ view: 'audit' }))
+      expect(screen.getByTestId('inspector').textContent).toBe('r1:audit')
+      act(() => inspector.props?.onChange({ view: 'diff', file: 'src/a.ts' }))
+      expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1&run=r1&file=src%2Fa.ts')
+    })
+
+    it('opens an earlier round’s diff in the group', () => {
+      window.innerWidth = 1280
+      show()
+      fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+      act(() => inspector.props?.onOpenRunDiff('r0', 'b.ts'))
+      expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1&run=r0&file=b.ts')
+    })
+
+    it('offers the bot’s other places of work, and a way back to the group it came from', () => {
+      useFactoryData.setState({ runs: [run({}), run({ id: 'r2', threadRootId: null })] })
+      window.innerWidth = 1280
+      show()
+      fireEvent.click(screen.getByRole('button', { name: '支付重构' }))
+      fireEvent.click(
+        within(screen.getByRole('complementary')).getAllByRole('button', {
+          name: /小王的 Claude/,
+        })[0] as HTMLElement,
+      )
+      const drawer = screen.getByRole('complementary')
+      expect(screen.getByTestId('inspector').textContent).toBe('r1:process')
+      fireEvent.click(within(drawer).getByRole('tab', { name: '主线' }))
+      expect(screen.getByTestId('inspector').textContent).toBe('r2:process')
+      fireEvent.click(within(drawer).getByRole('button', { name: '返回群' }))
+      expect(
+        within(screen.getByRole('complementary')).getByRole('heading', { name: '支付重构' }),
+      ).toBeTruthy()
+    })
+  })
+})
+
+it('numbers a bot’s places that share a title', () => {
+  useFactoryData.setState({ runs: [run({ threadRootId: null }), run({ id: 'r2', threadRootId: null })] })
+  window.innerWidth = 1280
+  show()
+  fireEvent.click(screen.getAllByRole('button', { name: /小王的 Claude/ })[0] as HTMLElement)
+  const drawer = screen.getByRole('complementary')
+  expect(within(drawer).getByRole('tab', { name: '主线 1' })).toBeTruthy()
+  fireEvent.click(within(drawer).getByRole('tab', { name: '主线 2' }))
+  expect(screen.getByTestId('inspector').textContent).toBe('r2:process')
 })

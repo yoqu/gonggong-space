@@ -1,10 +1,15 @@
+import { useEffect, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { Button, CloseButton, Tag } from '../../ui'
+import { realtime } from '../../lib/realtime'
+import { Button, CloseButton, Tabs, Tag } from '../../ui'
 import { BotAvatar } from '../bots/avatars'
+import { botStateText } from '../bots/model'
 import { stepText } from '../runs/mcp'
+import { RunInspector, type RunView } from '../runs/RunInspector'
+import { stationHref } from './adapter'
 import { stationTitle } from './FactoryFallbackList'
-import type { FactoryFigure, FactoryModel } from './model'
+import type { FactoryModel } from './model'
 import { allFigures, type FactorySelection, runSelection, selectionHref } from './selection'
 import { FIGURE_STATUS } from './summary'
 
@@ -16,7 +21,7 @@ interface Props {
   onOpen: (href: string) => void
 }
 
-/** The selection's side panel: what it does now, and the one explicit way into its chat. */
+/** The selection's side panel: a run's live process, a group's work or an idle bot, and one explicit way out. */
 export function FactoryDrawer({ selection, model, onSelect, onClose, onOpen }: Props) {
   const bot = useWorkspace((s) =>
     selection.kind === 'group' ? undefined : s.bots.find((b) => b.id === selection.botId),
@@ -42,13 +47,23 @@ export function FactoryDrawer({ selection, model, onSelect, onClose, onOpen }: P
         <h2 className="factory-drawer__title">{title}</h2>
         <CloseButton onClick={onClose} />
       </header>
-      <div className="factory-drawer__body">
-        {selection.kind === 'run' ? (
-          <RunSummary figure={allFigures(model).find((f) => f.runId === selection.runId)} />
-        ) : selection.kind === 'group' ? (
-          <GroupSummary model={model} groupId={selection.groupId} onSelect={onSelect} />
-        ) : null}
-      </div>
+      {selection.kind === 'run' ? (
+        <RunPanel
+          key={selection.runId}
+          selection={selection}
+          model={model}
+          onSelect={onSelect}
+          onOpen={onOpen}
+        />
+      ) : (
+        <div className="factory-drawer__body">
+          {selection.kind === 'group' ? (
+            <GroupSummary model={model} groupId={selection.groupId} onSelect={onSelect} />
+          ) : bot ? (
+            <Tag tone="gray">{[t('休闲'), botStateText(bot)].filter(Boolean).join(' · ')}</Tag>
+          ) : null}
+        </div>
+      )}
       <footer className="factory-drawer__foot">
         <Button variant="primary" icon="external" onClick={() => onOpen(selectionHref(selection))}>
           {selection.kind === 'bot' ? t('查看 Bot') : t('进入群聊')}
@@ -58,14 +73,85 @@ export function FactoryDrawer({ selection, model, onSelect, onClose, onOpen }: P
   )
 }
 
-function RunSummary({ figure }: { figure: FactoryFigure | undefined }) {
-  if (!figure) return <p className="factory-drawer__muted">{t('已结束')}</p>
-  const status = FIGURE_STATUS[figure.status]
-  const step = stepText(figure)
+/**
+ * A run's process, live: its group streams to this connection while shown (and stops when it goes, whatever made it
+ * go). The bot's other places of work sit above it; files open in the group.
+ */
+function RunPanel({
+  selection,
+  model,
+  onSelect,
+  onOpen,
+}: {
+  selection: Extract<FactorySelection, { kind: 'run' }>
+  model: FactoryModel
+  onSelect: (s: FactorySelection) => void
+  onOpen: (href: string) => void
+}) {
+  const { runId, groupId, botId, threadRootId, back } = selection
+  useEffect(() => {
+    realtime.focus(groupId)
+    return () => realtime.focus(null)
+  }, [groupId])
+  const [view, setView] = useState<RunView>('process')
+  const figure = allFigures(model).find((f) => f.runId === runId)
+  const places = model.workshops.flatMap((ws) =>
+    ws.stations.flatMap((s) =>
+      s.figures
+        .filter((f) => f.botId === botId)
+        .map((f) => ({
+          figure: f,
+          label: ws.id === groupId ? stationTitle(s) : `${ws.name} · ${stationTitle(s)}`,
+        })),
+    ),
+  )
+  // Several main-timeline runs share a title: number them.
+  const seen = new Map<string, number>()
+  for (const p of places) seen.set(p.label, (seen.get(p.label) ?? 0) + 1)
+  const nth = new Map<string, number>()
+  for (const p of places)
+    if ((seen.get(p.label) ?? 0) > 1) {
+      const n = (nth.get(p.label) ?? 0) + 1
+      nth.set(p.label, n)
+      p.label = `${p.label} ${n}`
+    }
+  const openFile = (run: string, path: string) =>
+    onOpen(`${stationHref(groupId, threadRootId, run)}&file=${encodeURIComponent(path)}`)
+  const step = figure ? stepText(figure) : ''
   return (
     <div className="factory-drawer__run">
-      <Tag tone={status.tone}>{status.label()}</Tag>
-      {step ? <p className="factory-drawer__step">{step}</p> : null}
+      {places.length > 1 ? (
+        <div className="factory-drawer__places">
+          <Tabs
+            size="sm"
+            value={runId}
+            items={places.map((p) => ({ value: p.figure.runId, label: p.label }))}
+            onChange={(id) => {
+              const p = places.find((x) => x.figure.runId === id)
+              if (p) onSelect(runSelection(p.figure, back))
+            }}
+          />
+        </div>
+      ) : null}
+      {figure ? (
+        <div className="factory-drawer__now">
+          <Tag tone={FIGURE_STATUS[figure.status].tone}>{FIGURE_STATUS[figure.status].label()}</Tag>
+          {step ? <span className="factory-drawer__step">{step}</span> : null}
+        </div>
+      ) : null}
+      <RunInspector
+        runId={runId}
+        view={view}
+        file={null}
+        active
+        onChange={(change) => {
+          if (change.file) openFile(runId, change.file)
+          else if (change.view) setView(change.view)
+        }}
+        onLocateFile={(_, path) => openFile(runId, path)}
+        onOpenLine={(_, path) => openFile(runId, path)}
+        onOpenRunDiff={openFile}
+      />
     </div>
   )
 }
