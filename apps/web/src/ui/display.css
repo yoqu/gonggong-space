@@ -11,6 +11,9 @@
   line-height: 16px;
   font-weight: 600;
   white-space: nowrap;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .ui-tag svg {
   width: 10px;
