@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { type AnimationEvent, useEffect, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { realtime } from '../../lib/realtime'
-import { Button, CloseButton, Tabs, Tag } from '../../ui'
+import { Button, CloseButton, type PresenceState, Tabs, Tag } from '../../ui'
 import { BotAvatar } from '../bots/avatars'
 import { botStateText } from '../bots/model'
 import { stepText } from '../runs/mcp'
@@ -10,11 +10,14 @@ import { RunInspector, type RunView } from '../runs/RunInspector'
 import { stationHref } from './adapter'
 import { stationTitle } from './FactoryFallbackList'
 import type { FactoryModel } from './model'
-import { allFigures, type FactorySelection, runSelection, selectionHref } from './selection'
+import { allFigures, type FactorySelection, runSelection, selectionHref, selectionKey } from './selection'
 import { FIGURE_STATUS } from './summary'
 
 interface Props {
   selection: FactorySelection
+  /** Closed while it plays its exit (usePresence). */
+  state: PresenceState
+  onAnimationEnd: (e: AnimationEvent) => void
   model: FactoryModel
   onSelect: (s: FactorySelection) => void
   onClose: () => void
@@ -22,7 +25,7 @@ interface Props {
 }
 
 /** The selection's side panel: a run's live process, a group's work or an idle bot, and one explicit way out. */
-export function FactoryDrawer({ selection, model, onSelect, onClose, onOpen }: Props) {
+export function FactoryDrawer({ selection, state, onAnimationEnd, model, onSelect, onClose, onOpen }: Props) {
   const bot = useWorkspace((s) =>
     selection.kind === 'group' ? undefined : s.bots.find((b) => b.id === selection.botId),
   )
@@ -30,8 +33,22 @@ export function FactoryDrawer({ selection, model, onSelect, onClose, onOpen }: P
     selection.kind === 'bot' ? undefined : s.groups.find((g) => g.id === selection.groupId),
   )
   const title = selection.kind === 'group' ? (group?.name ?? '') : (bot?.name ?? 'Bot')
+  // Content cross-fades on a switch inside the open drawer, not on the drawer's own entrance.
+  const key = selectionKey(selection)
+  const [first] = useState(key)
+  const [switched, setSwitched] = useState(false)
+  if (!switched && key !== first) setSwitched(true)
+  const swap = switched ? ' ui-panel-swap' : ''
+  const closed = state === 'closed'
   return (
-    <aside className="factory-drawer" aria-label={title}>
+    <aside
+      className="factory-drawer"
+      aria-label={title}
+      data-state={state}
+      aria-hidden={closed || undefined}
+      inert={closed}
+      onAnimationEnd={onAnimationEnd}
+    >
       <header className="factory-drawer__head">
         {selection.kind === 'run' && selection.back ? (
           <Button
@@ -50,13 +67,15 @@ export function FactoryDrawer({ selection, model, onSelect, onClose, onOpen }: P
       {selection.kind === 'run' ? (
         <RunPanel
           key={selection.runId}
+          className={swap}
+          live={!closed}
           selection={selection}
           model={model}
           onSelect={onSelect}
           onOpen={onOpen}
         />
       ) : (
-        <div className="factory-drawer__body">
+        <div key={key} className={`factory-drawer__body${swap && ' factory-drawer__fade'}`}>
           {selection.kind === 'group' ? (
             <GroupSummary model={model} groupId={selection.groupId} onSelect={onSelect} />
           ) : bot ? (
@@ -78,11 +97,16 @@ export function FactoryDrawer({ selection, model, onSelect, onClose, onOpen }: P
  * go). The bot's other places of work sit above it; files open in the group.
  */
 function RunPanel({
+  className,
+  live,
   selection,
   model,
   onSelect,
   onOpen,
 }: {
+  className: string
+  /** False while the drawer plays its exit: the stream stops at close, not when the panel is gone. */
+  live: boolean
   selection: Extract<FactorySelection, { kind: 'run' }>
   model: FactoryModel
   onSelect: (s: FactorySelection) => void
@@ -90,9 +114,10 @@ function RunPanel({
 }) {
   const { runId, groupId, botId, threadRootId, back } = selection
   useEffect(() => {
+    if (!live) return
     realtime.focus(groupId)
     return () => realtime.focus(null)
-  }, [groupId])
+  }, [groupId, live])
   const [view, setView] = useState<RunView>('process')
   const figure = allFigures(model).find((f) => f.runId === runId)
   const places = model.workshops.flatMap((ws) =>
@@ -119,7 +144,7 @@ function RunPanel({
     onOpen(`${stationHref(groupId, threadRootId, run)}&file=${encodeURIComponent(path)}`)
   const step = figure ? stepText(figure) : ''
   return (
-    <div className="factory-drawer__run">
+    <div className={`factory-drawer__run${className}`}>
       {places.length > 1 ? (
         <div className="factory-drawer__places">
           <Tabs
@@ -143,7 +168,7 @@ function RunPanel({
         runId={runId}
         view={view}
         file={null}
-        active
+        active={live}
         onChange={(change) => {
           if (change.file) openFile(runId, change.file)
           else if (change.view) setView(change.view)

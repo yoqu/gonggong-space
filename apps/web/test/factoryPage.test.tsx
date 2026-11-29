@@ -109,6 +109,33 @@ describe('FactoryPage', () => {
     expect(screen.queryByRole('complementary')).toBeNull()
   })
 
+  it('keeps the closing drawer mounted, hidden from AT, until its exit ends; switching keeps the same drawer', () => {
+    vi.useFakeTimers()
+    try {
+      window.innerWidth = 1280
+      show()
+      fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+      const drawer = screen.getByRole('complementary')
+      expect(drawer.dataset.state).toBe('open')
+      fireEvent.click(screen.getByRole('button', { name: '支付重构' }))
+      expect(screen.getByRole('complementary')).toBe(drawer)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(drawer.isConnected).toBe(true)
+      expect(drawer.dataset.state).toBe('closed')
+      expect(drawer.getAttribute('aria-hidden')).toBe('true')
+      act(() => vi.runAllTimers())
+      expect(drawer.isConnected).toBe(false)
+      // A run drawer stops following its run as it starts to leave.
+      fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+      expect(inspector.props?.active).toBe(true)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(inspector.props?.active).toBe(false)
+      act(() => vi.runAllTimers())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows idle bots in the drawer with their own way out', () => {
     window.innerWidth = 1280
     show()

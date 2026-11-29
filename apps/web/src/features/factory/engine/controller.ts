@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '../../../lib/motion'
 import { type FactoryFigure, type FactoryModel, type FactoryStation, figureAttention } from '../model'
 import { plateLevel, tallyWorkshop } from '../summary'
 import { SpringCamera } from './camera'
@@ -151,7 +152,10 @@ export class FactoryController {
     const at = this.layout && placeOf(this.layout, key)
     if (!at) return
     this.userMoved()
-    this.camera.flyTo([at.x, 0.4, at.z], { dist: Math.min(this.camera.goalDist, at.dist) })
+    this.camera.flyTo([at.x, 0.4, at.z], {
+      dist: Math.min(this.camera.goalDist, at.dist),
+      instant: prefersReducedMotion(),
+    })
   }
 
   /** Frames the whole campus again and lets it follow changes, as on first open. */
@@ -194,7 +198,7 @@ export class FactoryController {
       this.fitW = w
       this.fitH = h
       cam.update(dt, w, h)
-      cam.fit(this.layout.bounds, this.firstFit)
+      cam.fit(this.layout.bounds, this.firstFit || prefersReducedMotion())
       this.firstFit = false
       this.needsFit = false
     }

@@ -40,6 +40,8 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  /* Plates stack among themselves; none rises over the drawer that covers the stage on narrow screens. */
+  isolation: isolate;
 }
 .factory__canvas {
   display: block;
@@ -74,6 +76,28 @@
   pointer-events: auto;
   cursor: pointer;
   will-change: transform;
+  transition:
+    opacity var(--fade-in),
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    box-shadow var(--fade-fast);
+}
+/* Yielded to a stronger plate: fades while it follows its anchor and takes no clicks. */
+.factory-plate.is-off {
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--fade-out),
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    box-shadow var(--fade-fast);
+}
+/* Dropped from the frame (out of view, zoom level changed): nothing tracks it any more, so it goes at once. */
+.factory-plate.is-cut {
+  transition: none;
+}
+.factory-plate:not(.factory-plate--card, .factory-plate--alert, .is-selected):hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .factory-plate.is-selected,
 .factory-plate--card {
@@ -130,7 +154,7 @@
 .factory-plate__act.is-working,
 .factory-plate__act.is-subagents {
   background: var(--accent);
-  animation: factory-breathe 1.6s ease-in-out infinite;
+  animation: factory-breathe var(--pulse) infinite;
 }
 .factory-plate__dot.is-waiting,
 .factory-plate__act.is-approval {
@@ -251,6 +275,10 @@
   color: var(--label);
   font: inherit;
   cursor: pointer;
+  animation: ui-fade-in var(--fade-in);
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .factory-bar__latest:hover {
   background: var(--selection-fill);
@@ -261,7 +289,7 @@
   height: 7px;
   border-radius: 50%;
   background: var(--accent);
-  animation: factory-breathe 1.2s ease-in-out 3;
+  animation: factory-breathe var(--pulse) 3;
 }
 .factory-bar__name {
   flex: none;
@@ -309,6 +337,9 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .factory-list__head:hover,
 .factory-list__title:hover,
@@ -368,6 +399,7 @@
   flex: 1;
   min-height: 0;
   display: flex;
+  animation: ui-fade-in var(--fade-in);
 }
 
 .factory-drawer {
@@ -379,6 +411,26 @@
   min-height: 0;
   border-left: 1px solid var(--separator);
   background: var(--content-bg);
+}
+.factory-drawer[data-state="open"] {
+  --enter-x: 8px;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-smooth) ui-enter;
+}
+/* Leaving: out of flow at once so the campus takes the width back while the panel fades off over it. */
+.factory-drawer[data-state="closed"] {
+  --exit-x: 8px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  pointer-events: none;
+  animation: var(--fade-out) ui-exit forwards;
+}
+.factory-drawer__fade {
+  animation: ui-fade-in var(--fade-in);
 }
 @media (max-width: 760px) {
   .factory-drawer {
@@ -476,6 +528,9 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .factory-drawer__row:hover {
   background: var(--selection-fill);
@@ -498,4 +553,13 @@
 }
 .factory-list [aria-pressed="true"] {
   background: var(--selection-fill);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .factory-list__head:active,
+  .factory-list__title:active,
+  .factory-list__bot:active,
+  .factory-drawer__row:active,
+  .factory-bar__latest:active {
+    scale: var(--press-card);
+  }
 }

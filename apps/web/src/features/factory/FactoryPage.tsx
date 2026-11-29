@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/shallow'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { Button, EmptyState } from '../../ui'
+import { Button, EmptyState, usePresence } from '../../ui'
 import { TeamSwitcher } from '../teams/TeamSwitcher'
 import { buildFactory } from './adapter'
 import type { FactoryController, FactoryTarget } from './engine/controller'
@@ -46,6 +46,10 @@ export function FactoryPage() {
   const open = useCallback((href: string) => navigate(href), [navigate])
   const [selection, setSelection] = useState<FactorySelection | null>(null)
   const selected = selection && selectionKey(selection)
+  // The drawer leaves showing what it showed last.
+  const drawer = usePresence(!!selection, { timeout: 200 })
+  const [shown, setShown] = useState(selection)
+  if (selection && selection !== shown) setShown(selection)
   const onPick = useCallback(
     (target: FactoryTarget | null) => setSelection(target && selectionOf(target)),
     [],
@@ -77,7 +81,7 @@ export function FactoryPage() {
         <span className="factory__stats">{t('{working} 施工 · {idle} 休闲 · {groups} 活跃群', stats)}</span>
         <span className="spacer" />
         {pending.length ? (
-          <Button size="small" variant="primary" icon="bell" onClick={nextPending}>
+          <Button size="small" variant="primary" icon="bell" className="ui-pop-in" onClick={nextPending}>
             {t('待处理 {n} 项', { n: pending.length })}
           </Button>
         ) : null}
@@ -112,9 +116,11 @@ export function FactoryPage() {
             )}
             <FactoryStatusBar model={model} onSelect={setSelection} camera={glFailed ? null : controller} />
           </div>
-          {selection ? (
+          {drawer.mounted && shown ? (
             <FactoryDrawer
-              selection={selection}
+              selection={shown}
+              state={drawer.state}
+              onAnimationEnd={drawer.onAnimationEnd}
               model={model}
               onSelect={setSelection}
               onClose={() => setSelection(null)}

@@ -193,4 +193,14 @@ describe('FactoryController plates', () => {
     expect(plate?.textContent).toContain('读取 a.ts')
     expect(plate?.textContent).toContain('40%')
   })
+
+  it('jumps the camera instead of flying it under reduced motion', () => {
+    const camera = (c as unknown as { camera: { flyTo: (t: unknown, o: unknown) => void } }).camera
+    const fly = vi.spyOn(camera, 'flyTo')
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce') }))
+    c.setModel({ ...model, lounge: [{ botId: 'b1', name: 'Claude' }] } as unknown as FactoryModel)
+    frame?.(16)
+    c.focus('lounge')
+    expect(fly).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ instant: true }))
+  })
 })

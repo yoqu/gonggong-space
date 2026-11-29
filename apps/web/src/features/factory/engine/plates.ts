@@ -121,6 +121,14 @@ function fill(node: HTMLElement, spec: PlateSpec) {
   }
 }
 
+/** Off fades (`is-off`); `cut` (dropped from the frame, so no longer tracked) goes at once instead of trailing. */
+function setOff(s: Slot, off: boolean, cut = false) {
+  s.node.classList.toggle('is-cut', off && cut)
+  if (s.off === off) return
+  s.off = off
+  s.node.classList.toggle('is-off', off)
+}
+
 interface Slot {
   node: HTMLElement
   sig: string
@@ -131,11 +139,13 @@ interface Slot {
   y: number
   priority: number
   target: FactoryTarget | null
+  /** Faded out (`is-off`): kept in layout so it measures, and fades back in where it is next placed. */
+  off: boolean
 }
 
 /**
  * The DOM plates over the canvas, one element per key kept across frames: content is rebuilt (and measured) only when
- * it changes, positions every frame. Overlapping plates yield to higher priority ones.
+ * it changes, positions every frame. Overlapping plates yield to higher priority ones, fading rather than popping.
  */
 export class PlatePool {
   private readonly slots = new Map<string, Slot>()
@@ -178,12 +188,13 @@ export class PlatePool {
       const node = el('div', 'factory-plate')
       node.dataset.plate = key
       this.overlay.appendChild(node)
-      slot = { node, sig: '', w: 0, h: 0, x: 0, y: 0, priority: 0, target: null }
+      slot = { node, sig: '', w: 0, h: 0, x: 0, y: 0, priority: 0, target: null, off: true }
       this.slots.set(key, slot)
     }
     const sig = JSON.stringify(spec)
     if (slot.sig !== sig) {
       fill(slot.node, spec)
+      slot.node.classList.toggle('is-off', slot.off)
       slot.sig = sig
       slot.w = slot.node.offsetWidth
       slot.h = slot.node.offsetHeight
@@ -206,13 +217,13 @@ export class PlatePool {
       const covered =
         s.priority < PRIORITY.workshop &&
         taken.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)
-      s.node.hidden = covered
-      if (covered) continue
-      taken.push(box)
+      setOff(s, covered)
+      if (!covered) taken.push(box)
+      // A covered plate keeps following its anchor while it fades.
       s.node.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`
       s.node.style.zIndex = String(s.priority)
     }
-    for (const [key, s] of this.slots) if (!this.shown.has(key)) s.node.hidden = true
+    for (const [key, s] of this.slots) if (!this.shown.has(key)) setOff(s, true, true)
   }
 
   dispose() {
