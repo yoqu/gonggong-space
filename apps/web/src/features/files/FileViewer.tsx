@@ -15,7 +15,6 @@ import { useWorkspace } from '../../app/workspace'
 import { api, errorText } from '../../lib/api'
 import { copyWithToast } from '../../lib/clipboard'
 import { cx } from '../../lib/cx'
-import { ago, fullTime } from '../../lib/time'
 import {
   Button,
   EmptyState,
@@ -50,6 +49,7 @@ import { useGitStamp } from '../diff/useWorkspaceDiff'
 import { gitBase, gitUrls } from '../git/api'
 import { gitCommands } from '../git/commands'
 import { openTab } from '../workbench/open'
+import { type BlameLine, blameLines } from './blame'
 import { arrowsFree, clearEntering, enteringOf, type FileNav, scrollerAt } from './nav'
 import { type OfficeKind, OfficeView } from './OfficeView'
 import { PdfView } from './PdfView'
@@ -155,44 +155,6 @@ interface Heading {
 const level = (line: string) => (/ERROR|FAIL/.test(line) ? 'error' : /WARN/.test(line) ? 'warn' : null)
 
 /** Memoized: a file can hold up to 2 MB of text, split, highlighted and drawn line by line. */
-/** One line's annotation: its commit (null = not committed yet), whether it starts a run, the run's band. */
-interface BlameLine {
-  hash: string
-  shortHash: string
-  label: string
-  title: string
-  first: boolean
-  band: number
-  age: number | null
-}
-
-/** Git blame per line: runs of lines from one commit, labelled on their first line, banded alternately. */
-function blameLines(b: GitBlameDto): BlameLine[] {
-  const commits = new Map(b.commits.map((c) => [c.hash, c]))
-  const times = b.commits.map((c) => Date.parse(c.at)).sort((a, b) => a - b)
-  const out: BlameLine[] = []
-  b.ranges.forEach((r, band) => {
-    const c = commits.get(r.commit)
-    const label = c ? `${c.shortHash} ${c.author} ${ago(c.at)}` : t('未提交')
-    const title = c
-      ? `${c.subject}\n${c.author} <${c.email}> · ${fullTime(c.at)}\n${c.hash}`
-      : t('尚未提交的改动')
-    const at = c ? Date.parse(c.at) : 0
-    const age = c ? (at - (times[0] ?? at)) / Math.max(1, (times.at(-1) ?? at) - (times[0] ?? at)) : null
-    for (let i = 0; i < r.count; i++)
-      out[r.start - 1 + i] = {
-        hash: r.commit,
-        shortHash: c?.shortHash ?? '',
-        label,
-        title,
-        first: i === 0,
-        band,
-        age,
-      }
-  })
-  return out
-}
-
 /** The work tree's changes against HEAD, marked beside the line numbers as in IDEA's editor; each rolls back alone. */
 export interface FileChanges {
   marks: LineMark[]

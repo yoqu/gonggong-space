@@ -4,7 +4,7 @@
   "apps/web/src/features/artifacts/Canvas.tsx": 2288,
   "apps/web/src/features/artifacts/artifacts.css": 1888,
   "apps/web/src/features/chat/ChatView.tsx": 1031,
-  "apps/web/src/features/files/FileViewer.tsx": 1184,
+  "apps/web/src/features/files/FileViewer.tsx": 1153,
   "crates/gonggong/src/ask.rs": 1713,
   "crates/gonggong/src/engine.rs": 1347,
   "crates/gonggong/src/git.rs": 1632,
