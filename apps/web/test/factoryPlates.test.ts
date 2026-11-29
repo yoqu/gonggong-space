@@ -21,12 +21,12 @@ const lounge = { kind: 'lounge', idle: 6, overflow: 4 } as const
 const plate = (key: string) => overlay.querySelector<HTMLElement>(`[data-plate="${key}"]`)
 
 describe('PlatePool', () => {
-  it('keeps a new plate hidden until it is first placed', () => {
+  it('keeps a new plate off until it is first placed', () => {
     pool.begin()
     pool.put('lounge', lounge, null, 150, 100)
-    expect(plate('lounge')?.hidden).toBe(true)
+    expect(plate('lounge')?.classList.contains('is-off')).toBe(true)
     pool.end()
-    expect(plate('lounge')?.hidden).toBe(false)
+    expect(plate('lounge')?.classList.contains('is-off')).toBe(false)
   })
 
   it('keeps plates inside the view at its edges', () => {
