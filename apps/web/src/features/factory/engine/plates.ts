@@ -188,7 +188,6 @@ export class PlatePool {
     if (!slot) {
       const node = el('div', 'factory-plate')
       node.dataset.plate = key
-      node.hidden = true
       this.overlay.appendChild(node)
       slot = { node, sig: '', w: 0, h: 0, x: 0, y: 0, priority: 0, target: null, off: true }
       this.slots.set(key, slot)
@@ -218,7 +217,7 @@ export class PlatePool {
     for (const s of order) {
       const lo = s.w / 2 + EDGE
       const hi = width - s.w / 2 - EDGE
-      const x = hi < lo ? width / 2 : Math.min(Math.max(s.x, lo), hi)
+      const x = !width ? s.x : hi < lo ? width / 2 : Math.min(Math.max(s.x, lo), hi)
       const box = { l: x - s.w / 2, r: x + s.w / 2, t: s.y - s.h, b: s.y }
       const covered =
         s.priority < PRIORITY.workshop &&
