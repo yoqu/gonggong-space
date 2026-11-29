@@ -1,11 +1,13 @@
 import type { BotDto, GroupDto, RunDto, UserDto } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { useEffect } from 'react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { FactoryPage } from '../src/features/factory/FactoryPage'
+import { FactoryStatusBar } from '../src/features/factory/FactoryStatusBar'
+import type { FactoryModel } from '../src/features/factory/model'
 import { applyFactoryEvent, useFactoryData } from '../src/features/factory/store'
 import type { RunInspectorProps } from '../src/features/runs/RunInspector'
 import { realtime } from '../src/lib/realtime'
@@ -14,9 +16,24 @@ const inspector = vi.hoisted(() => ({ props: null as RunInspectorProps | null })
 vi.mock('../src/features/runs/RunInspector', () => ({
   RunInspector: (p: RunInspectorProps) => {
     inspector.props = p
-    return <div data-testid="inspector">{`${p.runId}:${p.view}`}</div>
+    return (
+      <div data-testid="inspector">
+        {`${p.runId}:${p.view}`}
+        <textarea aria-label="回答" />
+      </div>
+    )
   },
 }))
+
+const filter = vi.hoisted(() => ({ emptyMine: false }))
+vi.mock('../src/features/factory/summary', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/features/factory/summary')>()
+  return {
+    ...real,
+    onlyMine: (m: FactoryModel) =>
+      filter.emptyMine ? { ...m, workshops: [], lounge: [], idleOverflow: 0 } : real.onlyMine(m),
+  }
+})
 
 const me = { id: 'u1', name: '王磊', role: 'member' } as UserDto
 
@@ -27,6 +44,7 @@ const group = {
   mode: 'partition',
   pinned: false,
   liveRuns: [],
+  members: [],
 } as unknown as GroupDto
 const bots = [
   {
@@ -74,6 +92,7 @@ beforeEach(() => {
   })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   inspector.props = null
+  filter.emptyMine = false
 })
 
 afterEach(() => {
@@ -141,7 +160,9 @@ describe('FactoryPage', () => {
     show()
     fireEvent.click(screen.getByRole('button', { name: /Codex 助手/ }))
     expect(screen.getByTestId('where').textContent).toBe('/sandbox')
-    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '查看 Bot' }))
+    const drawer = screen.getByRole('complementary')
+    expect(within(drawer).getByText('空闲')).toBeTruthy()
+    fireEvent.click(within(drawer).getByRole('button', { name: '查看 Bot' }))
     expect(screen.getByTestId('where').textContent).toBe('/bot/b2')
   })
 
@@ -180,7 +201,7 @@ describe('FactoryPage', () => {
   it('sums up the campus in the header and narrows it to my bots', () => {
     window.innerWidth = 1280
     show()
-    expect(screen.getByText('1 施工 · 1 休闲 · 1 活跃群')).toBeTruthy()
+    expect(screen.getByText('1 工作中 · 1 空闲 · 1 活跃群')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '只看我的 Bot' }))
     expect(screen.queryByRole('button', { name: /Codex 助手/ })).toBeNull()
     expect(screen.getByRole('button', { name: /小王的 Claude/ })).toBeTruthy()
@@ -316,4 +337,116 @@ it('leaves the stream to the chat it opens, whatever order React runs the effect
   fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '进入群聊' }))
   expect(focus).toHaveBeenLastCalledWith('g1')
   expect(focus.mock.calls.map(([g]) => g)).toEqual(['g1', null, 'g1'])
+})
+
+describe('FactoryPage states', () => {
+  beforeEach(() => {
+    window.innerWidth = 1280
+  })
+
+  it('shows a spinner while the workspace loads', () => {
+    useWorkspace.setState({ loaded: false })
+    show()
+    expect(screen.getByRole('status', { name: '加载中' })).toBeTruthy()
+  })
+
+  it('says there is no bot yet and offers builders to make one', () => {
+    useWorkspace.setState({ bots: [] })
+    useFactoryData.setState({ runs: [] })
+    localStorage.setItem('gg.builder', '1')
+    show()
+    expect(screen.getByText('还没有 Bot')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '新建 Bot' }))
+    expect(screen.getByTestId('where').textContent).toBe('/machines')
+    localStorage.removeItem('gg.builder')
+  })
+
+  it('says my bots are quiet, not that there are none, when the filter leaves nothing', () => {
+    filter.emptyMine = true
+    localStorage.setItem('gg.builder', '1')
+    show()
+    fireEvent.click(screen.getByRole('button', { name: '只看我的 Bot' }))
+    expect(screen.queryByText('还没有 Bot')).toBeNull()
+    expect(screen.queryByRole('button', { name: '新建 Bot' })).toBeNull()
+    expect(screen.getByText('我的 Bot 暂无动态')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '显示全部' }))
+    expect(screen.getByRole('button', { name: /Codex 助手/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '只看我的 Bot' }).getAttribute('aria-pressed')).toBe('false')
+    localStorage.removeItem('gg.builder')
+  })
+
+  it('offers 只看我的 Bot only when some bot is mine', () => {
+    useWorkspace.setState({ bots: bots.map((b) => ({ ...b, ownerId: 'u2' })) })
+    show()
+    expect(screen.queryByRole('button', { name: '只看我的 Bot' })).toBeNull()
+  })
+
+  it('keeps the drawer open on Esc while typing in it', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '回答' }), { key: 'Escape' })
+    expect(screen.getByRole('complementary')).toBeTruthy()
+  })
+
+  it('takes back a selection when its card is clicked again', () => {
+    show()
+    const bot = screen.getByRole('button', { name: /小王的 Claude/ })
+    fireEvent.click(bot)
+    fireEvent.click(bot)
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(bot.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('comes back from the chat to the same selection and filter', () => {
+    function Back() {
+      const navigate = useNavigate()
+      return (
+        <button type="button" onClick={() => navigate(-1)}>
+          back
+        </button>
+      )
+    }
+    render(
+      <MemoryRouter initialEntries={['/sandbox']}>
+        <Routes>
+          <Route path="/sandbox" element={<FactoryPage />} />
+          <Route path="/g/:id" element={<Back />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '只看我的 Bot' }))
+    fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '进入群聊' }))
+    fireEvent.click(screen.getByRole('button', { name: 'back' }))
+    expect(within(screen.getByRole('complementary')).getByText('小王的 Claude')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '只看我的 Bot' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('gives phones a way back, since the app rail is not there', () => {
+    const onBack = vi.fn()
+    render(
+      <MemoryRouter initialEntries={['/sandbox']}>
+        <FactoryPage onBack={onBack} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '返回' }))
+    expect(onBack).toHaveBeenCalled()
+  })
+
+  it('shows no back button where the app rail is', () => {
+    show()
+    expect(screen.queryByRole('button', { name: '返回' })).toBeNull()
+  })
+
+  it('hides the lounge camera button when nobody idles', () => {
+    render(
+      <FactoryStatusBar
+        model={{ workshops: [], lounge: [], idleOverflow: 0, owners: [] }}
+        onSelect={() => {}}
+        camera={{ current: null }}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '全景' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '休闲区' })).toBeNull()
+  })
 })

@@ -417,7 +417,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           <MarketPage />
         ) : factory ? (
           <Suspense fallback={null}>
-            <FactoryPage />
+            <FactoryPage onBack={mobile ? () => navigate('/') : undefined} />
           </Suspense>
         ) : threads ? (
           <ThreadInbox onBack={mobile ? () => navigate('/') : undefined} />
@@ -426,7 +426,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
         ) : later ? (
           <LaterPage onBack={mobile ? () => navigate('/') : undefined} />
         ) : works ? (
-          <WorksPage />
+          <WorksPage onBack={mobile ? () => navigate('/') : undefined} />
         ) : machineId ? (
           openMachine ? (
             <Suspense fallback={null}>

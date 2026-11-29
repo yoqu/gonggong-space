@@ -79,7 +79,7 @@ export function FactoryDrawer({ selection, state, onAnimationEnd, model, onSelec
           {selection.kind === 'group' ? (
             <GroupSummary model={model} groupId={selection.groupId} onSelect={onSelect} />
           ) : bot ? (
-            <Tag tone="gray">{[t('休闲'), botStateText(bot)].filter(Boolean).join(' · ')}</Tag>
+            <Tag tone="gray">{[t('空闲'), botStateText(bot)].filter(Boolean).join(' · ')}</Tag>
           ) : null}
         </div>
       )}

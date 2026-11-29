@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useRef } from 'react'
 import { type ControllerOptions, FactoryController } from './engine/controller'
+import { layoutCampus, placeOf } from './engine/layout'
 import type { FactoryModel } from './model'
 
 interface Props extends Omit<ControllerOptions, 'onLost'> {
@@ -12,6 +13,13 @@ interface Props extends Omit<ControllerOptions, 'onLost'> {
   onUnavailable: () => void
 }
 
+function flyWhenPlaced(c: FactoryController | null, model: FactoryModel, pending: RefObject<string | null>) {
+  const key = pending.current
+  if (!c || !key || !placeOf(layoutCampus(model), key)) return
+  pending.current = null
+  c.focus(key)
+}
+
 /** The 3D campus: the engine adds its canvas here and keeps the DOM name plates above it. */
 export function FactoryStage({ model, selected, controllerRef, theme, onPick, onUnavailable }: Props) {
   const stageRef = useRef<HTMLDivElement>(null)
@@ -19,6 +27,8 @@ export function FactoryStage({ model, selected, controllerRef, theme, onPick, on
   const controller = useRef<FactoryController | null>(null)
   const latest = useRef({ onPick, onUnavailable, model, theme, controllerRef })
   latest.current = { onPick, onUnavailable, model, theme, controllerRef }
+  /** A selection not yet flown to because its place isn't on the campus yet (e.g. restored before the runs load). */
+  const unfocused = useRef<string | null>(null)
 
   useEffect(() => {
     const stage = stageRef.current
@@ -47,11 +57,15 @@ export function FactoryStage({ model, selected, controllerRef, theme, onPick, on
     }
   }, [])
 
-  useEffect(() => controller.current?.setModel(model), [model])
+  useEffect(() => {
+    controller.current?.setModel(model)
+    flyWhenPlaced(controller.current, model, unfocused)
+  }, [model])
   useEffect(() => controller.current?.setTheme(theme), [theme])
   useEffect(() => {
     controller.current?.setSelected(selected)
-    if (selected) controller.current?.focus(selected)
+    unfocused.current = selected
+    flyWhenPlaced(controller.current, latest.current.model, unfocused)
   }, [selected])
 
   return (

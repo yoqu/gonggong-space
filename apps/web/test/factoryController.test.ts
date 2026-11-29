@@ -166,7 +166,7 @@ describe('FactoryController plates', () => {
     frame?.(16)
     const plate = stage.querySelector<HTMLElement>('[data-plate="w:g1"]')
     expect(plate?.textContent).toContain('支付重构')
-    expect(plate?.textContent).toContain('1 施工')
+    expect(plate?.textContent).toContain('1 工作中')
     frame?.(32)
     expect(stage.querySelector('[data-plate="w:g1"]')).toBe(plate)
     plate?.dispatchEvent(new MouseEvent('click', { bubbles: true }))

@@ -66,8 +66,8 @@ describe('workshop tally', () => {
       ]),
     )
     expect(tally).toEqual({ working: 2, waiting: 2, failing: 1, planDone: 3, planTotal: 6 })
-    expect(tallyText(tally)).toBe('2 施工 · 2 待审 · 1 异常')
-    expect(tallyText({ working: 1, waiting: 0, failing: 0, planDone: 0, planTotal: 0 })).toBe('1 施工')
+    expect(tallyText(tally)).toBe('2 工作中 · 2 待处理 · 1 异常')
+    expect(tallyText({ working: 1, waiting: 0, failing: 0, planDone: 0, planTotal: 0 })).toBe('1 工作中')
   })
 })
 

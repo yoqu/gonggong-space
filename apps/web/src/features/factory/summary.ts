@@ -36,8 +36,8 @@ export function tallyWorkshop(ws: FactoryWorkshop): WorkshopTally {
 
 export const tallyText = (x: WorkshopTally) =>
   [
-    x.working ? t('{n} 施工', { n: x.working }) : '',
-    x.waiting ? t('{n} 待审', { n: x.waiting }) : '',
+    x.working ? t('{n} 工作中', { n: x.working }) : '',
+    x.waiting ? t('{n} 待处理', { n: x.waiting }) : '',
     x.failing ? t('{n} 异常', { n: x.failing }) : '',
   ]
     .filter(Boolean)

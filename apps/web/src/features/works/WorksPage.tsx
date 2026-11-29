@@ -156,7 +156,7 @@ const COVERS = 6
 const coverOf = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % COVERS
 
 /** 作品: every artifact I may open in the current team; `/works/:artifactId` views a read-only one. */
-export function WorksPage() {
+export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   const { artifactId } = useParams()
   const navigate = useNavigate()
   const me = useSession((s) => s.user?.id)
@@ -243,6 +243,11 @@ export function WorksPage() {
   return (
     <section className="works" aria-label={t('作品')}>
       <header className="works__head">
+        {onBack ? (
+          <button type="button" className="pn-chathead__back" aria-label={t('返回')} onClick={onBack}>
+            <Icon name="chevron-left" size={20} weight={1.8} />
+          </button>
+        ) : null}
         <TeamSwitcher redirectPath="/works" />
         <h1 className="works__title">{t('作品')}</h1>
         {list?.length ? <span className="works__count">{list.length}</span> : null}

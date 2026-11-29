@@ -151,6 +151,20 @@ afterEach(() => vi.unstubAllGlobals())
 
 const where = () => screen.getAllByTestId('where').map((x) => x.textContent)
 
+describe('作品 on a phone', () => {
+  it('gives a way back, since the app rail is not there', async () => {
+    mockApi({ 'GET /works/groups': GROUPS, 'GET /works': [] })
+    const onBack = vi.fn()
+    render(
+      <MemoryRouter initialEntries={['/works']}>
+        <WorksPage onBack={onBack} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '返回' }))
+    expect(onBack).toHaveBeenCalled()
+  })
+})
+
 describe('作品 in the app rail', () => {
   it('shows once one of my groups has a creation plugin on, and opens 作品', async () => {
     mockApi({ 'GET /works/groups': GROUPS })

@@ -15,6 +15,9 @@ export type PlateSpec =
 /** Movement between press and release beyond which a release on a plate is a drag. */
 const CLICK_SLOP = 5
 
+/** Gap kept between a plate and the side of the view. */
+const EDGE = 8
+
 /** Draw order and who yields on overlap: higher wins, lower hides. */
 const PRIORITY: Record<PlateSpec['kind'], number> = { card: 4, workshop: 3, lounge: 3, bot: 1 }
 
@@ -66,9 +69,7 @@ function fill(node: HTMLElement, spec: PlateSpec) {
     }
     case 'lounge':
       node.className = 'factory-plate factory-plate--lounge'
-      node.textContent = spec.overflow
-        ? t('{n} 休闲 · +{m} 候场', { n: spec.idle, m: spec.overflow })
-        : t('{n} 休闲', { n: spec.idle })
+      node.textContent = t('{n} 空闲', { n: spec.idle + spec.overflow })
       return
     case 'bot': {
       const f = spec.figure
@@ -102,7 +103,7 @@ function fill(node: HTMLElement, spec: PlateSpec) {
           target.kind === 'desk'
             ? stationTitle(target.station)
             : target.kind === 'lounge'
-              ? `${target.name} · ${t('休闲')}`
+              ? `${target.name} · ${t('空闲')}`
               : target.name
         return
       }
@@ -187,6 +188,7 @@ export class PlatePool {
     if (!slot) {
       const node = el('div', 'factory-plate')
       node.dataset.plate = key
+      node.hidden = true
       this.overlay.appendChild(node)
       slot = { node, sig: '', w: 0, h: 0, x: 0, y: 0, priority: 0, target: null, off: true }
       this.slots.set(key, slot)
@@ -212,15 +214,19 @@ export class PlatePool {
       .map((key) => this.slots.get(key) as Slot)
       .sort((a, b) => b.priority - a.priority)
     const taken: { l: number; r: number; t: number; b: number }[] = []
+    const width = this.overlay.clientWidth
     for (const s of order) {
-      const box = { l: s.x - s.w / 2, r: s.x + s.w / 2, t: s.y - s.h, b: s.y }
+      const lo = s.w / 2 + EDGE
+      const hi = width - s.w / 2 - EDGE
+      const x = hi < lo ? width / 2 : Math.min(Math.max(s.x, lo), hi)
+      const box = { l: x - s.w / 2, r: x + s.w / 2, t: s.y - s.h, b: s.y }
       const covered =
         s.priority < PRIORITY.workshop &&
         taken.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)
       setOff(s, covered)
       if (!covered) taken.push(box)
       // A covered plate keeps following its anchor while it fades.
-      s.node.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`
+      s.node.style.transform = `translate(${x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`
       s.node.style.zIndex = String(s.priority)
     }
     for (const [key, s] of this.slots) if (!this.shown.has(key)) setOff(s, true, true)

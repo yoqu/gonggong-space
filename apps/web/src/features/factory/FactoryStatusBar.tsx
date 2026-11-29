@@ -40,9 +40,11 @@ export function FactoryStatusBar({
           <Button size="small" variant="plain" onClick={() => camera.current?.overview()}>
             {t('全景')}
           </Button>
-          <Button size="small" variant="plain" onClick={() => camera.current?.focus('lounge')}>
-            {t('休闲区')}
-          </Button>
+          {model.lounge.length ? (
+            <Button size="small" variant="plain" onClick={() => camera.current?.focus('lounge')}>
+              {t('休闲区')}
+            </Button>
+          ) : null}
         </>
       ) : null}
     </footer>
