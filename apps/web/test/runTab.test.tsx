@@ -14,6 +14,7 @@ import { App } from '../src/App'
 import { useSession } from '../src/app/session'
 import { tabKey, useBench, useWorkbench, WORKBENCH_MAX_TABS } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
+import { unseen } from '../src/features/runs/RunInspector'
 import { openTab } from '../src/features/workbench/open'
 import { TabLabel } from '../src/features/workbench/TabContent'
 
@@ -436,6 +437,36 @@ describe('run tab', () => {
     current = detail({ events: [{ id: 4, at, event: { kind: 'text', delta: '改完了，收尾。' } }] })
     push({ t: 'run.progress', runId: 'r1', groupId: 'g1', botId: 'b1', lastActivityAt: at })
     expect(await within(rail).findByText('改完了，收尾。')).toBeTruthy()
+  })
+
+  it('keeps text streamed while a refetch is in flight, without repeating what its snapshot already has', async () => {
+    const [tool] = detail().events.slice(-1)
+    const stored = (delta: string) =>
+      detail({ events: [tool!, { id: 4, at, event: { kind: 'text', delta } }] })
+    let current = stored('改完了')
+    mockApi(() => current)
+    const real = globalThis.fetch
+    let hold = false
+    let release: (() => void) | null = null
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      // The snapshot is taken when the request is sent; its answer comes back only once released.
+      const res = await real(url, init)
+      if (hold && url.includes('/runs/r1')) await new Promise<void>((r) => (release = r))
+      return res
+    })
+    renderChat()
+    const rail = await openProcess()
+    expect(await within(rail).findByText('改完了')).toBeTruthy()
+    hold = true
+    current = stored('改完了，')
+    push({ t: 'run.progress', runId: 'r1', groupId: 'g1', botId: 'b1', lastActivityAt: at })
+    await waitFor(() => expect(release).not.toBeNull())
+    push({ t: 'run.delta', runId: 'r1', text: '，收尾', lastActivityAt: new Date().toISOString() })
+    expect(await within(rail).findByText('改完了，收尾')).toBeTruthy()
+    hold = false
+    await act(async () => release?.())
+    await act(() => new Promise((r) => setTimeout(r, 150)))
+    expect(within(rail).getByText('改完了，收尾')).toBeTruthy()
   })
 
   it('refreshes a running subagent’s streamed text when progress arrives', async () => {
@@ -930,5 +961,15 @@ describe('process timeline', () => {
     const bar = within(file).getByRole('img', { name: '新增 2 行，删除 1 行' })
     const cells = [...bar.children].map((c) => (c as HTMLElement).dataset.cell)
     expect(cells).toEqual(['add', 'add', 'del', 'none', 'none'])
+  })
+})
+
+describe('unseen', () => {
+  it('keeps only the streamed text the stored text lacks', () => {
+    expect(unseen('改完了', '，收尾')).toBe('，收尾')
+    expect(unseen('改完了，', '，收尾')).toBe('收尾')
+    expect(unseen('改完了，收尾。', '，收尾')).toBe('')
+    expect(unseen('', 'abc')).toBe('abc')
+    expect(unseen('abc', '')).toBe('')
   })
 })

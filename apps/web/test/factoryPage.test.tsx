@@ -1,6 +1,7 @@
 import type { BotDto, GroupDto, RunDto, UserDto } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router'
+import { useEffect } from 'react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
@@ -268,4 +269,28 @@ it('numbers a bot’s places that share a title', () => {
   expect(within(drawer).getByRole('tab', { name: '主线 1' })).toBeTruthy()
   fireEvent.click(within(drawer).getByRole('tab', { name: '主线 2' }))
   expect(screen.getByTestId('inspector').textContent).toBe('r2:process')
+})
+
+it('leaves the stream to the chat it opens, whatever order React runs the effects in', () => {
+  const focus = vi.spyOn(realtime, 'focus')
+  function Chat() {
+    useEffect(() => {
+      realtime.focus('g1')
+      return () => realtime.focus(null)
+    }, [])
+    return null
+  }
+  window.innerWidth = 1280
+  render(
+    <MemoryRouter initialEntries={['/sandbox']}>
+      <Routes>
+        <Route path="/sandbox" element={<FactoryPage />} />
+        <Route path="/g/:id" element={<Chat />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+  fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '进入群聊' }))
+  expect(focus).toHaveBeenLastCalledWith('g1')
+  expect(focus.mock.calls.map(([g]) => g)).toEqual(['g1', null, 'g1'])
 })

@@ -105,6 +105,8 @@ function useRunDetail(runId: string, active: boolean) {
     // Only the newest request may write: it was sent last, so it saw the newest server state.
     let seq = 0
     let pending = ''
+    /** Text streamed since the latest request was sent, which its answer may lack. */
+    let streamed = ''
     let flushTimer: ReturnType<typeof setTimeout> | undefined
     // Loads read the whole detail from request `wholeFrom` on until one of those was applied (`wholeGot`).
     let wholeFrom = 1
@@ -124,6 +126,7 @@ function useRunDetail(runId: string, active: boolean) {
     }
     const load = () => {
       const mine = ++seq
+      streamed = ''
       const since = current.current?.events.at(-1)?.id
       const query = since ? `?since=${since}` : ''
       const request: Promise<RunDetailDto | RunEventsDto> =
@@ -137,24 +140,20 @@ function useRunDetail(runId: string, active: boolean) {
             wholeGot = mine
             ended ||= TERMINAL_RUN_STATUS.includes(d.run.status)
           }
-          // The stored events now hold what was streamed so far.
+          const prev = current.current
+          const events = since && prev ? [...prev.events.filter((e) => e.id < since), ...d.events] : d.events
+          // The stored events hold what was streamed before the request; text streamed since may be missing.
+          const last = events.at(-1)?.event
+          const rest = unseen(last && 'delta' in last ? last.delta : '', streamed)
           pending = ''
           clearTimeout(flushTimer)
           flushTimer = undefined
-          setTail(null)
-          setDetail((prev) => {
-            const events =
-              since && prev ? [...prev.events.filter((e) => e.id < since), ...d.events] : d.events
-            return 'run' in d
+          setTail(rest ? { at: new Date().toISOString(), text: rest } : null)
+          setDetail((was) =>
+            'run' in d
               ? { ...d, events }
-              : prev && {
-                  ...prev,
-                  purged: d.purged,
-                  prompts: d.prompts ?? prev.prompts,
-                  live: d.live,
-                  events,
-                }
-          })
+              : was && { ...was, purged: d.purged, prompts: d.prompts ?? was.prompts, live: d.live, events },
+          )
         },
         (e: unknown) => alive && mine === seq && setError(errorText(e)),
       )
@@ -180,6 +179,7 @@ function useRunDetail(runId: string, active: boolean) {
         if (!shown.current) catchUp.current = load
         else {
           pending += e.text
+          streamed += e.text
           flushTimer ??= setTimeout(flush, DELTA_FLUSH_MS)
         }
       }
@@ -205,6 +205,17 @@ function useRunDetail(runId: string, active: boolean) {
     catchUp.current = null
   }, [active])
   return { detail, tail, error }
+}
+
+/**
+ * What of `streamed` the stored `text` does not hold yet: the stream may have been saved partly (its start ends the
+ * stored text) or wholly (somewhere in it) before the snapshot was taken.
+ */
+export function unseen(text: string, streamed: string) {
+  if (!streamed || text.includes(streamed)) return ''
+  for (let k = Math.min(text.length, streamed.length - 1); k > 0; k--)
+    if (text.endsWith(streamed.slice(0, k))) return streamed.slice(k)
+  return streamed
 }
 
 /** The streamed tail continues the last stored reply, or follows the stored steps as the reply being written. */

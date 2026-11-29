@@ -12,6 +12,9 @@ export type PlateSpec =
   | { kind: 'bot'; level: 'far' | 'mid' | 'near'; figure: FactoryFigure; selected: boolean }
   | { kind: 'card'; target: FactoryTarget }
 
+/** Movement between press and release beyond which a release on a plate is a drag. */
+const CLICK_SLOP = 5
+
 /** Draw order and who yields on overlap: higher wins, lower hides. */
 const PRIORITY: Record<PlateSpec['kind'], number> = { card: 4, workshop: 3, lounge: 3, bot: 1 }
 
@@ -143,14 +146,26 @@ export class PlatePool {
     private readonly overlay: HTMLElement,
     onClick: (key: string, target: FactoryTarget | null) => void,
   ) {
+    let down: { x: number; y: number } | null = null
+    const press = (e: MouseEvent) => {
+      down = { x: e.clientX, y: e.clientY }
+    }
     const click = (e: MouseEvent) => {
+      const from = down
+      down = null
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+      // A press that moved is a drag that ended over the plate, not a click on it.
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= CLICK_SLOP) return
       const key = (e.target as HTMLElement).closest<HTMLElement>('[data-plate]')?.dataset.plate
       const slot = key && this.slots.get(key)
       if (slot) onClick(key, slot.target)
     }
+    overlay.addEventListener('pointerdown', press)
     overlay.addEventListener('click', click)
-    this.off = () => overlay.removeEventListener('click', click)
+    this.off = () => {
+      overlay.removeEventListener('pointerdown', press)
+      overlay.removeEventListener('click', click)
+    }
   }
 
   begin() {

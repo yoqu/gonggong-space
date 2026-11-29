@@ -173,6 +173,18 @@ describe('FactoryController plates', () => {
     expect(onPick).toHaveBeenCalledWith({ kind: 'workshop', groupId: 'g1', name: '支付重构' })
   })
 
+  it('does not pick when the press on a plate moved before it was let go', () => {
+    c.setModel(busy)
+    frame?.(16)
+    const plate = stage.querySelector<HTMLElement>('[data-plate="w:g1"]')
+    plate?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 10 }))
+    plate?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 40, clientY: 10 }))
+    expect(onPick).not.toHaveBeenCalled()
+    plate?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 10 }))
+    plate?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 12, clientY: 11 }))
+    expect(onPick).toHaveBeenCalledOnce()
+  })
+
   it('shows the selected bot’s step and context', () => {
     c.setModel(busy)
     c.setSelected('run:r1')
