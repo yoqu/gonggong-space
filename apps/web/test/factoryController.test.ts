@@ -22,7 +22,7 @@ vi.mock('../src/features/factory/engine/scene', () => ({
 const model: FactoryModel = { workshops: [], folded: [], lounge: [], idleOverflow: 0, owners: [] }
 
 let stage: HTMLDivElement
-let onPick: ReturnType<typeof vi.fn>
+let onPick: ReturnType<typeof vi.fn<(target: unknown) => void>>
 let c: FactoryController
 
 beforeEach(() => {
