@@ -154,6 +154,19 @@ export class SpringCamera {
     return screenToGround(x, y, this.width, this.height, this.invVP)
   }
 
+  /** Still easing toward its goal. */
+  get moving() {
+    const eps = 1e-3
+    const vel = [this.velYaw, this.velPitch, this.velDist, ...this.velTarget]
+    const gap = [
+      this.goalYaw - this.yaw,
+      this.goalPitch - this.pitch,
+      this.goalDist - this.dist,
+      ...this.goalTarget.map((g, i) => g - (this.target[i] ?? 0)),
+    ]
+    return [...vel, ...gap].some((v) => Math.abs(v) > eps)
+  }
+
   update(dt: number, width: number, height: number) {
     const step = clamp(dt, 0.0001, 0.05)
     const st = this.smoothTime

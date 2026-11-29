@@ -20,13 +20,16 @@ import {
   OneMinusSrcAlphaFactor,
   type PixelFormat,
   RawShaderMaterial,
+  RedFormat,
   RGBAFormat,
+  RGBFormat,
   RGFormat,
   Scene,
   SrcAlphaFactor,
   type Texture,
   Color as ThreeColor,
   UnsignedByteType,
+  UnsignedInt101111Type,
   UnsignedIntType,
   WebGLRenderer,
   WebGLRenderTarget,
@@ -45,7 +48,7 @@ import {
   createTorus,
   type MeshData,
 } from './geometry'
-import { type Mat4, mat4Identity, mat4Invert, mat4LookAt, mat4Mul, mat4Ortho, type Vec3 } from './math'
+import { type Mat4, mat4Identity, mat4LookAt, mat4Mul, mat4Ortho, type Vec3 } from './math'
 import {
   AO_BLUR_FS,
   BLUR_FS,
@@ -162,6 +165,7 @@ interface MeshEntry {
   /** A prop part's textured, double-sided materials. */
   opaque?: RawShaderMaterial
   shadow?: RawShaderMaterial
+  depth?: RawShaderMaterial
 }
 
 /** One textured part of a prop. */
@@ -185,10 +189,10 @@ type PostName = 'ssao' | 'aoBlur' | 'bright' | 'blur' | 'composite' | 'copy'
 interface Targets {
   w: number
   h: number
-  /** MSAA scene (HDR when float targets exist), resolved into its texture and, in HDR, its depth texture. */
+  /** MSAA scene (HDR when float targets exist), resolved into its texture. */
   scene: WebGLRenderTarget
   /** HDR only: AO and the two-level bloom chain. */
-  post: Record<'ao' | 'aoTmp' | 'bA' | 'bAt' | 'bB' | 'bBt', WebGLRenderTarget> | null
+  post: Record<'depth' | 'ao' | 'aoTmp' | 'bA' | 'bAt' | 'bB' | 'bBt', WebGLRenderTarget> | null
 }
 
 /**
@@ -211,6 +215,8 @@ export class CleanroomRenderer implements DrawSink {
   private readonly opaqueMat: RawShaderMaterial
   private readonly transparentMat: RawShaderMaterial
   private readonly shadowMat: RawShaderMaterial
+  private readonly depthMat: RawShaderMaterial
+  private readonly depthVP: { value: unknown } = { value: mat4Identity() }
   private readonly shadow: WebGLRenderTarget
   private readonly post: Record<PostName, RawShaderMaterial>
   private targets: Targets | null = null
@@ -262,6 +268,7 @@ export class CleanroomRenderer implements DrawSink {
     this.opaqueMat = this.mainMaterial(false)
     this.transparentMat = this.mainMaterial(true)
     this.shadowMat = this.shadowMaterial(false)
+    this.depthMat = this.shadowMaterial(false, true)
 
     const pass = (fs: string, uniforms: Record<string, unknown>) =>
       new RawShaderMaterial({
@@ -275,7 +282,7 @@ export class CleanroomRenderer implements DrawSink {
     this.post = {
       ssao: pass(SSAO_FS, {
         uDepth: null,
-        uInvProj: mat4Identity(),
+        uProj: [1, 1, -1, -1],
         uRes: [1, 1],
         uProjScale: 1,
         uRadius: 0.3,
@@ -327,12 +334,14 @@ export class CleanroomRenderer implements DrawSink {
     })
   }
 
-  private shadowMaterial(doubleSided: boolean) {
+  /** Depth only: from the light (shadow casters), or from the camera (`camera`: every opaque draw). */
+  private shadowMaterial(doubleSided: boolean, camera = false) {
     return new RawShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: SHADOW_VS,
       fragmentShader: SHADOW_FS,
-      uniforms: { uLightVP: this.uniforms.uLightVP as { value: unknown } },
+      uniforms: { uLightVP: camera ? this.depthVP : (this.uniforms.uLightVP as { value: unknown }) },
+      defines: camera ? { EVERY_INSTANCE: '' } : {},
       depthFunc: LessDepth,
       side: doubleSided ? DoubleSide : FrontSide,
     })
@@ -376,6 +385,7 @@ export class CleanroomRenderer implements DrawSink {
         used: 0,
         opaque: this.mainMaterial(false, map),
         shadow: this.shadowMaterial(true),
+        depth: this.shadowMaterial(true, true),
       })
       return part
     })
@@ -389,6 +399,7 @@ export class CleanroomRenderer implements DrawSink {
     entry.base.dispose()
     entry.opaque?.dispose()
     entry.shadow?.dispose()
+    entry.depth?.dispose()
     ;(entry.opaque?.uniforms.uMap?.value as Texture | undefined)?.dispose()
     this.meshes.delete(name)
   }
@@ -481,6 +492,7 @@ export class CleanroomRenderer implements DrawSink {
     b.geo.instanceCount = items.length
     b.obj.material = transparent ? this.transparentMat : (entry.opaque ?? this.opaqueMat)
     b.obj.userData.shadow = entry.shadow ?? this.shadowMat
+    b.obj.userData.depth = entry.depth ?? this.depthMat
     b.obj.visible = true
     this.scene.add(b.obj)
   }
@@ -526,7 +538,8 @@ export class CleanroomRenderer implements DrawSink {
   private ensureTargets(w: number, h: number): Targets {
     if (this.targets && this.targets.w === w && this.targets.h === h) return this.targets
     this.deleteTargets()
-    const samples = Math.min(4, this.three.capabilities.maxSamples)
+    // On a 2x screen 2 samples already give 8 per CSS pixel; 4 would double the costliest buffer for no visible gain.
+    const samples = Math.min(window.devicePixelRatio >= 2 ? 2 : 4, this.three.capabilities.maxSamples)
     const color = (tw: number, th: number, format: PixelFormat = RGBAFormat) =>
       new WebGLRenderTarget(tw, th, {
         type: HalfFloatType,
@@ -537,12 +550,17 @@ export class CleanroomRenderer implements DrawSink {
         generateMipmaps: false,
       })
     let post: Targets['post'] = null
-    let depthTexture: DepthTexture | undefined
     if (this.hdr) {
-      depthTexture = new DepthTexture(w, h, UnsignedIntType)
-      depthTexture.minFilter = depthTexture.magFilter = NearestFilter
       const half = (n: number, s: number) => Math.max(1, n >> s)
+      // SSAO reads its own half-resolution depth pass: resolving the MSAA depth costs far more (~5 ms at 2560 px).
+      const depthTexture = new DepthTexture(half(w, 1), half(h, 1), UnsignedIntType)
+      depthTexture.minFilter = depthTexture.magFilter = NearestFilter
       post = {
+        depth: new WebGLRenderTarget(half(w, 1), half(h, 1), {
+          format: RedFormat,
+          depthTexture,
+          generateMipmaps: false,
+        }),
         ao: color(half(w, 1), half(h, 1), RGFormat),
         aoTmp: color(half(w, 1), half(h, 1), RGFormat),
         bA: color(half(w, 2), half(h, 2)),
@@ -551,14 +569,16 @@ export class CleanroomRenderer implements DrawSink {
         bBt: color(half(w, 3), half(h, 3)),
       }
     }
+    // HDR in R11G11B10F: half the bandwidth of RGBA16F (~30% of the frame at 2x), within 6/255 after grading.
     const scene = new WebGLRenderTarget(w, h, {
-      type: this.hdr ? HalfFloatType : UnsignedByteType,
+      type: this.hdr ? UnsignedInt101111Type : UnsignedByteType,
+      format: this.hdr ? RGBFormat : RGBAFormat,
       samples,
       minFilter: this.hdr ? LinearFilter : NearestFilter,
       magFilter: this.hdr ? LinearFilter : NearestFilter,
       generateMipmaps: false,
-      ...(depthTexture && { depthTexture }),
     })
+    scene.resolveDepthBuffer = false
     this.targets = { w, h, scene, post }
     return this.targets
   }
@@ -566,9 +586,11 @@ export class CleanroomRenderer implements DrawSink {
   private deleteTargets() {
     const t = this.targets
     if (!t) return
-    t.scene.depthTexture?.dispose()
     t.scene.dispose()
-    for (const target of Object.values(t.post ?? {})) target.dispose()
+    for (const target of Object.values(t.post ?? {})) {
+      target.depthTexture?.dispose()
+      target.dispose()
+    }
     this.targets = null
   }
 
@@ -604,22 +626,13 @@ export class CleanroomRenderer implements DrawSink {
     set('uTime', time)
     set('uFogRange', Math.max(68, camera.dist * 3.8))
 
-    // Shadow pass: opaque draws only.
-    const children = this.scene.children
-    children.forEach((o, i) => {
-      o.visible = i < opaqueCount
-    })
-    const lit = children.map((o) => (o as Mesh).material)
-    for (const o of children) (o as Mesh).material = o.userData.shadow
-    three.setRenderTarget(this.shadow)
-    three.clear(false, true, false)
-    three.render(this.scene, this.camera)
-    children.forEach((o, i) => {
-      ;(o as Mesh).material = lit[i] as RawShaderMaterial
-      o.visible = true
-    })
-
     const targets = this.ensureTargets(width, height)
+    this.depthOnly('shadow', this.shadow, opaqueCount)
+    if (targets.post) {
+      ;(this.depthVP.value as unknown) = camera.vp
+      this.depthOnly('depth', targets.post.depth, opaqueCount)
+    }
+
     three.setRenderTarget(targets.scene)
     const bg = this.hdr
       ? lighting.background.map((v) => invAcesScalar(v ** 2.2) / EXPOSURE)
@@ -633,6 +646,23 @@ export class CleanroomRenderer implements DrawSink {
       this.pass('copy', null, (u) => {
         ;(u.uSrc as { value: unknown }).value = targets.scene.texture
       })
+  }
+
+  /** Renders the opaque draws' depth into `target` with each draw's `userData[kind]` material. */
+  private depthOnly(kind: 'shadow' | 'depth', target: WebGLRenderTarget, opaqueCount: number) {
+    const children = this.scene.children
+    const lit = children.map((o) => (o as Mesh).material)
+    children.forEach((o, i) => {
+      o.visible = i < opaqueCount
+      ;(o as Mesh).material = o.userData[kind]
+    })
+    this.three.setRenderTarget(target)
+    this.three.clear(false, true, false)
+    this.three.render(this.scene, this.camera)
+    children.forEach((o, i) => {
+      ;(o as Mesh).material = lit[i] as RawShaderMaterial
+      o.visible = true
+    })
   }
 
   private pass(
@@ -657,15 +687,15 @@ export class CleanroomRenderer implements DrawSink {
     night: number,
   ) {
     const tex = (target: WebGLRenderTarget): Texture => target.texture
-    const invProj = mat4Invert(camera.proj) ?? mat4Identity()
     const projScale = t.ao.height / (2 * Math.tan((camera.fovDeg * Math.PI) / 360))
     const radius = Math.min(0.65, Math.max(0.18, camera.dist * 0.015))
     const v = (u: Record<string, { value: unknown }>, k: string, value: unknown) => {
       ;(u[k] as { value: unknown }).value = value
     }
     this.pass('ssao', t.ao, (u) => {
-      v(u, 'uDepth', scene.depthTexture)
-      v(u, 'uInvProj', invProj)
+      v(u, 'uDepth', t.depth.depthTexture)
+      const P = camera.proj
+      v(u, 'uProj', [P[0], P[5], P[10], P[14]])
       v(u, 'uRes', [t.ao.width, t.ao.height])
       v(u, 'uProjScale', projScale)
       v(u, 'uRadius', radius)
@@ -713,7 +743,13 @@ export class CleanroomRenderer implements DrawSink {
     for (const name of [...this.meshes.keys()]) this.deleteMesh(name)
     this.shadow.depthTexture?.dispose()
     this.shadow.dispose()
-    for (const m of [this.opaqueMat, this.transparentMat, this.shadowMat, ...Object.values(this.post)])
+    for (const m of [
+      this.opaqueMat,
+      this.transparentMat,
+      this.shadowMat,
+      this.depthMat,
+      ...Object.values(this.post),
+    ])
       m.dispose()
     this.quad.geometry.dispose()
     this.three.dispose()

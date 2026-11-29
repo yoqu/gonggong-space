@@ -5,8 +5,13 @@ in mat4 aModel;
 in vec4 aParams;
 uniform mat4 uLightVP;
 void main() {
-  // aParams.w: casts a shadow; others are moved outside the clip volume.
+  // aParams.w: casts a shadow; others are moved outside the clip volume. EVERY_INSTANCE (the camera depth pass
+  // for SSAO, uLightVP then being the camera's) keeps them all.
+#ifdef EVERY_INSTANCE
+  gl_Position = uLightVP * aModel * vec4(position, 1.0);
+#else
   gl_Position = aParams.w > 0.5 ? uLightVP * aModel * vec4(position, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+#endif
 }
 `
 
@@ -665,7 +670,8 @@ void main() {
 export const SSAO_FS = `precision highp float;
 in vec2 vUv;
 uniform sampler2D uDepth;
-uniform mat4 uInvProj;
+// The symmetric perspective's P[0], P[5], P[10], P[14]: a view position from depth without a matrix product.
+uniform vec4 uProj;
 uniform vec2 uRes;
 uniform float uProjScale;
 uniform float uRadius;
@@ -673,10 +679,30 @@ uniform float uIntensity;
 uniform float uBias;
 out vec4 outAO;
 
+// Spiral sample directions, cos / sin of (i + 0.5) / 16 * 43.98; each pixel turns them by its own angle.
+const vec2 DIRS[16] = vec2[](
+  vec2(0.1951607, 0.9807713),
+  vec2(-0.5557493, -0.8313499),
+  vec2(0.8316690, 0.5552718),
+  vec2(-0.9808832, -0.1945975),
+  vec2(0.9806590, -0.1957239),
+  vec2(-0.8310306, 0.5562266),
+  vec2(0.5547940, -0.8319877),
+  vec2(-0.1940341, 0.9809948),
+  vec2(-0.1962871, -0.9805465),
+  vec2(0.5567038, 0.8307111),
+  vec2(-0.8323062, -0.5543162),
+  vec2(0.9811061, 0.1934707),
+  vec2(-0.9804336, 0.1968502),
+  vec2(0.8303912, -0.5571808),
+  vec2(-0.5538381, 0.8326244),
+  vec2(0.1929072, -0.9812170)
+);
+
 vec3 viewPos(vec2 uv) {
-  float d = texture(uDepth, uv).r;
-  vec4 p = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
-  return p.xyz / p.w;
+  float zn = texture(uDepth, uv).r * 2.0 - 1.0;
+  float z = -uProj.w / (zn + uProj.z);
+  return vec3((uv * 2.0 - 1.0) * -z / uProj.xy, z);
 }
 
 void main() {
@@ -694,11 +720,11 @@ void main() {
   float R2 = R * R;
   float ssR = R * uProjScale / -C.z;
   float rnd = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+  mat2 spin = mat2(cos(rnd), sin(rnd), -sin(rnd), cos(rnd));
   float sum = 0.0;
   for (int i = 0; i < N; i++) {
     float a = (float(i) + 0.5) / float(N);
-    float ang = a * 43.98 + rnd;
-    vec2 off = vec2(cos(ang), sin(ang)) * ssR * a;
+    vec2 off = spin * DIRS[i] * ssR * a;
     vec3 v = viewPos(vUv + off * px) - C;
     float vv = dot(v, v);
     float vn = dot(v, n);

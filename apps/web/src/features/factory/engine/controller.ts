@@ -30,6 +30,11 @@ export interface ControllerOptions {
 const MAX_WORKSHOP_PLATES = 40
 const MAX_BOT_PLATES = 24
 const CLICK_SLOP = 5
+/** Frame gaps (ms, a little under 60 / 30 fps so a display's own beat isn't skipped): full rate while the viewer
+ * acts or the camera eases, half once the view has been still for IDLE_AFTER. */
+const ACTIVE_GAP = 1000 / 60 - 2
+const IDLE_GAP = 1000 / 30 - 2
+const IDLE_AFTER = 1000
 
 /**
  * Owns the renderer, camera and input of one canvas: pan (left drag or one finger), orbit (right / Alt / Shift drag or
@@ -54,6 +59,10 @@ export class FactoryController {
   private targetNight: number
   private frame = 0
   private last = 0
+  private lastDraw = -Infinity
+  /** rAF time of the last input or change; `poked` stamps it on the next frame (one clock for both). */
+  private lastActive = 0
+  private poked = true
   private hovered: FigurePick | null = null
   private hoveredGround: FactoryTarget | null = null
   /** Selection key (see `selectionKey`): drawn as hovered and its plate kept. */
@@ -107,6 +116,8 @@ export class FactoryController {
       el.addEventListener(type, fn, options)
       this.cleanup.push(() => el.removeEventListener(type, fn, options))
     }
+    for (const type of ['pointerdown', 'pointermove', 'wheel', 'gesturechange'])
+      on(canvas, type, () => this.poke(), { passive: true })
     on(canvas, 'pointerdown', (e) => this.onDown(e as PointerEvent))
     on(canvas, 'pointermove', (e) => this.onMove(e as PointerEvent))
     on(canvas, 'pointerup', (e) => this.onUp(e as PointerEvent))
@@ -143,10 +154,17 @@ export class FactoryController {
     this.hovered = null
     this.hoveredGround = null
     if (this.autoFit) this.needsFit = true
+    this.poke()
+  }
+
+  /** Something changed on screen: draw at full rate for a while. */
+  private poke() {
+    this.poked = true
   }
 
   setSelected(key: string | null) {
     this.selected = key
+    this.poke()
   }
 
   /** Eases the camera onto a selection, closer only when it is far out; the viewer's framing wins from then on. */
@@ -173,6 +191,7 @@ export class FactoryController {
 
   setTheme(theme: 'light' | 'dark') {
     this.targetNight = LIGHTING[theme].night
+    this.poke()
   }
 
   private start() {
@@ -205,6 +224,14 @@ export class FactoryController {
       this.needsFit = false
     }
     cam.update(dt, w, h)
+    if (this.poked) {
+      this.poked = false
+      this.lastActive = now
+    }
+    const busy =
+      cam.moving || now - this.lastActive < IDLE_AFTER || Math.abs(this.targetNight - this.night) > 1e-3
+    if (now - this.lastDraw < (busy ? ACTIVE_GAP : IDLE_GAP)) return
+    this.lastDraw = now
     try {
       this.drawFrame(now, cam)
     } catch (err) {

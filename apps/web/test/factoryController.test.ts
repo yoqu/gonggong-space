@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FactoryController } from '../src/features/factory/engine/controller'
 import type { FactoryModel } from '../src/features/factory/model'
 
-const gpu = vi.hoisted(() => ({ fail: false, miss: false }))
+const gpu = vi.hoisted(() => ({ fail: false, miss: false, draws: 0 }))
 
 vi.mock('../src/features/factory/engine/renderer', () => ({
   LIGHTING: { light: { night: 0, background: [1, 1, 1] }, dark: { night: 1, background: [0, 0, 0] } },
@@ -12,10 +12,12 @@ vi.mock('../src/features/factory/engine/renderer', () => ({
     beginFrame() {}
     draw() {
       if (gpu.fail) throw new Error('framebuffer incomplete')
+      gpu.draws++
     }
     dispose() {}
   },
 }))
+vi.mock('../src/features/factory/engine/props', () => ({ loadProps: () => () => {} }))
 vi.mock('../src/features/factory/engine/scene', () => ({
   FAR: 22,
   drawCampus: () => {},
@@ -34,6 +36,7 @@ let frame: FrameRequestCallback | null
 beforeEach(() => {
   gpu.fail = false
   gpu.miss = false
+  gpu.draws = 0
   frame = null
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
     frame = cb
@@ -202,5 +205,22 @@ describe('FactoryController plates', () => {
     frame?.(16)
     c.focus('lounge')
     expect(fly).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ instant: true }))
+  })
+})
+
+describe('FactoryController frame pacing', () => {
+  /** Runs `seconds` of a 120 Hz display from `from` ms and returns the frames drawn. */
+  const run = (from: number, seconds: number) => {
+    const before = gpu.draws
+    for (let i = 1; i <= seconds * 120; i++) frame?.(from + (i * 1000) / 120)
+    return gpu.draws - before
+  }
+
+  it('draws at most 60 frames a second in use and 30 once the view has been still a while', () => {
+    expect(run(0, 1)).toBe(60)
+    run(1000, 1)
+    expect(run(2000, 1)).toBe(30)
+    fire('pointermove', 300)
+    expect(run(3000, 1)).toBe(60)
   })
 })
