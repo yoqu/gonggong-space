@@ -42,7 +42,11 @@ export async function botStatesOf(ctx: Ctx, groupIds: string[]) {
     .select()
     .from(groupBots)
     .where(and(inArray(groupBots.groupId, groupIds), isNull(groupBots.removedAt)))
-  for (const r of rows) out.set(r.groupId, [...(out.get(r.groupId) ?? []), botStateDto(r)])
+  for (const r of rows) {
+    const list = out.get(r.groupId)
+    if (list) list.push(botStateDto(r))
+    else out.set(r.groupId, [botStateDto(r)])
+  }
   return out
 }
 

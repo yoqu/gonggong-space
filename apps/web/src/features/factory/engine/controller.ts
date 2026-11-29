@@ -61,6 +61,8 @@ export class FactoryController {
     startX: number
     startY: number
     moved: boolean
+    /** A plain primary press: only it may end as a click. */
+    tap: boolean
   } | null = null
   /** Two fingers down: their previous positions. */
   private touchPair: [Point, Point] | null = null
@@ -171,10 +173,25 @@ export class FactoryController {
       this.needsFit = false
     }
     cam.update(dt, w, h)
+    try {
+      this.drawFrame(now, cam)
+    } catch (err) {
+      // A GPU target the device can't build (or any draw failure without a lost context): show the list instead.
+      console.warn('3D factory frame failed:', err)
+      this.stop()
+      this.opts.onLost()
+      return
+    }
+    this.syncPlates()
+  }
+
+  private drawFrame(now: number, cam: SpringCamera) {
+    const layout = this.layout
+    if (!layout) return
     const time = now / 1000
     const r = this.renderer
     r.beginFrame()
-    drawCampus(r, this.layout, cam, {
+    drawCampus(r, layout, cam, {
       time,
       night: this.night,
       hovered: this.hovered ? pickId(this.hovered) : null,
@@ -186,7 +203,6 @@ export class FactoryController {
       (v, i) => v + ((LIGHTING.dark.background[i] ?? 0) - v) * this.night,
     ) as Vec3
     r.draw(cam, { night: this.night, background: bg }, time, Math.min(34, Math.max(15, cam.dist * 0.9)))
-    this.syncPlates()
   }
 
   private local(e: { clientX: number; clientY: number }) {
@@ -211,7 +227,15 @@ export class FactoryController {
       return
     }
     const orbit = e.button === 2 || e.altKey || e.shiftKey
-    this.drag = { mode: orbit ? 'orbit' : 'pan', x: p.x, y: p.y, startX: p.x, startY: p.y, moved: false }
+    this.drag = {
+      mode: orbit ? 'orbit' : 'pan',
+      x: p.x,
+      y: p.y,
+      startX: p.x,
+      startY: p.y,
+      moved: false,
+      tap: !orbit && e.button === 0,
+    }
   }
 
   private onMove(e: PointerEvent) {
@@ -254,10 +278,18 @@ export class FactoryController {
       // The finger left behind keeps panning from where it is, without a jump.
       const [rest] = this.pointers.values()
       if (!this.touchPair && rest)
-        this.drag = { mode: 'pan', x: rest.x, y: rest.y, startX: rest.x, startY: rest.y, moved: true }
+        this.drag = {
+          mode: 'pan',
+          x: rest.x,
+          y: rest.y,
+          startX: rest.x,
+          startY: rest.y,
+          moved: true,
+          tap: false,
+        }
       return
     }
-    if (cancelled || !d || d.moved || this.gestured) return
+    if (cancelled || !d || !d.tap || d.moved || this.gestured) return
     const p = this.local(e)
     if (Math.hypot(p.x - d.startX, p.y - d.startY) >= CLICK_SLOP) return
     const target = this.targetAt(p.x, p.y)

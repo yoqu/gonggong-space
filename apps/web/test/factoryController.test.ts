@@ -2,13 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FactoryController } from '../src/features/factory/engine/controller'
 import type { FactoryModel } from '../src/features/factory/model'
 
+const gpu = vi.hoisted(() => ({ fail: false }))
+
 vi.mock('../src/features/factory/engine/renderer', () => ({
   LIGHTING: { light: { night: 0, background: [1, 1, 1] }, dark: { night: 1, background: [0, 0, 0] } },
   CleanroomRenderer: class {
     gl = { getExtension: () => null }
     uploadMesh() {}
     beginFrame() {}
-    draw() {}
+    draw() {
+      if (gpu.fail) throw new Error('framebuffer incomplete')
+    }
     dispose() {}
   },
 }))
@@ -23,27 +27,40 @@ const model: FactoryModel = { workshops: [], folded: [], lounge: [], idleOverflo
 
 let stage: HTMLDivElement
 let onPick: ReturnType<typeof vi.fn<(target: unknown) => void>>
+let onLost: ReturnType<typeof vi.fn<() => void>>
 let c: FactoryController
+let frame: FrameRequestCallback | null
 
 beforeEach(() => {
-  vi.stubGlobal('requestAnimationFrame', () => 1)
-  vi.stubGlobal('cancelAnimationFrame', () => {})
+  gpu.fail = false
+  frame = null
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    frame = cb
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', () => {
+    frame = null
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
   HTMLCanvasElement.prototype.setPointerCapture = () => {}
   stage = document.createElement('div')
   const overlay = document.createElement('div')
   stage.appendChild(overlay)
   onPick = vi.fn()
-  c = new FactoryController(stage, overlay, { onPick, onLost: () => {}, label: () => '', theme: 'light' })
+  onLost = vi.fn()
+  c = new FactoryController(stage, overlay, { onPick, onLost, label: () => '', theme: 'light' })
   c.setModel(model)
 })
 
 afterEach(() => {
   c.dispose()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
-const fire = (type: string, x: number, y = 100, pointerId = 1) => {
-  const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true })
+const fire = (type: string, x: number, y = 100, pointerId = 1, button = 0) => {
+  const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button })
   Object.assign(e, { pointerId })
   stage.querySelector('canvas')?.dispatchEvent(e)
 }
@@ -61,5 +78,22 @@ describe('FactoryController taps', () => {
     fire('pointermove', 101)
     fire('pointerup', 101)
     expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('does not pick on a right click, which orbits', () => {
+    fire('pointerdown', 100, 100, 1, 2)
+    fire('pointerup', 100, 100, 1, 2)
+    expect(onPick).not.toHaveBeenCalled()
+  })
+})
+
+describe('FactoryController GPU failure', () => {
+  it('stops drawing and falls back when a frame cannot be drawn', () => {
+    frame?.(16)
+    expect(onLost).not.toHaveBeenCalled()
+    gpu.fail = true
+    frame?.(32)
+    expect(onLost).toHaveBeenCalledOnce()
+    expect(frame).toBeNull()
   })
 })

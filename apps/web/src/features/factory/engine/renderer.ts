@@ -408,6 +408,11 @@ export class CleanroomRenderer implements DrawSink {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
     const attach = format === gl.DEPTH_COMPONENT ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0
     gl.framebufferTexture2D(gl.FRAMEBUFFER, attach, gl.TEXTURE_2D, tex, 0)
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(fbo)
+      gl.deleteTexture(tex)
+      throw new Error('render target incomplete')
+    }
     return { tex, fbo, w, h }
   }
 
@@ -457,8 +462,14 @@ export class CleanroomRenderer implements DrawSink {
       }
     }
     const resolve = this.hdr ? null : this.makeTarget(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     this.targets = { w, h, msFbo, msColor, msDepth, post, resolve }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo)
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    if (!complete) {
+      this.deleteTargets()
+      throw new Error('scene framebuffer incomplete')
+    }
     return this.targets
   }
 
