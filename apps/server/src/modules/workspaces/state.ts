@@ -5,7 +5,7 @@ import {
   type RepoAccessReason,
   type Tier,
 } from '@gonggong/protocol'
-import { and, eq, isNotNull, isNull, ne, or, type SQL, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, ne, or, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { groupBots, groupRepos } from '../../db/schema.js'
 import { memberIds } from '../messages/service.js'
@@ -31,11 +31,19 @@ const botStateDto = (r: Row): GroupBotStateDto => ({
 })
 
 export async function listBotStates(ctx: Ctx, groupId: string) {
+  return (await botStatesOf(ctx, [groupId])).get(groupId) ?? []
+}
+
+/** Bot states of several groups at once, by group id; groups without bots are absent. */
+export async function botStatesOf(ctx: Ctx, groupIds: string[]) {
+  const out = new Map<string, GroupBotStateDto[]>()
+  if (!groupIds.length) return out
   const rows = await ctx.db
     .select()
     .from(groupBots)
-    .where(and(eq(groupBots.groupId, groupId), isNull(groupBots.removedAt)))
-  return rows.map(botStateDto)
+    .where(and(inArray(groupBots.groupId, groupIds), isNull(groupBots.removedAt)))
+  for (const r of rows) out.set(r.groupId, [...(out.get(r.groupId) ?? []), botStateDto(r)])
+  return out
 }
 
 /** Single write path for a (group, bot) workspace's state; pushes `group.botState` to the group's members. */

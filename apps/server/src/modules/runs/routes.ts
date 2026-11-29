@@ -1,4 +1,5 @@
 import {
+  type LiveBoardDto,
   type RunDetailDto,
   RunDetailQuery,
   type RunEvent,
@@ -15,7 +16,9 @@ import { open } from '../../lib/seal.js'
 import { sysParams } from '../admin/params.js'
 import { requireUser } from '../auth/session.js'
 import { authorName } from '../messages/service.js'
+import { currentTeam } from '../teams/service.js'
 import { runDtoLoader } from './dto.js'
+import { liveBoard } from './live-board.js'
 import { openEvent } from './sealed.js'
 import { flushStream, liveContext } from './streams.js'
 
@@ -101,6 +104,11 @@ export function runRoutes(ctx: Ctx) {
     )
   }
   return async (app: FastifyInstance) => {
+    app.get('/api/runs/live', async (req): Promise<LiveBoardDto> => {
+      const me = await requireUser(ctx, req)
+      return liveBoard(ctx, me.id, await currentTeam(ctx, req, me.id))
+    })
+
     app.get('/api/runs/:id', async (req): Promise<RunDetailDto> => {
       const row = await visibleRun(req)
       const events = await eventsSince(row.run.id, RunDetailQuery.parse(req.query).since)
