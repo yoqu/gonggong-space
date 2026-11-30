@@ -35,17 +35,16 @@ export function MySecrets() {
   const [filling, setFilling] = useState<MySecretDto | null>(null)
   const [clearing, setClearing] = useState<MySecretDto | null>(null)
   const [togglingId, setTogglingId] = useState<string | null>(null)
-  if (error)
-    return (
-      <Alert
-        variant="error"
-        title={t('密钥加载失败')}
-        description={error}
-        retrying={loading}
-        onRetry={reload}
-      />
-    )
-  if (!data) return <Spinner />
+  const failed = error ? (
+    <Alert
+      variant="error"
+      title={t('密钥加载失败')}
+      description={error}
+      retrying={loading}
+      onRetry={reload}
+    />
+  ) : null
+  if (!data) return failed ?? <Spinner />
   if (!data.length)
     return (
       <EmptyState
@@ -68,6 +67,7 @@ export function MySecrets() {
   }
   return (
     <>
+      {failed}
       <div className="gs-note">
         {t('值加密保存在服务器，只有你能写入，管理员也看不到；Bot 由你触发时注入。')}
       </div>

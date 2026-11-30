@@ -115,7 +115,6 @@ export default {
   编辑版本说明: 'Edit release notes',
   保存版本说明: 'Save release notes',
   '保存中…': 'Saving…',
-  请填写版本说明: 'Enter release notes',
   版本说明已保存: 'Release notes saved',
   '填写本版本的更新内容，支持 Markdown。': 'Enter the changes in this version. Markdown is supported.',
   '未填写版本说明。桌面端和命令行客户端升级时不会显示具体更新内容。':

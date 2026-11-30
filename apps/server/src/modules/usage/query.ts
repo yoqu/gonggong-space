@@ -133,11 +133,11 @@ function parseBound(raw: string, tz: string, endExclusive: boolean): Date {
   if (DATE_ONLY.test(raw)) {
     const day = endExclusive ? addDays(raw, 1) : raw
     const dt = localDateStartUtc(day, tz)
-    if (Number.isNaN(dt.getTime())) fail('invalid', '请求无效')
+    if (Number.isNaN(dt.getTime())) fail('invalid', '日期无效')
     return dt
   }
   const dt = new Date(raw)
-  if (Number.isNaN(dt.getTime())) fail('invalid', '请求无效')
+  if (Number.isNaN(dt.getTime())) fail('invalid', '日期无效')
   return dt
 }
 

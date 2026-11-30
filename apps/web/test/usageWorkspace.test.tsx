@@ -630,8 +630,17 @@ describe('UsageWorkspace & unified motion tokens', () => {
     expect(within(kpiStrip).getByTestId('usage-kpi-tokens')).toBeTruthy()
     expect(within(kpiStrip).getByTestId('usage-kpi-runs')).toBeTruthy()
     expect(within(kpiStrip).getByTestId('usage-kpi-cost').textContent).toContain('¥311+')
-    expect(within(kpiStrip).getByTestId('usage-kpi-cost').textContent).toContain('80 轮上报')
-    expect(within(kpiStrip).getByTestId('usage-kpi-cost').textContent).toContain('40 轮目录估算')
+    // Same wording as the run drawer's 费用来源 and the footnote (catalog pricing first since 5ae7b4d23).
+    expect(within(kpiStrip).getByTestId('usage-kpi-cost').textContent).toContain('80 轮适配器上报')
+    expect(within(kpiStrip).getByTestId('usage-kpi-cost').textContent).toContain('40 轮 models.dev 估算')
+    expect(
+      screen.getByText(
+        '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用按 Token 用量乘 models.dev 公开单价估算，缺少分项 Token 时才采用适配器回报 · 缓存与工具调用明细按 {days} 天事件保留期统计。'.replace(
+          '{days}',
+          String(FULL_CAPS.retentionDays),
+        ),
+      ),
+    ).toBeTruthy()
     expect(within(kpiStrip).getByTestId('usage-kpi-cost').textContent).toContain('40 轮未计价')
     expect(within(kpiStrip).getByTestId('usage-kpi-cache').textContent).toContain('96.1%')
     expect(within(kpiStrip).getByTestId('usage-kpi-latency')).toBeTruthy()

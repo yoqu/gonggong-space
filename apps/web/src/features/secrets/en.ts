@@ -140,6 +140,9 @@ export default {
     'Skill "{skill}" declares these secrets. Their definitions will be created in the team layer (without values); members then fill them in.',
   创建: 'Create',
   '本群的 Skill 声明了 {n} 个密钥': "This group's skills declare {n} {n:secret|secrets}",
+  'Skill 声明了 {n} 个密钥': 'Skills declare {n} {n:secret|secrets}',
+  '只对这个私聊生效；与团队层、平台层同名时以这里为准。Bot 运行时以同名环境变量注入。':
+    'Applies to this chat only and wins over same-named team and platform secrets. Bots get it as an environment variable of the same name.',
   '填写统一值…': 'Fill in shared value…',
   需团队管理员在团队设置中填写: 'Ask a team admin to fill this in Team Settings',
   '输入 {name} 的值': 'Enter value for {name}',

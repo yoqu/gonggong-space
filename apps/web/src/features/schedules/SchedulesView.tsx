@@ -3,18 +3,7 @@ import { useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { attempt } from '../../lib/errors'
-import {
-  Alert,
-  Button,
-  EmptyState,
-  GroupBox,
-  NoSchedulesArt,
-  Presence,
-  Spinner,
-  Switch,
-  Tag,
-  toast,
-} from '../../ui'
+import { Alert, Button, EmptyState, GroupBox, NoSchedulesArt, Presence, Spinner, Switch, Tag } from '../../ui'
 import { botsText, useBotNames } from '../bots/model'
 import '../groups/groups.css'
 import { lastTextFor, stateText } from './model'
@@ -34,8 +23,7 @@ function Row({ s, onEdit }: { s: ScheduleDto; onEdit: () => void }) {
   const run = async () => {
     if (running) return
     setRunning(true)
-    if (await attempt(() => schedulesApi.run(s)))
-      toast({ type: 'success', message: t('已触发「{name}」，结果会发到群里', { name: s.name }) })
+    await attempt(() => schedulesApi.run(s))
     setRunning(false)
   }
   const last = lastTextFor(s, bots)

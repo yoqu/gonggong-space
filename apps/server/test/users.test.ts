@@ -124,10 +124,8 @@ describe('admin password reset', () => {
     const m = await t.seed.user()
     const url = `/api/admin/users/${m.id}/password`
     expect((await req('POST', url, admin, { password: 'short' })).statusCode).toBe(400)
-    expect(
-      (await req('POST', `/api/admin/users/${adminId}/password`, admin, { password: 'long-enough' }))
-        .statusCode,
-    ).toBe(400)
+    const own = await req('POST', `/api/admin/users/${adminId}/password`, admin, { password: 'long-enough' })
+    expect([own.statusCode, own.json().message]).toEqual([400, '修改自己的密码请到「设置 · 账户」'])
     expect(
       (
         await req('POST', '/api/admin/users/00000000-0000-0000-0000-000000000000/password', admin, {

@@ -33,6 +33,7 @@ import {
   Spinner,
   TextField,
   toast,
+  useDiscardGuard,
 } from '../../ui'
 import { ChangePasswordDialog } from '../auth/ChangePasswordPage'
 import { FeishuIdentityRow } from '../feishu/FeishuIdentityRow'
@@ -446,56 +447,61 @@ function AddAccountSheet({
       setBusy(false)
     }
   }
-  const safeClose = busy ? () => {} : onClose
+  // A freshly generated token is shown only once by GitHub/GitLab: closing must not drop it silently.
+  const guard = useDiscardGuard(!!token.trim(), onClose)
+  const safeClose = busy ? () => {} : guard.requestClose
   return (
-    <Sheet
-      open={open}
-      onClose={safeClose}
-      title={t('添加 Git 账号')}
-      width={420}
-      actions={[
-        { label: t('取消'), disabled: busy, onClick: safeClose },
-        {
-          label: busy ? t('验证中…') : t('连接'),
-          variant: 'primary',
-          type: 'submit',
-          form: 'add-git-account',
-          disabled: busy || !base || !token.trim(),
-          loading: busy,
-        },
-      ]}
-    >
-      <form id="add-git-account" className="settings-add" onSubmit={submit} noValidate>
-        <SegmentedControl
-          aria-label={t('类型')}
-          items={[
-            { value: 'github', label: 'GitHub', icon: 'github' },
-            { value: 'gitlab', label: 'GitLab', icon: 'gitlab' },
-          ]}
-          value={provider}
-          onChange={(v) => {
-            setProvider(v)
-            setBaseUrl(v === 'github' ? 'https://github.com' : '')
-            setError('')
-          }}
-        />
-        <TextField
-          label={t('实例地址')}
-          value={baseUrl}
-          placeholder={provider === 'gitlab' ? 'https://gitlab.example.com' : undefined}
-          onChange={(e) => setBaseUrl(e.target.value)}
-        />
-        <TokenGuide provider={provider} base={base} />
-        <SecureField
-          label="Token"
-          autoComplete="off"
-          placeholder={provider === 'github' ? 'github_pat_…' : 'glpat-…'}
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-        />
-        {error ? <Alert variant="error" description={error} /> : null}
-      </form>
-    </Sheet>
+    <>
+      <Sheet
+        open={open}
+        onClose={safeClose}
+        title={t('添加 Git 账号')}
+        width={420}
+        actions={[
+          { label: t('取消'), disabled: busy, onClick: safeClose },
+          {
+            label: busy ? t('验证中…') : t('连接'),
+            variant: 'primary',
+            type: 'submit',
+            form: 'add-git-account',
+            disabled: busy || !base || !token.trim(),
+            loading: busy,
+          },
+        ]}
+      >
+        <form id="add-git-account" className="settings-add" onSubmit={submit} noValidate>
+          <SegmentedControl
+            aria-label={t('类型')}
+            items={[
+              { value: 'github', label: 'GitHub', icon: 'github' },
+              { value: 'gitlab', label: 'GitLab', icon: 'gitlab' },
+            ]}
+            value={provider}
+            onChange={(v) => {
+              setProvider(v)
+              setBaseUrl(v === 'github' ? 'https://github.com' : '')
+              setError('')
+            }}
+          />
+          <TextField
+            label={t('实例地址')}
+            value={baseUrl}
+            placeholder={provider === 'gitlab' ? 'https://gitlab.example.com' : undefined}
+            onChange={(e) => setBaseUrl(e.target.value)}
+          />
+          <TokenGuide provider={provider} base={base} />
+          <SecureField
+            label="Token"
+            autoComplete="off"
+            placeholder={provider === 'github' ? 'github_pat_…' : 'glpat-…'}
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+          {error ? <Alert variant="error" description={error} /> : null}
+        </form>
+      </Sheet>
+      {guard.dialog}
+    </>
   )
 }
 

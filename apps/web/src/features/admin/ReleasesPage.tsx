@@ -156,10 +156,7 @@ export function ReleasesPage() {
 
   async function saveNotes() {
     const releaseNotes = notes.trim()
-    if (!releaseNotes) {
-      toast({ type: 'warning', message: t('请填写版本说明') })
-      return
-    }
+    if (!releaseNotes) return
     setSavingNotes(true)
     try {
       const next = await api.put<DaemonRelease>('/admin/daemon-release/notes', { releaseNotes })
@@ -226,7 +223,9 @@ export function ReleasesPage() {
                 <Button
                   size="small"
                   variant="primary"
-                  disabled={savingNotes}
+                  disabled={
+                    savingNotes || !notes.trim() || notes.trim() === (release.releaseNotes ?? '').trim()
+                  }
                   loading={savingNotes}
                   onClick={() => void saveNotes()}
                 >

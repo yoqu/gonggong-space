@@ -95,7 +95,7 @@ export function userRoutes(ctx: Ctx) {
       const actor = await requireSysadmin(ctx, req)
       const id = idParam(req.params.id, '账号不存在')
       const { password } = ResetPasswordReq.parse(req.body)
-      if (id === actor.id) return fail('invalid', '修改自己的密码请在账户菜单中操作')
+      if (id === actor.id) return fail('invalid', '修改自己的密码请到「设置 · 账户」')
       const passwordHash = await hash(password)
       const user = await ctx.db.transaction(async (tx) => {
         const [row] = await tx

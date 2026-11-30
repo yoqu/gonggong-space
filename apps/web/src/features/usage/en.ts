@@ -243,10 +243,8 @@ export default {
   每周工具调用趋势: 'Weekly tool call trend',
   最近会话: 'Recent Sessions',
   '最近 {n} 条': 'Latest {n}',
-  '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用与缓存仅统计适配器实际回报的数据 · 工具调用明细按 {days} 天事件保留期统计。':
-    'All metrics reflect real recorded runs · Unreported runs are excluded from token totals · Cost and cache reflect adapter-reported data only · Tool calls follow the {days}-day event retention window.',
-  '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用优先采用适配器回报，未回报时按 models.dev 公开单价估算 · 缓存与工具调用明细按 {days} 天事件保留期统计。':
-    'All metrics reflect real recorded runs · Unreported runs are excluded from token totals · Cost prefers adapter-reported values and estimates missing runs from models.dev public pricing · Cache and tool calls follow the {days}-day event retention window.',
+  '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用按 Token 用量乘 models.dev 公开单价估算，缺少分项 Token 时才采用适配器回报 · 缓存与工具调用明细按 {days} 天事件保留期统计。':
+    'All metrics reflect real recorded runs · Unreported runs are excluded from token totals · Cost is estimated from token usage at models.dev public pricing; adapter-reported cost is used only when the token breakdown is missing · Cache and tool calls follow the {days}-day event retention window.',
   // Model pricing catalog, currency & provenance
   '输入 {p}': 'In {p}',
   '输出 {p}': 'Out {p}',
@@ -275,8 +273,8 @@ export default {
   '$ 美元': '$ USD',
   同步最新价格: 'Sync latest pricing',
   已同步最新价格: 'Pricing synced',
-  '{n} 轮目录估算': '{n} catalog-estimated',
-  '{n} 轮上报': '{n} reported',
+  '{n} 轮 models.dev 估算': '{n} models.dev {n:estimate|estimates}',
+  '{n} 轮适配器上报': '{n} adapter-reported',
   '单价 (/1M)': 'Unit price (/1M)',
   别名匹配: 'Alias matched',
   费用来源: 'Cost source',

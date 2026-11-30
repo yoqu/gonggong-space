@@ -105,6 +105,12 @@ export function ParamsPage() {
   useUnsavedWarn(dirty)
 
   /** Switches apply at once, apart from the numeric form. */
+  /** One switch saves at a time: it spins, the others wait. */
+  const switchState = (key: Toggle) => ({
+    loading: applying === key,
+    disabled: !!applying && applying !== key,
+  })
+
   async function apply(patch: Partial<Pick<SystemParams, Toggle>>, message: string) {
     const key = Object.keys(patch)[0] ?? ''
     if (applying) return
@@ -165,7 +171,7 @@ export function ParamsPage() {
                 ariaLabel={t('开放自助注册')}
                 label={saved.registrationOpen ? t('已开放') : t('已关闭#off')}
                 checked={saved.registrationOpen}
-                disabled={applying === 'registrationOpen'}
+                {...switchState('registrationOpen')}
                 onChange={(v) =>
                   void apply({ registrationOpen: v }, v ? t('已开放自助注册') : t('已关闭自助注册'))
                 }
@@ -184,7 +190,7 @@ export function ParamsPage() {
                 ariaLabel={t('单团队模式')}
                 label={saved.singleTeamMode ? t('已开启') : t('已关闭#off')}
                 checked={saved.singleTeamMode}
-                disabled={applying === 'singleTeamMode'}
+                {...switchState('singleTeamMode')}
                 onChange={(v) =>
                   void apply({ singleTeamMode: v }, v ? t('已开启单团队模式') : t('已关闭单团队模式'))
                 }
@@ -197,11 +203,11 @@ export function ParamsPage() {
                 value={saved.teamCreation}
                 onChange={(v) => void apply({ teamCreation: v }, t('建团队权限已保存'))}
                 items={[
-                  { value: 'all' as const, label: t('所有人'), disabled: applying === 'teamCreation' },
+                  { value: 'all' as const, label: t('所有人'), disabled: !!applying },
                   {
                     value: 'sysadmin' as const,
                     label: t('仅系统管理员'),
-                    disabled: applying === 'teamCreation',
+                    disabled: !!applying,
                   },
                 ]}
               />
@@ -222,7 +228,7 @@ export function ParamsPage() {
                 ariaLabel={t('插件')}
                 label={saved.pluginsEnabled ? t('已开启') : t('已关闭#off')}
                 checked={saved.pluginsEnabled}
-                disabled={applying === 'pluginsEnabled'}
+                {...switchState('pluginsEnabled')}
                 onChange={(v) => void apply({ pluginsEnabled: v }, v ? t('已开启插件') : t('已关闭插件'))}
               />
             </GroupRow>
@@ -236,7 +242,7 @@ export function ParamsPage() {
                 ariaLabel={t('插件代码')}
                 label={saved.pluginCodeEnabled ? t('已开启') : t('已关闭#off')}
                 checked={saved.pluginCodeEnabled}
-                disabled={applying === 'pluginCodeEnabled'}
+                {...switchState('pluginCodeEnabled')}
                 onChange={(v) =>
                   void apply({ pluginCodeEnabled: v }, v ? t('已开启插件代码') : t('已关闭插件代码'))
                 }
@@ -261,7 +267,7 @@ export function ParamsPage() {
                 ariaLabel={t('演示模式')}
                 label={saved.demoMode ? t('已开启') : t('已关闭#off')}
                 checked={saved.demoMode}
-                disabled={applying === 'demoMode'}
+                {...switchState('demoMode')}
                 onChange={(v) => void apply({ demoMode: v }, v ? t('已开启演示模式') : t('已关闭演示模式'))}
               />
             </GroupRow>

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { attempt } from '../../lib/errors'
-import { Button, Icon, Presence, Tag, toast } from '../../ui'
+import { Button, Icon, Presence, Tag } from '../../ui'
 import { botsText, useBotNames } from '../bots/model'
 import '../groups/groups.css'
 import { DeleteScheduleDialog } from './DeleteScheduleDialog'
@@ -30,11 +30,10 @@ export function ScheduleCard({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState(false)
   const [busyOp, setBusyOp] = useState<'toggle' | 'run' | null>(null)
-  const act = async (op: 'toggle' | 'run', request: () => Promise<unknown>, onSuccess?: () => void) => {
+  const act = async (op: 'toggle' | 'run', request: () => Promise<unknown>) => {
     setBusyOp(op)
-    const ok = await attempt(request)
+    await attempt(request)
     setBusyOp(null)
-    if (ok) onSuccess?.()
   }
   if (!s)
     return (
@@ -78,17 +77,7 @@ export function ScheduleCard({
             size="small"
             loading={busyOp === 'run'}
             disabled={busyOp !== null}
-            onClick={() =>
-              void act(
-                'run',
-                () => schedulesApi.run(s),
-                () =>
-                  toast({
-                    type: 'success',
-                    message: t('已触发「{name}」，结果会发到群里', { name: s.name }),
-                  }),
-              )
-            }
+            onClick={() => void act('run', () => schedulesApi.run(s))}
           >
             {t('立即执行')}
           </Button>

@@ -1,5 +1,5 @@
 import type { AdminScheduleDto, AdminSchedulesDto } from '@gonggong/protocol'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { attempt } from '../../lib/errors'
@@ -43,24 +43,32 @@ export function SchedulesPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [deleting, setDeleting] = useState<AdminScheduleDto | null>(null)
-  const [togglingId, setTogglingId] = useState<string | null>(null)
+  // Switches flip at once and spin until saved; the override lasts until the reloaded list carries the change.
+  const [pending, setPending] = useState<Map<string, { enabled: boolean; saving: boolean }>>(new Map())
+  useEffect(() => {
+    if (data) setPending((m) => new Map([...m].filter(([, p]) => p.saving)))
+  }, [data])
   const q = query.trim()
   const shown = data?.schedules.filter(
     (s) =>
       (filter === 'all' || s.enabled === (filter === 'on')) &&
       matchAny(q, s.name, s.groupName, s.ownerName, ...s.botNames),
   )
+  const mark = (id: string, next: { enabled: boolean; saving: boolean } | null) =>
+    setPending((m) => {
+      const out = new Map(m)
+      if (next) out.set(id, next)
+      else out.delete(id)
+      return out
+    })
   const toggle = async (s: AdminScheduleDto, enabled: boolean) => {
-    if (togglingId) return
-    setTogglingId(s.id)
-    try {
-      if (await attempt(() => api.patch(`/admin/schedules/${s.id}`, { enabled }))) {
-        toast({ type: 'success', message: enabled ? t('已启用定时任务') : t('已停用定时任务') })
-        reload()
-      }
-    } finally {
-      setTogglingId(null)
-    }
+    if (pending.get(s.id)?.saving) return
+    mark(s.id, { enabled, saving: true })
+    if (await attempt(() => api.patch(`/admin/schedules/${s.id}`, { enabled }))) {
+      mark(s.id, { enabled, saving: false })
+      toast({ type: 'success', message: enabled ? t('已启用定时任务') : t('已停用定时任务') })
+      reload()
+    } else mark(s.id, null)
   }
   const title = (s: AdminScheduleDto) =>
     s.groupKind === 'dm' ? t('{owner} 的私聊', { owner: s.ownerName }) : s.groupName
@@ -175,8 +183,8 @@ export function SchedulesPage() {
                 <span className="gs-row__ops">
                   <Switch
                     aria-label={t('启用「{name}」', { name: s.name })}
-                    checked={s.enabled}
-                    disabled={togglingId === s.id}
+                    checked={pending.get(s.id)?.enabled ?? s.enabled}
+                    loading={pending.get(s.id)?.saving}
                     onChange={(enabled) => void toggle(s, enabled)}
                   />
                   <Button

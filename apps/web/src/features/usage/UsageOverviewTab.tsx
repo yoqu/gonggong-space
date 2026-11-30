@@ -155,8 +155,10 @@ export function UsageOverviewTab({
         }),
         sub: (
           <>
-            {reportedRuns > 0 ? <span>{t('{n} 轮上报', { n: fmtCount(reportedRuns) })}</span> : null}
-            {estimatedRuns > 0 ? <span>{t('{n} 轮目录估算', { n: fmtCount(estimatedRuns) })}</span> : null}
+            {reportedRuns > 0 ? <span>{t('{n} 轮适配器上报', { n: fmtCount(reportedRuns) })}</span> : null}
+            {estimatedRuns > 0 ? (
+              <span>{t('{n} 轮 models.dev 估算', { n: fmtCount(estimatedRuns) })}</span>
+            ) : null}
             {reportedRuns === 0 && estimatedRuns === 0 && !partial ? (
               <span>{t('{n} 轮已计价', { n: fmtCount(kpi.costReportedRuns) })}</span>
             ) : null}

@@ -18,6 +18,7 @@ export const en = {
   请求无效: 'Invalid request',
   请选择开始日期: 'Choose a start date',
   开始日期须早于结束日期: 'The start date must be before the end date',
+  日期无效: 'Invalid date',
   '无法连接 models.dev，价格未更新，请稍后再试':
     "Couldn't reach models.dev; prices weren't updated. Try again later",
   操作失败: 'Operation failed',
@@ -329,7 +330,7 @@ export const en = {
   账号未停用: 'Account is not disabled',
   没有要修改的字段: 'Nothing to change',
   不能修改自己的角色: "You can't change your own role",
-  修改自己的密码请在账户菜单中操作: 'Change your own password from the account menu',
+  '修改自己的密码请到「设置 · 账户」': 'Change your own password in Settings · Account',
 
   // Bots and models
   'Bot 所在的电脑尚未上报可选模型，只能跟随默认':

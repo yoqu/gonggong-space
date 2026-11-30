@@ -12,6 +12,7 @@ import {
   GroupBox,
   Presence,
   SegmentedControl,
+  Spinner,
   Tag,
   toast,
 } from '../../ui'
@@ -86,6 +87,7 @@ export function KnowledgeHistory({
             retrying={versions.loading}
           />
         ) : null}
+        {!versions.data && !versions.error ? <Spinner /> : null}
         <GroupBox>
           {list.map((v) => (
             <div key={v.version} className="kb-version">

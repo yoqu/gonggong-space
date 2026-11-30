@@ -394,8 +394,9 @@ function UserDialog({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const formId = useId()
+  // Accounts are lowercase only: fold as typed rather than reject on submit.
   const set = (k: 'account' | 'name') => (e: { target: { value: string } }) =>
-    setForm((f) => ({ ...f, [k]: e.target.value }))
+    setForm((f) => ({ ...f, [k]: k === 'account' ? e.target.value.toLowerCase() : e.target.value }))
 
   async function submit() {
     if (!user && !ACCOUNT_RE.test(form.account)) return setError(t('账号需为 2–32 位小写字母、数字或 . _ -'))

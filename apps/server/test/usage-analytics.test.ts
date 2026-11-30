@@ -488,6 +488,10 @@ describe('usage analytics API', () => {
       '/api/admin/usage/overview?preset=custom&from=2026-11-10&to=2026-11-01',
     )
     expect([reversed.status, reversed.body.message]).toEqual([400, '开始日期须早于结束日期'])
+    const garbled = await api.get<{ message: string }>(
+      '/api/admin/usage/overview?preset=custom&from=yesterday',
+    )
+    expect([garbled.status, garbled.body.message]).toEqual([400, '日期无效'])
     expect((await api.get('/api/admin/usage/overview?preset=30d&tz=Not/A_Zone')).status).toBe(400)
 
     // Valid custom range covering last 24h via ISO bounds
