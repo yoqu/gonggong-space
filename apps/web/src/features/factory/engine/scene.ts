@@ -323,8 +323,9 @@ function stationColor(station: FactoryStation): Vec3 {
   ]
 }
 
-const WORKER_SCALE = 0.66
-const LOUNGE_SCALE = 0.6
+// Robots at human proportion to the furniture: about one and a half chairs tall.
+const WORKER_SCALE = 0.9
+const LOUNGE_SCALE = 0.8
 /** Beyond this camera distance figures drop detail and name plates. */
 export const FAR = 22
 

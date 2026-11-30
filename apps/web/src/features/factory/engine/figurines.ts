@@ -289,7 +289,8 @@ const effortRings = (ctxPercent: number) => (ctxPercent > 60 ? 3 : 2)
 function drawGround(renderer: DrawSink, o: FigureDraw) {
   const { x, z, baseY, scale, ringColor, mine, hovered, time, action } = o
   const sofa = !!ringColor && (action === 'bench_swing' || (baseY > 0.13 && baseY < 0.34))
-  const sh = (sofa ? 0.78 : 1.12) * scale
+  // Sized to the robots' stance (feet ~0.3 apart), not the old vinyl figures' wide bases.
+  const sh = (sofa ? 0.6 : 0.62) * scale
   const shY = sofa ? Math.max(baseY + 0.011, 0.303) : baseY + 0.011
   renderer.add(
     'plane',
@@ -302,7 +303,7 @@ function drawGround(renderer: DrawSink, o: FigureDraw) {
     false,
   )
   if (ringColor) {
-    const r = (sofa ? (mine ? 0.44 : 0.39) : mine ? 0.84 : 0.74) * scale
+    const r = (sofa ? (mine ? 0.4 : 0.35) : mine ? 0.5 : 0.44) * scale
     const y = sofa ? Math.max(baseY, 0.285) + 0.02 : baseY + 0.018
     const h = (sofa ? 0.32 : 0.55) * scale
     renderer.add(
@@ -317,7 +318,7 @@ function drawGround(renderer: DrawSink, o: FigureDraw) {
     )
   }
   if (hovered) {
-    const r = 0.96 * scale * (1.0 + Math.sin(time * 4.6) * 0.055)
+    const r = 0.58 * scale * (1.0 + Math.sin(time * 4.6) * 0.055)
     renderer.add(
       'thinTorus',
       TRS(x, baseY + 0.028, z, 0, r, 0.5 * scale, r),
