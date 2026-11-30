@@ -1,5 +1,5 @@
 import type { Attachment, BotDto, GroupDto, MessageDto, RunDto, UserDto } from '@gonggong/protocol'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
@@ -7,6 +7,7 @@ import { useSession } from '../src/app/session'
 import { useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
 import { uploadFile } from '../src/features/attachments/api'
+import { useUploads } from '../src/features/attachments/ComposerAttachments'
 import { useQuote } from '../src/features/attachments/quote'
 import { useToasts } from '../src/ui'
 
@@ -699,5 +700,20 @@ describe('message attachments and preview', () => {
     const pane = await screen.findByRole('region', { name: '工作台' })
     await waitFor(() => expect(pane.querySelector('iframe')?.getAttribute('src')).toBe('/api/attachments/p1'))
     expect(within(pane).getByRole('link', { name: '在浏览器中打开' })).toBeTruthy()
+  })
+})
+
+describe('removed attachment chips', () => {
+  it('linger while shrinking away, but a send (clear) takes them at once and frees their previews', () => {
+    vi.mocked(uploadFile).mockImplementation(() => ({ done: new Promise(() => {}), abort: () => {} }))
+    const { result } = renderHook(() => useUploads('g1'))
+    act(() => result.current.add([new File(['x'], 'a.png', { type: 'image/png' })]))
+    const key = result.current.items[0]?.key ?? -1
+    act(() => result.current.remove(key))
+    expect(result.current.items).toHaveLength(0)
+    expect(result.current.shown.map((i) => i.leaving)).toEqual([true])
+    act(() => result.current.clear())
+    expect(result.current.shown).toHaveLength(0)
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
   })
 })

@@ -116,6 +116,7 @@ export function useUploads(groupId: string) {
     setItems(live.current)
     setGhosts((g) => [...g, { item, at }])
     leave(`att-${key}`, () => {
+      if (!ghostsRef.current.some((g) => g.item === item)) return
       release(item)
       setGhosts((g) => g.filter((x) => x.item !== item))
     })
@@ -142,10 +143,14 @@ export function useUploads(groupId: string) {
     setItems(live.current)
   }
 
+  // Sent or reset: chips still on their way out go too, at once.
   const clear = useCallback(() => {
     live.current.forEach(release)
     live.current = []
     setItems([])
+    for (const g of ghostsRef.current) release(g.item)
+    ghostsRef.current = []
+    setGhosts([])
   }, [])
   // Abandoned uploads stay unbound on the server; stop the transfers when leaving the group.
   useEffect(
