@@ -34,6 +34,8 @@ BUDGET = 12000
 OLD_HEAD = 0.55
 # Head gear that sat low on the old big head and would cover the visor: raised by this much.
 ACCESSORY_LIFT = {"role-compass": 0.13}
+# Props that belong on the floor beside the robot rather than on it (x, y, z of the accessory origin).
+ACCESSORY_AT = {"role-steps": (0.26, 0.0, 0.07)}
 
 # key: (base, shell color, accent color). Agents take the slender body, roles the compact one.
 FIGURES = {
@@ -318,6 +320,8 @@ def accessory(key, body, joints):
         head = joints["head"]
         target.z = head + (oz - OLD_HEAD) / (1 - OLD_HEAD) * (1 - head) if oz > OLD_HEAD else oz / OLD_HEAD * head
         target.z = max(target.z, 0.06) + ACCESSORY_LIFT.get(key, 0.0)
+        if key in ACCESSORY_AT:
+            target = Vector(ACCESSORY_AT[key])
         acc.parent = None
         acc.matrix_world = Matrix.Translation(target) @ Matrix.Scale(scale, 4)
         acc.name = "Accessory"
