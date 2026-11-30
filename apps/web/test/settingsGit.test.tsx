@@ -141,8 +141,23 @@ describe('Git 账号 reconnect', () => {
       provider: 'gitlab',
       baseUrl: account.baseUrl,
       token: 'glpat-new',
+      replaceId: account.id,
     })
     expect(screen.getAllByText('zhangsan-frontend')).toHaveLength(1)
+  })
+
+  it('a token of another login takes the stale account’s place instead of listing both', async () => {
+    mockApi({
+      'GET /me/git-accounts': [{ ...account, status: 'invalid' }],
+      'POST /me/git-accounts': { ...account, id: 'a2', login: 'zhangsan-new', status: 'ok' },
+    })
+    render(<SettingsDialog page="git" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: '重新连接' }))
+    fireEvent.change(await screen.findByLabelText('Token'), { target: { value: 'glpat-new' } })
+    fireEvent.click(screen.getByRole('button', { name: '连接' }))
+    expect(await screen.findByText('zhangsan-new')).toBeTruthy()
+    expect(screen.queryByText('zhangsan-frontend')).toBeNull()
+    expect(screen.queryByText('需要重新连接')).toBeNull()
   })
 })
 

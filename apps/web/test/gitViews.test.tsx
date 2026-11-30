@@ -60,9 +60,12 @@ const REFS: GitRefsDto = {
 let calls: string[]
 /** Compare requests to answer with a server error before answering again. */
 let compareFails = 0
+/** Holds compare answers back until it settles. */
+let compareGate: Promise<void> | null = null
 beforeEach(() => {
   calls = []
   compareFails = 0
+  compareGate = null
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -83,6 +86,7 @@ beforeEach(() => {
                 hasMore: true,
               })
         case `${base}/git/compare`:
+          if (compareGate) await compareGate
           if (compareFails-- > 0)
             return new Response(JSON.stringify({ error: 'internal', message: '电脑离线' }), { status: 500 })
           return json({
@@ -349,7 +353,17 @@ describe('files tab versions', () => {
     open({ kind: 'files', botId: 'b1', dir: '', selected: null, base: 'main', changedOnly: true })
     const files = within(screen.getByTestId('files:b1'))
     expect(await files.findByText('电脑离线')).toBeTruthy()
-    fireEvent.click(files.getByRole('button', { name: '重试' }))
+    let release = () => {}
+    compareGate = new Promise((r) => {
+      release = r
+    })
+    const retry = files.getByRole('button', { name: '重试' }) as HTMLButtonElement
+    fireEvent.click(retry)
+    await waitFor(() => expect(retry.disabled).toBe(true))
+    expect(retry.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(retry)
+    expect(calls.filter((c) => c.includes('/git/compare'))).toHaveLength(2)
+    release()
     const list = within(await files.findByRole('list', { name: '变更文件' }))
     expect(list.getAllByRole('button').map((b) => b.title)).toEqual(['README.md', 'src/new.ts', 'old.ts'])
   })

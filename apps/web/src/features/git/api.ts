@@ -85,20 +85,23 @@ export const shortRev = (rev: string) => (/^[0-9a-f]{40}$/i.test(rev) ? rev.slic
  * arrives, a new url starts empty.
  */
 export function useGitGet<T>(url: string | null, stamp = '') {
-  const [state, setState] = useState<{ url: string | null; data: T | null; error: string | null }>({
-    url: null,
-    data: null,
-    error: null,
-  })
+  const [state, setState] = useState<{
+    url: string | null
+    /** The read the state answers, so a newer one in flight shows. */
+    read: string
+    data: T | null
+    error: string | null
+  }>({ url: null, read: '', data: null, error: null })
   const [tick, setTick] = useState(0)
+  const read = `${url}\n${stamp}\n${tick}`
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new stamp or tick reads again
   useEffect(() => {
     if (!url) return
     let live = true
     api.get<T>(url).then(
-      (data) => live && setState({ url, data, error: null }),
+      (data) => live && setState({ url, read, data, error: null }),
       (e: unknown) =>
-        live && setState((s) => ({ url, data: s.url === url ? s.data : null, error: errorText(e) })),
+        live && setState((s) => ({ url, read, data: s.url === url ? s.data : null, error: errorText(e) })),
     )
     return () => {
       live = false
@@ -110,6 +113,8 @@ export function useGitGet<T>(url: string | null, stamp = '') {
     data: mine ? state.data : null,
     error: mine ? state.error : null,
     loading: !!url && (!mine || (state.data == null && state.error == null)),
+    /** A read is in flight, a first one or again (reload, new stamp). */
+    fetching: !!url && state.read !== read,
     reload,
   }
 }

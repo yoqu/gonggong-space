@@ -26,15 +26,6 @@ const subscribeTheme = (cb: () => void) => {
 const currentTheme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
-/** Unsent text in the drawer (an answer, an approval note) that closing it would throw away. */
-const hasDraft = (el: HTMLElement | null) =>
-  !!el &&
-  [
-    ...el.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-      'textarea, input:not([type]), input[type="text"]',
-    ),
-  ].some((f) => f.value.trim())
-
 /** What the page leaves in its history entry on the way out, so coming back lands on it again. */
 interface FactoryView {
   selection: FactorySelection | null
@@ -72,22 +63,31 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
   const drawer = usePresence(!!selection, { timeout: 200 })
   const [shown, setShown] = useState(selection)
   if (selection && selection !== shown) setShown(selection)
-  const open = (href: string) => {
-    const view: FactoryView = { selection, mineOnly }
-    navigate(location, { replace: true, state: view })
-    navigate(href)
-  }
-  const drawerRef = useRef<HTMLElement>(null)
-  // Leaving what the drawer shows (a click away, another pick, Esc, its close button) asks before throwing away what
-  // was typed in it; `leaveTo` is where to go once confirmed, null meaning closed.
-  const [leaveTo, setLeaveTo] = useState<FactorySelection | null | undefined>(undefined)
+  // Whether the drawer's run holds an answer not yet sent: leaving it (a click away, another pick, Esc, its close
+  // button, a way off the page) asks first; `leave` is what to do once confirmed.
+  const draft = useRef(false)
+  const onDraft = useCallback((has: boolean) => {
+    draft.current = has
+  }, [])
+  const [leave, setLeave] = useState<(() => void) | null>(null)
+  const guard = useCallback((then: () => void) => {
+    if (draft.current) setLeave(() => then)
+    else then()
+  }, [])
+  const open = (href: string) =>
+    guard(() => {
+      const view: FactoryView = { selection, mineOnly }
+      navigate(location, { replace: true, state: view })
+      navigate(href)
+    })
+  const goBack = onBack && (() => guard(onBack))
   const go = useCallback(
     (next: FactorySelection | null) => {
       const leaving = !!selection && (!next || selectionKey(next) !== selectionKey(selection))
-      if (leaving && hasDraft(drawerRef.current)) setLeaveTo(next)
+      if (leaving) guard(() => setSelection(next))
       else setSelection(next)
     },
-    [selection],
+    [selection, guard],
   )
   const dismiss = useCallback(() => go(null), [go])
   const onPick = useCallback((target: FactoryTarget | null) => go(target ? selectionOf(target) : null), [go])
@@ -97,11 +97,11 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
   useEffect(() => {
     if (!selection) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !typing(e.target) && leaveTo === undefined) dismiss()
+      if (e.key === 'Escape' && !e.defaultPrevented && !typing(e.target) && !leave) dismiss()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selection, dismiss, leaveTo])
+  }, [selection, dismiss, leave])
   const onUnavailable = useCallback(() => setGlFailed(true), [])
   const empty = !model.workshops.length && !model.lounge.length
   const stats = campusStats(model)
@@ -115,8 +115,8 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
   return (
     <section className="factory" aria-label={t('沙盘')}>
       <header className="factory__head">
-        {onBack ? (
-          <button type="button" className="pn-chathead__back" aria-label={t('返回')} onClick={onBack}>
+        {goBack ? (
+          <button type="button" className="pn-chathead__back" aria-label={t('返回')} onClick={goBack}>
             <Icon name="chevron-left" size={20} weight={1.8} />
           </button>
         ) : null}
@@ -198,7 +198,6 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
           </div>
           {drawer.mounted && shown ? (
             <FactoryDrawer
-              ref={drawerRef}
               selection={shown}
               state={drawer.state}
               onAnimationEnd={drawer.onAnimationEnd}
@@ -206,18 +205,20 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
               onSelect={go}
               onClose={dismiss}
               onOpen={open}
+              onDraft={onDraft}
             />
           ) : null}
-          <DiscardChangesDialog
-            open={leaveTo !== undefined}
-            onCancel={() => setLeaveTo(undefined)}
-            onDiscard={() => {
-              setSelection(leaveTo ?? null)
-              setLeaveTo(undefined)
-            }}
-          />
         </div>
       )}
+      <DiscardChangesDialog
+        open={!!leave}
+        onCancel={() => setLeave(null)}
+        onDiscard={() => {
+          draft.current = false
+          setLeave(null)
+          leave?.()
+        }}
+      />
     </section>
   )
 }

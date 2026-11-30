@@ -20,7 +20,7 @@ vi.mock('../src/features/runs/RunInspector', () => ({
     return (
       <div data-testid="inspector">
         {`${p.runId}:${p.view}`}
-        <textarea aria-label="回答" />
+        <textarea aria-label="回答" onChange={(e) => p.onDraft?.(!!e.target.value.trim())} />
       </div>
     )
   },

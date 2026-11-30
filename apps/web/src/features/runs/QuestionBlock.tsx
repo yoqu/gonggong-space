@@ -11,6 +11,7 @@ import { Avatar, Button, Icon, Tag, Textarea } from '../../ui'
 import { workspacePath } from '../attachments/api'
 import { AttachmentChips, useUploads } from '../attachments/ComposerAttachments'
 import { Swatches } from '../plugins/PluginTile'
+import { useReportDraft } from './draft'
 import { QUESTION_TYPE } from './mcp'
 import { answerLines } from './process'
 import { useMemberName } from './RunActions'
@@ -98,6 +99,11 @@ export function QuestionCard({ run, set }: { run: RunDto; set: QuestionSetDto })
   const canAnswer =
     pending && !!me && (me === run.originUserId || me === bot?.ownerId || !!set.assigneeIds?.includes(me))
   const locked = !canAnswer || busy
+  useReportDraft(
+    set.id,
+    canAnswer &&
+      (uploads.items.length > 0 || Object.values(drafts).some((d) => d.choices.length || d.text.trim())),
+  )
 
   const draftOf = (question: Question): Draft => {
     const a = set.answers?.find((x) => x.questionId === question.id)

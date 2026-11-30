@@ -52,6 +52,7 @@ import { ApprovalCard } from './ApprovalBlock'
 import { AuthErrorActions } from './AuthErrorBlock'
 import { processMarkdown, processText } from './activity'
 import { ContextWindow, lastContext } from './ContextWindow'
+import { DraftScope } from './draft'
 import { IssueBanner } from './IssueBanner'
 import { runIssue } from './issue'
 import { locateStep, ProcessView } from './ProcessView'
@@ -248,6 +249,8 @@ export interface RunInspectorProps {
   onChange: (change: { view?: RunView; file?: string | null }) => void
   /** Whether a pending approval or question may hold an answer not yet sent. */
   onHeld?: (held: boolean) => void
+  /** Whether a pending card holds a pick, text or attachment not yet sent. */
+  onDraft?: (has: boolean) => void
   onLocateFile: (botId: string, path: string) => void
   onOpenLine: (botId: string, path: string, line: number) => void
   /** A diff row of an earlier round: that run's changes at `path`. */
@@ -265,6 +268,7 @@ export function RunInspector({
   active,
   onChange,
   onHeld,
+  onDraft,
   onLocateFile,
   onOpenLine,
   onOpenRunDiff,
@@ -341,204 +345,206 @@ export function RunInspector({
     return ok
   }
   return (
-    <div className="run-tab" data-testid="run-tab" ref={tabRef}>
-      <Toolbar
-        className="run-tab__bar"
-        scrolled={false}
-        leading={<BotAvatar id={bot?.id} name={bot?.name ?? 'bot'} size={24} />}
-        title={bot?.name ?? 'bot'}
-        subtitle={
-          run ? t('{name} 触发', { name: userName(run.triggerUserId ?? run.originUserId) }) : undefined
-        }
-      >
-        {run ? <Tag tone={RUN_STATUS[run.status].tone}>{RUN_STATUS[run.status].label}</Tag> : null}
-        {steps && !detail?.purged ? (
-          <MenuButton
-            className="ui-btn ui-btn--plain ui-btn--large ui-btn--icon ui-icon-btn"
-            title={t('复制过程')}
-            aria-label={t('复制过程')}
-            align="end"
-            items={[
-              { label: t('复制为纯文本'), value: 'text' },
-              { label: t('复制为 Markdown'), value: 'markdown' },
-            ]}
-            onSelect={(v) =>
-              void copyWithToast(
-                (v === 'markdown' ? processMarkdown : processText)(steps, root),
-                t('已复制过程'),
-              )
-            }
-          >
-            <Icon name="copy" />
-          </MenuButton>
-        ) : null}
-        <IconButton title={t('电脑与会话')} aria-pressed={more} onClick={() => setMore(!more)}>
-          <Icon name="info" />
-        </IconButton>
-      </Toolbar>
-      <div className="run-tab__head">
-        {run ? (
-          <div className="run-tab__facts">
-            <span className="run-tab__fact" title={t('模型')}>
-              <Icon name="cpu" size={14} />
-              <span className="run-tab__val">
-                {run.model || run.effort
-                  ? agentLabel(bot?.catalog ?? null, run.model ?? bot?.catalog?.current ?? null, run.effort)
-                  : t('默认')}
-              </span>
-            </span>
-            <span className="run-tab__fact" title={t('耗时')}>
-              <Icon name="clock" size={14} />
-              {started === null ? (
-                '—'
-              ) : (
-                <Elapsed
-                  from={started}
-                  to={run.endedAt ? Date.parse(run.endedAt) : null}
-                  ticking={live && active}
-                  format={fmtDuration}
-                />
-              )}
-            </span>
-            {run.startedAt ? (
-              <span className="run-tab__fact" title={t('开始 – 结束')}>
-                <Icon name="calendar" size={14} />
-                <span className="run-tab__val run-tab__mono">
-                  {`${stamp(run.startedAt, null)} – ${run.endedAt ? stamp(run.endedAt, run.startedAt) : t('进行中')}`}
+    <DraftScope onDraft={onDraft}>
+      <div className="run-tab" data-testid="run-tab" ref={tabRef}>
+        <Toolbar
+          className="run-tab__bar"
+          scrolled={false}
+          leading={<BotAvatar id={bot?.id} name={bot?.name ?? 'bot'} size={24} />}
+          title={bot?.name ?? 'bot'}
+          subtitle={
+            run ? t('{name} 触发', { name: userName(run.triggerUserId ?? run.originUserId) }) : undefined
+          }
+        >
+          {run ? <Tag tone={RUN_STATUS[run.status].tone}>{RUN_STATUS[run.status].label}</Tag> : null}
+          {steps && !detail?.purged ? (
+            <MenuButton
+              className="ui-btn ui-btn--plain ui-btn--large ui-btn--icon ui-icon-btn"
+              title={t('复制过程')}
+              aria-label={t('复制过程')}
+              align="end"
+              items={[
+                { label: t('复制为纯文本'), value: 'text' },
+                { label: t('复制为 Markdown'), value: 'markdown' },
+              ]}
+              onSelect={(v) =>
+                void copyWithToast(
+                  (v === 'markdown' ? processMarkdown : processText)(steps, root),
+                  t('已复制过程'),
+                )
+              }
+            >
+              <Icon name="copy" />
+            </MenuButton>
+          ) : null}
+          <IconButton title={t('电脑与会话')} aria-pressed={more} onClick={() => setMore(!more)}>
+            <Icon name="info" />
+          </IconButton>
+        </Toolbar>
+        <div className="run-tab__head">
+          {run ? (
+            <div className="run-tab__facts">
+              <span className="run-tab__fact" title={t('模型')}>
+                <Icon name="cpu" size={14} />
+                <span className="run-tab__val">
+                  {run.model || run.effort
+                    ? agentLabel(bot?.catalog ?? null, run.model ?? bot?.catalog?.current ?? null, run.effort)
+                    : t('默认')}
                 </span>
               </span>
-            ) : null}
-            <span className="run-tab__fact" title={t('用量')}>
-              <Icon name="chart-bar" size={14} />
-              <span className="run-tab__val">{fmtUsage(run.usage)}</span>
-            </span>
-          </div>
-        ) : null}
-        {run && more ? (
-          <GroupBox>
-            <GroupRow label={t('电脑')}>
-              <span className="run-tab__val run-tab__mono">{bot?.machineName ?? '—'}</span>
-            </GroupRow>
-            <GroupRow label={t('会话')}>
-              <span className="run-tab__val run-tab__mono">
-                {detail.sessionId ? <SessionId id={detail.sessionId} /> : '—'}
+              <span className="run-tab__fact" title={t('耗时')}>
+                <Icon name="clock" size={14} />
+                {started === null ? (
+                  '—'
+                ) : (
+                  <Elapsed
+                    from={started}
+                    to={run.endedAt ? Date.parse(run.endedAt) : null}
+                    ticking={live && active}
+                    format={fmtDuration}
+                  />
+                )}
               </span>
-            </GroupRow>
-            {run.secrets?.length ? (
-              <GroupRow label={t('本次注入的密钥')}>
+              {run.startedAt ? (
+                <span className="run-tab__fact" title={t('开始 – 结束')}>
+                  <Icon name="calendar" size={14} />
+                  <span className="run-tab__val run-tab__mono">
+                    {`${stamp(run.startedAt, null)} – ${run.endedAt ? stamp(run.endedAt, run.startedAt) : t('进行中')}`}
+                  </span>
+                </span>
+              ) : null}
+              <span className="run-tab__fact" title={t('用量')}>
+                <Icon name="chart-bar" size={14} />
+                <span className="run-tab__val">{fmtUsage(run.usage)}</span>
+              </span>
+            </div>
+          ) : null}
+          {run && more ? (
+            <GroupBox>
+              <GroupRow label={t('电脑')}>
+                <span className="run-tab__val run-tab__mono">{bot?.machineName ?? '—'}</span>
+              </GroupRow>
+              <GroupRow label={t('会话')}>
                 <span className="run-tab__val run-tab__mono">
-                  {run.secrets
-                    .map((s) => t('{name}（{source}）', { name: s.name, source: SOURCE_LABEL[s.source] }))
-                    .join(t('、'))}
+                  {detail.sessionId ? <SessionId id={detail.sessionId} /> : '—'}
                 </span>
               </GroupRow>
-            ) : null}
-          </GroupBox>
-        ) : null}
-        {more && detail?.settings ? <RunSettings settings={detail.settings} /> : null}
-        {issue && run ? (
-          <IssueBanner
-            issue={issue}
-            onRetry={canRetry ? retry : undefined}
-            extra={
-              issue.kind === 'auth' ? (
-                <AuthErrorActions
-                  run={run}
-                  agentLabel={agentName}
-                  onRetry={canRetry ? retry : undefined}
-                  hideDefaultRetry
-                />
-              ) : undefined
-            }
-          />
-        ) : null}
-        <Tabs size="sm" items={VIEWS} value={view} onChange={(v) => onChange({ view: v })} />
-      </div>
-      {view === 'process' && run?.plan ? <RunPlan plan={run.plan} live={live} panel /> : null}
-      <div
-        ref={body}
-        className={cx('run-tab__body', view === 'diff' && 'run-tab__body--fill')}
-        onScroll={away.onScroll}
-      >
-        {error ? (
-          <EmptyState bare illustration={<FailedArt />} title={t('无法加载运行过程')} description={error} />
-        ) : !detail ? (
-          <div className="run-tab__loading">
-            <Spinner />
-          </div>
-        ) : !source ? null : view === 'process' ? (
-          <div className="run-tab__column">
-            <Pending run={detail.run} />
-            <EarlierRounds
-              key={`${runId}:earlier`}
-              runId={runId}
-              root={root}
-              active={active}
-              onOpenRunDiff={onOpenRunDiff}
+              {run.secrets?.length ? (
+                <GroupRow label={t('本次注入的密钥')}>
+                  <span className="run-tab__val run-tab__mono">
+                    {run.secrets
+                      .map((s) => t('{name}（{source}）', { name: s.name, source: SOURCE_LABEL[s.source] }))
+                      .join(t('、'))}
+                  </span>
+                </GroupRow>
+              ) : null}
+            </GroupBox>
+          ) : null}
+          {more && detail?.settings ? <RunSettings settings={detail.settings} /> : null}
+          {issue && run ? (
+            <IssueBanner
+              issue={issue}
+              onRetry={canRetry ? retry : undefined}
+              extra={
+                issue.kind === 'auth' ? (
+                  <AuthErrorActions
+                    run={run}
+                    agentLabel={agentName}
+                    onRetry={canRetry ? retry : undefined}
+                    hideDefaultRetry
+                  />
+                ) : undefined
+              }
             />
-            {detail.purged ? (
-              <>
-                <div className="run-tab__empty">{PURGED}</div>
-                <ProcessView
-                  steps={(stored ?? []).filter((s) => s.kind === 'approval' || s.kind === 'question')}
-                  root={root}
-                  live={false}
-                  startedAt={run?.startedAt ?? null}
-                  workedMs={null}
-                  renderAsk={(s) => decidedAsk(detail.run, s, (key) => goTo('audit', key))}
-                />
-              </>
-            ) : (
-              <ProcessView
-                key={runId}
-                steps={steps ?? []}
+          ) : null}
+          <Tabs size="sm" items={VIEWS} value={view} onChange={(v) => onChange({ view: v })} />
+        </div>
+        {view === 'process' && run?.plan ? <RunPlan plan={run.plan} live={live} panel /> : null}
+        <div
+          ref={body}
+          className={cx('run-tab__body', view === 'diff' && 'run-tab__body--fill')}
+          onScroll={away.onScroll}
+        >
+          {error ? (
+            <EmptyState bare illustration={<FailedArt />} title={t('无法加载运行过程')} description={error} />
+          ) : !detail ? (
+            <div className="run-tab__loading">
+              <Spinner />
+            </div>
+          ) : !source ? null : view === 'process' ? (
+            <div className="run-tab__column">
+              <Pending run={detail.run} />
+              <EarlierRounds
+                key={`${runId}:earlier`}
+                runId={runId}
                 root={root}
-                live={live}
-                startedAt={run?.startedAt ?? null}
-                workedMs={workedMs(run)}
-                onOpenDiff={(path) => onChange({ view: 'diff', file: path })}
-                onStopTask={(taskId) => stopTask(runId, taskId)}
-                costume={costume}
                 active={active}
-                renderAsk={(s) => decidedAsk(detail.run, s, (key) => goTo('audit', key))}
-                filterable
+                onOpenRunDiff={onOpenRunDiff}
               />
-            )}
-            {away.shown ? (
-              <Button size="small" icon="arrow-down" className="run-tab__follow" onClick={away.back}>
-                {t('回到最新')}
-              </Button>
-            ) : null}
-          </div>
-        ) : view === 'context' ? (
-          <div className="run-tab__column">
-            <RunContext detail={detail} />
-          </div>
-        ) : view === 'diff' ? (
-          <Changes
-            purged={detail.purged}
-            source={source}
-            active={active}
-            turn={turn}
-            file={file}
-            onFile={(f) => onChange({ file: f })}
-            onLocateFile={onLocateFile}
-            onOpenLine={onOpenLine}
+              {detail.purged ? (
+                <>
+                  <div className="run-tab__empty">{PURGED}</div>
+                  <ProcessView
+                    steps={(stored ?? []).filter((s) => s.kind === 'approval' || s.kind === 'question')}
+                    root={root}
+                    live={false}
+                    startedAt={run?.startedAt ?? null}
+                    workedMs={null}
+                    renderAsk={(s) => decidedAsk(detail.run, s, (key) => goTo('audit', key))}
+                  />
+                </>
+              ) : (
+                <ProcessView
+                  key={runId}
+                  steps={steps ?? []}
+                  root={root}
+                  live={live}
+                  startedAt={run?.startedAt ?? null}
+                  workedMs={workedMs(run)}
+                  onOpenDiff={(path) => onChange({ view: 'diff', file: path })}
+                  onStopTask={(taskId) => stopTask(runId, taskId)}
+                  costume={costume}
+                  active={active}
+                  renderAsk={(s) => decidedAsk(detail.run, s, (key) => goTo('audit', key))}
+                  filterable
+                />
+              )}
+              {away.shown ? (
+                <Button size="small" icon="arrow-down" className="run-tab__follow" onClick={away.back}>
+                  {t('回到最新')}
+                </Button>
+              ) : null}
+            </div>
+          ) : view === 'context' ? (
+            <div className="run-tab__column">
+              <RunContext detail={detail} />
+            </div>
+          ) : view === 'diff' ? (
+            <Changes
+              purged={detail.purged}
+              source={source}
+              active={active}
+              turn={turn}
+              file={file}
+              onFile={(f) => onChange({ file: f })}
+              onLocateFile={onLocateFile}
+              onOpenLine={onOpenLine}
+            />
+          ) : (
+            <div className="run-tab__column">
+              <Audit detail={detail} userName={userName} onLocate={(key) => goTo('process', key)} />
+            </div>
+          )}
+        </div>
+        {steps && !detail?.purged ? (
+          <ActivityDock
+            steps={steps}
+            onStopTask={(taskId) => stopTask(runId, taskId)}
+            onLocate={(key) => goTo('process', key)}
           />
-        ) : (
-          <div className="run-tab__column">
-            <Audit detail={detail} userName={userName} onLocate={(key) => goTo('process', key)} />
-          </div>
-        )}
+        ) : null}
       </div>
-      {steps && !detail?.purged ? (
-        <ActivityDock
-          steps={steps}
-          onStopTask={(taskId) => stopTask(runId, taskId)}
-          onLocate={(key) => goTo('process', key)}
-        />
-      ) : null}
-    </div>
+    </DraftScope>
   )
 }
 

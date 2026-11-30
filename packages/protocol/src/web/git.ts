@@ -576,6 +576,8 @@ export const AddGitAccountReq = z.object({
   provider: GitProvider,
   baseUrl: z.string().optional(),
   token: z.string().min(1, '请填写 Token'),
+  /** Reconnecting: the caller's account this token replaces, removed if the token is of another login. */
+  replaceId: z.string().optional(),
 })
 export const ProviderRepoDto = z.object({
   /** `owner/name`. */

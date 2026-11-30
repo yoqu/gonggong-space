@@ -327,7 +327,14 @@ function GitPage() {
         account={reconnecting}
         onClose={() => setAdding(false)}
         onAdded={(a) => {
-          set([...(accounts ?? []).filter((x) => x.id !== a.id), a])
+          const list = accounts ?? []
+          // A reconnect keeps its place in the list, even when the token turned out to be another login's.
+          const at = list.findIndex((x) => x.id === (reconnecting?.id ?? a.id))
+          set(
+            at < 0
+              ? [...list.filter((x) => x.id !== a.id), a]
+              : list.map((x, i) => (i === at ? a : x)).filter((x, i) => i === at || x.id !== a.id),
+          )
           setAdding(false)
         }}
       />
@@ -463,7 +470,9 @@ function AddAccountSheet({
     setBusy(true)
     setError('')
     try {
-      onAdded(await gitAccountsApi.add({ provider, baseUrl: base, token: token.trim() }))
+      onAdded(
+        await gitAccountsApi.add({ provider, baseUrl: base, token: token.trim(), replaceId: account?.id }),
+      )
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('连接失败，请重试'))
     } finally {

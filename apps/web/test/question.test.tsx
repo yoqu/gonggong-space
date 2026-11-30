@@ -7,6 +7,7 @@ import { useWorkspace } from '../src/app/workspace'
 import { uploadFile } from '../src/features/attachments/api'
 import { MessageComposer } from '../src/features/chat/MessageComposer'
 import { useAppend } from '../src/features/runs/append'
+import { DraftScope } from '../src/features/runs/draft'
 import { QuestionBlock } from '../src/features/runs/QuestionBlock'
 import { RunActions } from '../src/features/runs/RunActions'
 import { apiError, mockApi } from './mockApi'
@@ -206,6 +207,33 @@ describe('QuestionBlock', () => {
         attachmentIds: [],
       },
     })
+  })
+
+  it('reports an unsent answer to a draft scope: a pick, typed text or an attachment', async () => {
+    vi.mocked(uploadFile).mockImplementation((_g, f) => ({
+      done: Promise.resolve({ id: 'att1', name: f.name, size: f.size, mime: f.type }),
+      abort: vi.fn(),
+    }))
+    const onDraft = vi.fn()
+    const { container } = render(
+      <DraftScope onDraft={onDraft}>
+        <QuestionBlock run={run()} />
+      </DraftScope>,
+    )
+    const last = () => onDraft.mock.calls.at(-1)?.[0] ?? false
+    expect(last()).toBe(false)
+    fireEvent.click(button('微信'))
+    expect(last()).toBe(true)
+    fireEvent.click(button('微信'))
+    expect(last()).toBe(false)
+    fireEvent.change(screen.getByPlaceholderText('自由作答'), { target: { value: '见截图' } })
+    expect(last()).toBe(true)
+    fireEvent.change(screen.getByPlaceholderText('自由作答'), { target: { value: ' ' } })
+    expect(last()).toBe(false)
+    const input = container.querySelector('input[type=file]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['png'], 'shot.png', { type: 'image/png' })] } })
+    await screen.findByText('shot.png')
+    expect(last()).toBe(true)
   })
 
   it('uploads attachments for the answer', async () => {

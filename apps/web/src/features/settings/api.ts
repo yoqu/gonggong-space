@@ -5,7 +5,7 @@ import { api } from '../../lib/api'
 
 export const gitAccountsApi = {
   list: () => api.get<GitAccountDto[]>('/me/git-accounts'),
-  add: (body: { provider: GitProvider; baseUrl?: string; token: string }) =>
+  add: (body: { provider: GitProvider; baseUrl?: string; token: string; replaceId?: string }) =>
     api.post<GitAccountDto>('/me/git-accounts', body),
   remove: (id: string) => api.del(`/me/git-accounts/${id}`),
   repos: (id: string, q: string) =>

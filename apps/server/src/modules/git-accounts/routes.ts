@@ -64,6 +64,7 @@ export function gitAccountRoutes(ctx: Ctx) {
     app.post('/api/me/git-accounts', async (req, reply) => {
       const me = await requireUser(ctx, req)
       const body = AddGitAccountReq.parse(req.body)
+      const replaced = body.replaceId ? await own(me.id, body.replaceId) : null
       const baseUrl = baseUrlOf(body.provider, body.baseUrl)
       const token = body.token.trim()
       let login: string
@@ -83,6 +84,10 @@ export function gitAccountRoutes(ctx: Ctx) {
         .returning()
       if (!row) return fail('conflict', '保存 Git 账号失败，请稍后重试')
       forgetAccount(row.id)
+      if (replaced && replaced.id !== row.id) {
+        await ctx.db.delete(gitAccounts).where(eq(gitAccounts.id, replaced.id))
+        forgetAccount(replaced.id)
+      }
       return reply.status(201).send(toDto(row))
     })
 

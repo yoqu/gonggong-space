@@ -155,6 +155,69 @@ describe('git accounts', () => {
     expect((await api.get<GitAccountDto[]>('/api/me/git-accounts')).body).toHaveLength(1)
   })
 
+  it('reconnecting with a token of another login replaces the stale account, not adds beside it', async () => {
+    fake = await stub(github)
+    const { user, api } = await alice()
+    const [stale] = await t.ctx.db
+      .insert(gitAccounts)
+      .values({
+        userId: user.id,
+        provider: 'github',
+        baseUrl: fake.base,
+        login: 'old',
+        token: 'x',
+        status: 'invalid',
+      })
+      .returning()
+    const res = await api.post<GitAccountDto>('/api/me/git-accounts', {
+      provider: 'github',
+      baseUrl: fake.base,
+      token: 'good',
+      replaceId: stale?.id,
+    })
+    expect(res.status).toBe(201)
+    expect(res.body).toMatchObject({ login: 'alice', status: 'ok' })
+    const list = await api.get<GitAccountDto[]>('/api/me/git-accounts')
+    expect(list.body.map((a) => a.login)).toEqual(['alice'])
+    // The same login is the same row: replacing it keeps it.
+    const again = await api.post<GitAccountDto>('/api/me/git-accounts', {
+      provider: 'github',
+      baseUrl: fake.base,
+      token: 'good',
+      replaceId: res.body.id,
+    })
+    expect(again.body.id).toBe(res.body.id)
+    expect((await api.get<GitAccountDto[]>('/api/me/git-accounts')).body).toHaveLength(1)
+  })
+
+  it('reconnecting touches only an account of ones own, and keeps it when the token fails', async () => {
+    fake = await stub(github)
+    const { api } = await alice()
+    const { body: acc } = await api.post<GitAccountDto>('/api/me/git-accounts', {
+      provider: 'github',
+      baseUrl: fake.base,
+      token: 'good',
+    })
+    const bad = await api.post('/api/me/git-accounts', {
+      provider: 'github',
+      baseUrl: fake.base,
+      token: 'nope',
+      replaceId: acc.id,
+    })
+    expect(bad.status).toBe(400)
+    const bob = await t.seed.user({ name: '陈晨' })
+    const asBob = client(t, await t.seed.cookie(bob.id))
+    const foreign = await asBob.post('/api/me/git-accounts', {
+      provider: 'github',
+      baseUrl: fake.base,
+      token: 'good',
+      replaceId: acc.id,
+    })
+    expect(foreign.status).toBe(404)
+    expect((await asBob.get<GitAccountDto[]>('/api/me/git-accounts')).body).toEqual([])
+    expect((await api.get<GitAccountDto[]>('/api/me/git-accounts')).body).toEqual([acc])
+  })
+
   it('accounts are private to their owner', async () => {
     fake = await stub(github)
     const { api } = await alice()

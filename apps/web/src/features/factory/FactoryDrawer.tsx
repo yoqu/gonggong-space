@@ -1,4 +1,4 @@
-import { type AnimationEvent, type Ref, useEffect, useState } from 'react'
+import { type AnimationEvent, useEffect, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { realtime } from '../../lib/realtime'
@@ -14,7 +14,6 @@ import { allFigures, type FactorySelection, runSelection, selectionHref, selecti
 import { FIGURE_STATUS } from './summary'
 
 interface Props {
-  ref?: Ref<HTMLElement>
   selection: FactorySelection
   /** Closed while it plays its exit (usePresence). */
   state: PresenceState
@@ -23,11 +22,12 @@ interface Props {
   onSelect: (s: FactorySelection) => void
   onClose: () => void
   onOpen: (href: string) => void
+  /** Whether the run shown holds an answer not yet sent. */
+  onDraft: (has: boolean) => void
 }
 
 /** The selection's side panel: a run's live process, a group's work or an idle bot, and one explicit way out. */
 export function FactoryDrawer({
-  ref,
   selection,
   state,
   onAnimationEnd,
@@ -35,6 +35,7 @@ export function FactoryDrawer({
   onSelect,
   onClose,
   onOpen,
+  onDraft,
 }: Props) {
   const bot = useWorkspace((s) =>
     selection.kind === 'group' ? undefined : s.bots.find((b) => b.id === selection.botId),
@@ -52,7 +53,6 @@ export function FactoryDrawer({
   const closed = state === 'closed'
   return (
     <aside
-      ref={ref}
       className="factory-drawer"
       aria-label={title}
       data-state={state}
@@ -84,6 +84,7 @@ export function FactoryDrawer({
           model={model}
           onSelect={onSelect}
           onOpen={onOpen}
+          onDraft={onDraft}
         />
       ) : (
         <div key={key} className={`factory-drawer__body${swap && ' factory-drawer__fade'}`}>
@@ -114,6 +115,7 @@ function RunPanel({
   model,
   onSelect,
   onOpen,
+  onDraft,
 }: {
   className: string
   /** False while the drawer plays its exit: the stream stops at close, not when the panel is gone. */
@@ -122,6 +124,7 @@ function RunPanel({
   model: FactoryModel
   onSelect: (s: FactorySelection) => void
   onOpen: (href: string) => void
+  onDraft: (has: boolean) => void
 }) {
   const { runId, groupId, botId, threadRootId, back } = selection
   useEffect(() => {
@@ -180,6 +183,7 @@ function RunPanel({
         view={view}
         file={null}
         active={live}
+        onDraft={onDraft}
         onChange={(change) => {
           if (change.file) openFile(runId, change.file)
           else if (change.view) setView(change.view)
