@@ -32,7 +32,7 @@ export const ACTION_LABEL: Record<GitActionKind, string> = {
   add: t('加入版本控制'),
   ignore: t('加入 .gitignore'),
   apply: t('应用所选改动'),
-  restore: t('从修订获取'),
+  restore: t('从该版本取回文件'),
 }
 
 /** The POST answer and the realtime event both report the end of an operation: toast it once. */

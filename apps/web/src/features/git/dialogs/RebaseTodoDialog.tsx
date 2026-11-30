@@ -110,6 +110,7 @@ export function RebaseTodoDialog({
         {
           label: label(t('开始变基')),
           variant: 'primary',
+          loading: busy,
           disabled:
             busy || !branch || !range || log.loading || !!log.error || !!invalid || (pushed && !confirmed),
           onClick: () =>

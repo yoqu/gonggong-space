@@ -62,6 +62,17 @@ export function BotWorkspaces({
   online: boolean
 }) {
   const [picking, setPicking] = useState<Picking | null>(null)
+  // One change at a time: each restarts the bot's session, and a second click must not send it twice.
+  const [busy, setBusy] = useState<string | null>(null)
+  const run = async (key: string, fn: () => Promise<unknown>) => {
+    if (busy) return
+    setBusy(key)
+    try {
+      await fn()
+    } finally {
+      setBusy(null)
+    }
+  }
   const extras = group.extraRepos ?? []
   const dirs = state?.extraDirs ?? []
   const repoPaths = state?.repoPaths ?? {}
@@ -69,11 +80,12 @@ export function BotWorkspaces({
   const offline = online ? undefined : t('离线，上线后可更改')
   const setDirs = (next: string[]) => attempt(() => groupsApi.setBotExtraDirs(group.id, bot.id, next))
   // Repo-less groups: the main workspace is just one of the bot's directories, so another can take its place.
-  const makeMain = async (dir: string) => {
-    if (!(await attempt(() => groupsApi.bindWorkspace(group.id, bot.id, dir)))) return
-    const old = state?.workspace === 'cd' && state.path ? [state.path] : []
-    await setDirs([...dirs.filter((d) => d !== dir), ...old])
-  }
+  const makeMain = (dir: string) =>
+    run(`main:${dir}`, async () => {
+      if (!(await attempt(() => groupsApi.bindWorkspace(group.id, bot.id, dir)))) return
+      const old = state?.workspace === 'cd' && state.path ? [state.path] : []
+      await setDirs([...dirs.filter((d) => d !== dir), ...old])
+    })
   // Extra directories are reported as `extra` repos named by their path; a managed clone's path holds its repo id.
   const extraRepos = state?.git?.repos.filter((r) => r.kind === 'extra') ?? []
   const atPath = (dir: string) => extraRepos.find((r) => trimmed(r.path) === trimmed(dir))
@@ -109,7 +121,13 @@ export function BotWorkspaces({
                 <Button
                   size="small"
                   variant="plain"
-                  onClick={() => void attempt(() => groupsApi.setRepoPath(group.id, bot.id, r.id, null))}
+                  loading={busy === `repo:${r.id}`}
+                  disabled={!!busy}
+                  onClick={() =>
+                    void run(`repo:${r.id}`, () =>
+                      attempt(() => groupsApi.setRepoPath(group.id, bot.id, r.id, null)),
+                    )
+                  }
                 >
                   {t('改回自动克隆')}
                 </Button>
@@ -145,7 +163,8 @@ export function BotWorkspaces({
             <Button
               size="small"
               variant="plain"
-              disabled={!browsable}
+              loading={busy === `main:${d}`}
+              disabled={!browsable || !!busy}
               title={offline}
               onClick={() => void makeMain(d)}
             >
@@ -156,7 +175,8 @@ export function BotWorkspaces({
             <IconButton
               size="small"
               title={t('移除 {name}', { name: d })}
-              onClick={() => void setDirs(dirs.filter((x) => x !== d))}
+              disabled={!!busy}
+              onClick={() => void run(`dir:${d}`, () => setDirs(dirs.filter((x) => x !== d)))}
             >
               {'minus' as const}
             </IconButton>

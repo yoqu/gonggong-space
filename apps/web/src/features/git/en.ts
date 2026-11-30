@@ -342,7 +342,6 @@ export default {
   '{n} 个文件有冲突': '{n} {n:file has|files have} conflicts',
   加入版本控制: 'Add to VCS',
   应用所选改动: 'Apply selected changes',
-  从修订获取: 'Get from revision',
   '加入 .gitignore': 'Add to .gitignore',
   '加入 .gitignore…': 'Add to .gitignore…',
   注解: 'Annotate',

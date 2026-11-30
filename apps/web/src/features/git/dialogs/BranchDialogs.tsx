@@ -38,6 +38,7 @@ export function CheckoutDialog({ target, rev, detach, onClose }: Props & { rev: 
         {
           label: label(t('检出')),
           variant: 'primary',
+          loading: busy,
           disabled: busy,
           onClick: () => void submit({ action: 'checkout', branch: rev, detach }),
         },
@@ -77,7 +78,11 @@ function retry(
 export function CheckoutProblemDialog({ target, op, onClose }: Props & { op: GitOperationDto }) {
   const [sure, setSure] = useState(false)
   const { busy, error, submit } = useGitRun(target, onClose)
-  const checkout = (mode: 'smart' | 'force') => void submit(retry(op, { mode }))
+  const [running, setRunning] = useState<'smart' | 'force' | null>(null)
+  const checkout = (mode: 'smart' | 'force') => {
+    setRunning(mode)
+    void submit(retry(op, { mode }))
+  }
   return (
     <Dialog
       open
@@ -91,10 +96,17 @@ export function CheckoutProblemDialog({ target, op, onClose }: Props & { op: Git
         {
           label: sure ? t('确认强制检出') : t('强制检出'),
           variant: 'destructive',
+          loading: busy && running === 'force',
           disabled: busy,
           onClick: () => (sure ? checkout('force') : setSure(true)),
         },
-        { label: t('智能检出'), variant: 'primary', disabled: busy, onClick: () => checkout('smart') },
+        {
+          label: t('智能检出'),
+          variant: 'primary',
+          loading: busy && running === 'smart',
+          disabled: busy,
+          onClick: () => checkout('smart'),
+        },
       ]}
     >
       <div className="git-form">
@@ -123,7 +135,11 @@ export function DivergedDialog({ target, op, onClose }: Props & { op: GitOperati
   const remote = op.branch ?? ''
   const local = remote.slice(remote.indexOf('/') + 1)
   const ahead = op.detail?.ahead ?? 0
-  const checkout = (localCommits: 'rebase' | 'drop') => void submit(retry(op, { localCommits }))
+  const [running, setRunning] = useState<'rebase' | 'drop' | null>(null)
+  const checkout = (localCommits: 'rebase' | 'drop') => {
+    setRunning(localCommits)
+    void submit(retry(op, { localCommits }))
+  }
   return (
     <Dialog
       open
@@ -140,10 +156,17 @@ export function DivergedDialog({ target, op, onClose }: Props & { op: GitOperati
         {
           label: sure ? t('确认丢弃本地提交') : t('丢弃本地提交'),
           variant: 'destructive',
+          loading: busy && running === 'drop',
           disabled: busy,
           onClick: () => (sure ? checkout('drop') : setSure(true)),
         },
-        { label: t('变基到远程'), variant: 'primary', disabled: busy, onClick: () => checkout('rebase') },
+        {
+          label: t('变基到远程'),
+          variant: 'primary',
+          loading: busy && running === 'rebase',
+          disabled: busy,
+          onClick: () => checkout('rebase'),
+        },
       ]}
     >
       <div className="git-form">
@@ -258,6 +281,7 @@ export function NewBranchDialog({ target, from, onClose }: Props & { from: strin
         {
           label: label(t('创建')),
           variant: 'primary',
+          loading: busy,
           disabled: busy || !n || !!invalid || (!!existing && !overwrite),
           onClick: () =>
             void submit({
@@ -309,6 +333,7 @@ export function RenameBranchDialog({ target, branch, onClose }: Props & { branch
         {
           label: label(t('重命名')),
           variant: 'primary',
+          loading: busy,
           disabled: busy || !n || n === branch || !!invalid,
           onClick: () => void submit({ action: 'branch-rename', branch, name: n }),
         },
@@ -370,6 +395,7 @@ export function DeleteBranchDialog({ target, branch, onClose }: Props & { branch
         {
           label: label(unmerged ? t('仍然删除') : t('删除')),
           variant: 'destructive',
+          loading: busy,
           disabled: busy || reading,
           onClick: () => {
             trackDeleted(target, branch, tracked)

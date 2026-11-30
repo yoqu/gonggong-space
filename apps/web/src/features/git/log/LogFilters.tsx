@@ -117,6 +117,7 @@ function TextFilter({
             setText(e.target.value)
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === 'Enter') {
               if (timer.current) {
                 clearTimeout(timer.current)
@@ -257,7 +258,8 @@ function UserPanel({
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && text.trim()) onPick(text.trim())
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && text.trim())
+            onPick(text.trim())
         }}
       />
       {me && !q ? (
@@ -382,7 +384,7 @@ function PathPanel({ value, onApply }: { value: string; onApply: (path: string |
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') apply()
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) apply()
         }}
       />
       <div className="glf-panel__actions">
@@ -476,6 +478,7 @@ function GoToPanel({
           setActive(0)
         }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault()
             const n = targets.length

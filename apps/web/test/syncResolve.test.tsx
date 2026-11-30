@@ -113,6 +113,8 @@ describe('conflict dialog', () => {
     fireEvent.click(within(bin).getByRole('radio', { name: '采用最新' }))
     expect(screen.getByText(/写入冲突标记/)).toBeTruthy()
     fireEvent.click(submit)
+    // The submit shows it is running until the server answers.
+    expect(submit.getAttribute('aria-busy')).toBe('true')
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
       decisions: [
@@ -148,7 +150,7 @@ describe('conflict dialog', () => {
     render(<ConflictDialog groupId="g1" botId="b1" botName="Claude" onClose={() => {}} />)
     await screen.findByTestId('conflict-src/a.ts')
     fireEvent.click(screen.getByRole('button', { name: '整版丢弃' }))
-    const dlg = await screen.findByRole('alertdialog')
+    const dlg = await screen.findByRole('alertdialog', { name: '要整版丢弃 Claude 的改动吗？' })
     expect(within(dlg).getByText(/先备份到本机/)).toBeTruthy()
     fireEvent.click(within(dlg).getByRole('button', { name: '整版丢弃' }))
     await waitFor(() =>

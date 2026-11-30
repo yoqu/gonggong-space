@@ -147,12 +147,9 @@ export function RepoSettings({ group, isAdmin }: { group: GroupDto; isAdmin: boo
       <Presence>
         {removing ? (
           <ConfirmActionDialog
-            title={t('移除仓库')}
-            message={t('确定移除仓库 {repo}？', { repo: repoPath(removing.url) })}
-            consequences={[
-              t('各 Bot 从下一轮起不再使用它，并开始新会话'),
-              t('已有克隆保留在各自电脑上，不会删除'),
-            ]}
+            title={t('要移除仓库 {repo} 吗？', { repo: repoPath(removing.url) })}
+            message={t('各 Bot 从下一轮起不再使用它，并开始新会话')}
+            consequences={[t('已有克隆保留在各自电脑上，不会删除')]}
             label={t('移除')}
             done={t('已移除仓库')}
             run={() => groupsApi.removeExtraRepo(group.id, removing.id)}
@@ -163,13 +160,9 @@ export function RepoSettings({ group, isAdmin }: { group: GroupDto; isAdmin: boo
       <Presence>
         {unbinding && group.repo ? (
           <ConfirmActionDialog
-            title={t('解绑仓库')}
-            message={t('确定解绑仓库 {repo}？', { repo: repoPath(group.repo.url) })}
-            consequences={[
-              t('自动克隆的 Bot 改用默认工作区；没有默认工作区的需主人重新选择'),
-              t('已使用本机目录的 Bot 不变'),
-              t('自动克隆保留在各自电脑上，不会删除'),
-            ]}
+            title={t('要解绑仓库 {repo} 吗？', { repo: repoPath(group.repo.url) })}
+            message={t('自动克隆的 Bot 改用默认工作区；没有默认工作区的需主人重新选择')}
+            consequences={[t('已使用本机目录的 Bot 不变'), t('自动克隆保留在各自电脑上，不会删除')]}
             label={t('解绑仓库')}
             done={t('已解绑仓库')}
             run={() => groupsApi.setRepo(group.id, { url: '', branch: '' })}

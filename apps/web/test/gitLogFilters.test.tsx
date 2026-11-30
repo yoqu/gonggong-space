@@ -112,6 +112,25 @@ describe('log filters', () => {
     }
   })
 
+  it('leaves an Enter that commits an IME composition to the input method', async () => {
+    const tab = await openLog()
+    let panel = await pick(tab.getByRole('button', { name: '用户' }), '按用户筛选')
+    const who = panel.getByRole('textbox', { name: '用户名或邮箱' })
+    fireEvent.change(who, { target: { value: '老' } })
+    fireEvent.keyDown(who, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(who, { key: 'Enter', keyCode: 229 })
+    expect(logTab().filter?.author).toBeUndefined()
+    fireEvent.keyDown(who, { key: 'Escape' })
+
+    panel = await pick(tab.getByRole('button', { name: '路径' }), '按路径筛选')
+    const path = panel.getByRole('textbox', { name: '路径' })
+    fireEvent.change(path, { target: { value: 'src/应用' } })
+    fireEvent.keyDown(path, { key: 'Enter', isComposing: true })
+    expect(logTab().path).toBeNull()
+    fireEvent.keyDown(path, { key: 'Enter' })
+    expect(logTab().path).toBe('src/应用')
+  })
+
   it('filters by branch, user, date and path, sets the graph options and clears the filters', async () => {
     const tab = await openLog()
     let panel = await pick(tab.getByRole('button', { name: '分支' }), '按分支筛选')

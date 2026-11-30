@@ -327,6 +327,7 @@ function RepoPanel({
   ]
 
   const onKey = (e: KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       setActive(Math.max(0, Math.min(list.length - 1, shown + (e.key === 'ArrowDown' ? 1 : -1))))

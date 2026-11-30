@@ -34,6 +34,7 @@ export function ResetDialog({ target, commit, onClose }: Props & { commit: Commi
         {
           label: label(t('重置')),
           variant: mode === 'hard' ? 'destructive' : 'primary',
+          loading: busy,
           disabled: busy,
           onClick: () => void submit({ action: 'reset', commit: commit.hash, mode }),
         },
@@ -103,6 +104,7 @@ export function RewordDialog({ target, head, onClose }: Props & { head: GitHeadC
         {
           label: label(t('保存')),
           variant: 'primary',
+          loading: busy,
           disabled: busy || !message.trim() || message.trim() === head.message.trim(),
           onClick: () =>
             void submit({
@@ -152,6 +154,7 @@ export function ContinueDialog({ target, ongoing, onClose }: Props & { ongoing: 
         {
           label: label(t('提交')),
           variant: 'primary',
+          loading: busy,
           disabled: busy,
           onClick: () =>
             void submit({ action: 'continue', ...(message.trim() && { message: message.trim() }) }),
@@ -199,6 +202,7 @@ export function NewTagDialog({ target, commit, onClose }: Props & { commit: Comm
         {
           label: label(t('创建')),
           variant: 'primary',
+          loading: busy,
           disabled: busy || !n || !!invalid,
           onClick: () =>
             void submit(
@@ -267,6 +271,7 @@ export function DeleteTagDialog({ target, name, onClose }: Props & { name: strin
         {
           label: label(t('删除')),
           variant: 'destructive',
+          loading: busy,
           disabled: busy,
           onClick: () => void submit({ action: 'tag-delete', name, ...(remoteToo && remote && { remote }) }),
         },

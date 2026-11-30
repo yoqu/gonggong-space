@@ -55,6 +55,7 @@ export function RollbackDialog({
         {
           label: label(t('回滚')),
           variant: 'destructive',
+          loading: busy,
           disabled: busy || !picked.length,
           onClick: () =>
             void submit({

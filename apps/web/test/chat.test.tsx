@@ -1745,7 +1745,7 @@ describe('repo and workspaces', () => {
     fireEvent.click(within(drawer).getByRole('button', { name: /仓库与同步/ }))
     const dialog = await screen.findByRole('dialog', { name: '仓库与同步 · 退款 v2 迁移' })
     fireEvent.click(within(dialog).getByRole('button', { name: '解绑…' }))
-    const confirm = await screen.findByRole('alertdialog', { name: '解绑仓库' })
+    const confirm = await screen.findByRole('alertdialog', { name: /^要解绑仓库 .+ 吗？$/ })
     fireEvent.click(within(confirm).getByRole('button', { name: '解绑仓库' }))
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({
@@ -1837,7 +1837,7 @@ describe('repo and workspaces', () => {
     expect(within(dialog).getByRole('button', { name: '解绑…' }).hasAttribute('disabled')).toBe(true)
 
     fireEvent.click(within(dialog).getByRole('button', { name: '移除仓库 pay/web' }))
-    const confirm = await screen.findByRole('alertdialog', { name: '移除仓库' })
+    const confirm = await screen.findByRole('alertdialog', { name: '要移除仓库 pay/web 吗？' })
     fireEvent.click(within(confirm).getByRole('button', { name: '移除' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true))
     await waitFor(() => expect(within(dialog).queryAllByText('pay/web')).toEqual([]))

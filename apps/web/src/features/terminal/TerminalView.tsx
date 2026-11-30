@@ -102,6 +102,7 @@ export function TerminalView({
   const [exit, setExit] = useState<Exit>(null)
   const [confirming, setConfirming] = useState(false)
   const [ending, setEnding] = useState(false)
+  const [reconnecting, setReconnecting] = useState(false)
   const [activeSessionId, setActiveSessionId] = useState(sessionId)
   const [currentSession, setCurrentSession] = useState(sessionId)
   const [attempt, setAttempt] = useState(0)
@@ -205,6 +206,7 @@ export function TerminalView({
       setError(message)
       callbacks.current.onError?.(message)
     }
+    let serverReset = false
     const onMessage = (event: MessageEvent) => {
       if (disposed) return
       let message: Message | null
@@ -219,6 +221,7 @@ export function TerminalView({
         if (value.code === 'forbidden' || value.status === 403) {
           fail(t('没有权限使用此终端，仅电脑主人可访问'))
         } else if (message.type === 'reset') {
+          serverReset = true
           // The socket closes right after a reset and reconnects from `after`; only a session that stays missing ends.
           if (value.code === 'not_found' && attempts >= MAX_MISSING_ATTEMPTS) {
             sessionGone.current = true
@@ -231,6 +234,7 @@ export function TerminalView({
           )
         } else {
           attempts = 0
+          setReconnecting(false)
           setPhase('running')
         }
         return
@@ -255,6 +259,9 @@ export function TerminalView({
       }
       const retry = () => {
         if (disposed || settledRef.current || reconnectRef.current) return
+        // A server reset reconnects at once by design; anything else is a dropped connection, said as such.
+        setReconnecting(!serverReset)
+        serverReset = false
         setPhase('loading')
         reconnectRef.current = setTimeout(
           () => {
@@ -372,6 +379,7 @@ export function TerminalView({
       return
     }
     setPhase('loading')
+    setReconnecting(false)
     setError(null)
     setExit(null)
     const canCreate = Boolean(spaceId || (groupId && botId))
@@ -389,7 +397,9 @@ export function TerminalView({
         <span className="wt-terminal__status" role="status">
           {phase === 'loading' ? <Spinner size={12} /> : <span className="wt-terminal__dot" />}
           {phase === 'loading'
-            ? t('正在连接终端…')
+            ? reconnecting
+              ? t('连接已断开，正在重连…')
+              : t('正在连接终端…')
             : phase === 'running'
               ? t('终端运行中')
               : phase === 'exited'
@@ -443,7 +453,7 @@ export function TerminalView({
           <Dialog
             open
             role="alertdialog"
-            title={t('结束终端？')}
+            title={t('要结束终端吗？')}
             message={t('这会终止 Shell 及其中正在运行的进程。仅关闭标签页会保留终端。')}
             onClose={() => {
               if (!ending) setConfirming(false)
@@ -456,8 +466,9 @@ export function TerminalView({
                 autoFocus: true,
               },
               {
-                label: ending ? t('正在结束…') : t('结束终端'),
+                label: t('结束终端'),
                 variant: 'destructive',
+                loading: ending,
                 disabled: ending,
                 onClick: () => void end(),
               },

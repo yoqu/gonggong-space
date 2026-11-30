@@ -522,7 +522,7 @@ function TargetEditor({
       ref={box}
       className="git-push__edit"
       onKeyDown={(e) => {
-        if (e.defaultPrevented) return
+        if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return
         if (e.key === 'Enter') {
           e.preventDefault()
           onDone(text)

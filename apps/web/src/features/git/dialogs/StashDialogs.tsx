@@ -32,6 +32,7 @@ export function StashDialog({ target, paths, onClose }: Props & { paths: string[
         {
           label: label(t('贮藏')),
           variant: 'primary',
+          loading: busy,
           disabled: busy,
           onClick: () =>
             void submit({
@@ -84,6 +85,7 @@ export function UnstashDialog({
         {
           label: label(b ? t('恢复为新分支') : pop ? t('弹出') : t('应用')),
           variant: 'primary',
+          loading: busy,
           disabled: busy || !!invalid,
           onClick: () =>
             void submit(
@@ -135,6 +137,7 @@ export function ConfirmDialog({ target, confirm, onClose }: Props & { confirm: G
         {
           label: label(confirm.label),
           variant: confirm.destructive ? 'destructive' : 'primary',
+          loading: busy,
           disabled: busy,
           onClick: () => void submit(confirm.req),
         },

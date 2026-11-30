@@ -86,11 +86,12 @@ interface Compare {
   /** Directories holding a change. */
   dirs: Set<string>
   error: string | null
+  reload: () => void
 }
 
 /** Changes of the browsed version against the compare base; null while off or loading. */
 function useCompare(url: string | null, stamp: string): Compare | null {
-  const { data, error } = useGitGet<GitCompareDto>(url, stamp)
+  const { data, error, reload } = useGitGet<GitCompareDto>(url, stamp)
   return useMemo(() => {
     if (!url || (!data && !error)) return null
     const changes = data?.changes ?? []
@@ -98,10 +99,11 @@ function useCompare(url: string | null, stamp: string): Compare | null {
       url,
       changes,
       error,
+      reload,
       byPath: new Map(changes.map((c) => [c.path, c])),
       dirs: new Set(changes.flatMap((c) => chain(parentOf(c.path)))),
     }
-  }, [url, data, error])
+  }, [url, data, error, reload])
 }
 
 function RefPickerList({
@@ -470,7 +472,12 @@ export function FilesTab({ tab, tabKey }: TabProps<'files'>) {
     compare && tab.changedOnly ? (
       <div className="ft">
         {compare.error ? (
-          <div className="ft__note ft__note--error">{compare.error}</div>
+          <div className="ft__note ft__note--error">
+            {compare.error}
+            <Button size="small" variant="plain" onClick={compare.reload}>
+              {t('重试')}
+            </Button>
+          </div>
         ) : compare.changes.length ? (
           <ChangeList changes={compare.changes} selected={tab.selected} onPick={(c) => pickFile(c.path)} />
         ) : (

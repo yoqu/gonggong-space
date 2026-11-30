@@ -393,6 +393,26 @@ describe('delete branch (IDEA)', () => {
     output: b.action === 'branch-delete' ? `Deleted branch ${b.branch} (was 1a2b3c4).` : null,
   })
 
+  it('shows the action running in its button until the bot answers', async () => {
+    let answer: (v: unknown) => void = () => {}
+    mockApi(
+      routes({
+        [`GET ${BASE}/refs`]: PAY_REFS,
+        [`GET ${BASE}/log?ref=origin%2Ffeat%2Fpay..feat%2Fpay&skip=0`]: { commits: [], hasMore: false },
+        [`POST ${BASE}/actions`]: (b: unknown) => new Promise((r) => (answer = () => r(deleted(b as never)))),
+      }),
+    )
+    render(<Page />)
+    act(() => cmd().deleteBranch('feat/pay'))
+    const d = await dialog('删除分支 feat/pay')
+    const del = d.getByRole('button', { name: '删除' }) as HTMLButtonElement
+    await waitFor(() => expect(del.disabled).toBe(false))
+    fireEvent.click(del)
+    expect(del.getAttribute('aria-busy')).toBe('true')
+    await act(async () => answer(null))
+    await gone('删除分支 feat/pay')
+  })
+
   it('deletes a merged branch once confirmed, then offers to restore it or to delete the branch it tracked', async () => {
     const calls = mockApi(
       routes({

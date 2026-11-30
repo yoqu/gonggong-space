@@ -58,8 +58,11 @@ const REFS: GitRefsDto = {
 }
 
 let calls: string[]
+/** Compare requests to answer with a server error before answering again. */
+let compareFails = 0
 beforeEach(() => {
   calls = []
+  compareFails = 0
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -80,6 +83,8 @@ beforeEach(() => {
                 hasMore: true,
               })
         case `${base}/git/compare`:
+          if (compareFails-- > 0)
+            return new Response(JSON.stringify({ error: 'internal', message: '电脑离线' }), { status: 500 })
           return json({
             changes:
               q('from') === 'main'
@@ -337,6 +342,16 @@ describe('files tab versions', () => {
     expect(calls).toContain('/api/groups/g1/bots/b1/git/diff?from=main&path=old.ts&context=100000')
     fireEvent.click(files.getByRole('radio', { name: '文件' }))
     expect(await files.findByText('main:old.ts')).toBeTruthy()
+  })
+
+  it('says a failed compare and reads it again on 重试', async () => {
+    compareFails = 1
+    open({ kind: 'files', botId: 'b1', dir: '', selected: null, base: 'main', changedOnly: true })
+    const files = within(screen.getByTestId('files:b1'))
+    expect(await files.findByText('电脑离线')).toBeTruthy()
+    fireEvent.click(files.getByRole('button', { name: '重试' }))
+    const list = within(await files.findByRole('list', { name: '变更文件' }))
+    expect(list.getAllByRole('button').map((b) => b.title)).toEqual(['README.md', 'src/new.ts', 'old.ts'])
   })
 
   it('labels the version and base buttons with what they hold', async () => {

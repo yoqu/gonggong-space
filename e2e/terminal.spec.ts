@@ -166,7 +166,7 @@ test('real shell: input/output, control bytes, page reconnect, ownership and pro
 
     await reconnected.getByRole('button', { name: '结束终端…' }).click()
     await replacement
-      .getByRole('alertdialog', { name: '结束终端？' })
+      .getByRole('alertdialog', { name: '要结束终端吗？' })
       .getByRole('button', {
         name: '结束终端',
         exact: true,

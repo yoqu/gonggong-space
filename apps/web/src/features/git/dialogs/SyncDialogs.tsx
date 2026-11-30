@@ -227,6 +227,7 @@ export function MergeDialog({ target, branch: start, onClose }: Props & { branch
         {
           label: label(t('合并')),
           variant: 'primary',
+          loading: busy,
           disabled: busy || !ref || ref === current,
           onClick: () =>
             void submit({
@@ -303,6 +304,7 @@ export function RebaseDialog({
         {
           label: label(t('变基')),
           variant: 'primary',
+          loading: busy,
           disabled: busy || !ref || ref === moved,
           onClick: () => void submit({ action: 'rebase', onto: ref, ...(branch && { branch }) }),
         },

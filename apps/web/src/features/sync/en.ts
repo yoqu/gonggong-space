@@ -97,6 +97,7 @@ export default {
   '基于 v{base} 的改动与 v{head} 冲突：{n} 个文件':
     'Changes made on v{base} conflict with v{head}: {n} {n:file|files}',
   整版丢弃: 'Discard all',
+  '要整版丢弃 {bot} 的改动吗？': "Discard all of {bot}'s changes?",
   '提交#submit': 'Submit',
   冲突已处理: 'The conflict was already resolved',
   读取冲突失败: "Couldn't load conflict",
