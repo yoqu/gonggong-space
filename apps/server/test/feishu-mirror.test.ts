@@ -302,6 +302,15 @@ describe('群设置 · 飞书 binding', () => {
     expect(await notices()).toHaveLength(1)
   })
 
+  it('syncs the run card even when the trigger is still being sent to Feishu as the run starts', async () => {
+    const { ownerHttp, group } = await setup()
+    t.feishu.sendDelayMs = 50
+    await ownerHttp.post(`/api/groups/${group.id}/messages`, { body: '@codex 你好', clientId: 'client-1' })
+    await feishuIdle(t.ctx)
+    t.feishu.sendDelayMs = 0
+    expect(t.feishu.sent.filter((m) => m.appId === BOT_APP && m.msgType === 'interactive')).toHaveLength(1)
+  })
+
   it('tells the group in plain words when Feishu refuses a reply for another reason', async () => {
     const { ownerHttp, group } = await setup()
     t.feishu.sendErrors.set(BOT_APP, { code: 230035, message: 'Bot has no permission to send' })

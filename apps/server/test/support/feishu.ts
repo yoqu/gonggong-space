@@ -67,6 +67,8 @@ export class FakeFeishu {
   readonly appNames = new Map<string, string>()
   /** Sends to a chat the app is not in (per `chats`) fail as Feishu does (230002); off by default. */
   strictChats = false
+  /** Milliseconds each send takes, to expose races with the queued mirror (a loaded machine). */
+  sendDelayMs = 0
   /** Images uploaded per app; the key is `img_<n>`. */
   readonly images: { appId: string; key: string; data: Buffer }[] = []
   /** Files uploaded per app; the key is `file_<n>`. */
@@ -371,6 +373,7 @@ export class FakeFeishu {
   readonly api: FeishuApi = {
     verify: async (app) => this.check(app.appId),
     send: async (app, chatId, body, opts = {}) => {
+      if (this.sendDelayMs) await new Promise((r) => setTimeout(r, this.sendDelayMs))
       this.check(app.appId)
       if (this.strictChats && !(this.chats.get(app.appId) ?? []).some((c) => c.chatId === chatId))
         throw new FeishuError(230002, 'Bot/User can NOT be out of the chat.')

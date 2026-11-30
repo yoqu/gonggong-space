@@ -260,7 +260,8 @@ export async function mirrorRun(ctx: Ctx, run: Pick<Row, 'id' | 'groupId' | 'tri
     .where(
       and(eq(feishuMessageLinks.messageId, run.triggerMessageId), eq(feishuMessageLinks.kind, 'message')),
     )
-  if (!trigger) return
+  // The trigger may still be on its way to Feishu in the group's queue; syncRun, queued behind it, checks again.
+  if (!trigger && !state(ctx).queues.has(run.groupId)) return
   // Registered before any Feishu call so text streamed meanwhile is kept for the card.
   const { streams } = state(ctx)
   if (!TERMINAL_RUN_STATUS.includes(run.status as RunStatus) && !streams.has(run.id))
