@@ -575,3 +575,17 @@
     scale: var(--press-card);
   }
 }
+
+.factory-credits {
+  margin: 0;
+  padding: 12px 16px;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-subheadline-size);
+  color: var(--label-secondary);
+}
+
+.factory-credits a {
+  color: var(--label);
+}

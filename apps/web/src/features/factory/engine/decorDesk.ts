@@ -1,5 +1,6 @@
 import { drawDeskPlant, localTRS, PAL, seededNoise } from './decorPlants'
 import { mat4Mul, mat4RotateY, mat4Translate, mix3, type Vec3 } from './math'
+import { prop } from './props'
 import { type DrawSink, MAT } from './renderer'
 
 export interface DeskOpts {
@@ -11,6 +12,10 @@ export interface DeskOpts {
   roundTable?: boolean
   seed?: number
 }
+
+const CHAIR_H = 0.62
+/** The scan's pale grey mesh and frame, taken down to the graphite of the old chairs. */
+const CHAIR_TINT = [0.42, 0.43, 0.46]
 
 /**
  * Draws an upgraded ergonomic studio workstation desk (Env R3 upgrade):
@@ -528,49 +533,14 @@ export function drawErgonomicDesk(renderer: DrawSink, x: number, z: number, rotY
   // Ergonomic Task Chair (`chairZ = 0.98` + deterministic ±0.16 rad natural swivel — zero clipping w/ bot at tz + 0.50!)
   const chairYaw = (seededNoise(seed * 2.3 + x * 0.71, z * 1.13 + 3.0) * 2 - 1) * 0.16
   const chairRoot = mat4Mul(root, mat4Mul(mat4Translate(0, 0, chairZ), mat4RotateY(chairYaw)))
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2
-    renderer.add(
-      'bevelBox',
-      localTRS(chairRoot, Math.cos(a) * 0.12, 0.055, Math.sin(a) * 0.12, -a, 0.24, 0.022, 0.028),
-      legCol,
-      MAT.ALUMINUM,
-      [0, 0, 0],
-      1,
-      0,
-      false,
-    )
-  }
+  // Sketchfab "Ergonomic office chair with armrests" by Giimann (CC-BY): 0.62 m tall, turned to face the desk.
   renderer.add(
-    'cyl',
-    localTRS(chairRoot, 0, 0.13, 0, 0, 0.045, 0.15, 0.045),
-    PAL.titaniumDark,
-    MAT.TITANIUM,
+    prop('officeChair'),
+    localTRS(chairRoot, 0, 0, 0, Math.PI, CHAIR_H, CHAIR_H, CHAIR_H),
+    CHAIR_TINT,
+    MAT.PROP,
     [0, 0, 0],
     1,
-    0,
-    false,
-  )
-  renderer.add(
-    'pillBox',
-    localTRS(chairRoot, 0, 0.21, -0.04, 0, 0.44, 0.065, 0.4),
-    PAL.charcoalSeat,
-    MAT.FABRIC_RUG,
-  )
-  renderer.add(
-    'bevelBox',
-    localTRS(chairRoot, 0, 0.34, 0.18, 0, 0.055, 0.28, 0.032, -0.14, 0),
-    legCol,
-    MAT.ALUMINUM,
-    [0, 0, 0],
-    1,
-    0,
-    false,
-  )
-  renderer.add(
-    'pillBox',
-    localTRS(chairRoot, 0, 0.46, 0.2, 0, 0.42, 0.32, 0.055, -0.1, 0),
-    PAL.charcoalSeat,
-    MAT.FABRIC_RUG,
+    0.5,
   )
 }

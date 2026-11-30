@@ -13,6 +13,8 @@ import { prop } from './props'
 import { type DrawSink, MAT } from './renderer'
 
 const COFFEE_H = 0.34
+const SOFA_H = 0.64
+const SOFA_TINT = [1.55, 1.5, 1.42]
 
 /** Lounge furniture: rug, sofas, coffee table, espresso bar, credenza, lamp and prints. */
 
@@ -377,10 +379,10 @@ export function drawLoungeFurniture(
     )
   }
 
-  // 2. Two Modular Cushioned Bouclé Sofas
+  // 2. Two sofas
   const sofas = [
-    { x: cx - 1.6, z: cz - 0.94, p1: PAL.pillowTerra, p2: PAL.pillowSage },
-    { x: cx + 1.4, z: cz - 0.94, p1: PAL.pillowOchre, p2: PAL.pillowSage },
+    { x: cx - 1.6, z: cz - 0.94 },
+    { x: cx + 1.4, z: cz - 0.94 },
   ]
   for (const s of sofas) {
     const sRoot = mat4Translate(s.x, 0.044, s.z)
@@ -394,50 +396,16 @@ export function drawLoungeFurniture(
       0,
       false,
     )
-    for (const lx of [-0.9, 0.9]) {
-      for (const lz of [-0.26, 0.24]) {
-        renderer.add(
-          'cyl',
-          localTRS(sRoot, lx, 0.05, lz, 0, 0.04, 0.1, 0.04),
-          PAL.titaniumDark,
-          MAT.TITANIUM,
-          [0, 0, 0],
-          1,
-          0,
-          false,
-        )
-      }
-    }
-    renderer.add('bevelBox', localTRS(sRoot, 0, 0.11, -0.02, 0, 2.04, 0.06, 0.66), oakCol, MAT.OAK_WOOD)
-    renderer.add('pillBox', localTRS(sRoot, -0.47, 0.19, 0.04, 0, 0.92, 0.13, 0.54), sofaCol, MAT.FABRIC_RUG)
-    renderer.add('pillBox', localTRS(sRoot, 0.47, 0.19, 0.04, 0, 0.92, 0.13, 0.54), sofaCol, MAT.FABRIC_RUG)
+    // Sketchfab "Modern Sofa" by 3dimentionalben (CC-BY), as wide as the old one, its grey fabric tinted to the
+    // lounge's warm boucle.
     renderer.add(
-      'pillBox',
-      localTRS(sRoot, 0, 0.38, -0.27, 0, 1.98, 0.34, 0.16, -0.1, 0),
-      sofaCol,
-      MAT.FABRIC_RUG,
-    )
-    renderer.add('pillBox', localTRS(sRoot, -0.99, 0.28, -0.02, 0, 0.14, 0.24, 0.64), sofaCol, MAT.FABRIC_RUG)
-    renderer.add('pillBox', localTRS(sRoot, 0.99, 0.28, -0.02, 0, 0.14, 0.24, 0.64), sofaCol, MAT.FABRIC_RUG)
-    renderer.add(
-      'pillBox',
-      localTRS(sRoot, -0.82, 0.34, -0.15, 0.35, 0.22, 0.22, 0.1, -0.18, 0.14),
-      s.p1,
-      MAT.FABRIC_RUG,
+      prop('sofa'),
+      localTRS(sRoot, 0, 0, -0.02, 0, SOFA_H, SOFA_H, SOFA_H),
+      SOFA_TINT,
+      MAT.PROP,
       [0, 0, 0],
       1,
-      0,
-      false,
-    )
-    renderer.add(
-      'pillBox',
-      localTRS(sRoot, 0.82, 0.34, -0.15, -0.32, 0.22, 0.22, 0.1, -0.16, -0.12),
-      s.p2,
-      MAT.FABRIC_RUG,
-      [0, 0, 0],
-      1,
-      0,
-      false,
+      0.88,
     )
   }
 

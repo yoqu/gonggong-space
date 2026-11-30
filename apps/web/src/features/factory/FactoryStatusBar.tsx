@@ -1,9 +1,10 @@
 import type { RefObject } from 'react'
 import { t } from '../../i18n'
-import { Button } from '../../ui'
+import { Button, Popover } from '../../ui'
 import { stepText } from '../runs/mcp'
 import type { FactoryController } from './engine/controller'
 import type { FactoryModel } from './model'
+import credits from './props/credits.json'
 import { type FactorySelection, runSelection } from './selection'
 import { latestFigure } from './summary'
 
@@ -45,6 +46,27 @@ export function FactoryStatusBar({
               {t('休闲区')}
             </Button>
           ) : null}
+          {/* CC-BY models must name their authors where they are shown. */}
+          <Popover
+            placement="top-end"
+            width={300}
+            trigger={
+              <Button size="small" variant="plain">
+                {t('署名')}
+              </Button>
+            }
+          >
+            <ul className="factory-credits">
+              {Object.values(credits).map((c) => (
+                <li key={c.url}>
+                  <a href={c.url} target="_blank" rel="noreferrer">
+                    {c.name.replace(/\s+/g, ' ')}
+                  </a>{' '}
+                  · {c.author} · {c.license}
+                </li>
+              ))}
+            </ul>
+          </Popover>
         </>
       ) : null}
     </footer>

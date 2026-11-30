@@ -11,7 +11,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { PropPart } from './renderer'
 
 /** Poly Haven (CC0) props built by scripts/sandbox-props/build.py: one unit tall, standing on y = 0. */
-export const PROP_KEYS = ['ficus', 'monstera', 'monsteraFoliage', 'succulent', 'coffeeTable'] as const
+export const PROP_KEYS = [
+  'ficus',
+  'monstera',
+  'monsteraFoliage',
+  'succulent',
+  'coffeeTable',
+  'officeChair',
+  'sofa',
+] as const
 export type PropKey = (typeof PROP_KEYS)[number]
 
 const PROP_URLS = import.meta.glob<string>('../props/*.glb', {

@@ -6,6 +6,7 @@ export default {
   没有进行中的工作: 'No work in progress',
   主线: 'Main timeline',
   休闲区: 'Lounge',
+  署名: 'Credits',
   工作中: 'Working',
   子代理协同: 'With subagents',
   登录过期: 'Signed out',
