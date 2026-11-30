@@ -298,7 +298,7 @@ describe('usage pricing policy, model resolution, FX sync & engine persistence',
     const [m] = await t.db.insert(messages).values({ groupId: g.id, kind: 'user', body: 'test' }).returning()
     const now = Date.now()
 
-    // 1. Official Anthropic Claude (provider null, reported costUsd 0.123) -> keeps reported cost
+    // 1. Official Anthropic Claude: adapter costUsd 0.123 is session-cumulative, so catalog wins: (10_000 * 3 + 2_000 * 15) / 1e6 = 0.06
     const [rOfficial] = await t.db
       .insert(runs)
       .values({
@@ -405,13 +405,13 @@ describe('usage pricing policy, model resolution, FX sync & engine persistence',
     const cookie = await t.seed.cookie(admin.id)
     const api = client(t, cookie)
 
-    // Overview KPI: 0.123 (reported) + 0.837 (catalog) + 0.40 (catalog) + 0.75 (catalog) = 2.11
+    // Overview KPI: 0.06 + 0.837 + 0.40 + 0.75 = 2.047, all catalog
     const ov = await api.get<UsageOverviewDto>('/api/admin/usage/overview?preset=30d')
     expect(ov.status).toBe(200)
-    expect(ov.body.kpi.totalCostUsd).toBeCloseTo(2.11, 5)
+    expect(ov.body.kpi.totalCostUsd).toBeCloseTo(2.047, 5)
     expect(ov.body.kpi.costReportedRuns).toBe(4)
-    expect(ov.body.reportedCostRuns).toBe(1)
-    expect(ov.body.estimatedCostRuns).toBe(3)
+    expect(ov.body.reportedCostRuns).toBe(0)
+    expect(ov.body.estimatedCostRuns).toBe(4)
     expect(ov.body.kpi.cacheReportedRuns).toBe(1) // rThirdParty direct usage.cachedReadTokens
     expect(ov.body.kpi.cacheReadTokens).toBe(1_000_000)
     expect(ov.body.pricing?.fx.usdToCny).toBe(7.0)
@@ -423,8 +423,8 @@ describe('usage pricing policy, model resolution, FX sync & engine persistence',
     expect(byId.get(rOfficial!.id)).toMatchObject({
       model: 'claude-sonnet-4-6',
       modelSource: 'recorded',
-      costUsd: 0.123,
-      costSource: 'reported',
+      costUsd: 0.06,
+      costSource: 'catalog',
       modelDisplayName: 'Claude Sonnet 4.6',
     })
     expect(byId.get(rThirdParty!.id)).toMatchObject({

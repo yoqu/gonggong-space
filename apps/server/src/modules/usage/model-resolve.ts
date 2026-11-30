@@ -2,7 +2,7 @@ import { USAGE_DEFAULT_SENTINEL, type UsageCostSource, type UsageModelSource } f
 import { eq, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { bots, groups, machines, runs, users } from '../../db/schema.js'
-import { isOfficialAnthropic, type MatchedModelPrice, matchModelPrice } from './pricing.js'
+import { type MatchedModelPrice, matchModelPrice } from './pricing.js'
 
 const DEFAULT_PREFIX_SQL = sql.raw(`'${USAGE_DEFAULT_SENTINEL}:'`)
 
@@ -110,13 +110,11 @@ export async function buildPricingPlan(ctx: Ctx, where: SQL | undefined): Promis
 
     const providerCond =
       row.provider === null ? sql`${providerCol} is null` : sql`${providerCol} = ${row.provider}`
-    const catalogCost = buildCatalogFormula(hit)
-    // Official Anthropic keeps its reported cost; otherwise the catalog price overrides bogus adapter costUsd.
+    // Catalog always wins: adapters report session-cumulative cost (ACP `usage_update.cost`), not per turn.
     const order: ['reported' | 'catalog', SQL, SQL][] = [
+      ['catalog', hasSplitTokens, buildCatalogFormula(hit)],
       ['reported', hasReportedCost, reportedCost],
-      ['catalog', hasSplitTokens, catalogCost],
     ]
-    if (!isOfficialAnthropic(row.model, row.provider)) order.reverse()
 
     const entry = byModel.get(row.model) ?? { cost: [], source: [] }
     byModel.set(row.model, entry)

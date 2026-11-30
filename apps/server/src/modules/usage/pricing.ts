@@ -255,15 +255,6 @@ export function computeCostUsd(
   )
 }
 
-export function isOfficialAnthropic(model: string | null, provider: string | null): boolean {
-  if (provider !== null && provider.trim() !== '' && provider.trim().toLowerCase() !== 'anthropic') {
-    return false
-  }
-  if (!model) return false
-  const b = bareID(model)
-  return b.startsWith('claude-') || b in CLAUDE_SHORT_ALIASES
-}
-
 export function toUnitPriceDto(matched: MatchedModelPrice): UsageModelUnitPriceDto {
   return {
     input: matched.price.input,

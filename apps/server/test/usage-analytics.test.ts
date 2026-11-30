@@ -416,11 +416,11 @@ describe('usage analytics API', () => {
     expect(kpi.outputTokens).toBe(1150)
     expect(kpi.tokenReportedRuns).toBe(4)
     expect(kpi.unreportedRuns).toBe(2)
-    // Official Anthropic keeps reported costUsd (r1=0.05, r6=0.02); third-party OpenRouter (r2=0.03) and Gemini (r4=0.000875) use catalog pricing.
-    expect(kpi.totalCostUsd).toBe(0.100875)
+    // Catalog pricing for every run, reported costUsd ignored: r1=0.005625, r6=0.0027, r2=0.03, r4=0.000875.
+    expect(kpi.totalCostUsd).toBe(0.0392)
     expect(kpi.costReportedRuns).toBe(4)
-    expect(kpi.reportedCostRuns).toBe(2)
-    expect(kpi.estimatedCostRuns).toBe(2)
+    expect(kpi.reportedCostRuns).toBe(0)
+    expect(kpi.estimatedCostRuns).toBe(4)
     // Cache comes from runs.usage only (r1: 750 read / 800 input + 750 read); run_events breakdowns are ignored.
     expect(kpi.cacheReportedRuns).toBe(1)
     expect(kpi.cacheReadTokens).toBe(750)
@@ -440,7 +440,7 @@ describe('usage analytics API', () => {
     expect(previous).not.toBeNull()
     expect(previous!.totalRuns).toBe(1)
     expect(previous!.totalTokens).toBe(2000)
-    expect(previous!.totalCostUsd).toBe(0.1)
+    expect(previous!.totalCostUsd).toBe(0.012)
 
     // preset=all has null previous and includes Run 7
     const allRes = await api.get<UsageOverviewDto>('/api/admin/usage/overview?preset=all')
@@ -522,9 +522,9 @@ describe('usage analytics API', () => {
     )
     expect(dailyCost.status).toBe(200)
     expect(dailyCost.body.granularity).toBe('day')
-    expect(dailyCost.body.series[0]!.key).toBe('Anthropic')
-    expect(dailyCost.body.series[0]!.costUsd).toBe(0.07)
-    expect(dailyCost.body.series.find((s) => s.key === 'OpenRouter')?.costUsd).toBe(0.03)
+    expect(dailyCost.body.series[0]!.key).toBe('OpenRouter')
+    expect(dailyCost.body.series[0]!.costUsd).toBe(0.03)
+    expect(dailyCost.body.series.find((s) => s.key === 'Anthropic')?.costUsd).toBe(0.008325)
 
     // Non-additive metrics (duration / throughput) use run-share so legend shares sum cleanly to 1
     const durSeries = await api.get<UsageTimeseriesDto>(
@@ -633,7 +633,7 @@ describe('usage analytics API', () => {
       userName: '陈晨',
       turns: 2,
       totalTokens: 3800,
-      costUsd: 0.08,
+      costUsd: 0.035625,
     })
     // Multi-user turns in sess-1 must not split into duplicate sessionKey rows
     expect(new Set(recentSessions.map((s) => s.sessionKey)).size).toBe(recentSessions.length)
