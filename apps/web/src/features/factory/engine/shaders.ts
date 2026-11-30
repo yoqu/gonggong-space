@@ -335,6 +335,8 @@ void main() {
   float roughness = 0.45;
   float clearcoat = 0.0;
   float wrapDiffuse = 0.0;
+  // Cloth: fibres standing off the surface scatter light back at grazing angles (Charlie sheen).
+  float clothSheen = 0.0;
   vec3 emissive = uEmissive;
 
   if (uMatType == 1) {
@@ -520,8 +522,7 @@ void main() {
 #endif
     metallic = 0.0;
     // Soft wool/velvet grazing sheen
-    float sheen = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-    emissive += albedo * sheen * 0.03;
+    clothSheen = 1.0;
     // Subtle diagonal morning/dusk sunlight sheen across woven rugs flipping with uSunSide (strictly 0 in Night Mode)
     float rugGold = uGolden * smoothstep(0.35, 0.0, uNight);
     if (rugGold > 0.005) {
@@ -604,12 +605,21 @@ void main() {
     }
   } else if (uMatType == 16) {
     // Warm Porous Architectural Travertine Stone
+    metallic = 0.02;
+#ifdef USE_SURF
+    // Honed stone: the scanned concrete, rotated and finer, reads as sawn travertine with its pits.
+    float stoneR;
+    vec3 sp = vec3(vWorldPos.z * 0.9 + 7.3, vWorldPos.y * 0.9, vWorldPos.x * 0.9 + 2.1);
+    vec3 stone = surface(SURF_CONCRETE, sp, N, 0.45, stoneR);
+    albedo = clamp(albedo * mix(vec3(1.0), stone, 0.55), 0.03, 0.96);
+    roughness = mix(0.5, 0.85, stoneR);
+#else
     float vein = sin(vWorldPos.y * 26.0 + sin(vWorldPos.x * 5.5 + vWorldPos.z * 5.5) * 1.35) * 0.042;
     float band = sin(vWorldPos.y * 9.0 + vWorldPos.x * 2.2) * 0.025;
     float pore = step(0.86, hash21(floor(vWorldPos.xy * 34.0 + vWorldPos.z * 17.0))) * 0.075;
     albedo = clamp(albedo * (1.0 + vein + band - pore), 0.03, 0.96);
-    metallic = 0.02;
     roughness = clamp(0.64 + pore * 1.8, 0.55, 0.88);
+#endif
   } else if (uMatType == 17) {
     // Rich Deep-Green Botanical Foliage: forest-emerald core -> sunlit olive -> fresh shoot tips
     float upMask = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
@@ -734,6 +744,13 @@ void main() {
 
   vec3 keyRadiance = mix(uKeyRadiance, vec3(0.46, 0.56, 0.78), uNight);
   vec3 Lo = (kD * albedo * NdotL_diff / 3.14159265 + specular * NdotL) * keyRadiance * shadowFactor;
+  if (clothSheen > 0.0) {
+    // Charlie distribution (Estevez & Kulla 2017), sheen roughness 0.5, Neubelt visibility.
+    float sin2h = max(1.0 - NdotH * NdotH, 0.0078125);
+    float Dc = (2.0 + 2.0) * pow(sin2h, 1.0) / (2.0 * 3.14159265);
+    float Vc = 1.0 / (4.0 * (NdotL + NdotV - NdotL * NdotV) + 0.001);
+    Lo += sqrt(albedo) * 0.45 * clothSheen * Dc * Vc * NdotL * keyRadiance * shadowFactor;
+  }
 
   vec3 L2 = normalize(vec3(-0.65, 0.55, -0.52));
   vec3 H2 = normalize(V + L2);
