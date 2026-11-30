@@ -24,12 +24,24 @@ export const SHADOW_VS = `in vec3 position;
 in mat4 aModel;
 in vec4 aParams;
 uniform mat4 uLightVP;
+#ifdef EVERY_INSTANCE
+// The camera depth pass also marks the floors that take screen-space reflections.
+flat out float vReflect;
+#endif
 ${FIGURE_VS}
 void main() {
 #ifdef FIGURE
   mat4 model = slotMatrix(aParams.z);
 #else
   mat4 model = aModel;
+#endif
+#ifdef EVERY_INSTANCE
+#ifdef FIGURE
+  vReflect = 0.0;
+#else
+  int mat = int(aParams.x + 0.5);
+  vReflect = mat == 1 || mat == 22 ? 1.0 : 0.0;
+#endif
 #endif
   // aParams.w: casts a shadow; others are moved outside the clip volume. EVERY_INSTANCE (the camera depth pass
   // for SSAO, uLightVP then being the camera's) keeps them all.
@@ -43,9 +55,16 @@ void main() {
 
 // three.js render targets always carry a color attachment, which WebGL requires an output for.
 export const SHADOW_FS = `precision highp float;
+#ifdef EVERY_INSTANCE
+flat in float vReflect;
+#endif
 out vec4 fragColor;
 void main() {
+#ifdef EVERY_INSTANCE
+  fragColor = vec4(vReflect, 0.0, 0.0, 1.0);
+#else
   fragColor = vec4(0.0);
+#endif
 }
 `
 
@@ -137,6 +156,74 @@ flat in float vExtra;
 #define uExtra vExtra
 
 uniform highp sampler2DShadow uShadowMap;
+#ifdef USE_ENV
+// Image-based light from a real HDRI (env.ts): prefiltered cube for reflections, SH9 for diffuse.
+uniform samplerCube uEnvMap;
+uniform vec3 uSH[9];
+uniform mat3 uEnvRot;
+uniform float uEnvScale;
+uniform float uEnvMaxLod;
+
+vec3 shIrradiance(vec3 n) {
+  return max(uSH[0] + uSH[1] * n.y + uSH[2] * n.z + uSH[3] * n.x + uSH[4] * (n.x * n.y) + uSH[5] * (n.y * n.z)
+    + uSH[6] * (3.0 * n.z * n.z - 1.0) + uSH[7] * (n.x * n.z) + uSH[8] * (n.x * n.x - n.y * n.y), vec3(0.0));
+}
+
+vec3 envRadiance(vec3 dir, float roughness) {
+  float r = clamp(roughness, 0.0, 1.0);
+  return textureLod(uEnvMap, uEnvRot * dir, uEnvMaxLod * r * (2.0 - r) * 0.8).rgb * uEnvScale;
+}
+
+// Split-sum DFG term (Karis, "Physically Based Shading on Mobile").
+vec2 envBRDF(float NdotV, float roughness) {
+  vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+  vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+  vec4 r = roughness * c0 + c1;
+  float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+  return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+#endif
+#ifdef USE_SURF
+// Scanned surfaces (surfaces.ts): albedo ratio (mean 0.5) and detail (normal x/y, roughness) per layer.
+uniform highp sampler2DArray uSurfAlbedo;
+uniform highp sampler2DArray uSurfDetail;
+#define SURF_CONCRETE 0.0
+#define SURF_OAK 1.0
+#define SURF_WOOL 2.0
+
+// Triplanar: albedo ratio (1 = the material's own color), roughness, and the normal bent by the map.
+vec3 surface(float layer, vec3 p, inout vec3 n, float bump, out float rough) {
+  vec3 w = pow(abs(n), vec3(8.0));
+  w /= w.x + w.y + w.z;
+  vec3 tint = vec3(0.0), nb = vec3(0.0);
+  rough = 0.0;
+  if (w.y > 0.02) {
+    vec3 d = texture(uSurfDetail, vec3(p.xz, layer)).rgb;
+    vec2 t = (d.xy * 2.0 - 1.0) * bump;
+    tint += texture(uSurfAlbedo, vec3(p.xz, layer)).rgb * w.y;
+    rough += d.z * w.y;
+    nb += vec3(t.x, 0.0, -t.y) * w.y;
+  }
+  if (w.x > 0.02) {
+    vec2 uv = vec2(p.z, -p.y);
+    vec3 d = texture(uSurfDetail, vec3(uv, layer)).rgb;
+    vec2 t = (d.xy * 2.0 - 1.0) * bump;
+    tint += texture(uSurfAlbedo, vec3(uv, layer)).rgb * w.x;
+    rough += d.z * w.x;
+    nb += vec3(0.0, t.y, t.x) * w.x;
+  }
+  if (w.z > 0.02) {
+    vec2 uv = vec2(p.x, -p.y);
+    vec3 d = texture(uSurfDetail, vec3(uv, layer)).rgb;
+    vec2 t = (d.xy * 2.0 - 1.0) * bump;
+    tint += texture(uSurfAlbedo, vec3(uv, layer)).rgb * w.z;
+    rough += d.z * w.z;
+    nb += vec3(t.x, t.y, 0.0) * w.z;
+  }
+  n = normalize(n + nb);
+  return tint * 2.0;
+}
+#endif
 #ifdef USE_MAP
 // A prop's base-color texture (sRGB values, linearized below like every base color).
 uniform sampler2D uMap;
@@ -258,9 +345,22 @@ void main() {
 
     // Polished micro-topping concrete: large trowel clouds + fine aggregate, darker at night
     float cloud = fbm(uv * 0.21) * 0.62 + fbm(uv * 1.7 + 3.1) * 0.28 + fbm(uv * 9.0) * 0.10;
+#ifdef USE_SURF
+    // Scanned concrete at two scales and angles so the 2.4 m tile never repeats visibly.
+    float r1, r2;
+    vec3 n2 = N;
+    vec3 t1 = surface(SURF_CONCRETE, vec3(uv.x, 0.0, uv.y) * 0.3, N, 0.35, r1);
+    vec2 uv2 = mat2(0.8, -0.6, 0.6, 0.8) * uv * 0.11 + 0.37;
+    vec3 t2 = surface(SURF_CONCRETE, vec3(uv2.x, 0.0, uv2.y), n2, 0.0, r2);
+    vec3 tint = t1 * mix(vec3(1.0), t2, 0.6);
+    // Ground and sealed: the scan's aggregate shows only faintly through the trowelled cream.
+    albedo = clamp(albedo * mix(vec3(1.0), tint, 0.38) * mix(0.9, 1.04, cloud), 0.008, 0.9);
+    float texRough = mix(r1, r2, 0.35);
+#else
     float c1 = hash21(floor(uv * 64.0));
     float fleck = (step(0.93, c1) * 0.05 - step(0.965, hash21(floor(uv * 41.0 + 7.3))) * 0.06) * fleckFade;
     albedo = clamp(albedo * (mix(0.84, 1.07, cloud) + fleck * mix(1.0, 0.3, uNight)), 0.008, 0.9);
+#endif
 
     // Saw-cut joints every 2m (hairline) and 10m expansion joints (wider, darker)
     vec2 g2 = abs(fract(uv / 2.0 - 0.5) - 0.5) / max(fwidth(uv / 2.0), vec2(0.0005));
@@ -271,7 +371,12 @@ void main() {
     float joint = max(line2 * 0.38, line10 * 0.62) * gridFade;
     albedo *= 1.0 - joint * 0.55;
     metallic = 0.0;
+#ifdef USE_SURF
+    // Sealed, power-troweled concrete: the scan's roughness compressed toward a satin sheen.
+    roughness = clamp(mix(0.22, 0.62, texRough) + joint * 0.4, 0.18, 0.9);
+#else
     roughness = clamp(mix(0.30, 0.46, cloud) + joint * 0.4, 0.22, 0.9);
+#endif
 
     // Diagonal morning/dusk sunbeams flipping east/west with uSunSide (strictly 0 at noon & night)
     float goldMask = uGolden * smoothstep(0.35, 0.0, uNight);
@@ -351,9 +456,16 @@ void main() {
   } else if (uMatType == 8) {
     // Warm Light Oak Lounge Furniture
     metallic = 0.02;
+#ifdef USE_SURF
+    float r;
+    albedo = clamp(albedo * surface(SURF_OAK, vWorldPos * 1.4, N, 0.35, r), 0.02, 0.95);
+    // Oiled oak: satin, with the pores rougher than the flats.
+    roughness = mix(0.32, 0.62, r);
+#else
     roughness = 0.50;
     float grain = sin(vLocalPos.x * 40.0 + sin(vLocalPos.z * 12.0) * 2.0) * 0.025;
     albedo = clamp(albedo + vec3(grain, grain * 0.7, 0.0), 0.02, 0.95);
+#endif
   } else if (uMatType == 9) {
     // Minimalist Matte Botanical Foliage
     metallic = 0.0;
@@ -373,8 +485,17 @@ void main() {
     float slatMask = smoothstep(0.16 - fw, 0.16 + fw, slatF) * (1.0 - smoothstep(0.84 - fw, 0.84 + fw, slatF));
     float edgeBevel = smoothstep(0.16, 0.24, slatF) * (1.0 - smoothstep(0.76, 0.84, slatF));
     float slatTone = 0.90 + hash21(vec2(slatIdx, 3.7)) * 0.20;
+#ifdef USE_SURF
+    float slatR;
+    // Each slat takes its own stretch of the scan, grain running up the slat.
+    vec3 sp = (vWorldPos + vec3(slatIdx * 0.37, slatIdx * 0.71, slatIdx * 0.53)) * 1.6;
+    vec3 sn = N;
+    vec3 oakTex = surface(SURF_OAK, sp, sn, 0.0, slatR);
+    vec3 oakFace = clamp(albedo * slatTone * mix(0.76, 1.04, edgeBevel) * oakTex, 0.02, 0.95);
+#else
     float grain = sin(vWorldPos.y * 22.0 + sin(uAxis * 42.0 + slatIdx) * 1.5) * 0.032;
     vec3 oakFace = clamp(albedo * slatTone * mix(0.76, 1.04, edgeBevel) + vec3(grain, grain * 0.68, 0.0), 0.02, 0.95);
+#endif
     vec3 feltGroove = vec3(0.022, 0.024, 0.028);
     albedo = mix(feltGroove, oakFace, slatMask);
     metallic = 0.02;
@@ -384,13 +505,20 @@ void main() {
     vec2 uv = vWorldPos.xz;
     float fw = max(fwidth(uv.x), fwidth(uv.y));
     float weaveFade = 1.0 - smoothstep(0.004, 0.02, fw);
+    float border = smoothstep(0.41, 0.44, max(abs(vLocalPos.x), abs(vLocalPos.z)));
+#ifdef USE_SURF
+    float woolR;
+    vec3 wool = surface(SURF_WOOL, vWorldPos * 1.8, N, 0.8 * weaveFade + 0.2, woolR);
+    albedo = clamp(albedo * mix(vec3(1.0), wool, 0.8) * mix(1.0, 0.88, border), 0.015, 0.95);
+    roughness = mix(0.82, 1.0, woolR);
+#else
     float weave = sin(uv.x * 86.0) * sin(uv.y * 86.0) * 0.042 * weaveFade;
     float crossThread = sin((uv.x + uv.y) * 52.0) * 0.020 * weaveFade;
     float tuft = (vnoise(uv * 22.0) - 0.5) * 0.06;
-    float border = smoothstep(0.41, 0.44, max(abs(vLocalPos.x), abs(vLocalPos.z)));
     albedo = clamp(albedo * (1.0 + weave + crossThread + tuft) * mix(1.0, 0.88, border), 0.015, 0.95);
-    metallic = 0.0;
     roughness = 0.90;
+#endif
+    metallic = 0.0;
     // Soft wool/velvet grazing sheen
     float sheen = pow(1.0 - max(dot(N, V), 0.0), 4.0);
     emissive += albedo * sheen * 0.03;
@@ -543,10 +671,17 @@ void main() {
     emissive += albedo * vec3(1.18, 0.96, 0.62) * (sheen * 0.04 + brassGlint * 0.12);
   } else if (uMatType == 22) {
     // Matte architectural epoxy microcement / honed stone floor pad (zero specular blow-out)
+    metallic = 0.0;
+#ifdef USE_SURF
+    float mr;
+    vec3 mt = surface(SURF_CONCRETE, vec3(vWorldPos.z, 0.0, vWorldPos.x) * 0.7 + 3.1, N, 0.3, mr);
+    albedo = clamp(albedo * mix(vec3(1.0), mt, 0.45), 0.015, 0.92);
+    roughness = mix(0.55, 0.8, mr);
+#else
     float mc = fbm(vWorldPos.xz * 1.4) * 0.6 + fbm(vWorldPos.xz * 7.5 + 4.2) * 0.4;
     albedo = clamp(albedo * mix(0.95, 1.04, mc), 0.015, 0.92);
-    metallic = 0.0;
     roughness = clamp(0.72 + (mc - 0.5) * 0.06, 0.68, 0.78);
+#endif
   } else if (uMatType == 23) {
     // Textured prop: its texture carries the detail; uExtra sets the roughness (default matte).
     metallic = 0.0;
@@ -613,6 +748,28 @@ void main() {
   vec3 rimRad = mix(dayRim, vec3(0.30, 0.42, 0.66), uNight) * uRimBoost;
   Lo += (kD * albedo * 0.10 + F * min(D2, 40.0) * 0.10) * rimRad * NdotL2;
 
+#ifdef USE_ENV
+  vec3 envTint = (vec3(1.0) * noonW + vec3(1.10, 0.98, 0.84) * uDawn + vec3(0.78, 0.74, 1.02) * uDusk);
+  envTint = mix(envTint, vec3(0.085, 0.105, 0.16), uNight);
+  vec3 irradiance = shIrradiance(N) * envTint;
+  vec3 R = reflect(-V, N);
+  // Rough lobes lean toward the normal (dominant direction), as in Frostbite.
+  vec3 Rd = normalize(mix(R, N, roughness * roughness));
+  vec2 dfg = envBRDF(NdotV, roughness);
+  vec3 specIbl = envRadiance(Rd, roughness) * envTint * (F0 * dfg.x + dfg.y);
+  // Energy the single-scatter lobe loses comes back as multiple scattering (Fdez-Agüera 2019).
+  vec3 Ess = F0 * dfg.x + dfg.y;
+  vec3 kDibl = (1.0 - Ess) * (1.0 - metallic);
+  vec3 ccIbl = vec3(0.0);
+  if (clearcoat > 0.01) {
+    vec2 ccDfg = envBRDF(NdotV, 0.04);
+    float ccF = 0.04 * ccDfg.x + ccDfg.y;
+    ccIbl = envRadiance(R, 0.04) * envTint * ccF * clearcoat;
+    specIbl *= 1.0 - ccF * clearcoat;
+    kDibl *= 1.0 - ccF * clearcoat;
+  }
+  vec3 ambient = kDibl * albedo * irradiance + specIbl + ccIbl;
+#else
   float skyUp = N.y * 0.5 + 0.5;
   vec3 daySky = vec3(0.96, 0.97, 1.00) * noonW
               + vec3(1.04, 0.97, 0.88) * uDawn
@@ -639,6 +796,7 @@ void main() {
   }
   vec3 ambient = ((1.0 - F_ibl) * (1.0 - metallic) * albedo * irradiance + F_ibl * envSpec * (1.0 - roughness * 0.45)) * 0.55 + ccIbl;
 
+#endif
   float groundAO = mix(0.72, 1.0, clamp(vWorldPos.y * 2.4, 0.0, 1.0));
   if (uMatType == 1) groundAO = 1.0;
 
@@ -680,181 +838,5 @@ void main() {
   mapped = pow(acesFilm(mapped * uExposure), vec3(1.0 / 2.2));
 #endif
   fragColor = vec4(mapped, outAlpha);
-}
-`
-
-export const FS_VS = `out vec2 vUv;
-void main() {
-  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  vUv = p;
-  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-`
-
-// RGBA8 tier: the resolved scene, already tonemapped, onto the canvas.
-export const COPY_FS = `precision highp float;
-in vec2 vUv;
-uniform sampler2D uSrc;
-out vec4 fragColor;
-void main() {
-  fragColor = texture(uSrc, vUv);
-}
-`
-
-// Scalable Ambient Obscurance (McGuire 2012) on the resolved depth buffer. Output: R = AO, G = view depth.
-export const SSAO_FS = `precision highp float;
-in vec2 vUv;
-uniform sampler2D uDepth;
-// The symmetric perspective's P[0], P[5], P[10], P[14]: a view position from depth without a matrix product.
-uniform vec4 uProj;
-uniform vec2 uRes;
-uniform float uProjScale;
-uniform float uRadius;
-uniform float uIntensity;
-uniform float uBias;
-out vec4 outAO;
-
-// Spiral sample directions, cos / sin of (i + 0.5) / 16 * 43.98; each pixel turns them by its own angle.
-const vec2 DIRS[16] = vec2[](
-  vec2(0.1951607, 0.9807713),
-  vec2(-0.5557493, -0.8313499),
-  vec2(0.8316690, 0.5552718),
-  vec2(-0.9808832, -0.1945975),
-  vec2(0.9806590, -0.1957239),
-  vec2(-0.8310306, 0.5562266),
-  vec2(0.5547940, -0.8319877),
-  vec2(-0.1940341, 0.9809948),
-  vec2(-0.1962871, -0.9805465),
-  vec2(0.5567038, 0.8307111),
-  vec2(-0.8323062, -0.5543162),
-  vec2(0.9811061, 0.1934707),
-  vec2(-0.9804336, 0.1968502),
-  vec2(0.8303912, -0.5571808),
-  vec2(-0.5538381, 0.8326244),
-  vec2(0.1929072, -0.9812170)
-);
-
-vec3 viewPos(vec2 uv) {
-  float zn = texture(uDepth, uv).r * 2.0 - 1.0;
-  float z = -uProj.w / (zn + uProj.z);
-  return vec3((uv * 2.0 - 1.0) * -z / uProj.xy, z);
-}
-
-void main() {
-  float d0 = texture(uDepth, vUv).r;
-  // Store a finite sky sentinel (< fp16 max 65504) so RG16F never overflows to +Inf -> NaN black bars
-  if (d0 >= 0.99999) { outAO = vec4(1.0, 1000.0, 0.0, 1.0); return; }
-  vec3 C = viewPos(vUv);
-  vec2 px = 1.0 / uRes;
-  vec3 r = viewPos(vUv + vec2(px.x, 0.0)) - C, l = C - viewPos(vUv - vec2(px.x, 0.0));
-  vec3 t = viewPos(vUv + vec2(0.0, px.y)) - C, b = C - viewPos(vUv - vec2(0.0, px.y));
-  vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(t.z) < abs(b.z) ? t : b));
-
-  const int N = 16;
-  float R = uRadius;
-  float R2 = R * R;
-  float ssR = R * uProjScale / -C.z;
-  float rnd = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-  mat2 spin = mat2(cos(rnd), sin(rnd), -sin(rnd), cos(rnd));
-  float sum = 0.0;
-  for (int i = 0; i < N; i++) {
-    float a = (float(i) + 0.5) / float(N);
-    vec2 off = spin * DIRS[i] * ssR * a;
-    vec3 v = viewPos(vUv + off * px) - C;
-    float vv = dot(v, v);
-    float vn = dot(v, n);
-    float f = max(R2 - vv, 0.0);
-    sum += f * f * f * max((vn - uBias) / (0.01 + vv), 0.0);
-  }
-  float ao = max(0.0, 1.0 - sum * uIntensity * 5.0 / (float(N) * R2 * R2 * R2));
-  outAO = vec4(ao, -C.z, 0.0, 1.0);
-}
-`
-
-export const AO_BLUR_FS = `precision highp float;
-in vec2 vUv;
-uniform sampler2D uSrc;
-uniform vec2 uDir;
-out vec4 outAO;
-void main() {
-  vec2 c = texture(uSrc, vUv).rg;
-  if (c.g > 500.0) { outAO = vec4(1.0, c.g, 0.0, 1.0); return; }
-  float sum = c.r * 0.2;
-  float wsum = 0.2;
-  for (int i = -4; i <= 4; i++) {
-    if (i == 0) continue;
-    vec2 s = texture(uSrc, vUv + uDir * float(i) * 1.5).rg;
-    if (s.g > 500.0) continue;
-    float w = exp(-float(i * i) * 0.08) * max(0.0, 1.0 - abs(s.g - c.g) / (c.g * 0.04 + 0.02));
-    sum += s.r * w;
-    wsum += w;
-  }
-  outAO = vec4(sum / wsum, c.g, 0.0, 1.0);
-}
-`
-
-export const BRIGHT_FS = `precision highp float;
-in vec2 vUv;
-uniform sampler2D uSrc;
-uniform vec2 uTexel;
-uniform float uThreshold;
-out vec4 outColor;
-void main() {
-  vec3 c = texture(uSrc, vUv + uTexel * vec2(-1.0, -1.0)).rgb + texture(uSrc, vUv + uTexel * vec2(1.0, -1.0)).rgb
-         + texture(uSrc, vUv + uTexel * vec2(-1.0, 1.0)).rgb + texture(uSrc, vUv + uTexel * vec2(1.0, 1.0)).rgb;
-  c *= 0.25;
-  float br = max(c.r, max(c.g, c.b));
-  float soft = clamp(br - uThreshold + 0.5, 0.0, 1.0);
-  soft = soft * soft * 0.5;
-  float contrib = max(soft, br - uThreshold) / max(br, 1e-4);
-  outColor = vec4(min(c * contrib, vec3(4.5)), 1.0);
-}
-`
-
-export const BLUR_FS = `precision highp float;
-in vec2 vUv;
-uniform sampler2D uSrc;
-uniform vec2 uDir;
-out vec4 outColor;
-void main() {
-  vec3 c = texture(uSrc, vUv).rgb * 0.2270270;
-  c += (texture(uSrc, vUv + uDir * 1.3846154).rgb + texture(uSrc, vUv - uDir * 1.3846154).rgb) * 0.3162162;
-  c += (texture(uSrc, vUv + uDir * 3.2307692).rgb + texture(uSrc, vUv - uDir * 3.2307692).rgb) * 0.0702703;
-  outColor = vec4(c, 1.0);
-}
-`
-
-export const COMPOSITE_FS = `precision highp float;
-in vec2 vUv;
-uniform sampler2D uScene;
-uniform sampler2D uAO;
-uniform sampler2D uBloomA;
-uniform sampler2D uBloomB;
-uniform float uAOStrength;
-uniform float uBloom;
-uniform float uTime;
-uniform float uNight;
-uniform float uExposure;
-out vec4 fragColor;
-
-vec3 acesFilm(vec3 x) {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
-
-void main() {
-  vec3 c = max(texture(uScene, vUv).rgb, vec3(0.0));
-  float ao = clamp(texture(uAO, vUv).r, 0.0, 1.0);
-  c *= mix(1.0, ao, uAOStrength);
-  c += (texture(uBloomA, vUv).rgb * 0.6 + texture(uBloomB, vUv).rgb * 0.4) * uBloom;
-  vec3 m = acesFilm(c * uExposure);
-  // Crisp photographic grade: vivid natural daylight (0.97) with neutral toe
-  float lum = dot(m, vec3(0.2126, 0.7152, 0.0722));
-  m = mix(vec3(lum), m, mix(0.97, 0.96, uNight));
-  m = pow(m, vec3(1.0 / 2.2));
-  vec2 q = vUv - 0.5;
-  m *= 1.0 - dot(q, q) * mix(0.22, 0.38, uNight);
-  float g = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
-  m += (g - 0.5) * (1.6 / 255.0);
-  fragColor = vec4(m, 1.0);
 }
 `

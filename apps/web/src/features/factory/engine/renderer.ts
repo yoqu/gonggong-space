@@ -50,20 +50,11 @@ import {
   createTorus,
   type MeshData,
 } from './geometry'
+import { type EnvLight, loadEnv } from './lightProbe'
 import { type Mat4, mat4Identity, mat4LookAt, mat4Mul, mat4Ortho, type Vec3 } from './math'
-import {
-  AO_BLUR_FS,
-  BLUR_FS,
-  BRIGHT_FS,
-  COMPOSITE_FS,
-  COPY_FS,
-  FS_VS,
-  MAIN_FS,
-  MAIN_VS,
-  SHADOW_FS,
-  SHADOW_VS,
-  SSAO_FS,
-} from './shaders'
+import { AO_BLUR_FS, BLUR_FS, BRIGHT_FS, COMPOSITE_FS, COPY_FS, FS_VS, SSAO_FS, SSR_FS } from './postShaders'
+import { MAIN_FS, MAIN_VS, SHADOW_FS, SHADOW_VS } from './shaders'
+import { loadSurfaces } from './surfaces'
 
 /** Material ids understood by MAIN_FS (`uMatType`). */
 export const MAT = {
@@ -205,7 +196,7 @@ function baseGeometry(geo: MeshData) {
   return base
 }
 
-type PostName = 'ssao' | 'aoBlur' | 'bright' | 'blur' | 'composite' | 'copy'
+type PostName = 'ssao' | 'ssr' | 'aoBlur' | 'bright' | 'blur' | 'composite' | 'copy'
 
 interface Targets {
   w: number
@@ -213,7 +204,10 @@ interface Targets {
   /** MSAA scene (HDR when float targets exist), resolved into its texture. */
   scene: WebGLRenderTarget
   /** HDR only: AO and the two-level bloom chain. */
-  post: Record<'depth' | 'ao' | 'aoTmp' | 'bA' | 'bAt' | 'bB' | 'bBt', WebGLRenderTarget> | null
+  post: Record<
+    'depth' | 'ao' | 'aoTmp' | 'ssr' | 'ssrTmp' | 'bA' | 'bAt' | 'bB' | 'bBt',
+    WebGLRenderTarget
+  > | null
 }
 
 /**
@@ -243,6 +237,13 @@ export class CleanroomRenderer implements DrawSink {
   private readonly shadow: WebGLRenderTarget
   private readonly post: Record<PostName, RawShaderMaterial>
   private targets: Targets | null = null
+  /** Every lit material, so the HDRI's define reaches them once it has loaded. */
+  private readonly lit: RawShaderMaterial[] = []
+  private env: EnvLight | null = null
+  private surfaces: Texture[] = []
+  /** Shader features whose assets have loaded (USE_ENV, USE_SURF). */
+  private readonly features = new Set<string>()
+  private disposed = false
 
   /** Throws when WebGL2 is unavailable; the page then shows the 2D list. */
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -287,6 +288,13 @@ export class CleanroomRenderer implements DrawSink {
       uFogRange: { value: 68 },
       uExposure: { value: EXPOSURE },
       uShadowMap: { value: depth },
+      uEnvMap: { value: null },
+      uSH: { value: new Array(27).fill(0) },
+      uEnvRot: { value: [1, 0, 0, 0, 1, 0, 0, 0, 1] },
+      uEnvScale: { value: 1 },
+      uEnvMaxLod: { value: 0 },
+      uSurfAlbedo: { value: null },
+      uSurfDetail: { value: null },
     }
     this.opaqueMat = this.mainMaterial(false)
     this.transparentMat = this.mainMaterial(true)
@@ -312,6 +320,14 @@ export class CleanroomRenderer implements DrawSink {
         uIntensity: 0.55,
         uBias: 0.03,
       }),
+      ssr: pass(SSR_FS, {
+        uDepth: null,
+        uMask: null,
+        uScene: null,
+        uProj: [1, 1, -1, -1],
+        uViewUp: [0, 1, 0],
+        uReach: 6,
+      }),
       aoBlur: pass(AO_BLUR_FS, { uSrc: null, uDir: [0, 0] }),
       bright: pass(BRIGHT_FS, { uSrc: null, uTexel: [0, 0], uThreshold: 1.45 }),
       blur: pass(BLUR_FS, { uSrc: null, uDir: [0, 0] }),
@@ -320,6 +336,7 @@ export class CleanroomRenderer implements DrawSink {
         uAO: null,
         uBloomA: null,
         uBloomB: null,
+        uSSR: null,
         uAOStrength: 0,
         uBloom: 0,
         uTime: 0,
@@ -335,11 +352,60 @@ export class CleanroomRenderer implements DrawSink {
     this.quad.frustumCulled = false
     this.quadScene.add(this.quad)
     this.initMeshes()
+    // Prefiltering needs float render targets: the RGBA8 tier keeps the analytic sky.
+    const env = this.hdr
+      ? loadEnv(three, KEY_DIR).then(
+          (e) => this.useEnv(e),
+          (err: Error) => console.warn('env light failed to load:', err),
+        )
+      : Promise.resolve()
+    const surfaces = loadSurfaces(three.capabilities.getMaxAnisotropy()).then(
+      (t) => this.useSurfaces(t.albedo, t.detail),
+      (err: Error) => console.warn('surfaces failed to load:', err),
+    )
+    this.envReady = Promise.all([env, surfaces]).then(() => undefined)
+  }
+
+  /** Resolves once the HDRI and the scanned surfaces are in use (or failed). */
+  readonly envReady: Promise<void>
+
+  private enable(feature: string) {
+    this.features.add(feature)
+    for (const mat of this.lit) {
+      mat.defines[feature] = ''
+      mat.needsUpdate = true
+    }
+  }
+
+  private useSurfaces(albedo: Texture, detail: Texture) {
+    if (this.disposed) {
+      albedo.dispose()
+      detail.dispose()
+      return
+    }
+    this.surfaces = [albedo, detail]
+    ;(this.uniforms.uSurfAlbedo as { value: unknown }).value = albedo
+    ;(this.uniforms.uSurfDetail as { value: unknown }).value = detail
+    this.enable('USE_SURF')
+  }
+
+  private useEnv(env: EnvLight) {
+    if (this.disposed) return env.cube.dispose()
+    this.env = env
+    const set = (k: string, value: unknown) => {
+      ;(this.uniforms[k] as { value: unknown }).value = value
+    }
+    set('uEnvMap', env.cube)
+    set('uSH', env.sh)
+    set('uEnvRot', env.rot)
+    set('uEnvScale', env.scale)
+    set('uEnvMaxLod', env.maxLod)
+    this.enable('USE_ENV')
   }
 
   /** A prop adds its texture, a batched figure the slot matrices; the shared uniform objects keep them in step. */
   private mainMaterial(transparent: boolean, map?: Texture, figure = false) {
-    return new RawShaderMaterial({
+    const mat = new RawShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: MAIN_VS,
       fragmentShader: MAIN_FS,
@@ -352,6 +418,7 @@ export class CleanroomRenderer implements DrawSink {
         ...(!this.hdr && { LDR_OUTPUT: '' }),
         ...(map && { USE_MAP: '' }),
         ...(figure && { FIGURE: '' }),
+        ...Object.fromEntries([...this.features].map((f) => [f, ''])),
       },
       depthFunc: LessDepth,
       side: transparent || map ? DoubleSide : FrontSide,
@@ -363,6 +430,8 @@ export class CleanroomRenderer implements DrawSink {
         blendDst: OneMinusSrcAlphaFactor,
       }),
     })
+    this.lit.push(mat)
+    return mat
   }
 
   /** Depth only: from the light (shadow casters), or from the camera (`camera`: every opaque draw). */
@@ -640,6 +709,8 @@ export class CleanroomRenderer implements DrawSink {
         }),
         ao: color(half(w, aoShift), half(h, aoShift), RGFormat),
         aoTmp: color(half(w, aoShift), half(h, aoShift), RGFormat),
+        ssr: color(half(w, aoShift), half(h, aoShift)),
+        ssrTmp: color(half(w, aoShift), half(h, aoShift)),
         bA: color(half(w, 2), half(h, 2)),
         bAt: color(half(w, 2), half(h, 2)),
         bB: color(half(w, 3), half(h, 3)),
@@ -786,6 +857,16 @@ export class CleanroomRenderer implements DrawSink {
       })
     blurAO(t.ao, t.aoTmp, [1 / t.ao.width, 0])
     blurAO(t.aoTmp, t.ao, [0, 1 / t.ao.height])
+    this.pass('ssr', t.ssr, (u) => {
+      v(u, 'uDepth', t.depth.depthTexture)
+      v(u, 'uMask', tex(t.depth))
+      v(u, 'uScene', tex(scene))
+      const P = camera.proj
+      v(u, 'uProj', [P[0], P[5], P[10], P[14]])
+      const V = camera.view
+      v(u, 'uViewUp', [V[4], V[5], V[6]])
+      v(u, 'uReach', Math.min(14, Math.max(4, camera.dist * 0.35)))
+    })
     this.pass('bright', t.bA, (u) => {
       v(u, 'uSrc', tex(scene))
       v(u, 'uTexel', [1 / width, 1 / height])
@@ -799,6 +880,7 @@ export class CleanroomRenderer implements DrawSink {
       blur(src, tmp, [1 / src.width, 0])
       blur(tmp, src, [0, 1 / src.height])
     }
+    blur2(t.ssr, t.ssrTmp)
     blur2(t.bA, t.bAt)
     blur(t.bA, t.bB, [0.5 / t.bA.width, 0.5 / t.bA.height])
     blur2(t.bB, t.bBt)
@@ -808,6 +890,7 @@ export class CleanroomRenderer implements DrawSink {
       v(u, 'uAO', tex(t.ao))
       v(u, 'uBloomA', tex(t.bA))
       v(u, 'uBloomB', tex(t.bB))
+      v(u, 'uSSR', tex(t.ssr))
       v(u, 'uAOStrength', 0.62 + night * 0.16)
       v(u, 'uBloom', 0.28 + night * 0.22)
       v(u, 'uTime', time)
@@ -817,6 +900,9 @@ export class CleanroomRenderer implements DrawSink {
 
   /** Frees every GPU object and releases the context. */
   dispose() {
+    this.disposed = true
+    this.env?.cube.dispose()
+    for (const t of this.surfaces) t.dispose()
     this.deleteTargets()
     for (const name of [...this.meshes.keys()]) this.deleteMesh(name)
     this.shadow.depthTexture?.dispose()
