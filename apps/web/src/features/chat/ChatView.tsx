@@ -788,7 +788,7 @@ export function ChatView({
                 : [
                     {
                       icon: 'cog' as const,
-                      label: t('群设置'),
+                      label: dm ? t('私聊设置') : t('群设置'),
                       active: infoOpen,
                       onClick: () => (infoOpen ? closeInspector() : inspect('group-info', 'main')),
                     },

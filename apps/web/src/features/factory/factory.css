@@ -238,6 +238,14 @@
   font-size: var(--text-subheadline-size);
   white-space: nowrap;
 }
+.factory__warn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--system-orange);
+  font-size: var(--text-subheadline-size);
+  white-space: nowrap;
+}
 @media (max-width: 760px) {
   .factory__stats {
     display: none;
@@ -578,7 +586,7 @@
 
 .factory-credits {
   margin: 0;
-  padding: 12px 16px;
+  padding: 0;
   list-style: none;
   display: grid;
   gap: 6px;

@@ -22,4 +22,5 @@ export default {
     '{working} working · {idle} idle · {groups} active groups',
   '只看我的 Bot': 'Only my bots',
   全景: 'Overview',
+  实时进度加载失败: 'Live progress failed to load',
 }

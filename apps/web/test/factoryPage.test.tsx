@@ -1,5 +1,5 @@
 import type { BotDto, GroupDto, RunDto, UserDto } from '@gonggong/protocol'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect } from 'react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,7 @@ import { FactoryStatusBar } from '../src/features/factory/FactoryStatusBar'
 import type { FactoryModel } from '../src/features/factory/model'
 import { applyFactoryEvent, useFactoryData } from '../src/features/factory/store'
 import type { RunInspectorProps } from '../src/features/runs/RunInspector'
+import { ApiError, api } from '../src/lib/api'
 import { realtime } from '../src/lib/realtime'
 
 const inspector = vi.hoisted(() => ({ props: null as RunInspectorProps | null }))
@@ -91,6 +92,8 @@ beforeEach(() => {
     liveContexts: {},
   })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  // The board above stays put: the live load never answers unless a test says so.
+  vi.spyOn(api, 'get').mockReturnValue(new Promise(() => {}))
   inspector.props = null
   filter.emptyMine = false
 })
@@ -388,6 +391,34 @@ describe('FactoryPage states', () => {
     expect(screen.getByRole('complementary')).toBeTruthy()
   })
 
+  it('asks before a click on its card again or Esc outside it throws away an unsent answer', () => {
+    show()
+    const bot = screen.getByRole('button', { name: /小王的 Claude/ })
+    fireEvent.click(bot)
+    fireEvent.change(screen.getByRole('textbox', { name: '回答' }), { target: { value: '用方案 B' } })
+    fireEvent.click(bot)
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }))
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.getByRole('alertdialog', { name: '要放弃未保存的更改吗？' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }))
+    expect(screen.getByRole('complementary')).toBeTruthy()
+    expect((screen.getByRole('textbox', { name: '回答' }) as HTMLTextAreaElement).value).toBe('用方案 B')
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '关闭' }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('says when the live board fails to load and loads it again on 重试', async () => {
+    const get = vi
+      .spyOn(api, 'get')
+      .mockRejectedValueOnce(new ApiError(500, 'http_error', '服务器开小差了'))
+      .mockResolvedValue({ runs: [run({})], threads: {}, botStates: {}, liveContexts: {} })
+    show()
+    expect(await screen.findByText('实时进度加载失败')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.queryByText('实时进度加载失败')).toBeNull())
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it('takes back a selection when its card is clicked again', () => {
     show()
     const bot = screen.getByRole('button', { name: /小王的 Claude/ })
@@ -448,5 +479,22 @@ describe('FactoryPage states', () => {
     )
     expect(screen.getByRole('button', { name: '全景' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '休闲区' })).toBeNull()
+  })
+
+  it('names the credits panel and closes it on Esc back onto its button', () => {
+    render(
+      <FactoryStatusBar
+        model={{ workshops: [], lounge: [], idleOverflow: 0, owners: [] }}
+        onSelect={() => {}}
+        camera={{ current: null }}
+      />,
+    )
+    const button = screen.getByRole('button', { name: '署名' })
+    fireEvent.click(button)
+    const panel = screen.getByRole('dialog', { name: '署名' })
+    expect(within(panel).getAllByRole('link').length).toBeGreaterThan(0)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(button)
   })
 })

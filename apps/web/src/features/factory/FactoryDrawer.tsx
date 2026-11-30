@@ -1,4 +1,4 @@
-import { type AnimationEvent, useEffect, useState } from 'react'
+import { type AnimationEvent, type Ref, useEffect, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { realtime } from '../../lib/realtime'
@@ -14,6 +14,7 @@ import { allFigures, type FactorySelection, runSelection, selectionHref, selecti
 import { FIGURE_STATUS } from './summary'
 
 interface Props {
+  ref?: Ref<HTMLElement>
   selection: FactorySelection
   /** Closed while it plays its exit (usePresence). */
   state: PresenceState
@@ -25,7 +26,16 @@ interface Props {
 }
 
 /** The selection's side panel: a run's live process, a group's work or an idle bot, and one explicit way out. */
-export function FactoryDrawer({ selection, state, onAnimationEnd, model, onSelect, onClose, onOpen }: Props) {
+export function FactoryDrawer({
+  ref,
+  selection,
+  state,
+  onAnimationEnd,
+  model,
+  onSelect,
+  onClose,
+  onOpen,
+}: Props) {
   const bot = useWorkspace((s) =>
     selection.kind === 'group' ? undefined : s.bots.find((b) => b.id === selection.botId),
   )
@@ -42,6 +52,7 @@ export function FactoryDrawer({ selection, state, onAnimationEnd, model, onSelec
   const closed = state === 'closed'
   return (
     <aside
+      ref={ref}
       className="factory-drawer"
       aria-label={title}
       data-state={state}

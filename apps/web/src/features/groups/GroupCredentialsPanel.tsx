@@ -12,7 +12,7 @@ import { loadPlugins } from '../plugins/store'
 import { GroupSecrets } from '../secrets/GroupSecrets'
 import { NeedsDialog } from '../secrets/SecretNeeds'
 
-function connectorCredentialSummary(c: ConnectorDto) {
+function connectorCredentialSummary(c: ConnectorDto, dm: boolean) {
   if (c.cli) {
     const ready = c.cli.machines.filter((m) => m.state === 'ready').map((m) => m.machineName)
     const missing = c.cli.machines.filter((m) => m.state !== 'ready').map((m) => m.machineName)
@@ -23,9 +23,9 @@ function connectorCredentialSummary(c: ConnectorDto) {
     ].filter(Boolean)
     return parts.join(' · ')
   }
-  return c.personal
-    ? t('每人一份，加密保存，允许群内 Bot 在你触发时使用')
-    : t('团队统一凭据，由管理员配置后全群共享')
+  if (c.personal)
+    return dm ? t('加密保存，允许 Bot 在你触发时使用') : t('每人一份，加密保存，允许群内 Bot 在你触发时使用')
+  return dm ? t('团队统一凭据，由管理员配置') : t('团队统一凭据，由管理员配置后全群共享')
 }
 
 function connectorBadge(c: ConnectorDto): { label: string; tone: 'green' | 'orange' | 'gray' } {
@@ -63,6 +63,7 @@ export function GroupCredentialsPanel({
   readOnly: boolean
   initialRawSecrets?: boolean
 }) {
+  const dm = group.kind === 'dm'
   const pluginsOn = useSession((s) => !!s.tenancy?.pluginsEnabled)
   const connectors = useConnectors(group.id, pluginsOn)
   const needs = useGet<SecretNeedDto[]>(`/groups/${group.id}/secret-needs`)
@@ -86,6 +87,7 @@ export function GroupCredentialsPanel({
     return true
   })
 
+  const heading = dm ? t('插件用到的凭据与账号') : t('本群插件用到的凭据与账号')
   const hasItems = enabledConnectors.length > 0 || extraNeeds.length > 0
   const loadError = needs.error || connectorsError
   const loading = !loadError && (!needs.data || (pluginsOn && connectors === undefined))
@@ -98,8 +100,8 @@ export function GroupCredentialsPanel({
         </div>
       ) : null}
 
-      <section className="gs-cap-sec" aria-label={t('本群插件用到的凭据与账号')}>
-        <h3 className="gs-section-title">{t('本群插件用到的凭据与账号')}</h3>
+      <section className="gs-cap-sec" aria-label={heading}>
+        <h3 className="gs-section-title">{heading}</h3>
         {loadError ? (
           <Alert
             variant="error"
@@ -143,7 +145,7 @@ export function GroupCredentialsPanel({
                           <strong>{title}</strong>
                           <Tag tone={badge.tone}>{badge.label}</Tag>
                         </span>
-                        <span className="gs-desc">{connectorCredentialSummary(c)}</span>
+                        <span className="gs-desc">{connectorCredentialSummary(c, dm)}</span>
                       </div>
                     </div>
                   }
@@ -196,7 +198,9 @@ export function GroupCredentialsPanel({
             })}
           </GroupBox>
         ) : (
-          <div className="gs-note">{t('本群当前插件无需额外凭据或账号授权。')}</div>
+          <div className="gs-note">
+            {dm ? t('当前插件无需额外凭据或账号授权。') : t('本群当前插件无需额外凭据或账号授权。')}
+          </div>
         )}
       </section>
 
@@ -215,7 +219,7 @@ export function GroupCredentialsPanel({
           <ConnectorDialog
             groupId={group.id}
             id={openConnectorId}
-            inGroup={group.kind !== 'dm'}
+            inGroup={!dm}
             onClose={() => {
               setOpenConnectorId(null)
               void loadConnectors(group.id)

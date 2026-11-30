@@ -1,5 +1,5 @@
 import { type LiveBoardDto, type WebEvent, withRunStep } from '@gonggong/protocol'
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { api } from '../../lib/api'
 import { realtime } from '../../lib/realtime'
@@ -13,6 +13,12 @@ export const useFactoryData = create<LiveBoardDto>()(() => ({
   liveContexts: {},
 }))
 
+/** Whether the latest load of the board failed: the campus then shows only what the group list carries. */
+export const useFactoryLoad = create<{ failed: boolean }>()(() => ({ failed: false }))
+
+/** While the board fails to load, it is tried again this often (a reconnect or coming online tries at once). */
+export const RETRY_MS = 15_000
+
 /** The latest load in flight and the events that came since it started, replayed over its result. */
 let loading: { events: WebEvent[] } | null = null
 
@@ -24,7 +30,11 @@ export async function loadLiveRuns(signal?: AbortSignal) {
     const board = await api.get<LiveBoardDto>('/runs/live', signal)
     if (loading !== mine) return
     useFactoryData.setState(board)
+    useFactoryLoad.setState({ failed: false })
     for (const e of mine.events) apply(e)
+  } catch (err) {
+    if (loading === mine && !signal?.aborted) useFactoryLoad.setState({ failed: true })
+    throw err
   } finally {
     if (loading === mine) loading = null
   }
@@ -51,18 +61,37 @@ function apply(e: WebEvent) {
   }
 }
 
-/** Loads the board while the page is open, follows realtime events and reloads after a reconnect lost some. */
+/**
+ * Loads the board while the page is open, follows realtime events and reloads after a reconnect lost some. A failed
+ * load is retried on its own until it lands; `retry` tries at once.
+ */
 export function useFactoryLive() {
+  const failed = useFactoryLoad((s) => s.failed)
+  const loader = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     const ctl = new AbortController()
-    const load = () => void loadLiveRuns(ctl.signal).catch(() => {})
-    load()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = () => {
+      clearTimeout(timer)
+      return loadLiveRuns(ctl.signal).catch(() => {
+        if (!ctl.signal.aborted && useFactoryLoad.getState().failed) timer = setTimeout(load, RETRY_MS)
+      })
+    }
+    loader.current = load
+    void load()
     const off = realtime.subscribe(applyFactoryEvent)
     const offReconnect = realtime.onReconnect(load)
+    const online = () => void load()
+    window.addEventListener('online', online)
     return () => {
       ctl.abort()
+      clearTimeout(timer)
       off()
       offReconnect()
+      window.removeEventListener('online', online)
+      useFactoryLoad.setState({ failed: false })
     }
   }, [])
+  const retry = useCallback(() => loader.current(), [])
+  return { failed, retry }
 }

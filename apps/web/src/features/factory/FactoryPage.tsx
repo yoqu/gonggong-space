@@ -5,7 +5,7 @@ import { useIsBuilder } from '../../app/builder'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { Button, EmptyState, Icon, Spinner, usePresence } from '../../ui'
+import { Button, DiscardChangesDialog, EmptyState, Icon, Spinner, usePresence } from '../../ui'
 import { TeamSwitcher } from '../teams/TeamSwitcher'
 import { buildFactory } from './adapter'
 import type { FactoryController, FactoryTarget } from './engine/controller'
@@ -26,6 +26,14 @@ const subscribeTheme = (cb: () => void) => {
 const currentTheme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+/** Unsent text in the drawer (an answer, an approval note) that closing it would throw away. */
+const hasDraft = (el: HTMLElement | null) =>
+  !!el &&
+  [
+    ...el.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'textarea, input:not([type]), input[type="text"]',
+    ),
+  ].some((f) => f.value.trim())
 
 /** What the page leaves in its history entry on the way out, so coming back lands on it again. */
 interface FactoryView {
@@ -47,7 +55,8 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
     useShallow((s) => ({ groups: s.groups, bots: s.bots, loaded: s.loaded })),
   )
   const board = useFactoryData()
-  useFactoryLive()
+  const live = useFactoryLive()
+  const [reloading, setReloading] = useState(false)
   const [mineToggle, setMineOnly] = useState(back?.mineOnly ?? false)
   const hasMine = bots.some((b) => b.ownerId === me)
   const mineOnly = mineToggle && hasMine
@@ -68,21 +77,28 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
     navigate(location, { replace: true, state: view })
     navigate(href)
   }
+  const drawerRef = useRef<HTMLElement>(null)
+  // A click away or Esc asks before throwing away what was typed in the drawer; its own close button doesn't.
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const dismiss = useCallback(() => {
+    if (hasDraft(drawerRef.current)) setConfirmDiscard(true)
+    else setSelection(null)
+  }, [])
   const onPick = useCallback(
-    (target: FactoryTarget | null) => setSelection(target && selectionOf(target)),
-    [],
+    (target: FactoryTarget | null) => (target ? setSelection(selectionOf(target)) : dismiss()),
+    [dismiss],
   )
   const toggle = (s: FactorySelection) =>
-    setSelection((cur) => (cur && selectionKey(cur) === selectionKey(s) ? null : s))
+    selection && selectionKey(selection) === selectionKey(s) ? dismiss() : setSelection(s)
   const controller = useRef<FactoryController | null>(null)
   useEffect(() => {
     if (!selection) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !typing(e.target)) setSelection(null)
+      if (e.key === 'Escape' && !e.defaultPrevented && !typing(e.target) && !confirmDiscard) dismiss()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selection])
+  }, [selection, dismiss, confirmDiscard])
   const onUnavailable = useCallback(() => setGlFailed(true), [])
   const empty = !model.workshops.length && !model.lounge.length
   const stats = campusStats(model)
@@ -105,6 +121,24 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
         <h1 className="factory__title">{t('沙盘')}</h1>
         <span className="factory__stats">{t('{working} 工作中 · {idle} 空闲 · {groups} 活跃群', stats)}</span>
         <span className="spacer" />
+        {live.failed ? (
+          <span className="factory__warn" role="status">
+            <Icon name="exclamation-circle" size={14} />
+            {t('实时进度加载失败')}
+            <Button
+              size="small"
+              variant="plain"
+              loading={reloading}
+              disabled={reloading}
+              onClick={() => {
+                setReloading(true)
+                void live.retry().finally(() => setReloading(false))
+              }}
+            >
+              {t('重试')}
+            </Button>
+          </span>
+        ) : null}
         {pending.length ? (
           <Button size="small" variant="primary" icon="bell" className="ui-pop-in" onClick={nextPending}>
             {t('待处理 {n} 项', { n: pending.length })}
@@ -161,6 +195,7 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
           </div>
           {drawer.mounted && shown ? (
             <FactoryDrawer
+              ref={drawerRef}
               selection={shown}
               state={drawer.state}
               onAnimationEnd={drawer.onAnimationEnd}
@@ -170,6 +205,14 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
               onOpen={open}
             />
           ) : null}
+          <DiscardChangesDialog
+            open={confirmDiscard}
+            onCancel={() => setConfirmDiscard(false)}
+            onDiscard={() => {
+              setConfirmDiscard(false)
+              setSelection(null)
+            }}
+          />
         </div>
       )}
     </section>

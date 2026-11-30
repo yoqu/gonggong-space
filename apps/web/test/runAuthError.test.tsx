@@ -1,6 +1,6 @@
 import type { BotDto, MachineDto, RunDetailDto, RunDto, UserDto, WebEvent } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
@@ -210,6 +210,26 @@ describe('RunCard & RunTab auth error recovery', () => {
     const rerunBtn = await within(card).findByRole('button', { name: '立即重新运行' })
     fireEvent.click(rerunBtn)
     await waitFor(() => expect(calls.some((c) => c.path === '/runs/r1/retry')).toBe(true))
+  })
+
+  it('switches to an API key provider inside the app instead of reloading the page', async () => {
+    mockApi({})
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    function Where() {
+      return <output data-testid="where">{useLocation().pathname + useLocation().search}</output>
+    }
+    render(
+      <MemoryRouter initialEntries={['/g/g1']}>
+        <RunCard run={baseRun({ errorKind: 'auth' })} botName={bot.name} agent="CodeBuddy" trigger="王磊" />
+        <Where />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /去登录 CodeBuddy/ }))
+    const dialog = await screen.findByRole('dialog', { name: /登录 CodeBuddy.*官方账号/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: '改用 API Key 供应商' }))
+    expect(screen.getByTestId('where').textContent).toBe('/machine/m1?tab=agents')
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('shows a muted owner-wait hint to non-owners on RunCard and RunTab IssueBanner', async () => {

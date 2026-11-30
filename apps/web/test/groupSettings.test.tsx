@@ -183,7 +183,7 @@ async function openDrawer() {
 beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   vi.stubGlobal('WebSocket', FakeSocket)
-  useSession.setState({ user: me, status: 'ready' })
+  useSession.setState({ user: me, status: 'ready', tenancy: null })
   useWorkspace.setState({ groups: [], bots: [], machines: [], activeGroupId: null })
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -558,7 +558,7 @@ describe('group settings inspector', () => {
       }),
     )
     renderAt('/g/g1')
-    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '群设置' }))
+    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '私聊设置' }))
     const drawer = await screen.findByRole('complementary', { name: '私聊设置' })
     const drawerToggle = within(drawer).getByRole('switch', { name: 'Bot 回复进话题' })
     fireEvent.click(drawerToggle)
@@ -581,12 +581,55 @@ describe('group settings inspector', () => {
     }
     mockApi(routes([group(dm)], { 'GET /groups/g1/secrets': [], 'GET /me/secrets': [] }))
     renderAt('/g/g1')
-    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '群设置' }))
+    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '私聊设置' }))
     const drawer = await screen.findByRole('complementary', { name: '私聊设置' })
     fireEvent.click(within(drawer).getByRole('button', { name: /^凭据与授权/ }))
     const dlg = await screen.findByRole('dialog', { name: '凭据与授权 · 支付服务重构' })
     expect(within(dlg).getByRole('button', { name: '凭据与授权' }).getAttribute('aria-current')).toBe('page')
-    expect(await within(dlg).findByRole('heading', { name: '本群插件用到的凭据与账号' })).toBeTruthy()
+    expect(await within(dlg).findByRole('heading', { name: '插件用到的凭据与账号' })).toBeTruthy()
+    expect(within(dlg).queryByText(/本群/)).toBeNull()
+  })
+
+  it('names a DM’s settings 私聊设置 everywhere, with the same entries in drawer and dialog', async () => {
+    useSession.setState({
+      tenancy: {
+        teams: [
+          {
+            id: 't1',
+            name: '支付研发组',
+            avatar: null,
+            role: 'member',
+            archivedAt: null,
+            createdAt: '',
+            unread: 0,
+          },
+        ],
+        singleTeamMode: true,
+        canCreateTeam: false,
+        demoMode: false,
+        pluginsEnabled: true,
+      },
+    })
+    const dm: Partial<GroupDto> = {
+      kind: 'dm',
+      members: [{ userId: 'u1', name: '王磊', avatar: null, isAdmin: true }],
+    }
+    mockApi(routes([group(dm)], { 'GET /groups/g1/secrets': [], 'GET /me/secrets': [] }))
+    renderAt('/g/g1')
+    const main = await screen.findByRole('main')
+    const settings = await within(main).findByRole('button', { name: '私聊设置' })
+    expect(within(main).queryByRole('button', { name: '群设置' })).toBeNull()
+    fireEvent.click(settings)
+    const drawer = await screen.findByRole('complementary', { name: '私聊设置' })
+    expect(within(drawer).queryByRole('button', { name: /^群级参数/ })).toBeNull()
+    fireEvent.click(within(drawer).getByRole('button', { name: /^参数/ }))
+    const dlg = await screen.findByRole('dialog', { name: /^参数 · / })
+    const tabs = within(dlg)
+      .getAllByRole('button')
+      .filter((b) => b.classList.contains('gs-settings__tab'))
+      .map((b) => b.textContent)
+    expect(tabs).toContain('插件与能力')
+    expect(within(drawer).getByRole('button', { name: /^插件与能力/ })).toBeTruthy()
   })
 
   it('uploads a cropped group avatar from 基本信息 and shows it instead of the mosaic', async () => {
@@ -731,7 +774,7 @@ describe('group settings inspector', () => {
       ]),
     )
     renderAt('/g/g1')
-    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '群设置' }))
+    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '私聊设置' }))
     const d = await screen.findByRole('complementary', { name: '私聊设置' })
     expect(within(d).queryByRole('region', { name: '群成员' })).toBeNull()
     expect(within(d).queryByRole('button', { name: '退出群' })).toBeNull()
@@ -751,7 +794,7 @@ describe('group settings inspector', () => {
       }),
     )
     renderAt('/g/g1')
-    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '群设置' }))
+    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '私聊设置' }))
     const d = await screen.findByRole('complementary', { name: '私聊设置' })
     fireEvent.click(within(d).getByRole('button', { name: /私聊名称/ }))
     const dlg = await screen.findByRole('dialog', { name: /^基本信息/ })

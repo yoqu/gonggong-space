@@ -273,6 +273,8 @@ function MainView({
   const [busy, setBusy] = useState(false)
   const sync = useSyncStatus(group)
   const dm = group.kind === 'dm'
+  const paramsLabel = dm ? t('参数#settings') : t('群级参数')
+  const pluginsOn = useSession((s) => !!s.tenancy?.pluginsEnabled)
   const admins = group.members.filter((m) => m.isAdmin)
   const onlyAdmin = isAdmin && admins.length === 1 && group.members.length > 1
   // The server refuses leaving for the last member: they dissolve instead.
@@ -491,11 +493,13 @@ function MainView({
               ),
               paramsFailed
                 ? {
-                    label: t('群级参数'),
-                    value: <LoadError text={t('群级参数加载失败')} onRetry={loadParams} />,
+                    label: paramsLabel,
+                    value: (
+                      <LoadError text={dm ? t('参数加载失败') : t('群级参数加载失败')} onRetry={loadParams} />
+                    ),
                   }
-                : manage(t('群级参数'), params ? paramsSummary(params) : '', 'params'),
-              ...(dm ? [] : [manage(t('插件与能力'), undefined, 'plugins')]),
+                : manage(paramsLabel, params ? paramsSummary(params) : '', 'params'),
+              ...(!dm || pluginsOn ? [manage(t('插件与能力'), undefined, 'plugins')] : []),
               manage(t('凭据与授权'), undefined, 'credentials'),
               ...(dm
                 ? []

@@ -1,5 +1,5 @@
 import { agentMeta, type RunDto } from '@gonggong/protocol'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
@@ -17,6 +17,22 @@ export function isRunAuthError(run: RunDto): boolean {
   return (run.status === 'interrupted' || run.status === 'expired') && !run.stoppedBy && isAuthRunError(run)
 }
 
+type Go = (to: string) => void
+
+/** Hands `children` a way to another page: in-app under a Router (keeps the page's state), a page load otherwise. */
+function WithNav({ children }: { children: (go: Go) => ReactNode }) {
+  return useInRouterContext() ? (
+    <RouterNav>{children}</RouterNav>
+  ) : (
+    children((to) => window.location.assign(to))
+  )
+}
+
+function RouterNav({ children }: { children: (go: Go) => ReactNode }) {
+  const navigate = useNavigate()
+  return children((to) => navigate(to))
+}
+
 function NavButton({
   to,
   label,
@@ -26,36 +42,14 @@ function NavButton({
   label: string
   variant?: 'default' | 'primary'
 }) {
-  const inRouter = useInRouterContext()
-  return inRouter ? (
-    <RouterNavButton to={to} label={label} variant={variant} />
-  ) : (
-    <Button
-      size="small"
-      variant={variant}
-      onClick={() => {
-        window.location.assign(to)
-      }}
-    >
-      {label}
-    </Button>
-  )
-}
-
-function RouterNavButton({
-  to,
-  label,
-  variant,
-}: {
-  to: string
-  label: string
-  variant: 'default' | 'primary'
-}) {
-  const navigate = useNavigate()
   return (
-    <Button size="small" variant={variant} onClick={() => navigate(to)}>
-      {label}
-    </Button>
+    <WithNav>
+      {(go) => (
+        <Button size="small" variant={variant} onClick={() => go(to)}>
+          {label}
+        </Button>
+      )}
+    </WithNav>
   )
 }
 
@@ -168,15 +162,19 @@ export function AuthErrorActions({
       )}
       <Presence>
         {loginOpen && machine && agentKind ? (
-          <AgentLoginDialog
-            machine={machine}
-            agent={agentKind}
-            agentState={agentState}
-            loginDriver={webLoginDriver(machine)}
-            onClose={() => setLoginOpen(false)}
-            onLoggedIn={() => setLoggedIn(true)}
-            onAddProvider={providersUrl ? () => window.location.assign(providersUrl) : undefined}
-          />
+          <WithNav>
+            {(go) => (
+              <AgentLoginDialog
+                machine={machine}
+                agent={agentKind}
+                agentState={agentState}
+                loginDriver={webLoginDriver(machine)}
+                onClose={() => setLoginOpen(false)}
+                onLoggedIn={() => setLoggedIn(true)}
+                onAddProvider={providersUrl ? () => go(providersUrl) : undefined}
+              />
+            )}
+          </WithNav>
         ) : null}
       </Presence>
     </>

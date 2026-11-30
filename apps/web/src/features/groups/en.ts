@@ -56,6 +56,7 @@ export default {
   同步模式: 'Sync mode',
   群级参数: 'Group parameters',
   群级参数加载失败: 'Failed to load group parameters',
+  参数加载失败: 'Failed to load parameters',
   搜索成员: 'Search members',
   添加成员: 'Add member',
   '添加 {n} 人': 'Add {n} {n:person|people}',
@@ -287,6 +288,10 @@ export default {
   '加密保存，仅用于对应插件在 Bot 运行时调用':
     'Stored encrypted and only provided to its plugin while the Bot runs',
   '本群当前插件无需额外凭据或账号授权。': 'Plugins in this group do not need extra credentials or accounts.',
+  '当前插件无需额外凭据或账号授权。': 'Current plugins do not need extra credentials or accounts.',
+  插件用到的凭据与账号: 'Credentials & accounts used by plugins',
+  '加密保存，允许 Bot 在你触发时使用': 'Encrypted; used by Bots when you trigger them',
+  '团队统一凭据，由管理员配置': 'Shared team credentials configured by an admin',
   '高级：底层环境变量明细（含自定义密钥与冲突沿用）':
     'Advanced: raw environment variables (custom secrets & reuse records)',
   凭据加载失败: 'Failed to load credentials',

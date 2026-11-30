@@ -1,7 +1,16 @@
 import type { GroupBotStateDto, LiveBoardDto, RunDto } from '@gonggong/protocol'
+import { renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { applyFactoryEvent, loadLiveRuns, useFactoryData } from '../src/features/factory/store'
+import {
+  applyFactoryEvent,
+  loadLiveRuns,
+  RETRY_MS,
+  useFactoryData,
+  useFactoryLive,
+  useFactoryLoad,
+} from '../src/features/factory/store'
 import { api } from '../src/lib/api'
+import { realtime } from '../src/lib/realtime'
 
 const run = { id: 'r1', groupId: 'g1', botId: 'b1', status: 'running' } as RunDto
 const state = (used: number) => ({ botId: 'b1', context: { used, size: 100 } }) as GroupBotStateDto
@@ -23,6 +32,28 @@ describe('factory store', () => {
     await loadLiveRuns()
     expect(get).toHaveBeenCalledWith('/runs/live', undefined)
     expect(useFactoryData.getState()).toMatchObject(board)
+  })
+
+  it('marks a failed load and tries again on its own until the board lands', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(realtime, 'subscribe').mockReturnValue(() => {})
+      vi.spyOn(realtime, 'onReconnect').mockReturnValue(() => {})
+      const get = vi
+        .spyOn(api, 'get')
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue({ runs: [run], threads: {}, botStates: {}, liveContexts: {} })
+      const { result, unmount } = renderHook(() => useFactoryLive())
+      await vi.waitFor(() => expect(result.current.failed).toBe(true))
+      await vi.advanceTimersByTimeAsync(RETRY_MS)
+      await vi.waitFor(() => expect(result.current.failed).toBe(false))
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(useFactoryData.getState().runs).toEqual([run])
+      unmount()
+      expect(useFactoryLoad.getState().failed).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('replays events that arrive while the board loads', async () => {

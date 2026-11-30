@@ -8,6 +8,8 @@ import credits from './props/credits.json'
 import { type FactorySelection, runSelection } from './selection'
 import { latestFigure } from './summary'
 
+const CREDITS = Object.values(credits)
+
 /** The strip under the campus: the latest activity (a click flies to it) and, in 3D, the camera resets. */
 export function FactoryStatusBar({
   model,
@@ -47,26 +49,29 @@ export function FactoryStatusBar({
             </Button>
           ) : null}
           {/* CC-BY models must name their authors where they are shown. */}
-          <Popover
-            placement="top-end"
-            width={300}
-            trigger={
-              <Button size="small" variant="plain">
-                {t('署名')}
-              </Button>
-            }
-          >
-            <ul className="factory-credits">
-              {Object.values(credits).map((c) => (
-                <li key={c.url}>
-                  <a href={c.url} target="_blank" rel="noreferrer">
-                    {c.name.replace(/\s+/g, ' ')}
-                  </a>{' '}
-                  · {c.author} · {c.license}
-                </li>
-              ))}
-            </ul>
-          </Popover>
+          {CREDITS.length ? (
+            <Popover
+              placement="top-end"
+              width="min(300px, calc(100vw - 24px))"
+              aria-label={t('署名')}
+              trigger={
+                <Button size="small" variant="plain">
+                  {t('署名')}
+                </Button>
+              }
+            >
+              <ul className="factory-credits">
+                {CREDITS.map((c) => (
+                  <li key={c.url}>
+                    <a href={c.url} target="_blank" rel="noreferrer">
+                      {c.name.replace(/\s+/g, ' ')}
+                    </a>{' '}
+                    · {c.author} · {c.license}
+                  </li>
+                ))}
+              </ul>
+            </Popover>
+          ) : null}
         </>
       ) : null}
     </footer>
