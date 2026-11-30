@@ -751,7 +751,11 @@ void main() {
 #ifdef USE_ENV
   vec3 envTint = (vec3(1.0) * noonW + vec3(1.10, 0.98, 0.84) * uDawn + vec3(0.78, 0.74, 1.02) * uDusk);
   envTint = mix(envTint, vec3(0.085, 0.105, 0.16), uNight);
-  vec3 irradiance = shIrradiance(N) * envTint;
+  // The HDRI's lower hemisphere is the studio it was shot in; swap it for this campus's pale floor, lit from above
+  // (radiance = albedo · E/π), so undersides pick up the floor's bounce instead.
+  vec3 floorRadiance = vec3(0.6, 0.59, 0.57) * shIrradiance(vec3(0.0, 1.0, 0.0));
+  vec3 hdriGround = shIrradiance(vec3(0.0, -1.0, 0.0));
+  vec3 irradiance = max(shIrradiance(N) + (floorRadiance - hdriGround) * (0.5 - 0.5 * N.y), vec3(0.0)) * envTint;
   vec3 R = reflect(-V, N);
   // Rough lobes lean toward the normal (dominant direction), as in Frostbite.
   vec3 Rd = normalize(mix(R, N, roughness * roughness));

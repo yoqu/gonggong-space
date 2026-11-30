@@ -52,7 +52,17 @@ import {
 } from './geometry'
 import { type EnvLight, loadEnv } from './lightProbe'
 import { type Mat4, mat4Identity, mat4LookAt, mat4Mul, mat4Ortho, type Vec3 } from './math'
-import { AO_BLUR_FS, BLUR_FS, BRIGHT_FS, COMPOSITE_FS, COPY_FS, FS_VS, SSAO_FS, SSR_FS } from './postShaders'
+import {
+  AO_BLUR_FS,
+  BLUR_FS,
+  BRIGHT_FS,
+  COMPOSITE_FS,
+  COPY_FS,
+  DOF_FS,
+  FS_VS,
+  SSAO_FS,
+  SSR_FS,
+} from './postShaders'
 import { MAIN_FS, MAIN_VS, SHADOW_FS, SHADOW_VS } from './shaders'
 import { loadSurfaces } from './surfaces'
 
@@ -196,7 +206,7 @@ function baseGeometry(geo: MeshData) {
   return base
 }
 
-type PostName = 'ssao' | 'ssr' | 'aoBlur' | 'bright' | 'blur' | 'composite' | 'copy'
+type PostName = 'ssao' | 'ssr' | 'dof' | 'aoBlur' | 'bright' | 'blur' | 'composite' | 'copy'
 
 interface Targets {
   w: number
@@ -328,6 +338,7 @@ export class CleanroomRenderer implements DrawSink {
         uViewUp: [0, 1, 0],
         uReach: 6,
       }),
+      dof: pass(DOF_FS, { uScene: null, uAO: null, uFocus: 10, uAperture: 0, uMaxCoC: 8, uPx: [0, 0] }),
       aoBlur: pass(AO_BLUR_FS, { uSrc: null, uDir: [0, 0] }),
       bright: pass(BRIGHT_FS, { uSrc: null, uTexel: [0, 0], uThreshold: 1.45 }),
       blur: pass(BLUR_FS, { uSrc: null, uDir: [0, 0] }),
@@ -337,6 +348,10 @@ export class CleanroomRenderer implements DrawSink {
         uBloomA: null,
         uBloomB: null,
         uSSR: null,
+        uDof: null,
+        uFocus: 10,
+        uAperture: 0,
+        uMaxCoC: 8,
         uAOStrength: 0,
         uBloom: 0,
         uTime: 0,
@@ -881,6 +896,19 @@ export class CleanroomRenderer implements DrawSink {
       blur(tmp, src, [0, 1 / src.height])
     }
     blur2(t.ssr, t.ssrTmp)
+    // A shorter camera distance reads as a closer, smaller subject: the lens opens up like a macro shot.
+    const lens = {
+      uFocus: camera.dist,
+      uAperture: Math.min(0.9, 4 / camera.dist),
+      uMaxCoC: 7 * Math.min(window.devicePixelRatio || 1, 2),
+    }
+    // ssrTmp is free once the reflections are blurred: it holds the defocused scene.
+    this.pass('dof', t.ssrTmp, (u) => {
+      v(u, 'uScene', tex(scene))
+      v(u, 'uAO', tex(t.ao))
+      v(u, 'uPx', [1 / width, 1 / height])
+      for (const [k, val] of Object.entries(lens)) v(u, k, val)
+    })
     blur2(t.bA, t.bAt)
     blur(t.bA, t.bB, [0.5 / t.bA.width, 0.5 / t.bA.height])
     blur2(t.bB, t.bBt)
@@ -891,6 +919,8 @@ export class CleanroomRenderer implements DrawSink {
       v(u, 'uBloomA', tex(t.bA))
       v(u, 'uBloomB', tex(t.bB))
       v(u, 'uSSR', tex(t.ssr))
+      v(u, 'uDof', tex(t.ssrTmp))
+      for (const [k, val] of Object.entries(lens)) v(u, k, val)
       v(u, 'uAOStrength', 0.62 + night * 0.16)
       v(u, 'uBloom', 0.28 + night * 0.22)
       v(u, 'uTime', time)

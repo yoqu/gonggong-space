@@ -208,6 +208,46 @@ void main() {
 }
 `
 
+// Depth of field of a real lens focused on the camera target, circle of confusion ∝ |1 − focus / depth|, gathered
+// at low resolution over a golden-angle disk. Nearer samples spread over sharper ones only as far as their own circle
+// reaches, so a focused figure never smears onto the blurred floor behind it.
+export const DOF_FS = `precision highp float;
+in vec2 vUv;
+uniform sampler2D uScene;
+uniform sampler2D uAO;
+uniform float uFocus;
+uniform float uAperture;
+uniform float uMaxCoC;
+uniform vec2 uPx;
+out vec4 outColor;
+
+float coc(float z) {
+  return min(uAperture * abs(1.0 - uFocus / z), 1.0) * uMaxCoC;
+}
+
+void main() {
+  float zc = texture(uAO, vUv).g;
+  float rc = coc(zc);
+  vec3 sum = max(texture(uScene, vUv).rgb, vec3(0.0));
+  float wsum = 1.0;
+  if (rc >= 0.6) {
+    for (int i = 0; i < 16; i++) {
+      float fi = float(i) + 0.5;
+      float d = sqrt(fi / 16.0) * rc;
+      float a = fi * 2.39996323;
+      vec2 uv = vUv + vec2(cos(a), sin(a)) * d * uPx;
+      float zs = texture(uAO, uv).g;
+      float rs = coc(zs);
+      float reach = zs < zc ? rs : min(rs, rc);
+      float w = clamp(reach - d + 1.0, 0.0, 1.0);
+      sum += max(texture(uScene, uv).rgb, vec3(0.0)) * w;
+      wsum += w;
+    }
+  }
+  outColor = vec4(sum / wsum, 1.0);
+}
+`
+
 export const COMPOSITE_FS = `precision highp float;
 in vec2 vUv;
 uniform sampler2D uScene;
@@ -220,6 +260,10 @@ uniform float uBloom;
 uniform float uTime;
 uniform float uNight;
 uniform float uExposure;
+uniform sampler2D uDof;
+uniform float uFocus;
+uniform float uAperture;
+uniform float uMaxCoC;
 out vec4 fragColor;
 
 vec3 acesFilm(vec3 x) {
@@ -227,8 +271,12 @@ vec3 acesFilm(vec3 x) {
 }
 
 void main() {
+  vec2 aoz = texture(uAO, vUv).rg;
   vec3 c = max(texture(uScene, vUv).rgb, vec3(0.0));
-  float ao = clamp(texture(uAO, vUv).r, 0.0, 1.0);
+  // The low-resolution defocused scene takes over where the circle of confusion outgrows a pixel.
+  float rc = min(uAperture * abs(1.0 - uFocus / aoz.g), 1.0) * uMaxCoC;
+  c = mix(c, texture(uDof, vUv).rgb, smoothstep(0.6, 2.0, rc));
+  float ao = clamp(aoz.r, 0.0, 1.0);
   c *= mix(1.0, ao, uAOStrength);
   // Reflections replace the share of the environment reflection they occlude.
   vec4 ssr = texture(uSSR, vUv);
