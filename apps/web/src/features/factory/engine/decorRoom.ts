@@ -1,4 +1,5 @@
 import type { Bounds2D, SpringCamera } from './camera'
+import { drawFicusTree } from './decorPlants'
 import { mix3, TRS } from './math'
 import { type DrawSink, MAT } from './renderer'
 
@@ -12,6 +13,9 @@ const BAY = 1.6
 const CUTAWAY = -0.2
 const SILL = 0.12
 const DOWNLIGHT = 3.2
+/** Plaza trees: spacing along a facade and distance out from it. */
+const TREE_STEP = 4.8
+const TREE_OUT = 2.6
 
 interface Wall {
   /** Center of the wall line. */
@@ -112,6 +116,17 @@ export function drawRoom(renderer: DrawSink, bounds: Bounds2D, camera: SpringCam
       continue
     }
     drawWindowWall(renderer, wall, ry, frame, glass)
+    // Trees on the plaza fill the view through the glass. Only behind standing facades: never between camera and room.
+    const trees = Math.floor(wall.len / TREE_STEP)
+    for (let i = 0; i < trees; i++) {
+      const s = (i - (trees - 1) / 2) * TREE_STEP
+      const tx = wall.x + wall.nx * TREE_OUT + (wall.nx === 0 ? s : 0)
+      const tz = wall.z + wall.nz * TREE_OUT + (wall.nz === 0 ? s : 0)
+      const scale = 2.1 + ((i * 7) % 3) * 0.12
+      // Planted in the ground: the model's pot (its lower ~42%) sinks below the plaza, a cast-iron grate rings the trunk.
+      drawFicusTree(renderer, tx, tz, scale, 0, i * 1.7 + wall.nx * 3, -0.42 * 1.9 * scale, night)
+      renderer.add('sharpBox', TRS(tx, -0.02, tz, 0, 1.3, 0.025, 1.3), frame, MAT.TITANIUM)
+    }
   }
 }
 
