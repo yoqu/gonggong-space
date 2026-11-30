@@ -92,6 +92,7 @@ export const MAT = {
   WORKSHOP_FLOOR: 22,
   /** A textured prop (see props.ts); `extra` sets its roughness. */
   PROP: 23,
+  WALL_PLASTER: 24,
 } as const
 
 export type MatType = (typeof MAT)[keyof typeof MAT]

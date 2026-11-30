@@ -190,6 +190,7 @@ uniform highp sampler2DArray uSurfDetail;
 #define SURF_CONCRETE 0.0
 #define SURF_OAK 1.0
 #define SURF_WOOL 2.0
+#define SURF_PLASTER 3.0
 
 // Triplanar: albedo ratio (1 = the material's own color), roughness, and the normal bent by the map.
 vec3 surface(float layer, vec3 p, inout vec3 n, float bump, out float rough) {
@@ -692,6 +693,16 @@ void main() {
     albedo = clamp(albedo * mix(0.95, 1.04, mc), 0.015, 0.92);
     roughness = clamp(0.72 + (mc - 0.5) * 0.06, 0.68, 0.78);
 #endif
+  } else if (uMatType == 24) {
+    // Hand-troweled lime plaster walls.
+    metallic = 0.0;
+#ifdef USE_SURF
+    float pr;
+    albedo = clamp(albedo * mix(vec3(1.0), surface(SURF_PLASTER, vWorldPos * 0.45, N, 0.5, pr), 0.7), 0.02, 0.92);
+    roughness = mix(0.7, 0.95, pr);
+#else
+    roughness = 0.85;
+#endif
   } else if (uMatType == 23) {
     // Textured prop: its texture carries the detail; uExtra sets the roughness (default matte).
     metallic = 0.0;
@@ -839,7 +850,7 @@ void main() {
   if (uMatType == 7) {
     float fres = pow(1.0 - abs(dot(N, V)), 3.0);
     outAlpha = clamp(uAlpha + fres * 0.36, 0.0, 0.88);
-    mapped = mix(mapped, vec3(0.95, 0.98, 1.0) * 0.8, fres * 0.30);
+    mapped = mix(mapped, vec3(0.95, 0.98, 1.0) * mix(0.8, 0.06, uNight), fres * 0.30);
     // Apple-Park delicate frosted privacy manifestation band when uExtra > 0.5
     if (uExtra > 0.5) {
       float band = 1.0 - smoothstep(0.075, 0.095, abs(vLocalPos.y - 0.04));

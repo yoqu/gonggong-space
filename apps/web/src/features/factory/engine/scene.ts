@@ -3,6 +3,7 @@ import type { SpringCamera } from './camera'
 import { drawErgonomicDesk } from './decorDesk'
 import { drawPathBollard, drawPocketGardenIsland, drawWayfindingStele } from './decorPaths'
 import { drawFicusTree, drawMonsteraPlanter, drawOliveTree, drawPlanterTrough } from './decorPlants'
+import { drawRoom } from './decorRoom'
 import { drawWorkshopArchitecture } from './decorWorkshop'
 import { actionOf, drawFigure, type FigureDraw } from './figurines'
 import type { FigurineKey, GlbModel } from './glbLoader'
@@ -340,10 +341,11 @@ export interface FrameView {
 
 function drawFloor(renderer: DrawSink, camera: SpringCamera, night: number) {
   const size = Math.max(320, camera.dist * 14)
-  const col = mix3([0.8, 0.795, 0.775], [0.105, 0.122, 0.158], night)
+  // The plaza around the building: weathered, darker than the sealed office floor.
+  const col = mix3([0.6, 0.595, 0.58], [0.07, 0.082, 0.108], night)
   renderer.add(
     'plane',
-    TRS(camera.target[0], -0.002, camera.target[2], 0, size, 1, size),
+    TRS(camera.target[0], -0.03, camera.target[2], 0, size, 1, size),
     col,
     MAT.TERRAZZO,
     [0, 0, 0],
@@ -397,6 +399,7 @@ function drawWorkshop(renderer: DrawSink, ws: PlacedWorkshop, v: FrameView, lod:
 export function drawCampus(renderer: DrawSink, layout: CampusLayout, camera: SpringCamera, v: FrameView) {
   const lod = camera.dist > FAR ? 'low' : 'high'
   drawFloor(renderer, camera, v.night)
+  drawRoom(renderer, layout.bounds, camera, v.night)
   drawCourtyard(renderer, layout.workshops, v.time, v.night)
   drawLounge(renderer, v.time, v.night, layout.lounge.length)
   layout.lounge.forEach((s, i) => {

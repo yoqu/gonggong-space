@@ -24,6 +24,7 @@ TEXTURES = {
     "concrete": "concrete_floor_01",
     "oak": "oak_veneer_01",
     "wool": "poly_wool_herringbone",
+    "plaster": "white_plaster_02",
 }
 
 

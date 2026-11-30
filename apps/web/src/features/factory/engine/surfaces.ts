@@ -9,7 +9,7 @@ import {
 } from 'three'
 
 /** Poly Haven (CC0) surfaces built by scripts/sandbox-props/textures.py, in texture-array layer order. */
-export const SURFACE_KEYS = ['concrete', 'oak', 'wool'] as const
+export const SURFACE_KEYS = ['concrete', 'oak', 'wool', 'plaster'] as const
 
 const URLS = import.meta.glob<string>('../props/tex-*.webp', {
   query: '?url&no-inline',
