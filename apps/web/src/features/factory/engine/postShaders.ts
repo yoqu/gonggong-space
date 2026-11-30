@@ -260,6 +260,8 @@ uniform float uBloom;
 uniform float uTime;
 uniform float uNight;
 uniform float uExposure;
+// The backdrop in display values: the contrast curve pivots on it so the floor's horizon still meets the page.
+uniform vec3 uBgDisplay;
 uniform sampler2D uDof;
 uniform float uFocus;
 uniform float uAperture;
@@ -287,6 +289,8 @@ void main() {
   float lum = dot(m, vec3(0.2126, 0.7152, 0.0722));
   m = mix(vec3(lum), m, mix(0.97, 0.96, uNight));
   m = pow(m, vec3(1.0 / 2.2));
+  // Photographic contrast: deeper shadows and occlusion like a real exposure; the backdrop maps onto itself.
+  m = uBgDisplay * pow(m / max(uBgDisplay, vec3(1e-3)), vec3(mix(1.12, 1.05, uNight)));
   vec2 q = vUv - 0.5;
   m *= 1.0 - dot(q, q) * mix(0.22, 0.38, uNight);
   float g = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61.0, vec2(12.9898, 78.233))) * 43758.5453);

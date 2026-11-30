@@ -349,6 +349,7 @@ export class CleanroomRenderer implements DrawSink {
         uBloomB: null,
         uSSR: null,
         uDof: null,
+        uBgDisplay: [1, 1, 1],
         uFocus: 10,
         uAperture: 0,
         uMaxCoC: 8,
@@ -805,7 +806,8 @@ export class CleanroomRenderer implements DrawSink {
     three.clear(true, true, false)
     three.render(this.scene, this.camera)
 
-    if (targets.post) this.postProcess(camera, targets.scene, targets.post, width, height, time, night)
+    if (targets.post)
+      this.postProcess(camera, targets.scene, targets.post, width, height, time, night, lighting.background)
     else
       this.pass('copy', null, (u) => {
         ;(u.uSrc as { value: unknown }).value = targets.scene.texture
@@ -849,6 +851,7 @@ export class CleanroomRenderer implements DrawSink {
     height: number,
     time: number,
     night: number,
+    background: Vec3,
   ) {
     const tex = (target: WebGLRenderTarget): Texture => target.texture
     const projScale = t.ao.height / (2 * Math.tan((camera.fovDeg * Math.PI) / 360))
@@ -925,6 +928,7 @@ export class CleanroomRenderer implements DrawSink {
       v(u, 'uBloom', 0.28 + night * 0.22)
       v(u, 'uTime', time)
       v(u, 'uNight', night)
+      v(u, 'uBgDisplay', background)
     })
   }
 
