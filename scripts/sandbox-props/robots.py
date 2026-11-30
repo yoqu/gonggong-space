@@ -30,6 +30,10 @@ MODELS = os.path.join(ROOT, "apps/web/src/features/factory/models")
 CACHE = os.path.expanduser("~/.cache/gonggong-sandbox-props/hunyuan")
 OLD = os.path.join(CACHE, "old")
 BUDGET = 12000
+# Where the vinyl figurines' head began, as a fraction of their height.
+OLD_HEAD = 0.55
+# Head gear that sat low on the old big head and would cover the visor: raised by this much.
+ACCESSORY_LIFT = {"role-compass": 0.13}
 
 # key: (base, shell color, accent color). Agents take the slender body, roles the compact one.
 FIGURES = {
@@ -278,7 +282,7 @@ def split(obj, kinds, joints, mats):
     return out
 
 
-def accessory(key, body):
+def accessory(key, body, joints):
     """The old figurine's Accessory node, rescaled to the new body's size and kept where it sat relative to it."""
     path = os.path.join(OLD, f"{key}.glb")
     if not os.path.exists(path):
@@ -306,6 +310,14 @@ def accessory(key, body):
         rel = [(acc.matrix_world.translation[i] - olo[i]) / max(ohi[i] - olo[i], 1e-3) for i in range(3)]
         scale = min(1.0, (nhi.x - nlo.x) / max(ohi.x - olo.x, 1e-3) * 1.15)
         target = Vector([nlo[i] + rel[i] * (nhi[i] - nlo[i]) for i in range(3)])
+        # Heights by the whole figure, piecewise: the vinyl figures' head filled their top ~45%, the robot's head
+        # only its top ~15%, so head gear maps onto the head and the rest onto the body below it.
+        z = acc.matrix_world.translation.z
+        old_top = max(ohi.z, z)
+        oz = (z - 0.0) / max(old_top, 1e-3)
+        head = joints["head"]
+        target.z = head + (oz - OLD_HEAD) / (1 - OLD_HEAD) * (1 - head) if oz > OLD_HEAD else oz / OLD_HEAD * head
+        target.z = max(target.z, 0.06) + ACCESSORY_LIFT.get(key, 0.0)
         acc.parent = None
         acc.matrix_world = Matrix.Translation(target) @ Matrix.Scale(scale, 4)
         acc.name = "Accessory"
@@ -331,7 +343,7 @@ def build(key):
     bpy.context.view_layer.objects.active = obj
     bpy.ops.object.shade_smooth_by_angle(angle=math.radians(80))
     parts = split(obj, kinds, joints, mats)
-    accessory(key, parts["Body"])
+    accessory(key, parts["Body"], joints)
     out = os.path.join(MODELS, f"{key}.glb")
     bpy.ops.export_scene.gltf(
         filepath=out,
