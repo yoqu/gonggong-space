@@ -78,27 +78,30 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
     navigate(href)
   }
   const drawerRef = useRef<HTMLElement>(null)
-  // A click away or Esc asks before throwing away what was typed in the drawer; its own close button doesn't.
-  const [confirmDiscard, setConfirmDiscard] = useState(false)
-  const dismiss = useCallback(() => {
-    if (hasDraft(drawerRef.current)) setConfirmDiscard(true)
-    else setSelection(null)
-  }, [])
-  const onPick = useCallback(
-    (target: FactoryTarget | null) => (target ? setSelection(selectionOf(target)) : dismiss()),
-    [dismiss],
+  // Leaving what the drawer shows (a click away, another pick, Esc, its close button) asks before throwing away what
+  // was typed in it; `leaveTo` is where to go once confirmed, null meaning closed.
+  const [leaveTo, setLeaveTo] = useState<FactorySelection | null | undefined>(undefined)
+  const go = useCallback(
+    (next: FactorySelection | null) => {
+      const leaving = !!selection && (!next || selectionKey(next) !== selectionKey(selection))
+      if (leaving && hasDraft(drawerRef.current)) setLeaveTo(next)
+      else setSelection(next)
+    },
+    [selection],
   )
+  const dismiss = useCallback(() => go(null), [go])
+  const onPick = useCallback((target: FactoryTarget | null) => go(target ? selectionOf(target) : null), [go])
   const toggle = (s: FactorySelection) =>
-    selection && selectionKey(selection) === selectionKey(s) ? dismiss() : setSelection(s)
+    selection && selectionKey(selection) === selectionKey(s) ? dismiss() : go(s)
   const controller = useRef<FactoryController | null>(null)
   useEffect(() => {
     if (!selection) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !typing(e.target) && !confirmDiscard) dismiss()
+      if (e.key === 'Escape' && !e.defaultPrevented && !typing(e.target) && leaveTo === undefined) dismiss()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selection, dismiss, confirmDiscard])
+  }, [selection, dismiss, leaveTo])
   const onUnavailable = useCallback(() => setGlFailed(true), [])
   const empty = !model.workshops.length && !model.lounge.length
   const stats = campusStats(model)
@@ -106,7 +109,7 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
   const tour = useRef(0)
   const nextPending = () => {
     const f = pending[tour.current++ % pending.length]
-    if (f) setSelection(runSelection(f))
+    if (f) go(runSelection(f))
   }
 
   return (
@@ -191,7 +194,7 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
             ) : (
               <FactoryFallbackList model={model} selected={selected} onSelect={toggle} />
             )}
-            <FactoryStatusBar model={model} onSelect={setSelection} camera={glFailed ? null : controller} />
+            <FactoryStatusBar model={model} onSelect={go} camera={glFailed ? null : controller} />
           </div>
           {drawer.mounted && shown ? (
             <FactoryDrawer
@@ -200,17 +203,17 @@ export function FactoryPage({ onBack }: { onBack?: () => void } = {}) {
               state={drawer.state}
               onAnimationEnd={drawer.onAnimationEnd}
               model={model}
-              onSelect={setSelection}
-              onClose={() => setSelection(null)}
+              onSelect={go}
+              onClose={dismiss}
               onOpen={open}
             />
           ) : null}
           <DiscardChangesDialog
-            open={confirmDiscard}
-            onCancel={() => setConfirmDiscard(false)}
+            open={leaveTo !== undefined}
+            onCancel={() => setLeaveTo(undefined)}
             onDiscard={() => {
-              setConfirmDiscard(false)
-              setSelection(null)
+              setSelection(leaveTo ?? null)
+              setLeaveTo(undefined)
             }}
           />
         </div>

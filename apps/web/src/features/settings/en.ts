@@ -41,6 +41,7 @@ export default {
     'The token is only used to list repos and branches, is stored encrypted on the server, and is never used to clone.',
   '连接失败，请重试': 'Connection failed, please try again',
   '添加 Git 账号': 'Add Git account',
+  '重新连接 Git 账号': 'Reconnect Git account',
   取消: 'Cancel',
   '验证中…': 'Verifying…',
   连接: 'Connect',
@@ -63,7 +64,7 @@ export default {
   使用飞书头像: 'Use Feishu avatar',
   '我的 Skill': 'My Skills',
   打开市场: 'Open market',
-  '断开 {account}？': 'Disconnect {account}?',
+  '要断开 {account} 吗？': 'Disconnect {account}?',
   '断开后需要重新填写 Token 才能恢复连接。': 'You will need to enter a token again to reconnect.',
   将不再自动列出该账号的仓库和分支:
     'Repos and branches from this account will no longer be listed automatically',

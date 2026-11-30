@@ -512,7 +512,7 @@ describe('branch popup', () => {
     pop = await dialog('小王的 Claude 的分支')
     fireEvent.click((await pop.findAllByTitle('feat/fee'))[0] as HTMLElement)
     fireEvent.click(await pop.findByRole('menuitem', { name: '删除…' }))
-    d = await dialog('删除分支 feat/fee')
+    d = await dialog('要删除分支 feat/fee 吗？')
     expect(d.getByText('删除本地分支 feat/fee')).toBeTruthy()
     // The unmerged commits can't be read here (no log): git's refusal tells.
     const del = d.getByRole('button', { name: '删除' }) as HTMLButtonElement
@@ -532,7 +532,7 @@ describe('branch popup', () => {
     pop = await dialog('小王的 Claude 的分支')
     fireEvent.click(await pop.findByTitle('origin/feat/pay'))
     fireEvent.click(await pop.findByRole('menuitem', { name: '在远程删除…' }))
-    d = await dialog('删除分支 origin/feat/pay')
+    d = await dialog('要删除分支 origin/feat/pay 吗？')
     expect(d.getByText('在远程 origin 上删除分支 feat/pay，其他人将无法再拉取它')).toBeTruthy()
     fireEvent.click(d.getByRole('button', { name: '删除' }))
     await waitFor(() =>
@@ -558,7 +558,7 @@ describe('branch popup', () => {
     pop = await dialog('小王的 Claude 的分支')
     fireEvent.click(await pop.findByTitle('v1.2'))
     fireEvent.click(await pop.findByRole('menuitem', { name: '删除标签…' }))
-    const d = await dialog('删除标签 v1.2')
+    const d = await dialog('要删除标签 v1.2 吗？')
     fireEvent.click(d.getByRole('checkbox', { name: '同时从远程 origin 删除' }))
     fireEvent.click(d.getByRole('button', { name: '删除' }))
     await waitFor(() =>

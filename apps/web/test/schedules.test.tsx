@@ -126,6 +126,43 @@ describe('schedules panel', () => {
     )
   })
 
+  it('flips a switch at once and spins on that row only until saved', async () => {
+    let save: (v: ScheduleDto) => void = () => {}
+    mockApi({
+      'GET /groups/g1/schedules': list(schedule(), schedule({ id: 's2', name: '周报' })),
+      'PATCH /schedules/s1': () => new Promise<ScheduleDto>((r) => (save = r)),
+    })
+    render(<SchedulesView groupId="g1" />)
+    const sw = (await screen.findByRole('switch', { name: '启用「日报」' })) as HTMLInputElement
+    fireEvent.click(sw)
+    await waitFor(() => expect(sw.closest('.ui-switch--loading')).toBeTruthy())
+    expect(sw.checked).toBe(false)
+    const other = screen.getByRole('switch', { name: '启用「周报」' })
+    expect(other.closest('.ui-switch--loading')).toBeNull()
+    act(() => save(schedule({ enabled: false, nextRunAt: null })))
+    await waitFor(() => expect(sw.closest('.ui-switch--loading')).toBeNull())
+    expect(sw.checked).toBe(false)
+  })
+
+  it('managers delete a task from its row after confirming', async () => {
+    const calls = mockApi({
+      'GET /groups/g1/schedules': list(schedule(), schedule({ id: 's2', name: '周报', canManage: false })),
+      'DELETE /schedules/s1': undefined,
+    })
+    render(<SchedulesView groupId="g1" />)
+    const row = (await screen.findByText('日报')).closest('.gs-row') as HTMLElement
+    expect(
+      within(screen.getByText('周报').closest('.gs-row') as HTMLElement).queryByRole('button', {
+        name: '删除',
+      }),
+    ).toBeNull()
+    fireEvent.click(within(row).getByRole('button', { name: '删除' }))
+    expect(await screen.findByText('删除定时任务「日报」？')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+    await waitFor(() => expect(screen.queryByText('日报')).toBeNull())
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/schedules/s1')).toBe(true)
+  })
+
   it('managers run a task now, even while it is off', async () => {
     const calls = mockApi({
       'GET /groups/g1/schedules': list(schedule({ enabled: false, nextRunAt: null })),

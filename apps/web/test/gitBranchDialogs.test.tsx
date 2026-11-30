@@ -404,13 +404,13 @@ describe('delete branch (IDEA)', () => {
     )
     render(<Page />)
     act(() => cmd().deleteBranch('feat/pay'))
-    const d = await dialog('删除分支 feat/pay')
+    const d = await dialog('要删除分支 feat/pay 吗？')
     const del = d.getByRole('button', { name: '删除' }) as HTMLButtonElement
     await waitFor(() => expect(del.disabled).toBe(false))
     fireEvent.click(del)
     expect(del.getAttribute('aria-busy')).toBe('true')
     await act(async () => answer(null))
-    await gone('删除分支 feat/pay')
+    await gone('要删除分支 feat/pay 吗？')
   })
 
   it('deletes a merged branch once confirmed, then offers to restore it or to delete the branch it tracked', async () => {
@@ -423,7 +423,7 @@ describe('delete branch (IDEA)', () => {
     )
     render(<Page />)
     act(() => cmd().deleteBranch('feat/pay'))
-    let d = await dialog('删除分支 feat/pay')
+    let d = await dialog('要删除分支 feat/pay 吗？')
     expect(d.getByText('删除本地分支 feat/pay')).toBeTruthy()
     let del = d.getByRole('button', { name: '删除' }) as HTMLButtonElement
     await waitFor(() => expect(del.disabled).toBe(false))
@@ -432,7 +432,7 @@ describe('delete branch (IDEA)', () => {
       expect(actionsCalled(calls)).toEqual([{ action: 'branch-delete', branch: 'feat/pay', force: false }]),
     )
     await waitFor(() => expect(toasts()).toContain('已删除分支 feat/pay'))
-    await gone('删除分支 feat/pay')
+    await gone('要删除分支 feat/pay 吗？')
     fireEvent.click(toastButton('恢复'))
     await waitFor(() =>
       expect(actionsCalled(calls).at(-1)).toEqual({
@@ -445,13 +445,13 @@ describe('delete branch (IDEA)', () => {
     await waitFor(() => expect(toasts()).toContain('已创建分支 feat/pay'))
 
     act(() => cmd().deleteBranch('feat/pay'))
-    d = await dialog('删除分支 feat/pay')
+    d = await dialog('要删除分支 feat/pay 吗？')
     del = d.getByRole('button', { name: '删除' }) as HTMLButtonElement
     await waitFor(() => expect(del.disabled).toBe(false))
     fireEvent.click(del)
     await waitFor(() => expect(toastButton('删除跟踪分支')).toBeTruthy())
     fireEvent.click(toastButton('删除跟踪分支'))
-    d = await dialog('删除分支 origin/feat/pay')
+    d = await dialog('要删除分支 origin/feat/pay 吗？')
     expect(await d.findByText('在远程 origin 上删除分支 feat/pay，其他人将无法再拉取它')).toBeTruthy()
     fireEvent.click(d.getByRole('button', { name: '删除' }))
     await waitFor(() =>
@@ -472,7 +472,7 @@ describe('delete branch (IDEA)', () => {
     )
     render(<Page />)
     act(() => cmd().deleteBranch('feat/fee'))
-    const d = await dialog('删除分支 feat/fee')
+    const d = await dialog('要删除分支 feat/fee 吗？')
     expect(await d.findByText('2 个提交未合并到 feat/refund-v2')).toBeTruthy()
     expect(d.getByText('退款按原路返回')).toBeTruthy()
     expect(d.getByText('手续费')).toBeTruthy()
@@ -481,7 +481,7 @@ describe('delete branch (IDEA)', () => {
     await waitFor(() =>
       expect(actionsCalled(calls)).toEqual([{ action: 'branch-delete', branch: 'feat/fee', force: true }]),
     )
-    await gone('删除分支 feat/fee')
+    await gone('要删除分支 feat/fee 吗？')
   })
 
   it('lets anyone else ask to delete an unmerged branch anyway', async () => {
@@ -498,13 +498,13 @@ describe('delete branch (IDEA)', () => {
     )
     render(<Page />)
     act(() => cmd().deleteBranch('feat/fee'))
-    const d = await dialog('删除分支 feat/fee')
+    const d = await dialog('要删除分支 feat/fee 吗？')
     expect(await d.findByText('2 个提交未合并到 feat/refund-v2')).toBeTruthy()
     fireEvent.click(d.getByRole('button', { name: '提交申请' }))
     await waitFor(() =>
       expect(actionsCalled(calls)).toEqual([{ action: 'branch-delete', branch: 'feat/fee', force: true }]),
     )
-    await gone('删除分支 feat/fee')
+    await gone('要删除分支 feat/fee 吗？')
   })
 })
 

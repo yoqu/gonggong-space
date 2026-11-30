@@ -49,6 +49,7 @@ export default {
   星标: 'Star',
   运行卡片默认折叠: 'Collapse run cards by default',
   '只对我生效，审批与提问卡片始终展开': 'Only for me; approval and question cards stay expanded',
+  审批与提问卡片始终展开: 'Approval and question cards stay expanded',
   群管理: 'Group admin',
   你是群管理员: 'You are a group admin',
   '仅群管理员 · {names}': 'Group admins only · {names}',

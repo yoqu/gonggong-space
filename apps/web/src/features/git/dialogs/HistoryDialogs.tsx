@@ -263,7 +263,7 @@ export function DeleteTagDialog({ target, name, onClose }: Props & { name: strin
   return (
     <Dialog
       open
-      title={t('删除标签 {name}', { name })}
+      title={t('要删除标签 {name} 吗？', { name })}
       onClose={onClose}
       closeOnBackdrop={false}
       actions={[

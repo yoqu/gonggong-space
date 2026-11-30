@@ -386,7 +386,7 @@ export function DeleteBranchDialog({ target, branch, onClose }: Props & { branch
   return (
     <Dialog
       open
-      title={t('删除分支 {branch}', { branch })}
+      title={t('要删除分支 {branch} 吗？', { branch })}
       width={520}
       onClose={onClose}
       closeOnBackdrop={false}

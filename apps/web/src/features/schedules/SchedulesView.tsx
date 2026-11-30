@@ -6,6 +6,7 @@ import { attempt } from '../../lib/errors'
 import { Alert, Button, EmptyState, GroupBox, NoSchedulesArt, Presence, Spinner, Switch, Tag } from '../../ui'
 import { botsText, useBotNames } from '../bots/model'
 import '../groups/groups.css'
+import { DeleteScheduleDialog } from './DeleteScheduleDialog'
 import { lastTextFor, stateText } from './model'
 import { ScheduleDialog } from './ScheduleDialog'
 import { reloadSchedules, schedulesApi, timingText, useSchedules, useSchedulesError } from './store'
@@ -13,8 +14,11 @@ import { reloadSchedules, schedulesApi, timingText, useSchedules, useSchedulesEr
 function Row({ s, onEdit }: { s: ScheduleDto; onEdit: () => void }) {
   const bots = useWorkspace((x) => x.bots)
   const names = useBotNames(s.botIds)
+  // Flips at once and spins until saved, like 管理后台 · 定时任务.
   const [pending, setPending] = useState<boolean | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const toggle = async (enabled: boolean) => {
+    if (pending !== null) return
     setPending(enabled)
     await attempt(() => schedulesApi.update(s.id, { enabled }))
     setPending(null)
@@ -59,11 +63,23 @@ function Row({ s, onEdit }: { s: ScheduleDto; onEdit: () => void }) {
           <Switch
             aria-label={t('启用「{name}」', { name: s.name })}
             checked={pending ?? s.enabled}
-            disabled={pending !== null}
+            loading={pending !== null}
             onChange={(v) => void toggle(v)}
           />
+          <Button variant="plain" size="small" onClick={() => setDeleting(true)}>
+            {t('删除')}
+          </Button>
         </span>
       ) : null}
+      <Presence>
+        {deleting ? (
+          <DeleteScheduleDialog
+            name={s.name}
+            run={() => schedulesApi.remove(s)}
+            onClose={() => setDeleting(false)}
+          />
+        ) : null}
+      </Presence>
     </div>
   )
 }

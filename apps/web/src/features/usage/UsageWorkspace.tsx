@@ -433,7 +433,7 @@ export function UsageWorkspace({
 
         <p className="usage-note">
           {t(
-            '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用按 Token 用量乘 models.dev 公开单价估算，缺少分项 Token 时才采用适配器回报 · 缓存与工具调用明细按 {days} 天事件保留期统计。',
+            '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用按 Token 用量与公开单价估算 · 缓存与工具调用明细按 {days} 天事件保留期统计。',
             { days: capabilities.retentionDays },
           )}
         </p>

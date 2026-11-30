@@ -208,6 +208,8 @@ function GitPage() {
   const user = useSession((s) => s.user)
   const { accounts, load, set } = useGitAccounts()
   const [adding, setAdding] = useState(false)
+  // Kept after the sheet closes so its title stays put while it animates out.
+  const [reconnecting, setReconnecting] = useState<GitAccountDto | null>(null)
   const [loadError, setLoadError] = useState('')
   const [loading, setLoading] = useState(false)
   const [disconnecting, setDisconnecting] = useState<GitAccountDto | null>(null)
@@ -278,7 +280,18 @@ function GitPage() {
               >
                 <span className="gs-value-line settings-account__ops">
                   {a.status === 'invalid' ? (
-                    <span className="settings-account__bad">{t('需要重新连接')}</span>
+                    <>
+                      <span className="settings-account__bad">{t('需要重新连接')}</span>
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          setReconnecting(a)
+                          setAdding(true)
+                        }}
+                      >
+                        {t('重新连接')}
+                      </Button>
+                    </>
                   ) : null}
                   <Button size="small" onClick={() => setDisconnecting(a)}>
                     {t('断开')}
@@ -287,7 +300,13 @@ function GitPage() {
               </GroupRow>
             ))
           )}
-          <GroupRow label={t('添加账号…')} onClick={() => setAdding(true)} />
+          <GroupRow
+            label={t('添加账号…')}
+            onClick={() => {
+              setReconnecting(null)
+              setAdding(true)
+            }}
+          />
         </GroupBox>
       </section>
       <section className="settings-section">
@@ -305,6 +324,7 @@ function GitPage() {
       </section>
       <AddAccountSheet
         open={adding}
+        account={reconnecting}
         onClose={() => setAdding(false)}
         onAdded={(a) => {
           set([...(accounts ?? []).filter((x) => x.id !== a.id), a])
@@ -314,7 +334,7 @@ function GitPage() {
       <Presence>
         {disconnecting ? (
           <ConfirmActionDialog
-            title={t('断开 {account}？', {
+            title={t('要断开 {account} 吗？', {
               account: `${accountLabel(disconnecting)} ${disconnecting.login}`,
             })}
             message={t('断开后需要重新填写 Token 才能恢复连接。')}
@@ -410,12 +430,15 @@ function TokenGuide({ provider, base }: { provider: GitProvider; base: string })
   )
 }
 
+/** Adds an account, or with `account` takes a new token for one whose token stopped working. */
 function AddAccountSheet({
   open,
+  account,
   onClose,
   onAdded,
 }: {
   open: boolean
+  account: GitAccountDto | null
   onClose: () => void
   onAdded: (a: GitAccountDto) => void
 }) {
@@ -427,11 +450,11 @@ function AddAccountSheet({
   useHoldOpen(open)
   useEffect(() => {
     if (!open) return
-    setProvider('github')
-    setBaseUrl('https://github.com')
+    setProvider(account?.provider ?? 'github')
+    setBaseUrl(account?.baseUrl ?? 'https://github.com')
     setToken('')
     setError('')
-  }, [open])
+  }, [open, account])
 
   const base = baseUrl.trim().replace(/\/+$/, '')
   const submit = async (e: FormEvent) => {
@@ -455,7 +478,7 @@ function AddAccountSheet({
       <Sheet
         open={open}
         onClose={safeClose}
-        title={t('添加 Git 账号')}
+        title={account ? t('重新连接 Git 账号') : t('添加 Git 账号')}
         width={420}
         actions={[
           { label: t('取消'), disabled: busy, onClick: safeClose },
@@ -492,6 +515,7 @@ function AddAccountSheet({
           <TokenGuide provider={provider} base={base} />
           <SecureField
             label="Token"
+            data-autofocus={account ? true : undefined}
             autoComplete="off"
             placeholder={provider === 'github' ? 'github_pat_…' : 'glpat-…'}
             value={token}

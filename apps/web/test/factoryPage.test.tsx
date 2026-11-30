@@ -404,6 +404,22 @@ describe('FactoryPage states', () => {
     expect(screen.getByRole('complementary')).toBeTruthy()
     expect((screen.getByRole('textbox', { name: '回答' }) as HTMLTextAreaElement).value).toBe('用方案 B')
     fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '关闭' }))
+    expect(screen.getByRole('alertdialog', { name: '要放弃未保存的更改吗？' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }))
+    expect(screen.getByRole('complementary')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Codex 助手/ }))
+    expect(screen.getByRole('alertdialog', { name: '要放弃未保存的更改吗？' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '放弃更改' }))
+    expect(within(screen.getByRole('complementary')).getAllByText(/Codex 助手/).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('textbox', { name: '回答' })).toBeNull()
+  })
+
+  it('closes and switches right away when the drawer holds nothing unsent', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: /小王的 Claude/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Codex 助手/ }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '关闭' }))
     expect(screen.queryByRole('complementary')).toBeNull()
   })
 

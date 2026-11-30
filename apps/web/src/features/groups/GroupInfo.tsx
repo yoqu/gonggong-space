@@ -353,7 +353,11 @@ function MainView({
           { label: GROUP_MODE_LABEL[group.mode], tone: 'gray' },
         ]}
         description={
-          group.repo ? `${group.repo.url} · ${group.repo.branch}` : t('未绑定仓库 · 各 Bot 使用本机目录')
+          group.repo
+            ? `${group.repo.url} · ${group.repo.branch}`
+            : dm
+              ? t('未绑定仓库 · Bot 使用本机目录')
+              : t('未绑定仓库 · 各 Bot 使用本机目录')
         }
         shortcuts={[
           ...(dm ? [] : [{ icon: 'person-2' as const, label: t('成员'), onClick: () => setView('members') }]),
@@ -437,7 +441,11 @@ function MainView({
                 ),
               },
               pref('pinned', t('星标')),
-              pref('foldRuns', t('运行卡片默认折叠'), t('只对我生效，审批与提问卡片始终展开')),
+              pref(
+                'foldRuns',
+                t('运行卡片默认折叠'),
+                dm ? t('审批与提问卡片始终展开') : t('只对我生效，审批与提问卡片始终展开'),
+              ),
             ],
           },
           {

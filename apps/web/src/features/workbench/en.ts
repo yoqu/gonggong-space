@@ -77,7 +77,6 @@ export default {
   '终端 · {name}': 'Terminal · {name}',
   '未知 Bot': 'Unknown Bot',
   '正在连接终端…': 'Connecting to terminal…',
-  '连接已断开，正在重连…': 'Connection lost, reconnecting…',
   终端运行中: 'Terminal running',
   终端已结束: 'Terminal ended',
   终端连接失败: 'Terminal connection failed',

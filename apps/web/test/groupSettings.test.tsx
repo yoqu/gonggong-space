@@ -574,6 +574,25 @@ describe('group settings inspector', () => {
     ).toBe('true')
   })
 
+  it('words the DM drawer header and fold note for one person', async () => {
+    mockApi(
+      routes([
+        group({
+          kind: 'dm',
+          repo: null,
+          members: [{ userId: 'u1', name: '王磊', avatar: null, isAdmin: true }],
+          botIds: ['b1'],
+        }),
+      ]),
+    )
+    renderAt('/g/g1')
+    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '私聊设置' }))
+    const drawer = await screen.findByRole('complementary', { name: '私聊设置' })
+    expect(within(drawer).getByText('未绑定仓库 · Bot 使用本机目录')).toBeTruthy()
+    expect(within(drawer).getByText('审批与提问卡片始终展开')).toBeTruthy()
+    expect(within(drawer).queryByText(/各 Bot|只对我生效/)).toBeNull()
+  })
+
   it('offers 凭据与授权 in a DM from the drawer and as a dialog tab', async () => {
     const dm: Partial<GroupDto> = {
       kind: 'dm',

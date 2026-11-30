@@ -97,7 +97,9 @@ describe('Git 与仓库 error recovery and disconnect confirmation', () => {
     await screen.findByText('zhangsan-frontend')
 
     fireEvent.click(screen.getByRole('button', { name: '断开' }))
-    const confirm = await screen.findByRole('alertdialog')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: '要断开 gitlab.internal.example.com zhangsan-frontend 吗？',
+    })
     expect(confirm.textContent).toContain('将不再自动列出该账号的仓库和分支')
     expect(confirm.textContent).toContain('已在群里绑定的仓库不受影响')
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0)
@@ -117,6 +119,30 @@ describe('Git 与仓库 error recovery and disconnect confirmation', () => {
     expect(useToasts.getState().items).toEqual([
       expect.objectContaining({ type: 'success', message: '已断开账号' }),
     ])
+  })
+})
+
+describe('Git 账号 reconnect', () => {
+  it('reopens the add sheet for an invalid account with its instance filled in and the token focused', async () => {
+    const calls = mockApi({
+      'GET /me/git-accounts': [{ ...account, status: 'invalid' }],
+      'POST /me/git-accounts': { ...account, status: 'ok' },
+    })
+    render(<SettingsDialog page="git" onClose={() => {}} />)
+    expect(await screen.findByText('需要重新连接')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重新连接' }))
+    expect(await screen.findByRole('heading', { name: '重新连接 Git 账号' })).toBeTruthy()
+    expect((screen.getByLabelText('实例地址') as HTMLInputElement).value).toBe(account.baseUrl)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Token')))
+    fireEvent.change(screen.getByLabelText('Token'), { target: { value: 'glpat-new' } })
+    fireEvent.click(screen.getByRole('button', { name: '连接' }))
+    await waitFor(() => expect(screen.queryByText('需要重新连接')).toBeNull())
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+      provider: 'gitlab',
+      baseUrl: account.baseUrl,
+      token: 'glpat-new',
+    })
+    expect(screen.getAllByText('zhangsan-frontend')).toHaveLength(1)
   })
 })
 

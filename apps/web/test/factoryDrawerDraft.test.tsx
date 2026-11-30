@@ -64,3 +64,21 @@ it('asks before a click on empty ground throws away an unsent answer, and closes
   act(() => stage.pick?.(null))
   expect(screen.queryByRole('complementary')).toBeNull()
 })
+
+it('asks before a pick of another figure throws away an unsent answer, then switches to it', () => {
+  render(
+    <MemoryRouter initialEntries={['/sandbox']}>
+      <FactoryPage />
+    </MemoryRouter>,
+  )
+  act(() => stage.pick?.({ kind: 'figure', figure }))
+  fireEvent.change(screen.getByRole('textbox', { name: '回答' }), { target: { value: '用方案 B' } })
+  act(() => stage.pick?.({ kind: 'lounge', botId: 'b1', name: '小王的 Claude' }))
+  expect(screen.getByRole('alertdialog', { name: '要放弃未保存的更改吗？' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '继续编辑' }))
+  expect((screen.getByRole('textbox', { name: '回答' }) as HTMLTextAreaElement).value).toBe('用方案 B')
+  act(() => stage.pick?.({ kind: 'lounge', botId: 'b1', name: '小王的 Claude' }))
+  fireEvent.click(screen.getByRole('button', { name: '放弃更改' }))
+  expect(screen.queryByRole('textbox', { name: '回答' })).toBeNull()
+  expect(screen.getByRole('complementary')).toBeTruthy()
+})

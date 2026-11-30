@@ -67,7 +67,8 @@ export default {
   '30 秒': '30s',
   '1 分钟': '1m',
   '{n} 轮未计价': '{n} unpriced',
-  '{n} 轮已计价': '{n} priced',
+  '费用（估算）': 'Estimated cost',
+  '含 {n} 轮实际回报': 'Incl. {n} reported',
   '{n} 轮已上报': '{n} reported',
   团队: 'Team',
   全部团队: 'All teams',
@@ -243,8 +244,8 @@ export default {
   每周工具调用趋势: 'Weekly tool call trend',
   最近会话: 'Recent Sessions',
   '最近 {n} 条': 'Latest {n}',
-  '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用按 Token 用量乘 models.dev 公开单价估算，缺少分项 Token 时才采用适配器回报 · 缓存与工具调用明细按 {days} 天事件保留期统计。':
-    'All metrics reflect real recorded runs · Unreported runs are excluded from token totals · Cost is estimated from token usage at models.dev public pricing; adapter-reported cost is used only when the token breakdown is missing · Cache and tool calls follow the {days}-day event retention window.',
+  '所有指标均基于真实运行记录统计 · 未上报 Token 的轮次不计入合计 · 费用按 Token 用量与公开单价估算 · 缓存与工具调用明细按 {days} 天事件保留期统计。':
+    'All metrics reflect real recorded runs · Unreported runs are excluded from token totals · Cost is estimated from token usage and public pricing · Cache and tool calls follow the {days}-day event retention window.',
   // Model pricing catalog, currency & provenance
   '输入 {p}': 'In {p}',
   '输出 {p}': 'Out {p}',
@@ -273,8 +274,6 @@ export default {
   '$ 美元': '$ USD',
   同步最新价格: 'Sync latest pricing',
   已同步最新价格: 'Pricing synced',
-  '{n} 轮 models.dev 估算': '{n} models.dev {n:estimate|estimates}',
-  '{n} 轮适配器上报': '{n} adapter-reported',
   '单价 (/1M)': 'Unit price (/1M)',
   别名匹配: 'Alias matched',
   费用来源: 'Cost source',

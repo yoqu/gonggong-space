@@ -142,11 +142,10 @@ export function UsageOverviewTab({
     if (capabilities.hasCost && kpi.costReportedRuns > 0) {
       const unpricedRuns = Math.max(0, kpi.totalRuns - kpi.costReportedRuns)
       const partial = unpricedRuns > 0
-      const estimatedRuns = overview?.estimatedCostRuns ?? kpi.estimatedCostRuns ?? 0
       const reportedRuns = overview?.reportedCostRuns ?? kpi.reportedCostRuns ?? 0
       cells.push({
         key: 'cost',
-        label: t('费用'),
+        label: t('费用（估算）'),
         value: fmtCost(kpi.totalCostUsd, { partial, format: costFormat }),
         tone: 'green',
         delta: fmtDelta(kpi.totalCostUsd, prev?.totalCostUsd, {
@@ -155,14 +154,8 @@ export function UsageOverviewTab({
         }),
         sub: (
           <>
-            {reportedRuns > 0 ? <span>{t('{n} 轮适配器上报', { n: fmtCount(reportedRuns) })}</span> : null}
-            {estimatedRuns > 0 ? (
-              <span>{t('{n} 轮 models.dev 估算', { n: fmtCount(estimatedRuns) })}</span>
-            ) : null}
-            {reportedRuns === 0 && estimatedRuns === 0 && !partial ? (
-              <span>{t('{n} 轮已计价', { n: fmtCount(kpi.costReportedRuns) })}</span>
-            ) : null}
             {partial ? <span>{t('{n} 轮未计价', { n: fmtCount(unpricedRuns) })}</span> : null}
+            {reportedRuns > 0 ? <span>{t('含 {n} 轮实际回报', { n: fmtCount(reportedRuns) })}</span> : null}
           </>
         ),
       })
@@ -230,7 +223,7 @@ export function UsageOverviewTab({
     }
 
     return cells
-  }, [kpi, prev, capabilities, costFormat, overview?.estimatedCostRuns, overview?.reportedCostRuns])
+  }, [kpi, prev, capabilities, costFormat, overview?.reportedCostRuns])
 
   const isEmpty = kpi && kpi.totalRuns === 0 && !timeseries?.buckets.some((b) => b.runs > 0)
 
