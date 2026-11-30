@@ -181,6 +181,38 @@ describe('agent login dialog motion', () => {
     expect(status.querySelector('.ui-check-pop svg')).toBeTruthy()
     expect(status.closest('.ag-login__phase')?.classList.contains('ui-panel-swap')).toBe(true)
   })
+
+  it('going back to the first step only fades in: 返回 does not slide like a step forward', async () => {
+    let emit: (e: AgentLoginEvent) => void = () => {}
+    const driver: AgentLoginDriver = {
+      mode: 'web',
+      supportsAcp: true,
+      startAcp: vi.fn(async () => ({ opId: 'op-2' })),
+      cancelAcp: vi.fn(async () => {}),
+      subscribeAcp: (fn) => {
+        emit = fn
+        return () => {}
+      },
+    }
+    render(
+      <AgentLoginDialog
+        machine={machine}
+        agent="codebuddy"
+        agentState={cb}
+        loginDriver={driver}
+        onClose={() => {}}
+      />,
+    )
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '开始登录授权' }))
+    await waitFor(() => expect(driver.startAcp).toHaveBeenCalled())
+    act(() => emit({ t: 'agent.login.result', opId: 'op-2', kind: 'codebuddy', ok: false, error: '超时' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: '在终端中手动登录' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '返回' }))
+    const idle = within(dialog).getByText('选择登录方式').closest('.ag-login__phase') as HTMLElement
+    expect(idle.classList.contains('ui-fade-swap')).toBe(true)
+    expect(idle.classList.contains('ui-panel-swap')).toBe(false)
+  })
 })
 
 describe('reduced motion in these areas', () => {

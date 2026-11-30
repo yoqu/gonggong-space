@@ -10,7 +10,7 @@ import {
 } from 'react'
 import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
-import { Button, Dialog, FileIcon, Icon, Lightbox, Presence, toast } from '../../ui'
+import { Button, Dialog, FileIcon, Icon, Lightbox, Presence, toast, useLeaving } from '../../ui'
 import { mentionInChat } from '../chat/mention'
 import { FileViewer, viewKind } from '../files/FileViewer'
 import { fmtSize, type Upload, uploadFile } from './api'
@@ -99,10 +99,29 @@ export function useUploads(groupId: string) {
     setItems(live.current)
   }
 
+  /**
+   * A removed chip lingers a moment where it was, shrinking away (`.ui-pop-out`); the upload itself goes at once, so
+   * a send right after never carries it. Its preview URL is released once the chip is gone.
+   */
+  const [ghosts, setGhosts] = useState<{ item: UploadItem; at: number }[]>([])
+  const ghostsRef = useRef(ghosts)
+  ghostsRef.current = ghosts
+  const { leave } = useLeaving()
   const remove = (key: number) => {
-    live.current.find((i) => i.key === key)?.abort()
-    drop(key)
+    const at = live.current.findIndex((i) => i.key === key)
+    const item = live.current[at]
+    if (!item) return
+    item.abort()
+    live.current = live.current.filter((i) => i !== item)
+    setItems(live.current)
+    setGhosts((g) => [...g, { item, at }])
+    leave(`att-${key}`, () => {
+      release(item)
+      setGhosts((g) => g.filter((x) => x.item !== item))
+    })
   }
+  const shown: (UploadItem & { leaving?: true })[] = [...items]
+  for (const { item, at } of ghosts) shown.splice(Math.min(at, shown.length), 0, { ...item, leaving: true })
 
   /** Puts back the files of an unsent message; their uploads are still unbound, so nothing is re-sent. */
   const restore = (list: UploadItem[]) => {
@@ -130,16 +149,20 @@ export function useUploads(groupId: string) {
   }, [])
   // Abandoned uploads stay unbound on the server; stop the transfers when leaving the group.
   useEffect(
-    () => () =>
+    () => () => {
       live.current.forEach((i) => {
         release(i)
         if (!i.upload) i.abort()
-      }),
+      })
+      for (const g of ghostsRef.current) release(g.item)
+    },
     [],
   )
 
   return {
     items,
+    /** The chips to draw: the items, plus removed ones still on their way out. */
+    shown,
     add,
     remove,
     retry,
@@ -258,16 +281,18 @@ export function AttachmentChips({ uploads }: { uploads: Uploads }) {
   const [viewKey, setViewKey] = useState<number | null>(null)
   const thumbs = useRef(new Map<number, HTMLElement>())
   const [justDone, settle] = useJustUploaded(uploads.items)
-  if (!uploads.items.length) return null
+  if (!uploads.shown.length) return null
   const viewing = uploads.items.find((i) => i.key === viewKey)
   const viewable = uploads.items.filter((i) => i.thumb)
   return (
     <div className="att-chips">
-      {uploads.items.map((i) => (
+      {uploads.shown.map((i) => (
         <span
           key={i.key}
-          className={cx('att-chip', i.thumb && 'att-chip--image')}
+          className={cx('att-chip', i.thumb && 'att-chip--image', i.leaving && 'ui-pop-out')}
           data-done={justDone.has(i.key) || undefined}
+          aria-hidden={i.leaving}
+          inert={i.leaving}
         >
           {i.thumb ? (
             <button

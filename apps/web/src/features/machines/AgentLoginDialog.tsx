@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/api'
 import { copyWithToast } from '../../lib/clipboard'
+import { cx } from '../../lib/cx'
 import { Button, Dialog, Disclosure, Icon, type ModalAction, Presence, Spinner, toast } from '../../ui'
 import type { AgentLoginDriver, AgentLoginEvent } from '../agents/source'
 import { NewTerminalDialog } from '../terminal/NewTerminalDialog'
@@ -141,7 +142,7 @@ export function AgentLoginDialog({
   const mountedRef = useRef(true)
   // The first idle panel arrives with the dialog itself; only later phase changes swap in.
   const phaseSwappedRef = useRef(false)
-  if (phase !== 'idle') phaseSwappedRef.current = true
+  if (phase !== 'idle' || manualFallback) phaseSwappedRef.current = true
 
   const openUrl = useCallback(
     (url: string) => {
@@ -407,7 +408,11 @@ export function AgentLoginDialog({
           <div className="ag-login">
             <div
               key={phase}
-              className={phaseSwappedRef.current ? 'ag-login__phase ui-panel-swap' : 'ag-login__phase'}
+              // Back to the first step only fades in: 返回 does not move forward.
+              className={cx(
+                'ag-login__phase',
+                phaseSwappedRef.current && (phase === 'idle' ? 'ui-fade-swap' : 'ui-panel-swap'),
+              )}
             >
               {phase === 'idle' ? (
                 <>

@@ -36,11 +36,17 @@
   animation: var(--fade-out) ui-exit forwards;
 }
 .notif__head {
+  /* As tall with the bulk buttons as without them: they come and go without moving the list. */
+  min-height: calc(var(--control-small) + 2 * var(--space-8) + 1px); /* + its bottom border */
   display: flex;
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-8) var(--space-8) var(--space-8) var(--space-16);
   border-bottom: 1px solid var(--separator);
+}
+/* The bulk buttons come with the first notification and go with the last. */
+.notif__head > .ui-btn {
+  animation: var(--fade-in) ui-fade-in;
 }
 .notif__title {
   flex: none;

@@ -358,6 +358,16 @@ describe('file viewer', () => {
     expect(screen.queryByRole('button', { name: '在新标签页打开' })).toBeNull()
   })
 
+  it('fades the content in where it swaps (loaded, preview ↔ source), leaving the scroller and details in place', async () => {
+    openFile('README.md')
+    await screen.findByRole('heading', { name: '标题' })
+    const body = document.querySelector('.fv__body')
+    expect(document.querySelector('.fv__md')?.classList.contains('ui-fade-swap')).toBe(true)
+    fireEvent.click(screen.getByRole('tab', { name: '源码' }))
+    expect(document.querySelector('.fv__body')).toBe(body)
+    expect(document.querySelector('.pv-lines')?.classList.contains('ui-fade-swap')).toBe(true)
+  })
+
   it('streams media from the raw route', () => {
     openFile('src/assets/demo.mp4', 'src/assets/song.mp3', 'src/assets/doc.pdf')
     expect(document.querySelector('video')?.getAttribute('src')).toBe(raw('src/assets/demo.mp4'))

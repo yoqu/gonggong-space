@@ -625,7 +625,7 @@ export const MessageComposer = memo(function MessageComposer({
       ]
     : []
   const chips =
-    appending || quote || (canvasChat ? pageChips : canvas) || foreground || uploads.items.length > 0
+    appending || quote || (canvasChat ? pageChips : canvas) || foreground || uploads.shown.length > 0
   return (
     <div
       ref={wrapRef}

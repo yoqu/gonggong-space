@@ -301,7 +301,12 @@ describe('composer attachments', () => {
     expect(uploadFile).toHaveBeenCalledTimes(10)
 
     fireEvent.click(composer().getByRole('button', { name: '移除 f8.txt' }))
-    expect(screen.queryByText('f8.txt')).toBeNull()
+    // It shrinks away in its place, out of reach, while the upload itself is already gone from the message.
+    const leaving = screen.getByText('f8.txt').closest('.att-chip')
+    expect(leaving?.classList.contains('ui-pop-out')).toBe(true)
+    expect(leaving?.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.getByText(/9 \/ 10/)).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText('f8.txt')).toBeNull())
 
     fireEvent.click(composer().getByRole('button', { name: '发送' }))
     await waitFor(() => expect(calls.some((c) => c.path === '/groups/g1/messages')).toBe(true))
@@ -386,7 +391,9 @@ describe('composer attachments', () => {
     expect(screen.queryByRole('dialog', { name: 'image.png' })).toBeNull()
 
     fireEvent.click(composer().getByRole('button', { name: '移除 image.png' }))
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:image.png')
+    // The thumbnail stays drawable while the chip shrinks away; its URL is freed once it is gone.
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:image.png')
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:image.png'))
   })
 
   it('previews other files before sending from the local copy, freeing it on closing', async () => {

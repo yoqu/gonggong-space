@@ -29,6 +29,10 @@
     var(--fade-in) ui-fade-in,
     var(--spring-snappy) ui-enter;
 }
+/* The same panel coming back (返回 to an earlier step, preview ↔ source in place): fades only, no shift. */
+.ui-fade-swap {
+  animation: var(--fade-in) ui-fade-in;
+}
 /* A chip/tag that just appeared (attachment, quote, selected page, picked bot): grows in from .92 without overshoot. */
 .ui-pop-in {
   --enter-scale: 0.92;

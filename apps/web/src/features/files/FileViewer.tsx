@@ -53,6 +53,7 @@ import { type BlameLine, blameLines } from './blame'
 import { arrowsFree, clearEntering, enteringOf, type FileNav, scrollerAt } from './nav'
 import { type OfficeKind, OfficeView } from './OfficeView'
 import { PdfView } from './PdfView'
+import { typeLabel } from './typeLabel'
 import './files.css'
 import { t } from '../../i18n'
 
@@ -108,27 +109,6 @@ const ICON: Record<FileType, IconName> = {
 export const fileIconName = (name: string, mime?: string) => ICON[fileType(name, mime)]
 
 export const baseName = (path: string) => path.split('/').pop() ?? path
-
-const TYPE_WORD: Record<FileType, string> = {
-  pdf: t('文档'),
-  word: t('文档'),
-  excel: t('表格'),
-  ppt: t('演示文稿'),
-  archive: t('压缩包'),
-  audio: t('音频'),
-  image: t('图片'),
-  video: t('视频'),
-  md: t('文档'),
-  code: t('代码'),
-  text: t('文本'),
-  other: t('文件#item'),
-}
-/** Quick Look's kind line: the extension, then what it is ("PNG 图片"). */
-function typeLabel(name: string) {
-  const ext = name.includes('.') ? (name.split('.').pop() ?? '').toUpperCase() : ''
-  const word = TYPE_WORD[fileType(name)]
-  return ext ? `${ext} ${word}` : word
-}
 
 /** Below this the bar keeps the name, the view switch and download; the rest folds into 更多. */
 const BAR_WIDE_PX = 520
@@ -285,7 +265,7 @@ const Lines = memo(function Lines({
       ) : null}
       {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: a pointer shortcut; keys have 复制路径 */}
       <div
-        className="pv-lines"
+        className="pv-lines ui-fade-swap"
         data-wrap={wrap || undefined}
         data-pick={onPickLine ? '' : undefined}
         onMouseDown={(e) => {
@@ -744,7 +724,7 @@ export function FileViewer({
       )
     if (kind === 'md' && md === 'preview')
       return (
-        <div ref={mdBox} className="fv__md">
+        <div ref={mdBox} className="fv__md ui-fade-swap">
           <Markdown text={text.text} doc={doc} />
         </div>
       )

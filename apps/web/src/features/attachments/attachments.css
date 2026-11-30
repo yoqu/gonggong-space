@@ -53,6 +53,10 @@
     var(--fade-in) ui-fade-in,
     var(--spring-bouncy) att-chip-in;
 }
+/* Removed: shrinks away in place; without this the entrance above would win over the shared .ui-pop-out. */
+.att-chip.ui-pop-out {
+  animation: ui-pop-out var(--fade-out) forwards;
+}
 @keyframes att-chip-in {
   from {
     scale: 0.85;
