@@ -114,13 +114,13 @@ export function GroupSettingsDialog({
     { value: 'bots', label: 'Bot', icon: 'bot' },
     { value: 'repo', label: t('仓库与同步'), icon: 'git-branch' },
     { value: 'params', label: dm ? t('参数#settings') : t('群级参数'), icon: 'slider-horizontal' },
+    ...(!dm || pluginsOn
+      ? [{ value: 'plugins' as const, label: t('插件与能力'), icon: 'apps' as const }]
+      : []),
+    { value: 'credentials', label: t('凭据与授权'), icon: 'lock' },
     ...(dm
-      ? pluginsOn
-        ? [{ value: 'plugins' as const, label: t('插件与能力'), icon: 'apps' as const }]
-        : []
+      ? []
       : [
-          { value: 'plugins' as const, label: t('插件与能力'), icon: 'apps' as const },
-          { value: 'credentials' as const, label: t('凭据与授权'), icon: 'lock' as const },
           { value: 'webhooks' as const, label: 'Webhook', icon: 'link' as const },
           // Its view carries the chat binding and app ids, so the server serves it to admins only.
           ...(readOnly ? [] : [{ value: 'feishu' as const, label: t('飞书'), icon: 'message' as const }]),

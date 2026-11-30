@@ -574,6 +574,21 @@ describe('group settings inspector', () => {
     ).toBe('true')
   })
 
+  it('offers 凭据与授权 in a DM from the drawer and as a dialog tab', async () => {
+    const dm: Partial<GroupDto> = {
+      kind: 'dm',
+      members: [{ userId: 'u1', name: '王磊', avatar: null, isAdmin: true }],
+    }
+    mockApi(routes([group(dm)], { 'GET /groups/g1/secrets': [], 'GET /me/secrets': [] }))
+    renderAt('/g/g1')
+    fireEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: '群设置' }))
+    const drawer = await screen.findByRole('complementary', { name: '私聊设置' })
+    fireEvent.click(within(drawer).getByRole('button', { name: /^凭据与授权/ }))
+    const dlg = await screen.findByRole('dialog', { name: '凭据与授权 · 支付服务重构' })
+    expect(within(dlg).getByRole('button', { name: '凭据与授权' }).getAttribute('aria-current')).toBe('page')
+    expect(await within(dlg).findByRole('heading', { name: '本群插件用到的凭据与账号' })).toBeTruthy()
+  })
+
   it('uploads a cropped group avatar from 基本信息 and shows it instead of the mosaic', async () => {
     const image = '/api/avatars/0b7e7c1e-0000-4000-8000-000000000000.png'
     const calls = mockApi(routes([group()], { 'PUT /groups/g1/avatar': group({ avatar: image }) }))

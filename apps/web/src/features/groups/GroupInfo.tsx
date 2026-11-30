@@ -495,11 +495,11 @@ function MainView({
                     value: <LoadError text={t('群级参数加载失败')} onRetry={loadParams} />,
                   }
                 : manage(t('群级参数'), params ? paramsSummary(params) : '', 'params'),
+              ...(dm ? [] : [manage(t('插件与能力'), undefined, 'plugins')]),
+              manage(t('凭据与授权'), undefined, 'credentials'),
               ...(dm
                 ? []
                 : [
-                    manage(t('插件与能力'), undefined, 'plugins'),
-                    manage(t('凭据与授权'), undefined, 'credentials'),
                     manage('Webhook', undefined, 'webhooks'),
                     ...(isAdmin ? [manage(t('飞书'), undefined, 'feishu')] : []),
                   ]),
