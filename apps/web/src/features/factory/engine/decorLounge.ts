@@ -9,7 +9,10 @@ import {
   PAL,
 } from './decorPlants'
 import { mat4Mul, mat4RotateY, mat4Translate, mix3, TRS } from './math'
+import { prop } from './props'
 import { type DrawSink, MAT } from './renderer'
+
+const COFFEE_H = 0.34
 
 /** Lounge furniture: rug, sofas, coffee table, espresso bar, credenza, lamp and prints. */
 
@@ -454,25 +457,22 @@ export function drawLoungeFurniture(
     0,
     false,
   )
-  renderer.add('bevelBox', localTRS(ctRoot, 0, 0.24, 0, 0, 1.16, 0.045, 0.56), oakCol, MAT.OAK_WOOD)
-  for (const lx of [-0.46, 0.46]) {
-    for (const lz of [-0.2, 0.2]) {
-      renderer.add(
-        'cyl',
-        localTRS(ctRoot, lx, 0.115, lz, 0, 0.038, 0.22, 0.038),
-        PAL.titaniumDark,
-        MAT.TITANIUM,
-        [0, 0, 0],
-        1,
-        0,
-        false,
-      )
-    }
-  }
+  // Poly Haven modern_coffee_table_01 (CC0): oak frame, concrete top, 0.34 m tall with its long side along x.
+  renderer.add(
+    prop('coffeeTable'),
+    localTRS(ctRoot, 0, 0, 0, Math.PI / 2, COFFEE_H, COFFEE_H, COFFEE_H),
+    [1, 1, 1],
+    MAT.PROP,
+    [0, 0, 0],
+    1,
+    0.55,
+  )
+  // The tabletop things stand on its top, 0.075 m above where the old oak slab was.
+  const topRoot = mat4Mul(ctRoot, mat4Translate(0, COFFEE_H - 0.265, 0))
   // Stacked architectural design magazines with crisp colored covers
   renderer.add(
     'bevelBox',
-    localTRS(ctRoot, -0.32, 0.274, 0.05, 0.12, 0.3, 0.022, 0.23),
+    localTRS(topRoot, -0.32, 0.274, 0.05, 0.12, 0.3, 0.022, 0.23),
     [0.22, 0.34, 0.48],
     MAT.CERAMIC,
     [0, 0, 0],
@@ -482,7 +482,7 @@ export function drawLoungeFurniture(
   )
   renderer.add(
     'bevelBox',
-    localTRS(ctRoot, -0.3, 0.296, 0.03, -0.08, 0.26, 0.02, 0.2),
+    localTRS(topRoot, -0.3, 0.296, 0.03, -0.08, 0.26, 0.02, 0.2),
     PAL.ceramicIvory,
     MAT.CERAMIC,
     [0, 0, 0],
@@ -492,7 +492,7 @@ export function drawLoungeFurniture(
   )
   renderer.add(
     'bevelBox',
-    localTRS(ctRoot, -0.31, 0.315, 0.04, 0.04, 0.22, 0.016, 0.17),
+    localTRS(topRoot, -0.31, 0.315, 0.04, 0.04, 0.22, 0.016, 0.17),
     PAL.pillowTerra,
     MAT.CERAMIC,
     [0, 0, 0],
@@ -503,7 +503,7 @@ export function drawLoungeFurniture(
   // Matte ivory ceramic serving tray with 2 demitasse espresso cups
   renderer.add(
     'bevelBox',
-    localTRS(ctRoot, 0.26, 0.272, 0.02, -0.05, 0.38, 0.016, 0.28),
+    localTRS(topRoot, 0.26, 0.272, 0.02, -0.05, 0.38, 0.016, 0.28),
     PAL.ceramicIvory,
     MAT.CERAMIC,
     [0, 0, 0],
@@ -513,7 +513,7 @@ export function drawLoungeFurniture(
   )
   renderer.add(
     'cyl',
-    localTRS(ctRoot, 0.18, 0.312, 0.05, 0, 0.068, 0.062, 0.068),
+    localTRS(topRoot, 0.18, 0.312, 0.05, 0, 0.068, 0.062, 0.068),
     PAL.ceramicTerra,
     MAT.CERAMIC,
     [0, 0, 0],
@@ -523,7 +523,7 @@ export function drawLoungeFurniture(
   )
   renderer.add(
     'cyl',
-    localTRS(ctRoot, 0.18, 0.34, 0.05, 0, 0.052, 0.01, 0.052),
+    localTRS(topRoot, 0.18, 0.34, 0.05, 0, 0.052, 0.01, 0.052),
     [0.18, 0.09, 0.04],
     MAT.OBSIDIAN,
     [0, 0, 0],
@@ -533,7 +533,7 @@ export function drawLoungeFurniture(
   )
   renderer.add(
     'cyl',
-    localTRS(ctRoot, 0.34, 0.312, -0.03, 0, 0.068, 0.062, 0.068),
+    localTRS(topRoot, 0.34, 0.312, -0.03, 0, 0.068, 0.062, 0.068),
     PAL.ceramicSage,
     MAT.CERAMIC,
     [0, 0, 0],
@@ -543,7 +543,7 @@ export function drawLoungeFurniture(
   )
   renderer.add(
     'cyl',
-    localTRS(ctRoot, 0.34, 0.34, -0.03, 0, 0.052, 0.01, 0.052),
+    localTRS(topRoot, 0.34, 0.34, -0.03, 0, 0.052, 0.01, 0.052),
     [0.18, 0.09, 0.04],
     MAT.OBSIDIAN,
     [0, 0, 0],

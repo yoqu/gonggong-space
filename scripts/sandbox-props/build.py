@@ -27,6 +27,7 @@ PROPS = {
     "succulent": ("potted_plant_04", {"pot": 1500, "ground": 600}, 256, []),
     # The monstera without its pot and soil, for planter troughs.
     "monsteraFoliage": ("potted_plant_02", {}, 512, ["potted_plant_02_pot"]),
+    "coffeeTable": ("modern_coffee_table_01", {}, 512, []),
 }
 
 
@@ -132,5 +133,8 @@ def build(key, asset_id, budgets, tex_size, drop):
     print(f"[props] {key}: {asset_id} {before} -> {triangles([obj])} tris, {size} KB, footprint {w:.2f} x {d:.2f}")
 
 
+# PROPS_ONLY=key1,key2 rebuilds just those.
+only = [k for k in os.environ.get("PROPS_ONLY", "").split(",") if k]
 for key, spec in PROPS.items():
-    build(key, *spec)
+    if not only or key in only:
+        build(key, *spec)
