@@ -338,6 +338,8 @@ void main() {
   float wrapDiffuse = 0.0;
   // Cloth: fibres standing off the surface scatter light back at grazing angles (Charlie sheen).
   float clothSheen = 0.0;
+  // Vinyl / PVC: light scattering inside the plastic tints the terminator with the body color.
+  float subsurface = 0.0;
   vec3 emissive = uEmissive;
 
   if (uMatType == 1) {
@@ -647,9 +649,14 @@ void main() {
     metallic = 0.03;
     // Soft-touch PVC: satin micro-texture, faint mold-line low-freq variation, slight subsurface wrap
     float pvc = vnoise(vLocalPos.xy * 14.0 + vLocalPos.z * 9.0);
-    roughness = clamp(0.48 + stipple * 0.06 + (pvc - 0.5) * 0.08, 0.38, 0.6);
+    roughness = clamp(0.42 + stipple * 0.06 + (pvc - 0.5) * 0.08, 0.32, 0.55);
     albedo *= 0.97 + pvc * 0.05;
     wrapDiffuse = 0.18;
+    subsurface = 1.0;
+    // Factory satin coat over the paint, and the faint orange peel of a rotocast part.
+    clearcoat = 0.12;
+    vec3 peel = vec3(vnoise(vLocalPos.xy * 520.0), vnoise(vLocalPos.yz * 520.0 + 3.1), vnoise(vLocalPos.zx * 520.0 + 7.7)) - 0.5;
+    N = normalize(N + peel * 0.03);
   } else if (uMatType == 19) {
     // High-Gloss Clearcoat Porcelain Glaze (Dual-Lobe Specular + Crisp Studio Softbox Reflection)
     metallic = 0.02;
@@ -755,6 +762,10 @@ void main() {
 
   vec3 keyRadiance = mix(uKeyRadiance, vec3(0.46, 0.56, 0.78), uNight);
   vec3 Lo = (kD * albedo * NdotL_diff / 3.14159265 + specular * NdotL) * keyRadiance * shadowFactor;
+  if (subsurface > 0.0) {
+    float scatter = clamp((dot(N, L) + 0.5) / 1.5, 0.0, 1.0);
+    Lo += albedo * albedo * max(scatter * scatter - NdotL, 0.0) * subsurface * 0.9 / 3.14159265 * keyRadiance * mix(shadowFactor, 1.0, 0.35);
+  }
   if (clothSheen > 0.0) {
     // Charlie distribution (Estevez & Kulla 2017), sheen roughness 0.5, Neubelt visibility.
     float sin2h = max(1.0 - NdotH * NdotH, 0.0078125);
