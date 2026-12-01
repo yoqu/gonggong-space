@@ -16,10 +16,17 @@
   align-items: stretch;
 }
 
+/* The canvas spans the stage, the title and the composer: the asked bot sits on the shelf, above its own name. */
+.home-stage-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin: 0 calc(var(--space-20) * -1);
+  padding: 0 var(--space-20);
+}
 .home-stage {
   position: relative;
   height: 204px;
-  margin: 0 calc(var(--space-20) * -1);
 }
 .home-stage__canvas,
 .home-stage__canvas canvas {
@@ -27,6 +34,7 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  pointer-events: none;
 }
 .home-stage__layer {
   position: absolute;
@@ -94,7 +102,8 @@
 }
 
 .home__title {
-  margin: var(--space-4) 0 var(--space-20);
+  /* Room above the shelf for the asked bot perched on it. */
+  margin: var(--space-4) 0 44px;
   text-align: center;
   font-family: var(--text-title-1-family);
   font-size: var(--text-title-1-size);
@@ -151,10 +160,41 @@
   background: var(--group-bg);
   box-shadow: inset 0 0 0 1px var(--separator);
 }
-.home-shelf .ui-btn {
+.home-shelf__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 24px;
+  max-width: 260px;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
   color: var(--label);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.home-shelf__trigger:hover,
+.home-shelf__trigger[aria-expanded="true"] {
+  background: var(--control-fill);
+}
+.home-shelf__trigger:active {
+  scale: var(--press-button);
+}
+.home-shelf__trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.home-shelf__trigger > svg {
+  flex: none;
+  color: var(--label-tertiary);
 }
 .home-shelf__label {
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: var(--space-6);
@@ -284,6 +324,7 @@
 
 /* After a send the stage and title rise and fade, then the thread takes their place. */
 .home[data-leaving] .home-stage,
+.home[data-leaving] .home-stage__canvas,
 .home[data-leaving] .home__title,
 .home[data-leaving] .home__recent {
   animation:
@@ -469,4 +510,139 @@
     top: 8px;
     width: 136px;
   }
+}
+
+/* Chat and bot pickers: one height however long the list, names cut with an ellipsis. */
+.home-picker {
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, 60vh);
+  margin: calc(var(--space-6) * -1);
+}
+.home-picker__search {
+  display: flex;
+  margin: var(--space-4) var(--space-4) var(--space-6);
+}
+/* Over the busy stage a see-through panel loses its words: the pickers are solid. */
+.ui-popover:has(> .home-picker) {
+  --pn-ring: var(--content-bg);
+  background: var(--content-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.home-picker__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.home-picker__header {
+  padding: var(--space-6) var(--space-10) var(--space-2);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--label-tertiary);
+}
+.home-picker__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-4) var(--space-10);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--label);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.home-picker__row[data-active="true"] {
+  background: var(--menu-highlight);
+  color: var(--on-accent);
+}
+.home-picker__icon {
+  flex: none;
+  display: flex;
+}
+.home-picker__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.home-picker__label,
+.home-picker__detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-picker__detail {
+  font-size: 11px;
+  color: var(--label-secondary);
+}
+.home-picker__check {
+  flex: none;
+  color: var(--accent-text);
+}
+.home-picker__row[data-active="true"] .home-picker__detail,
+.home-picker__row[data-active="true"] .home-picker__check {
+  color: inherit;
+}
+.home-picker__empty {
+  padding: var(--space-16);
+  text-align: center;
+  font-size: 12px;
+  color: var(--label-secondary);
+}
+.home-picker__foot {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--separator);
+}
+.home-picker__action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: 30px;
+  padding: 0 var(--space-10);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--label);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color var(--fade-fast);
+}
+.home-picker__action:hover {
+  background: var(--control-fill);
+}
+.home-picker__action[aria-pressed="true"] svg {
+  color: var(--brand-amber);
+}
+/* The composer's place until a first DM exists: same size and words, so nothing jumps when the real one arrives. */
+.home-card__pending {
+  height: 128px;
+  border-radius: var(--radius-bubble);
+  box-shadow:
+    inset 0 0 0 1px var(--control-stroke),
+    0 2px 12px rgba(0, 0, 0, 0.06);
+  padding: var(--space-16) var(--space-20);
+  border: 0;
+  background: var(--content-bg);
+  color: color-mix(in srgb, var(--label-secondary) 70%, transparent);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  vertical-align: top;
+  display: flex;
+  align-items: flex-start;
+  cursor: text;
+}
+.home-card__pending[aria-busy="true"] {
+  cursor: progress;
 }

@@ -1,4 +1,12 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import {
+  forwardRef,
+  type ReactNode,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { prefersReducedMotion } from '../../../lib/motion'
 import { type ActorBox, type ActorSpec, StageEngine } from './scene'
 import { PUPIL, Wordmark } from './Wordmark'
@@ -8,6 +16,7 @@ export interface StageHandle {
   carry: (on: boolean) => void
   send: () => void
   celebrate: (id: string) => void
+  greet: () => void
 }
 
 export interface StageActor extends ActorSpec {
@@ -45,14 +54,17 @@ export const Stage = forwardRef<
     heroId: string | null
     focused: boolean
     onPick?: (id: string) => void
-    className?: string
+    /** The title and composer under the stage: the canvas overlays them so the asked bot can perch on the shelf. */
+    children?: ReactNode
   }
->(function Stage({ actors, heroId, focused, onPick, className }, ref) {
+>(function Stage({ actors, heroId, focused, onPick, children }, ref) {
   const box = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const engine = useRef<StageEngine | null>(null)
   const pupil = useRef<SVGCircleElement>(null)
+  /** Re-reads where the shelf's bot name is, after every render (the target or the layout may have moved it). */
+  const measure = useRef<() => void>(() => {})
   /** Bumped on each send: the wordmark's sparks flash with the hero's dash. */
   const [flash, setFlash] = useState(0)
 
@@ -66,6 +78,7 @@ export const Stage = forwardRef<
         setFlash((n) => n + 1)
       },
       celebrate: (id) => engine.current?.celebrate(id),
+      greet: () => engine.current?.greet(),
     }),
     [],
   )
@@ -101,13 +114,26 @@ export const Stage = forwardRef<
     }
     engine.current = e
     e.setColors(readColors())
+    /** The shelf's top edge above the bot's name, in canvas pixels; null without a shelf (零 Bot guide). */
+    const perch = () => {
+      const target = wrap.querySelector<HTMLElement>('[data-perch]')
+      const shelf = target?.closest<HTMLElement>('.home-shelf')
+      if (!target || !shelf) return null
+      const w = wrap.getBoundingClientRect()
+      const r = target.getBoundingClientRect()
+      return { x: r.left + r.width / 2 - w.left, y: shelf.getBoundingClientRect().top - w.top }
+    }
+    measure.current = () => e.setPerch(perch())
     const size = () => {
       const w = wrap.clientWidth
-      e.resize(w, w < 520 ? HEIGHT_NARROW : HEIGHT)
+      e.resize(w, wrap.clientHeight, w < 520 ? HEIGHT_NARROW : HEIGHT)
+      e.setPerch(perch())
     }
     size()
     const ro = new ResizeObserver(size)
     ro.observe(wrap)
+    const shelf = wrap.querySelector('.home-shelf')
+    if (shelf) ro.observe(shelf)
     const io = new IntersectionObserver(([entry]) =>
       e.setVisible(!!entry?.isIntersecting && !document.hidden),
     )
@@ -145,20 +171,24 @@ export const Stage = forwardRef<
     }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     engine.current?.setActors(actors, heroId)
-  }, [actors, heroId])
+    measure.current()
+  })
 
   useEffect(() => {
     engine.current?.setFocus(focused)
   }, [focused])
 
   return (
-    <div ref={box} className={className ?? 'home-stage'}>
+    <div ref={box} className="home-stage-wrap">
+      <div className="home-stage">
+        <Wordmark ref={pupil} flash={flash} />
+      </div>
+      {children}
       <div className="home-stage__canvas" aria-hidden="true">
         <canvas ref={canvas} />
       </div>
-      <Wordmark ref={pupil} flash={flash} />
       <div ref={layer} className="home-stage__layer">
         {actors
           .filter((a) => a.pickable)

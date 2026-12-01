@@ -93,6 +93,8 @@ export interface FigurePose {
   hands: [number, number, number, number]
   /** Feet stepping while it works, in body widths. */
   step: number
+  /** Where the eyes look, -1..1 on each axis. */
+  look: [number, number]
   /** Outline that keeps a dark body apart from a dark stage. */
   rim: string
 }
@@ -139,7 +141,7 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   for (const path of markOf(p.kind)) ctx.fill(path, 'evenodd')
   ctx.restore()
 
-  drawFace(ctx, w, h, p.face, p.blink)
+  drawFace(ctx, w, h, p.face, p.blink, p.look)
 
   // Feet in front of the body's base, as in the concept art.
   ctx.fillStyle = WHITE
@@ -162,7 +164,17 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   glove(ctx, rx * w, ry * w, w * 0.11, 1)
 }
 
-function drawFace(ctx: CanvasRenderingContext2D, w: number, h: number, face: Face, blink: number) {
+function drawFace(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  face: Face,
+  blink: number,
+  look: [number, number] = [0, 0],
+) {
+  // The whole face turns a little toward what it looks at; the eyes travel further than the mouth.
+  ctx.save()
+  ctx.translate(look[0] * 0.04 * w, look[1] * 0.035 * h)
   const ey = -0.72 * h
   const ex = 0.15 * w
   const r = 0.042 * w
@@ -207,6 +219,7 @@ function drawFace(ctx: CanvasRenderingContext2D, w: number, h: number, face: Fac
     ctx.arc(0, my - r * 0.9, 0.055 * w, 0.2 * Math.PI, 0.8 * Math.PI)
     ctx.stroke()
   }
+  ctx.restore()
 }
 
 /** An empty place waiting for a first bot: the same figure in a dashed outline, asleep. */

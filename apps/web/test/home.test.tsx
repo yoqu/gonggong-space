@@ -173,13 +173,14 @@ describe('主页', () => {
     expect(calls.find((c) => c.path === '/groups/g1/messages')?.body?.replyInThread).toBeUndefined()
   })
 
-  it('without any chat, makes the DM with my bot on the first send', async () => {
+  it('without any chat, makes the DM with my bot once I click in, then the full composer takes over', async () => {
     const dm = group({ id: 'd1', kind: 'dm', name: '小王的 Claude' })
     const sent = msg({ id: 'm1', groupId: 'd1', body: '你好' })
     const calls = mockApi(
       routes([], [bot({})], {
         'POST /groups': () => dm,
         'POST /groups/d1/messages': () => sent,
+        'GET /groups/d1/timeline': () => ({ messages: [], runs: [], hasMore: false }),
         'GET /messages/m1/thread': () => ({
           root: sent,
           replies: [],
@@ -197,17 +198,48 @@ describe('主页', () => {
     )
     renderAt('/')
     expect(await screen.findByRole('heading', { name: '今天让 小王的 Claude 做什么？' })).toBeTruthy()
-    const box = screen.getByPlaceholderText('输入任务，发给 @小王的 Claude')
+    // Visiting makes nothing.
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/groups')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '输入任务，发给 @小王的 Claude' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST' && c.path === '/groups')?.body).toMatchObject({
+        kind: 'dm',
+        botIds: ['b1'],
+      }),
+    )
+    // The real composer, with its tools.
+    const box = await screen.findByRole('combobox')
+    expect(screen.getByRole('button', { name: '附件' })).toBeTruthy()
     fireEvent.change(box, { target: { value: '你好' } })
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?g=d1&t=m1'))
-    expect(calls.find((c) => c.method === 'POST' && c.path === '/groups')?.body).toMatchObject({
-      kind: 'dm',
-      botIds: ['b1'],
-    })
     expect(calls.find((c) => c.path === '/groups/d1/messages')?.body).toMatchObject({
       body: '你好',
       replyInThread: true,
     })
+  })
+
+  it('picks a chat from a searchable list that stays one height, however many chats', async () => {
+    const many = Array.from({ length: 30 }, (_, i) =>
+      group({ id: `many${i}`, name: `需求群 ${i}`, botIds: ['b1'] }),
+    )
+    mockApi(
+      routes([group({}), ...many, group({ id: 'gx', name: '麓客+服务监控告警', botIds: ['b1'] })], [bot({})]),
+    )
+    renderAt('/')
+    fireEvent.click(await screen.findByRole('button', { name: '选择会话' }))
+    const list = await screen.findByRole('listbox', { name: '选择会话' })
+    expect(within(list).getAllByRole('option')).toHaveLength(32)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '麓客' } })
+    expect(
+      within(list)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual([expect.stringContaining('# 麓客+服务监控告警')])
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
+    expect(
+      await screen.findByRole('heading', { name: '在 麓客+服务监控告警 里让 小王的 Claude 做什么？' }),
+    ).toBeTruthy()
+    expect(loadMemory('u1').groupId).toBe('gx')
   })
 })

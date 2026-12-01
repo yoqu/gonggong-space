@@ -1,12 +1,16 @@
 import type { BotDto, GroupDto } from '@gonggong/protocol'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
-import { Icon, type MenuItem, PullDownButton } from '../../ui'
+import { Icon } from '../../ui'
+import { BotAvatar } from '../bots/avatars'
+import { GroupAvatar } from '../groups/GroupAvatar'
+import { Picker, type PickItem } from './Picker'
 import { rankBots } from './resolve'
 
 const live = (b: BotDto) => b.presence === 'online' || b.presence === 'running'
-
-const chatName = (g: GroupDto) => (g.kind === 'dm' ? t('私聊 · {name}', { name: g.name }) : `# ${g.name}`)
+const stateText = (b: BotDto) =>
+  b.presence === 'running' ? t('运行中') : b.presence === 'online' ? t('在线') : t('离线')
+const recent = (a: GroupDto, b: GroupDto) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')
 
 function Dot({ bot }: { bot: BotDto }) {
   return (
@@ -17,9 +21,12 @@ function Dot({ bot }: { bot: BotDto }) {
   )
 }
 
+export type ShelfMenu = 'chat' | 'bot' | null
+
 /**
  * The strip on top of 主页's composer: which chat, which bot, and whether the task gets a thread of its own. It is the
- * one place the target changes; nothing here shows unread counts, so picking a chat does not pull you into it.
+ * one place the target changes; nothing here shows unread counts, so picking a chat does not pull you into it. The
+ * bot's name is where its figure perches (`data-perch`), so the one you talk to sits right above its name.
  */
 export function ContextShelf({
   groups,
@@ -29,6 +36,8 @@ export function ContextShelf({
   meId,
   pinned,
   thread,
+  menu,
+  onMenu,
   onGroup,
   onBot,
   onNoBot,
@@ -43,6 +52,8 @@ export function ContextShelf({
   meId: string
   pinned: boolean
   thread: boolean
+  menu: ShelfMenu
+  onMenu: (menu: ShelfMenu) => void
   onGroup: (id: string) => void
   onBot: (id: string) => void
   onNoBot: () => void
@@ -50,14 +61,24 @@ export function ContextShelf({
   onThread: (on: boolean) => void
   onNewBot: () => void
 }) {
-  const chats = groups.filter((g) => g.kind !== 'dm')
-  const dms = groups.filter((g) => g.kind === 'dm')
-  const groupItems: MenuItem[] = [
-    ...(chats.length ? [{ header: t('群聊') }] : []),
-    ...chats.map((g) => ({ label: `# ${g.name}`, value: g.id, checked: g.id === group?.id, radio: true })),
-    ...(dms.length ? [{ header: t('私聊#chat') }] : []),
-    ...dms.map((g) => ({ label: g.name, value: g.id, checked: g.id === group?.id, radio: true })),
-  ]
+  const chats: PickItem[] = [
+    ...groups
+      .filter((g) => g.kind === 'dm')
+      .sort(recent)
+      .map((g) => ({ g, section: t('私聊#chat') })),
+    ...groups
+      .filter((g) => g.kind !== 'dm')
+      .sort(recent)
+      .map((g) => ({ g, section: t('群聊') })),
+  ].map(({ g, section }) => ({
+    key: g.id,
+    section,
+    label: g.kind === 'dm' ? g.name : `# ${g.name}`,
+    icon: <GroupAvatar group={g} size={22} />,
+    selected: g.id === group?.id,
+    onPick: () => onGroup(g.id),
+  }))
+
   const inChat = group
     ? rankBots(
         available.filter((b) => group.botIds.includes(b.id)),
@@ -68,65 +89,105 @@ export function ContextShelf({
     available.filter((b) => !inChat.includes(b)),
     meId,
   )
-  const botItem = (b: BotDto): MenuItem => ({
-    label: (
-      <span className="home-shelf__bot">
-        <Dot bot={b} />
-        <span>{b.name}</span>
-        {b.machineName ? <span className="home-shelf__machine">{b.machineName}</span> : null}
-      </span>
-    ),
-    value: `bot:${b.id}`,
-    checked: b.id === bot?.id,
-    radio: true,
+  const botRow = (b: BotDto, section: string): PickItem => ({
+    key: b.id,
+    section,
+    label: b.name,
+    detail: [b.machineName, stateText(b)].filter(Boolean).join(' · '),
+    keywords: b.agentKind,
+    icon: <BotAvatar id={b.id} name={b.name} size={22} />,
+    selected: b.id === bot?.id,
+    onPick: () => onBot(b.id),
   })
-  const botItems: MenuItem[] = [
-    ...(inChat.length && group?.kind !== 'dm' ? [{ header: t('本群') }] : []),
-    ...inChat.map(botItem),
-    ...(others.length ? [{ header: group ? t('私聊其他 Bot') : t('我的 Bot') }] : []),
-    ...others.map(botItem),
-    { separator: true as const },
-    ...(bot ? [{ label: t('设为默认 Agent'), value: 'pin', checked: pinned }] : []),
-    ...(group && group.kind !== 'dm'
-      ? [{ label: t('不 @ Bot，仅发群消息'), value: 'none', checked: !bot }]
-      : []),
-    { label: t('接入新的 Bot'), value: 'new', icon: 'plus' as const },
+  const botItems: PickItem[] = [
+    ...inChat.map((b) => botRow(b, group?.kind === 'dm' ? t('私聊#chat') : t('本群'))),
+    ...others.map((b) => botRow(b, group ? t('私聊其他 Bot') : t('我的 Bot'))),
   ]
+
   return (
     <div className="home-shelf" data-testid="home-shelf">
-      <PullDownButton
-        size="small"
-        variant="plain"
-        aria-label={t('选择会话')}
-        label={<span className="home-shelf__label">{group ? chatName(group) : t('私聊')}</span>}
-        items={groupItems.length ? groupItems : [{ label: t('还没有会话'), disabled: true }]}
-        onSelect={onGroup}
-      />
-      <PullDownButton
-        size="small"
-        variant="plain"
-        aria-label={t('选择 Bot')}
-        label={
-          bot ? (
+      <Picker
+        label={t('选择会话')}
+        items={chats}
+        open={menu === 'chat'}
+        onOpenChange={(o) => onMenu(o ? 'chat' : null)}
+        trigger={
+          <button type="button" className="home-shelf__trigger" aria-label={t('选择会话')}>
             <span className="home-shelf__label">
-              <Dot bot={bot} />
-              {bot.name}
-              {pinned ? <Icon name="star" size={11} className="home-shelf__pin" /> : null}
+              {group
+                ? group.kind === 'dm'
+                  ? t('私聊 · {name}', { name: group.name })
+                  : `# ${group.name}`
+                : t('私聊')}
             </span>
-          ) : (
-            <span className="home-shelf__label home-shelf__label--muted">{t('仅发群消息')}</span>
-          )
+            <Icon name="chevron-down" size={10} />
+          </button>
         }
+      />
+      <Picker
+        label={t('选择 Bot')}
         items={botItems}
-        onSelect={(v) => {
-          if (v === 'pin') onPin(!pinned)
-          else if (v === 'none') onNoBot()
-          else if (v === 'new') onNewBot()
-          else if (v.startsWith('bot:')) onBot(v.slice(4))
-        }}
+        open={menu === 'bot'}
+        onOpenChange={(o) => onMenu(o ? 'bot' : null)}
+        trigger={
+          <button type="button" className="home-shelf__trigger" data-perch aria-label={t('选择 Bot')}>
+            {bot ? (
+              <span className="home-shelf__label">
+                <Dot bot={bot} />
+                {bot.name}
+                {pinned ? <Icon name="star" size={11} className="home-shelf__pin" /> : null}
+              </span>
+            ) : (
+              <span className="home-shelf__label home-shelf__label--muted">{t('仅发群消息')}</span>
+            )}
+            <Icon name="chevron-down" size={10} />
+          </button>
+        }
+        footer={(close) => (
+          <>
+            {bot ? (
+              <button
+                type="button"
+                className="home-picker__action"
+                aria-pressed={pinned}
+                onClick={() => {
+                  onPin(!pinned)
+                  close()
+                }}
+              >
+                <Icon name="star" size={13} />
+                {pinned ? t('取消默认 Agent') : t('设为默认 Agent')}
+              </button>
+            ) : null}
+            {group && group.kind !== 'dm' && bot ? (
+              <button
+                type="button"
+                className="home-picker__action"
+                onClick={() => {
+                  onNoBot()
+                  close()
+                }}
+              >
+                <Icon name="bubble" size={13} />
+                {t('不 @ Bot，仅发群消息')}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="home-picker__action"
+              onClick={() => {
+                onNewBot()
+                close()
+              }}
+            >
+              <Icon name="plus" size={13} />
+              {t('接入新的 Bot')}
+            </button>
+          </>
+        )}
       />
       {bot && !live(bot) ? <span className="home-shelf__note">{t('离线 · 上线后执行')}</span> : null}
-      {bot && group?.kind !== 'dm' && group ? (
+      {bot && group && group.kind !== 'dm' ? (
         <button
           type="button"
           className="home-shelf__mode"

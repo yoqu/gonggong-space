@@ -14,6 +14,7 @@ export default {
   '私聊 · {name}': 'DM · {name}',
   '私聊其他 Bot': 'DM another bot',
   '设为默认 Agent': 'Make default agent',
+  '取消默认 Agent': 'Unset default agent',
   '不 @ Bot，仅发群消息': "Don't @ a bot, just post",
   '接入新的 Bot': 'Connect a new bot',
   选择会话: 'Choose chat',

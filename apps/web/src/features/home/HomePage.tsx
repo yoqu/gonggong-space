@@ -1,5 +1,5 @@
 import type { BotDto, GroupDto, MessageDto } from '@gonggong/protocol'
-import { type FormEvent, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { useSession } from '../../app/session'
@@ -7,22 +7,13 @@ import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { toastError } from '../../lib/errors'
-import { Button, Composer, Icon } from '../../ui'
-import { MessageComposer, uuid } from '../chat/MessageComposer'
-import { postMessage } from '../chat/pending'
+import { Button, Icon } from '../../ui'
+import { MessageComposer } from '../chat/MessageComposer'
 import { ThreadView } from '../chat/ThreadView'
-import { ContextShelf } from './ContextShelf'
+import { ContextShelf, type ShelfMenu } from './ContextShelf'
 import { GuideCard } from './GuideCard'
 import { type HomeMemory, loadMemory, type Recent, remember, saveMemory } from './memory'
-import {
-  availableBots,
-  dmOf,
-  type HomeTarget,
-  rankBots,
-  resolveTarget,
-  targetForBot,
-  targetKey,
-} from './resolve'
+import { availableBots, type HomeTarget, rankBots, resolveTarget, targetForBot, targetKey } from './resolve'
 import { bodyColor } from './stage/figure'
 import { Stage, type StageActor, type StageHandle } from './stage/Stage'
 import './home.css'
@@ -110,6 +101,9 @@ export function HomePage({
   const focusRoot = params.get('t')
   const [focused, setFocused] = useState(false)
   const [leaving, setLeaving] = useState(false)
+  const [menu, setMenu] = useState<ShelfMenu>(null)
+  const [wantDm, setWantDm] = useState(false)
+  useFirstDm(target, wantDm)
   const stage = useRef<StageHandle>(null)
   const pageRef = useRef<HTMLDivElement>(null)
 
@@ -123,7 +117,11 @@ export function HomePage({
     })
   const pickBot = (id: string) => {
     const bot = available.find((b) => b.id === id)
-    if (bot) pick(targetForBot(groups, target.group, bot))
+    if (!bot) return
+    const next = targetForBot(groups, target.group, bot)
+    // Picking a bot I have no DM with is asking for one: make it now, so the composer is ready.
+    if (!next.group) setWantDm(true)
+    pick(next)
   }
 
   const openFocus = (groupId: string, rootId: string) => setParams({ g: groupId, t: rootId })
@@ -213,67 +211,82 @@ export function HomePage({
           actors={actors}
           heroId={target.bot?.id ?? null}
           focused={focused}
-          onPick={pickBot}
-          className="home-stage"
-        />
-        <h1 className="home__title" key={title}>
-          {title}
-        </h1>
-        {ghost ? (
-          <GuideCard
-            machine={machine}
-            onBindMachine={onBindMachine}
-            onNewBot={onNewBot}
-            onBrowse={onBrowse}
-          />
-        ) : (
-          <div
-            className="home-card ui-panel-swap"
-            onFocusCapture={() => setFocused(true)}
-            onBlurCapture={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
-            }}
-            onInput={typed}
-          >
-            <ContextShelf
-              groups={groups}
-              available={available}
-              group={target.group}
-              bot={target.bot}
-              meId={meId}
-              pinned={!!memory.bot?.pinned && memory.bot.id === target.bot?.id}
-              thread={thread}
-              onGroup={(id) => {
-                const group = groups.find((g) => g.id === id)
-                if (group) setMemory({ ...memory, groupId: id })
-              }}
-              onBot={pickBot}
-              onNoBot={() => target.group && pick({ group: target.group, bot: null })}
-              onPin={(on) => target.bot && setMemory({ ...memory, bot: { id: target.bot.id, pinned: on } })}
-              onThread={(on) =>
-                target.group &&
-                setMemory({
-                  ...memory,
-                  main: on
-                    ? memory.main.filter((id) => id !== target.group?.id)
-                    : [...memory.main, target.group.id],
-                })
-              }
-              onNewBot={() => onNewBot()}
+          onPick={(id) => (id === target.bot?.id ? setMenu('bot') : pickBot(id))}
+        >
+          <h1 className="home__title" key={title}>
+            {title}
+          </h1>
+          {ghost ? (
+            <GuideCard
+              machine={machine}
+              onBindMachine={onBindMachine}
+              onNewBot={onNewBot}
+              onBrowse={onBrowse}
             />
-            {target.group ? (
-              <MessageComposer
-                key={target.group.id}
+          ) : (
+            <div
+              className="home-card ui-panel-swap"
+              onFocusCapture={() => setFocused(true)}
+              onBlurCapture={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
+              }}
+              onInput={typed}
+              onPointerOver={(e) => {
+                const chip = (e.target as Element).closest('[data-perch]')
+                if (chip && !chip.contains(e.relatedTarget as Node | null)) stage.current?.greet()
+              }}
+            >
+              <ContextShelf
+                menu={menu}
+                onMenu={setMenu}
+                groups={groups}
+                available={available}
                 group={target.group}
-                addressee={target.bot}
-                replyInThread={thread}
-                onSent={(m) => target.group && sent(target.group, m)}
+                bot={target.bot}
+                meId={meId}
+                pinned={!!memory.bot?.pinned && memory.bot.id === target.bot?.id}
+                thread={thread}
+                onGroup={(id) => {
+                  const group = groups.find((g) => g.id === id)
+                  if (group) setMemory({ ...memory, groupId: id })
+                }}
+                onBot={pickBot}
+                onNoBot={() => target.group && pick({ group: target.group, bot: null })}
+                onPin={(on) => target.bot && setMemory({ ...memory, bot: { id: target.bot.id, pinned: on } })}
+                onThread={(on) =>
+                  target.group &&
+                  setMemory({
+                    ...memory,
+                    main: on
+                      ? memory.main.filter((id) => id !== target.group?.id)
+                      : [...memory.main, target.group.id],
+                  })
+                }
+                onNewBot={() => onNewBot()}
               />
-            ) : target.bot ? (
-              <FirstDm bot={target.bot} onSent={sent} />
-            ) : null}
-          </div>
-        )}
+              {target.group ? (
+                <MessageComposer
+                  key={target.group.id}
+                  group={target.group}
+                  addressee={target.bot}
+                  replyInThread={thread}
+                  onSent={(m) => target.group && sent(target.group, m)}
+                />
+              ) : (
+                // No DM with this bot yet: it is made the moment you start, then the full composer takes over.
+                <button
+                  type="button"
+                  className="home-card__pending"
+                  aria-busy={wantDm}
+                  onClick={() => setWantDm(true)}
+                  onFocus={() => setWantDm(true)}
+                >
+                  {target.bot ? t('输入任务，发给 @{name}', { name: target.bot.name }) : null}
+                </button>
+              )}
+            </div>
+          )}
+        </Stage>
         {recents.length && !ghost ? (
           <nav className="home__recent" aria-label={t('最近继续')}>
             {recents.map((r) => {
@@ -300,51 +313,29 @@ export function HomePage({
   )
 }
 
-/** A DM not made yet: the first message makes it (no dialog), then goes to its bot in a thread of its own. */
-function FirstDm({ bot, onSent }: { bot: BotDto; onSent: (g: GroupDto, m: MessageDto) => void }) {
-  const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
-  const send = async () => {
-    const body = draft.trim()
-    if (!body || busy) return
-    setBusy(true)
-    try {
-      const group =
-        dmOf(useWorkspace.getState().groups, bot.id) ??
-        (await api.post<GroupDto>('/groups', {
-          name: bot.name,
-          kind: 'dm',
-          memberIds: [],
-          botIds: [bot.id],
-          repo: null,
-        }))
-      useWorkspace.getState().applyEvent({ t: 'group.updated', group })
-      const m = await postMessage(group.id, {
-        body,
-        clientId: uuid(),
-        attachmentIds: [],
-        quote: null,
-        appendTo: null,
-        replyInThread: true,
+/**
+ * A bot I have no DM with yet is the target (no chats at all, or picked from 私聊其他 Bot): its DM is made quietly
+ * once I mean to talk to it (picked it, or clicked into the composer), so the full composer (attachments, @, commands,
+ * model) is there before the first word. Just visiting 主页 makes nothing.
+ */
+function useFirstDm(target: HomeTarget, wanted: boolean) {
+  const making = useRef<string | null>(null)
+  const bot = !target.group && wanted ? target.bot : null
+  useEffect(() => {
+    if (!bot || making.current === bot.id) return
+    making.current = bot.id
+    api
+      .post<GroupDto>('/groups', { name: bot.name, kind: 'dm', memberIds: [], botIds: [bot.id], repo: null })
+      .then((group) => {
+        useWorkspace.getState().applyEvent({ t: 'group.updated', group })
+        // The composer that replaces the placeholder takes the focus the click gave it.
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLTextAreaElement>('.home-card textarea')?.focus(),
+        )
       })
-      setDraft('')
-      onSent(group, m)
-    } catch (e) {
-      toastError(e)
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Composer
-      value={draft}
-      onChange={setDraft}
-      onSend={() => void send()}
-      canSend={!!draft.trim()}
-      busy={busy}
-      hint={false}
-      tools={[]}
-      placeholder={t('输入任务，发给 @{name}', { name: bot.name })}
-    />
-  )
+      .catch((e) => {
+        making.current = null
+        toastError(e)
+      })
+  }, [bot])
 }

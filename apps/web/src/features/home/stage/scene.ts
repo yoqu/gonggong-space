@@ -36,7 +36,7 @@ export interface ActorBox {
   shown: boolean
 }
 
-type Pose = 'rest' | 'wave' | 'carry' | 'dash' | 'sleep'
+type Pose = 'rest' | 'wave' | 'carry' | 'dash' | 'sleep' | 'lean'
 
 interface Actor {
   spec: ActorSpec
@@ -56,6 +56,11 @@ interface Actor {
   poseUntil: number
   phase: number
   hover: boolean
+  /** Sitting on the composer's top edge, above the bot's name, instead of on the stage. */
+  perched: boolean
+  /** Where its eyes look, -1..1. */
+  lookX: Spring
+  lookY: Spring
   leaving: boolean
   /** Not drawn before this time (the entrance is staggered). */
   enterAt: number
@@ -84,6 +89,8 @@ const HAND_REST: Record<Pose, [number, number, number, number]> = {
   carry: [-0.52, -1.16, 0.52, -1.16],
   dash: [-0.72, -0.58, 0.68, -0.28],
   sleep: [-0.36, -0.12, 0.36, -0.12],
+  // Perched on the composer: both gloves resting on its top edge.
+  lean: [-0.44, -0.33, 0.44, -0.33],
 }
 /** Logo eye centres and pupil travel, in the mark's 256-unit box (the ring's hole is 24 units). */
 const EYES: [number, number][] = [
@@ -116,6 +123,11 @@ export class StageEngine {
   private actors = new Map<string, Actor>()
   private heroId: string | null = null
   private focused = false
+  /** Height of the stage band at the top of the canvas; below it the canvas overlays the title and composer. */
+  private stageH = 0
+  /** The top edge of the composer's shelf above the bot's name, where the asked bot perches. */
+  private perch: { x: number; y: number } | null = null
+  private lookAt = { x: 0, y: 0 }
   private colors: StageColors = {
     blue: '#3b7bff',
     amber: '#ffb224',
@@ -172,10 +184,11 @@ export class StageEngine {
       this.particles.push({ x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '', r: 1 })
   }
 
-  resize(w: number, h: number) {
+  resize(w: number, h: number, stageH = h) {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2)
     this.w = w
     this.h = h
+    this.stageH = stageH
     this.canvas.width = Math.round(w * this.dpr)
     this.canvas.height = Math.round(h * this.dpr)
     this.glowTint = ''
@@ -244,6 +257,15 @@ export class StageEngine {
     this.ping()
   }
 
+  setPerch(p: { x: number; y: number } | null) {
+    const same = p && this.perch && Math.abs(p.x - this.perch.x) < 0.5 && Math.abs(p.y - this.perch.y) < 0.5
+    if (same || (!p && !this.perch)) return
+    const first = !this.perch
+    this.perch = p
+    this.layout(first)
+    this.invalidate()
+  }
+
   setFocus(on: boolean) {
     this.focused = on
     this.logo.tilt.to = on ? -0.035 : 0
@@ -286,6 +308,15 @@ export class StageEngine {
       }, 320)
       this.ping()
     }, 70)
+  }
+
+  /** The bot's name in the shelf was pointed at: the bot perched above it pops up and waves back. */
+  greet() {
+    const hero = this.hero()
+    if (!hero || hero.pose === 'wave') return
+    if (hero.jy === 0) hero.jv = 220
+    this.setPose(hero, 'wave', 900)
+    this.ping()
   }
 
   /** A run finished: its bot jumps once and a pinch of confetti pops over it. */
@@ -336,6 +367,9 @@ export class StageEngine {
       enterAt,
       dashAt: 0,
       lit: spring(0, TUNE.soft),
+      perched: false,
+      lookX: spring(0, TUNE.smooth),
+      lookY: spring(0, TUNE.smooth),
     }
     a.alpha.to = 1
     this.actors.set(spec.id, a)
@@ -349,8 +383,8 @@ export class StageEngine {
 
   private geometry() {
     const k = Math.min(1, this.w / 640)
-    const ground = this.h - 22
-    const logo = Math.min(92, this.h * 0.52)
+    const ground = this.stageH - 22
+    const logo = Math.min(92, this.stageH * 0.45)
     return { k, ground, logo, cx: this.w / 2, slots: this.w < 440 ? 4 : 6 }
   }
 
@@ -359,9 +393,29 @@ export class StageEngine {
     const { k, ground, logo, cx, slots } = this.geometry()
     const spread = [logo * 0.5 + 52, logo * 0.5 + 132, logo * 0.5 + 208]
     const sizes = [56, 46, 38]
-    const order = [...this.actors.values()].filter((a) => !a.leaving)
     const hero = this.hero()
-    if (hero && !hero.leaving) order.sort((a, b) => Number(b === hero) - Number(a === hero))
+    const perch = this.perch
+    const perched = hero && !hero.leaving && perch ? hero : undefined
+    const order = [...this.actors.values()].filter((a) => !a.leaving && a !== perched)
+    if (hero && !perched && !hero.leaving) order.sort((a, b) => Number(b === hero) - Number(a === hero))
+    for (const a of this.actors.values()) {
+      const now = a === perched
+      // Moving between the stage and the composer is a hop, not a slide.
+      if (!jump && now !== a.perched && a.jy === 0) a.jv = 560
+      a.perched = now
+    }
+    if (perched && perch) {
+      perched.slot = -1
+      perched.x.to = perch.x
+      perched.y.to = perch.y
+      perched.size.to = 46 * (perched.hover ? 1.08 : 1)
+      perched.alpha.to = 1
+      if (jump) {
+        snap(perched.x)
+        snap(perched.y)
+        snap(perched.size)
+      }
+    }
     order.forEach((a, i) => {
       a.slot = i
       const ring = Math.floor(i / 2)
@@ -476,6 +530,9 @@ export class StageEngine {
       if (a.pose === 'rest' && a.spec.state === 'offline') a.pose = 'sleep'
       if (a.pose === 'sleep' && a.spec.state !== 'offline') a.pose = 'rest'
       if (a.spec.ghost) a.pose = a.lit.to > 0.5 ? 'wave' : 'sleep'
+      if (a.perched && (a.pose === 'rest' || a.pose === 'sleep') && a.jy === 0) a.pose = 'lean'
+      if (!a.perched && a.pose === 'lean') a.pose = 'rest'
+      this.gaze(a)
       const [lx, ly, rx, ry] = HAND_REST[a.pose]
       const wave = a.pose === 'wave' ? Math.sin(t / 95) * 0.11 : 0
       const work = a.spec.state === 'running' ? Math.sin(t / 120 + a.phase) * 0.05 : 0
@@ -485,7 +542,20 @@ export class StageEngine {
       a.hy[1].to = ry - work
       a.tilt.to =
         a.pose === 'dash' ? 0.28 : a.spec.state === 'running' ? 0.07 : a.spec.state === 'offline' ? 0.05 : 0
-      for (const s of [a.x, a.y, a.size, a.alpha, a.tilt, a.squash, a.hx[0], a.hx[1], a.hy[0], a.hy[1]])
+      for (const s of [
+        a.x,
+        a.y,
+        a.size,
+        a.alpha,
+        a.tilt,
+        a.squash,
+        a.hx[0],
+        a.hx[1],
+        a.hy[0],
+        a.hy[1],
+        a.lookX,
+        a.lookY,
+      ])
         step(s, dt)
       // 零 Bot: the empty places light up one after another, inviting the first bot in.
       a.lit.to = a.hover || (a.spec.ghost && a.slot === Math.floor(t / 2600) % this.ghostCount()) ? 1 : 0
@@ -517,8 +587,10 @@ export class StageEngine {
     let ty: number
     const hover = [...this.actors.values()].find((a) => a.hover)
     if (t - this.typingAt < 1500 || this.focused) {
-      tx = cx + (this.caret - 0.5) * this.w * 0.5
-      ty = this.h + 140
+      // Down into the composer, following the caret along the line.
+      const p = this.perch ?? { x: cx, y: this.stageH }
+      tx = p.x + (this.caret - 0.4) * Math.min(this.w, 600) * 0.8
+      ty = p.y + 90
     } else if (hover) {
       tx = hover.x.x
       ty = hover.y.x - hover.size.x * 0.6
@@ -541,6 +613,8 @@ export class StageEngine {
       tx = this.wander.x
       ty = this.wander.y
     }
+    this.lookAt.x = tx
+    this.lookAt.y = ty
     const scale = logo / 256
     const top = this.logoTop()
     for (let i = 0; i < 2; i++) {
@@ -555,6 +629,19 @@ export class StageEngine {
       ;(this.logo.px[i] as Spring).to = ex - rx + (dx / d) * reach
       ;(this.logo.py[i] as Spring).to = ey - ry + (dy / d) * reach
     }
+  }
+
+  /** Each figure's eyes follow what the mark looks at; the hero perched on the composer, too. */
+  private gaze(a: Actor) {
+    const size = a.size.x
+    const fx = a.x.x
+    const fy = a.y.x - (a.perched ? size * 0.4 : size * 0.85)
+    const dx = this.lookAt.x - fx
+    const dy = this.lookAt.y - fy
+    const d = Math.hypot(dx, dy) || 1
+    const k = Math.min(1, d / 120)
+    a.lookX.to = (dx / d) * k
+    a.lookY.to = (dy / d) * k
   }
 
   /** Breathing, wandering eyes and blinking keep it alive (at 30fps when idle); what stops it is being hidden. */
@@ -690,15 +777,16 @@ export class StageEngine {
     const bob = this.o.reduced || off ? 0 : Math.sin((t / 1000) * ((Math.PI * 2) / tempo) + a.phase) * 1.6
     const ground = a.y.x
     const feet = ground - 1
-    const bodyBottom = feet - size * 0.1 - a.jy + bob
+    // Perched: the lower third tucked behind the shelf's edge, gloves resting on it.
+    const bodyBottom = a.perched ? ground + size * 0.34 - a.jy + bob * 0.5 : feet - size * 0.1 - a.jy + bob
     const cy = bodyBottom - size * 0.51
     const alpha = Math.max(0, Math.min(1, a.alpha.x))
     const sq = a.squash.x
     const sx = 1 + (1 - sq) * 0.7
 
     // Ground shadow, shrinking and fading with the hop.
-    const lift = Math.min(1, a.jy / 70)
-    ctx.globalAlpha = alpha * (1 - lift * 0.6)
+    const lift = a.perched ? 1 : Math.min(1, a.jy / 70)
+    ctx.globalAlpha = alpha * (1 - lift * 0.6) * (a.perched ? 0 : 1)
     ctx.fillStyle = this.colors.shadow
     ctx.beginPath()
     ctx.ellipse(a.x.x, ground + 1, size * 0.4 * (1 - lift * 0.4), size * 0.085, 0, 0, Math.PI * 2)
@@ -713,6 +801,11 @@ export class StageEngine {
 
     ctx.globalAlpha = alpha
     ctx.save()
+    if (a.perched) {
+      ctx.beginPath()
+      ctx.rect(0, 0, this.w, ground + 1)
+      ctx.clip()
+    }
     ctx.translate(a.x.x, bodyBottom)
     ctx.rotate(a.tilt.x)
     ctx.scale(sx, sq)
@@ -747,6 +840,7 @@ export class StageEngine {
       face: a.spec.ghost ? 'happy' : this.faceOf(a, t),
       blink: this.o.reduced ? 0 : blinkAt(t, a.phase),
       hands: [a.hx[0].x, a.hy[0].x, a.hx[1].x, a.hy[1].x],
+      look: [a.lookX.x, a.lookY.x],
       step: a.spec.state === 'running' ? Math.sin(t / 110 + a.phase) * 0.03 : 0,
       rim: this.colors.rim,
     }
@@ -849,7 +943,7 @@ export class StageEngine {
       this.boxes.push({
         id: a.spec.id,
         x: a.x.x,
-        y: a.y.x - size * 0.1 - size * 0.51 - a.jy,
+        y: (a.perched ? a.y.x + size * 0.34 : a.y.x - size * 0.1) - size * 0.51 - a.jy,
         size,
         shown: t >= a.enterAt && a.alpha.to > 0.05,
       })
