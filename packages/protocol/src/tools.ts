@@ -97,7 +97,10 @@ export const ListFeishuMessagesArgs = z.object({
     .string()
     .describe('Messages before this time, ISO 8601 (given at the end of the previous page)')
     .optional(),
-  thread: z.string().describe('Read replies in this Feishu topic by its thread_id (omt_...), not the root message id').optional(),
+  thread: z
+    .string()
+    .describe('Read replies in this Feishu topic by its thread_id (omt_...), not the root message id')
+    .optional(),
 })
 
 const serviceName = z

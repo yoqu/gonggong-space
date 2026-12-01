@@ -78,12 +78,16 @@ describe('Feishu message history', () => {
       },
     })
 
-    await expect(larkApi().listMessages(app, 'oc_chat', 'user_token', { limit: 20, thread: 'omt_topic' })).resolves.toMatchObject([
+    await expect(
+      larkApi().listMessages(app, 'oc_chat', 'user_token', { limit: 20, thread: 'omt_topic' }),
+    ).resolves.toMatchObject([
       { messageId: 'om_thread_only', rootId: undefined, threadId: 'omt_topic' },
       { messageId: 'om_reply', rootId: 'om_root', threadId: 'omt_topic' },
     ])
     expect(list).toHaveBeenCalledWith(
-      expect.objectContaining({ params: expect.objectContaining({ container_id_type: 'thread', container_id: 'omt_topic' }) }),
+      expect.objectContaining({
+        params: expect.objectContaining({ container_id_type: 'thread', container_id: 'omt_topic' }),
+      }),
       expect.anything(),
     )
   })
@@ -92,7 +96,9 @@ describe('Feishu message history', () => {
     list.mockResolvedValue({ data: { items: [] } })
     await larkApi().listMessages(app, 'oc_chat', 'user_token', { limit: 20, thread: 'omt_topic' })
     expect(list).toHaveBeenCalledWith(
-      expect.objectContaining({ params: expect.objectContaining({ container_id_type: 'thread', container_id: 'omt_topic' }) }),
+      expect.objectContaining({
+        params: expect.objectContaining({ container_id_type: 'thread', container_id: 'omt_topic' }),
+      }),
       expect.anything(),
     )
   })
