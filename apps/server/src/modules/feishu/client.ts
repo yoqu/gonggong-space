@@ -129,6 +129,10 @@ export interface FeishuHistoryItem {
   senderId: string
   senderType: 'user' | 'app'
   createdAt: Date
+  /** The root message id, when this message belongs to a topic. */
+  rootId?: string
+  /** Feishu topic id (`omt_...`) used with `container_id_type=thread`. */
+  threadId?: string
 }
 
 /** Failure reported by Feishu (`code` is Feishu's error code, 0 when the request itself failed). */
@@ -147,13 +151,18 @@ export interface FeishuApi {
   verify(app: FeishuCreds): Promise<void>
   /**
    * Sends to a chat (or, with an open_id / union_id `receiveIdType`, to a user's DM with the app) as the app, or as the user
-   * when `userToken` is given; `replyTo` replies to that message.
+   * when `userToken` is given; `replyTo` replies to that message. Replies are placed in its topic by default.
    */
   send(
     app: FeishuCreds,
     receiveId: string,
     body: FeishuBody,
-    opts?: { replyTo?: string; userToken?: string; receiveIdType?: 'chat_id' | 'open_id' | 'union_id' },
+    opts?: {
+      replyTo?: string
+      replyInThread?: boolean
+      userToken?: string
+      receiveIdType?: 'chat_id' | 'open_id' | 'union_id'
+    },
   ): Promise<{ messageId: string }>
   /** Replaces the content of a card message the app sent. */
   updateCard(app: FeishuCreds, messageId: string, card: string): Promise<void>
@@ -201,7 +210,7 @@ export interface FeishuApi {
     app: FeishuCreds,
     chatId: string,
     userToken: string,
-    opts: { before?: Date; limit: number },
+    opts: { before?: Date; limit: number; thread?: string },
   ): Promise<FeishuHistoryItem[]>
   /** Adds the bot of `botAppId` to the chat (the calling app must be in it). */
   addBot(app: FeishuCreds, chatId: string, botAppId: string): Promise<void>
@@ -278,11 +287,25 @@ export function larkApi(): FeishuApi {
     },
 
     async send(app, receiveId, body, opts = {}) {
+      const replyTo = opts.replyTo
       const data = { msg_type: body.msgType, content: body.content }
-      const sent = opts.replyTo
+      const sent = replyTo
         ? await call(
-            client(app).im.v1.message.reply({ path: { message_id: opts.replyTo }, data }, as(opts.userToken)),
-          )
+            client(app).im.v1.message.reply(
+              {
+                path: { message_id: replyTo },
+                data: { ...data, ...(opts.replyInThread !== false && { reply_in_thread: true }) },
+              },
+              as(opts.userToken),
+            ),
+          ).catch(async (err) => {
+            // Older chats or app permissions may reject topic replies; preserve the old quote behavior.
+            if (!(err instanceof FeishuError) || err.code !== 230071 || opts.replyInThread === false)
+              throw err
+            return call(
+              client(app).im.v1.message.reply({ path: { message_id: replyTo }, data }, as(opts.userToken)),
+            )
+          })
         : await call(
             client(app).im.v1.message.create(
               {
@@ -512,13 +535,13 @@ export function larkApi(): FeishuApi {
       return out
     },
 
-    async listMessages(app, chatId, userToken, { before, limit }) {
+    async listMessages(app, chatId, userToken, { before, limit, thread }) {
       const data = await call(
         client(app).im.v1.message.list(
           {
             params: {
-              container_id_type: 'chat',
-              container_id: chatId,
+              container_id_type: thread ? 'thread' : 'chat',
+              container_id: thread ?? chatId,
               sort_type: 'ByCreateTimeDesc',
               page_size: limit,
               ...(before && { end_time: String(Math.floor(before.getTime() / 1000)) }),
@@ -535,6 +558,8 @@ export function larkApi(): FeishuApi {
           senderId: m.sender?.id ?? '',
           senderType: (m.sender?.sender_type === 'app' ? 'app' : 'user') as 'user' | 'app',
           createdAt: new Date(Number(m.create_time ?? 0)),
+          rootId: m.root_id ?? undefined,
+          threadId: m.thread_id ?? undefined,
         }))
         .reverse()
     },

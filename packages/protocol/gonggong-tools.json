@@ -172,7 +172,7 @@
   {
     "name": "list_feishu_messages",
     "title": "读取飞书群消息",
-    "description": "Read recent messages of the bound Feishu chat live, as the requester (nothing stored). Only messages to bots sync here: use it for earlier discussion in Feishu.",
+    "description": "Read recent messages of the bound Feishu chat live, as the requester (nothing stored). Only messages to bots sync here: use it for earlier discussion in Feishu. Pass thread to read replies in a topic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -185,6 +185,10 @@
         "before": {
           "type": "string",
           "description": "Messages before this time, ISO 8601 (given at the end of the previous page)"
+        },
+        "thread": {
+          "type": "string",
+          "description": "Read replies in this Feishu topic by its thread_id (omt_...), not the root message id"
         }
       }
     }

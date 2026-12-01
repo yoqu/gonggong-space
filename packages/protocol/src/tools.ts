@@ -97,6 +97,7 @@ export const ListFeishuMessagesArgs = z.object({
     .string()
     .describe('Messages before this time, ISO 8601 (given at the end of the previous page)')
     .optional(),
+  thread: z.string().describe('Read replies in this Feishu topic by its thread_id (omt_...), not the root message id').optional(),
 })
 
 const serviceName = z
@@ -501,7 +502,7 @@ export const GONGGONG_TOOLS = {
     title: GONGGONG_TOOL_TITLES.list_feishu_messages,
     description:
       'Read recent messages of the bound Feishu chat live, as the requester (nothing stored). ' +
-      'Only messages to bots sync here: use it for earlier discussion in Feishu.',
+      'Only messages to bots sync here: use it for earlier discussion in Feishu. Pass thread to read replies in a topic.',
     input: ListFeishuMessagesArgs,
   },
   preview_expose: {

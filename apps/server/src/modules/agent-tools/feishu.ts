@@ -74,7 +74,7 @@ export async function listFeishuMessages(
   }
   const limit = a.limit ?? 20
   const items = await ctx.feishu.api
-    .listMessages(credsOf(app), chat.chatId, token, { before, limit })
+    .listMessages(credsOf(app), chat.chatId, token, { before, limit, thread: a.thread })
     .catch((err) =>
       err instanceof FeishuError ? refuse(`飞书拒绝读取：${err.message}`) : Promise.reject(err),
     )
@@ -82,8 +82,11 @@ export async function listFeishuMessages(
   if (!first) return { text: '没有符合条件的飞书消息', groups: [] }
   const author = await authors(ctx, items)
   const out = [
-    `飞书群「${chat.name}」最近 ${items.length} 条（实时读取，未保存）`,
-    ...items.map((m) => `[${time(m.createdAt)}] ${author(m)}: ${clip(plain(m))}`),
+    `飞书群「${chat.name}」${a.thread ? `话题 ${a.thread}` : '最近'} ${items.length} 条（实时读取，未保存）`,
+    ...items.map(
+      (m) =>
+        `[${time(m.createdAt)}] ${author(m)}${m.rootId || m.threadId ? `（根消息 ${m.rootId ?? '无'}，话题 ${m.threadId ?? '无'}）` : ''}: ${clip(plain(m))}`,
+    ),
   ]
   if (items.length === limit) out.push(`更早：before=${first.createdAt.toISOString()}`)
   return { text: out.join('\n'), groups: [] }

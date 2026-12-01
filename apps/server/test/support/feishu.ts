@@ -25,6 +25,7 @@ export interface SentMessage {
   /** Parsed `content`. */
   content: Record<string, unknown>
   replyTo?: string
+  replyInThread?: boolean
   /** Sent as this user (token) instead of as the app. */
   userToken?: string
   /** `chatId` is a user's open_id or union_id: a DM with the app. */
@@ -188,6 +189,7 @@ export class FakeFeishu {
       text: string
       messageId?: string
       parentId?: string
+      rootId?: string
       mentions?: { key: string; name: string; openId: string }[]
       /** 'p2p': a user's single chat with the app. */
       chatType?: 'group' | 'p2p'
@@ -203,7 +205,7 @@ export class FakeFeishu {
       message: {
         message_id: messageId,
         parent_id: o.parentId,
-        root_id: o.parentId,
+        root_id: o.rootId ?? o.parentId,
         create_time: String(Date.now()),
         chat_id: o.chatId,
         chat_type: o.chatType ?? 'group',
@@ -388,6 +390,7 @@ export class FakeFeishu {
         msgType: body.msgType,
         content: JSON.parse(body.content),
         ...(opts.replyTo && { replyTo: opts.replyTo }),
+        ...(opts.replyTo && { replyInThread: opts.replyInThread !== false }),
         ...(opts.userToken && { userToken: opts.userToken }),
         ...(opts.receiveIdType && opts.receiveIdType !== 'chat_id' && { receiveIdType: opts.receiveIdType }),
       })
@@ -497,10 +500,10 @@ export class FakeFeishu {
       this.check(app.appId)
       return new Map((this.members.get(chatId) ?? []).map((id) => [id, this.names.get(id) ?? '']))
     },
-    listMessages: async (app, chatId, userToken, { before, limit }) => {
+    listMessages: async (app, chatId, userToken, { before, limit, thread }) => {
       this.check(app.appId)
       this.userOf(userToken)
-      const items = (this.history.get(chatId) ?? []).filter((m) => !before || m.createdAt < before)
+      const items = (this.history.get(thread ?? chatId) ?? []).filter((m) => !before || m.createdAt < before)
       return items.slice(-limit)
     },
     addBot: async (app, chatId, botAppId) => {

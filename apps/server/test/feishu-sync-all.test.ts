@@ -113,6 +113,51 @@ describe('同步全部飞书消息', () => {
     expect(list.at(-1)).toMatchObject({ authorId: null, authorName: '外部同事', fromFeishu: true })
   })
 
+  it('keeps a Feishu topic reply under its mirrored root, including a web message mirrored to Feishu', async () => {
+    const { group, ownerFs, ownerHttp } = await setup()
+    const rootFeishuId = await say(MAIN, { chatId: CHAT, from: ownerFs, text: '话题根' })
+    const replyFeishuId = await say(MAIN, {
+      chatId: CHAT,
+      from: ownerFs,
+      text: '第一条回复',
+      parentId: rootFeishuId,
+      rootId: rootFeishuId,
+    })
+    await say(MAIN, {
+      chatId: CHAT,
+      from: ownerFs,
+      text: '第二条回复',
+      parentId: replyFeishuId,
+      rootId: rootFeishuId,
+    })
+
+    const storedFromFeishu = (await stored(group.id)).filter((m) => m.kind === 'user')
+    const [root, first] = storedFromFeishu
+    expect(storedFromFeishu.at(-1)).toMatchObject({
+      body: '第二条回复',
+      threadRootId: root!.id,
+      meta: { quote: { kind: 'message', id: first!.id } },
+    })
+
+    const sent = await ownerHttp.post<MessageDto>(`/api/groups/${group.id}/messages`, {
+      body: '@codex 从共工发起',
+      clientId: 'topic-out-root',
+    })
+    await feishuIdle(t.ctx)
+    const mirrored = t.feishu.sent.find((m) => m.msgType === 'text')
+    await say(MAIN, {
+      chatId: CHAT,
+      from: ownerFs,
+      text: '回复共工发起的话题',
+      parentId: mirrored!.messageId,
+      rootId: mirrored!.messageId,
+    })
+    expect((await stored(group.id)).at(-1)).toMatchObject({
+      body: '回复共工发起的话题',
+      threadRootId: sent.body.id,
+    })
+  })
+
   it('stores nothing when turned off', async () => {
     const { group, ownerFs, ownerHttp } = await setup()
     await ownerHttp.patch(`/api/groups/${group.id}/feishu`, { syncAll: false })

@@ -181,6 +181,29 @@ describe('list_feishu_messages', () => {
     expect(row!.accessToken).toBeNull()
   })
 
+  it('reads replies from a requested Feishu topic', async () => {
+    const w = await world()
+    await w.mainApp()
+    await w.bind()
+    const me = await w.link()
+    t.feishu.history.set('omt_topic', [
+      {
+        messageId: 'om_reply',
+        msgType: 'text',
+        content: text('话题里的回复'),
+        senderId: me.openId,
+        senderType: 'user',
+        createdAt: at(1),
+        rootId: 'om_root',
+        threadId: 'omt_topic',
+      },
+    ])
+    const out = await w.call({ thread: 'omt_topic' })
+    expect(out.text).toContain('话题 omt_topic 1 条')
+    expect(out.text).toContain('根消息 om_root，话题 omt_topic')
+    expect(out.text).toContain('话题里的回复')
+  })
+
   it('tells the agent about the tool only in groups bound to Feishu', async () => {
     const w = await world()
     const sent: ServerToDaemon[] = []

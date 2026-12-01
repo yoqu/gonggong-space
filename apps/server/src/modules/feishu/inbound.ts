@@ -55,6 +55,25 @@ type File = { key: string; type: 'image' | 'file'; name: string }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** Maps a Feishu topic root to its mirrored 共工 root, when the root was already received. */
+async function localThreadRoot(ctx: Ctx, chatId: string, msg: { root_id?: string; parent_id?: string }) {
+  const rootId = msg.root_id ?? msg.parent_id
+  if (!rootId) return undefined
+  const [link] = await ctx.db
+    .select({ messageId: messages.id })
+    .from(feishuMessageLinks)
+    .innerJoin(messages, eq(messages.id, feishuMessageLinks.messageId))
+    .where(
+      and(
+        eq(feishuMessageLinks.feishuMessageId, rootId),
+        eq(feishuMessageLinks.kind, 'message'),
+        eq(feishuMessageLinks.chatId, chatId),
+      ),
+    )
+    .limit(1)
+  return link?.messageId ?? undefined
+}
+
 /** Text of a Feishu message with its @ placeholders named, plus the files it carries. */
 export function parseContent(
   type: string,
@@ -352,6 +371,7 @@ async function storeChatMessage(
     groupId,
   })
   const quote = await quoteOf(ctx, groupId, msg.parent_id)
+  const threadRootId = await localThreadRoot(ctx, msg.chat_id, msg)
   // On by default, also for chats bound before it existed: the group learns why Feishu chatter shows up now.
   const [noticed] = await ctx.db
     .select({ id: messages.id })
@@ -381,7 +401,7 @@ async function storeChatMessage(
     }
     const [m] = (await tx
       .insert(messages)
-      .values({ id, groupId, kind: 'user', authorUserId: author?.id ?? null, body, meta })
+      .values({ id, groupId, kind: 'user', authorUserId: author?.id ?? null, body, meta, threadRootId })
       .returning()) as [MessageRow]
     if (uploads.length)
       await tx
@@ -437,6 +457,7 @@ async function onReceive(ctx: Ctx, app: FeishuAppRow, ev: Receive) {
     ? []
     : await fetchFiles(ctx, app, msg.message_id, files, { uploaderId: user.id, groupId })
   const quote = known ? undefined : await quoteOf(ctx, groupId, msg.parent_id)
+  const threadRootId = await localThreadRoot(ctx, msg.chat_id, msg)
   // Every @-ed bot's app delivers the same message: the first stores it, the others add their bot to it.
   const { row, created } = await ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`feishu:${msg.message_id}`}))`)
@@ -463,7 +484,7 @@ async function onReceive(ctx: Ctx, app: FeishuAppRow, ev: Receive) {
     }
     const [m] = (await tx
       .insert(messages)
-      .values({ id, groupId, kind: 'user', authorUserId: user.id, body, meta })
+      .values({ id, groupId, kind: 'user', authorUserId: user.id, body, meta, threadRootId })
       .returning()) as [MessageRow]
     if (uploads.length)
       await tx
