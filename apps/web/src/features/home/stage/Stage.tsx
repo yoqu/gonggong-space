@@ -29,6 +29,7 @@ function readColors() {
     ghost: v('--label-tertiary', 'rgba(60,60,67,.3)'),
     label: v('--label-secondary', '#3c3c43'),
     shadow: dark ? 'rgba(0,0,0,.42)' : 'rgba(16,32,58,.12)',
+    rim: dark ? 'rgba(255,255,255,.16)' : 'rgba(16,32,58,.06)',
   }
 }
 

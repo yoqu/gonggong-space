@@ -1,4 +1,5 @@
 import { LOGO_PATHS } from '../../../ui/brand'
+import { drawFigure, drawGhostFigure, type Face, type FigureKind, type FigurePose } from './figure'
 import { type Spring, snap, spring, step, TUNE } from './spring'
 
 export type ActorState = 'online' | 'running' | 'offline'
@@ -6,8 +7,8 @@ export type ActorState = 'online' | 'running' | 'offline'
 /** One figure on the stage: a bot (pickable) or 共字君 keeping a lone bot company (decoration only). */
 export interface ActorSpec {
   id: string
-  /** The bot's face tile (an SVG data URI or its uploaded image). */
-  src: string
+  /** Which figure: the bot's agent, or 共字君. */
+  kind: FigureKind
   /** Its brand colour, for the glow and the running ring. */
   tint: string
   state: ActorState
@@ -23,6 +24,7 @@ export interface StageColors {
   ghost: string
   shadow: string
   label: string
+  rim: string
 }
 
 /** Where an actor's body is this frame, in CSS pixels of the canvas: the DOM hit areas follow it. */
@@ -38,9 +40,6 @@ type Pose = 'rest' | 'wave' | 'carry' | 'dash' | 'sleep'
 
 interface Actor {
   spec: ActorSpec
-  img: HTMLImageElement
-  sprite: HTMLCanvasElement | null
-  gray: HTMLCanvasElement | null
   slot: number
   x: Spring
   y: Spring
@@ -76,16 +75,15 @@ interface Particle {
 }
 
 const GRAVITY = 2600
-const SPRITE_SCALE = 1.25
 const IDLE_MS = 5000
 const DT_MAX = 0.05
 const BLINK_MS = 140
 const HAND_REST: Record<Pose, [number, number, number, number]> = {
-  rest: [-0.64, 0.16, 0.64, 0.16],
-  wave: [-0.64, 0.16, 0.7, -0.46],
-  carry: [-0.44, -0.7, 0.44, -0.7],
-  dash: [-0.74, 0.02, 0.56, 0.34],
-  sleep: [-0.5, 0.34, 0.5, 0.34],
+  rest: [-0.7, -0.32, 0.7, -0.32],
+  wave: [-0.7, -0.32, 0.66, -0.86],
+  carry: [-0.52, -1.16, 0.52, -1.16],
+  dash: [-0.72, -0.58, 0.68, -0.28],
+  sleep: [-0.36, -0.12, 0.36, -0.12],
 }
 /** Logo eye centres and pupil travel, in the mark's 256-unit box (the ring's hole is 24 units). */
 const EYES: [number, number][] = [
@@ -99,15 +97,10 @@ const PUPIL_REST: [number, number][] = [
 const PUPIL_TRAVEL = 10
 
 const now = () => performance.now()
-
-function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.arcTo(x + w, y, x + w, y + h, r)
-  ctx.arcTo(x + w, y + h, x, y + h, r)
-  ctx.arcTo(x, y + h, x, y, r)
-  ctx.arcTo(x, y, x + w, y, r)
-  ctx.closePath()
+/** A blink of ~140ms every few seconds, each figure on its own beat. */
+const blinkAt = (t: number, phase: number) => {
+  const p = (t / 1000 + phase * 2.3) % 4.6
+  return p < 0.14 ? Math.sin((p / 0.14) * Math.PI) : 0
 }
 
 /**
@@ -130,6 +123,7 @@ export class StageEngine {
     ghost: 'rgba(60,60,67,.3)',
     shadow: 'rgba(0,0,0,.12)',
     label: '#1d1d1f',
+    rim: 'rgba(16,32,58,.06)',
   }
   private logo = {
     g: [spring(0, TUNE.bouncy), spring(0, TUNE.bouncy)] as [Spring, Spring],
@@ -215,7 +209,6 @@ export class StageEngine {
     for (const spec of specs) {
       const a = this.actors.get(spec.id)
       if (a) {
-        if (a.spec.src !== spec.src) this.load(a, spec.src)
         a.spec = spec
         a.leaving = false
         a.alpha.to = 1
@@ -226,6 +219,8 @@ export class StageEngine {
     this.heroId = heroId
     this.layout(false)
     const hero = heroId ? this.actors.get(heroId) : undefined
+    // On arrival the hero greets you once it has landed.
+    if (hero && fresh) this.setPose(hero, 'wave', hero.enterAt - t + 1800)
     if (hero && heroChanged) {
       if (hero.jv === 0) hero.jv = 340
       this.setPose(hero, 'wave', 1300)
@@ -317,9 +312,6 @@ export class StageEngine {
   private add(spec: ActorSpec, enterAt: number) {
     const a: Actor = {
       spec,
-      img: new Image(),
-      sprite: null,
-      gray: null,
       slot: 0,
       x: spring(0, TUNE.smooth),
       y: spring(0, TUNE.smooth),
@@ -327,8 +319,8 @@ export class StageEngine {
       alpha: spring(0, TUNE.smooth),
       tilt: spring(0, TUNE.snappy),
       squash: spring(1, TUNE.bouncy),
-      hx: [spring(-0.64, TUNE.bouncy), spring(0.64, TUNE.bouncy)],
-      hy: [spring(0.16, TUNE.bouncy), spring(0.16, TUNE.bouncy)],
+      hx: [spring(-0.7, TUNE.bouncy), spring(0.7, TUNE.bouncy)],
+      hy: [spring(-0.32, TUNE.bouncy), spring(-0.32, TUNE.bouncy)],
       jy: this.o.reduced ? 0 : 34,
       jv: 0,
       pose: 'rest',
@@ -342,46 +334,7 @@ export class StageEngine {
     }
     a.alpha.to = 1
     this.actors.set(spec.id, a)
-    this.load(a, spec.src)
     return a
-  }
-
-  private load(a: Actor, src: string) {
-    if (!src) return
-    const img = new Image()
-    img.decoding = 'async'
-    img.onload = () => {
-      a.img = img
-      this.bake(a)
-      this.invalidate()
-    }
-    img.src = src
-  }
-
-  /** The body tile, clipped to a squircle at the largest size it is drawn at, and its greyed copy for offline. */
-  private bake(a: Actor) {
-    const px = Math.ceil(64 * SPRITE_SCALE * this.dpr)
-    const make = (gray: boolean) => {
-      const c = document.createElement('canvas')
-      c.width = px
-      c.height = px
-      const g = c.getContext('2d')
-      if (!g) return null
-      roundedRect(g, 0, 0, px, px, px * 0.3)
-      g.clip()
-      g.drawImage(a.img, 0, 0, px, px)
-      if (gray) {
-        g.globalCompositeOperation = 'saturation'
-        g.fillStyle = '#808080'
-        g.fillRect(0, 0, px, px)
-        g.globalCompositeOperation = 'source-over'
-        g.fillStyle = 'rgba(255,255,255,.18)'
-        g.fillRect(0, 0, px, px)
-      }
-      return c
-    }
-    a.sprite = make(false)
-    a.gray = make(true)
   }
 
   private setPose(a: Actor, pose: Pose, ms: number) {
@@ -399,7 +352,7 @@ export class StageEngine {
   /** Slots alternate left and right of the mark, outward and up a smile-shaped arc, smaller and fainter. */
   private layout(jump: boolean) {
     const { k, ground, logo, cx, slots } = this.geometry()
-    const spread = [logo * 0.5 + 50, logo * 0.5 + 124, logo * 0.5 + 194]
+    const spread = [logo * 0.5 + 52, logo * 0.5 + 132, logo * 0.5 + 208]
     const sizes = [56, 46, 38]
     const order = [...this.actors.values()].filter((a) => !a.leaving)
     const hero = this.hero()
@@ -475,6 +428,12 @@ export class StageEngine {
     this.raf = requestAnimationFrame(this.frame)
   }
 
+  private ghostCount() {
+    let n = 0
+    for (const a of this.actors.values()) if (a.spec.ghost && !a.leaving) n++
+    return Math.max(1, n)
+  }
+
   private anyRunning() {
     for (const a of this.actors.values()) if (a.spec.state === 'running') return true
     return false
@@ -511,6 +470,7 @@ export class StageEngine {
       if (a.pose !== 'rest' && t > a.poseUntil) a.pose = a.spec.state === 'offline' ? 'sleep' : 'rest'
       if (a.pose === 'rest' && a.spec.state === 'offline') a.pose = 'sleep'
       if (a.pose === 'sleep' && a.spec.state !== 'offline') a.pose = 'rest'
+      if (a.spec.ghost) a.pose = a.lit.to > 0.5 ? 'wave' : 'sleep'
       const [lx, ly, rx, ry] = HAND_REST[a.pose]
       const wave = a.pose === 'wave' ? Math.sin(t / 95) * 0.11 : 0
       const work = a.spec.state === 'running' ? Math.sin(t / 120 + a.phase) * 0.05 : 0
@@ -522,7 +482,8 @@ export class StageEngine {
         a.pose === 'dash' ? 0.28 : a.spec.state === 'running' ? 0.07 : a.spec.state === 'offline' ? 0.05 : 0
       for (const s of [a.x, a.y, a.size, a.alpha, a.tilt, a.squash, a.hx[0], a.hx[1], a.hy[0], a.hy[1]])
         step(s, dt)
-      a.lit.to = a.hover ? 1 : 0
+      // 零 Bot: the empty places light up one after another, inviting the first bot in.
+      a.lit.to = a.hover || (a.spec.ghost && a.slot === Math.floor(t / 2600) % this.ghostCount()) ? 1 : 0
       step(a.lit, dt)
       if (a.jy > 0 || a.jv !== 0) {
         a.jv -= GRAVITY * dt
@@ -718,8 +679,8 @@ export class StageEngine {
     const bob = this.o.reduced || off ? 0 : Math.sin((t / 1000) * ((Math.PI * 2) / tempo) + a.phase) * 1.6
     const ground = a.y.x
     const feet = ground - 1
-    const bodyBottom = feet - size * 0.18 - a.jy + bob
-    const cy = bodyBottom - size / 2
+    const bodyBottom = feet - size * 0.1 - a.jy + bob
+    const cy = bodyBottom - size * 0.51
     const alpha = Math.max(0, Math.min(1, a.alpha.x))
     const sq = a.squash.x
     const sx = 1 + (1 - sq) * 0.7
@@ -745,21 +706,6 @@ export class StageEngine {
     ctx.rotate(a.tilt.x)
     ctx.scale(sx, sq)
 
-    // Feet: two white ovals, stepping while it works.
-    const step = a.spec.state === 'running' ? Math.sin(t / 110 + a.phase) * size * 0.03 : 0
-    ctx.fillStyle = '#fff'
-    ctx.strokeStyle = 'rgba(0,0,0,.08)'
-    ctx.lineWidth = 0.8
-    for (const [fx, fy] of [
-      [-0.2, step],
-      [0.2, -step],
-    ] as const) {
-      ctx.beginPath()
-      ctx.ellipse(fx * size, size * 0.12 + fy + a.jy * 0.04, size * 0.13, size * 0.075, 0, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
-    }
-
     if (a.pose === 'dash' && t - a.dashAt < 300) {
       const k = 1 - (t - a.dashAt) / 300
       ctx.strokeStyle = a.spec.tint
@@ -767,57 +713,54 @@ export class StageEngine {
       ctx.lineWidth = 1.6
       for (let i = 0; i < 3; i++) {
         ctx.globalAlpha = alpha * k * 0.8
-        const y = -size * (0.25 + i * 0.22)
+        const y = -size * (0.3 + i * 0.22)
         ctx.beginPath()
-        ctx.moveTo(-size * 0.62, y)
-        ctx.lineTo(-size * (0.62 + 0.4 * k + i * 0.06), y + size * 0.05)
+        ctx.moveTo(-size * 0.7, y)
+        ctx.lineTo(-size * (0.7 + 0.4 * k + i * 0.06), y)
         ctx.stroke()
       }
       ctx.globalAlpha = alpha
     }
 
-    if (a.spec.ghost) {
-      this.drawGhost(a, size)
-      ctx.restore()
-      ctx.globalAlpha = 1
-      return
+    // A lit empty place cross-fades into the agent it stands for, waving.
+    const lit = a.spec.ghost ? Math.max(0, Math.min(1, a.lit.x)) : 1
+    if (a.spec.ghost && lit < 1) {
+      ctx.globalAlpha = alpha * (1 - lit)
+      drawGhostFigure(ctx, size, this.colors.ghost)
+      ctx.globalAlpha = alpha * lit
     }
-    const sprite = off ? a.gray : a.sprite
-    if (sprite) ctx.drawImage(sprite, -size / 2, -size, size, size)
-    else {
-      ctx.fillStyle = a.spec.tint
-      roundedRect(ctx, -size / 2, -size, size, size, size * 0.3)
-      ctx.fill()
+    const pose: FigurePose = {
+      size,
+      kind: a.spec.kind,
+      offline: off && !a.spec.ghost,
+      face: a.spec.ghost ? 'happy' : this.faceOf(a, t),
+      blink: this.o.reduced ? 0 : blinkAt(t, a.phase),
+      hands: [a.hx[0].x, a.hy[0].x, a.hx[1].x, a.hy[1].x],
+      step: a.spec.state === 'running' ? Math.sin(t / 110 + a.phase) * 0.03 : 0,
+      rim: this.colors.rim,
     }
-
-    // Gloves float beside the body, the hero's hands carrying the pose.
-    ctx.fillStyle = '#fff'
-    ctx.strokeStyle = 'rgba(0,0,0,.1)'
-    for (let i = 0; i < 2; i++) {
-      ctx.beginPath()
-      ctx.arc(
-        (a.hx[i] as Spring).x * size,
-        -size * 0.5 + (a.hy[i] as Spring).x * size,
-        size * 0.12,
-        0,
-        Math.PI * 2,
-      )
-      ctx.fill()
-      ctx.stroke()
-    }
+    const fade = alpha * lit
+    if (fade > 0.99) drawFigure(ctx, pose)
+    else if (fade > 0.01) this.faded(fade, a.x.x, bodyBottom, size, () => drawFigure(this.scratchCtx(), pose))
     ctx.restore()
 
     if (a.spec.state === 'running') {
       ctx.strokeStyle = a.spec.tint
       ctx.lineWidth = 1.8
       ctx.lineCap = 'round'
+      const r = Math.max(4, size * 0.11)
+      const ry = cy - size * 0.51 - r - 6
+      ctx.strokeStyle = this.colors.ghost
       ctx.beginPath()
-      const r = Math.max(3.5, size * 0.1)
+      ctx.arc(a.x.x, ry, r, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.strokeStyle = a.spec.tint
+      ctx.beginPath()
       const start = (t / 1000) * 5.5
-      ctx.arc(a.x.x, cy - size / 2 - r - 6, r, start, start + Math.PI * 1.3)
+      ctx.arc(a.x.x, ry, r, start, start + Math.PI * 1.3)
       ctx.stroke()
     }
-    if (off && !this.o.reduced) {
+    if (off && !this.o.reduced && a.lit.x < 0.5) {
       ctx.fillStyle = this.colors.label
       for (let k = 0; k < 2; k++) {
         const p = (t / 2600 + a.phase + k * 0.5) % 1
@@ -829,36 +772,47 @@ export class StageEngine {
     ctx.globalAlpha = 1
   }
 
-  private drawGhost(a: Actor, size: number) {
-    const ctx = this.ctx
-    const lit = a.lit.x
-    roundedRect(ctx, -size / 2, -size, size, size, size * 0.3)
-    if (lit > 0.01) {
-      ctx.globalAlpha = lit
-      ctx.fillStyle = a.spec.tint
-      ctx.fill()
-      ctx.globalAlpha = 1
+  /** The face follows what it is doing: eyes squeezed shut mid-air, set brows on the dash, an "o" when catching. */
+  private faceOf(a: Actor, t: number): Face {
+    if (a.spec.state === 'offline') return 'sleep'
+    if (a.pose === 'dash') return 'focus'
+    if (a.pose === 'carry') return 'o'
+    if (a.jy > 10 || (a.pose === 'wave' && t < a.poseUntil)) return 'happy'
+    return 'smile'
+  }
+
+  private scratch: HTMLCanvasElement | null = null
+  private scratchCtx() {
+    if (!this.scratch) this.scratch = document.createElement('canvas')
+    const c = this.scratch
+    if (c.width !== this.canvas.width || c.height !== this.canvas.height) {
+      c.width = this.canvas.width
+      c.height = this.canvas.height
     }
-    ctx.setLineDash([3, 3])
-    ctx.lineWidth = 1.2
-    ctx.strokeStyle = this.colors.ghost
-    ctx.stroke()
-    ctx.setLineDash([])
-    // Closed eyes until pointed at, then open and round.
-    ctx.fillStyle = lit > 0.5 ? '#fff' : this.colors.ghost
-    ctx.strokeStyle = ctx.fillStyle
-    ctx.lineWidth = 1.4
-    ctx.lineCap = 'round'
-    for (const ex of [-0.16, 0.16]) {
-      ctx.beginPath()
-      if (lit > 0.5) ctx.arc(ex * size, -size * 0.55, size * 0.055, 0, Math.PI * 2)
-      else {
-        ctx.moveTo((ex - 0.06) * size, -size * 0.53)
-        ctx.quadraticCurveTo(ex * size, -size * 0.49, (ex + 0.06) * size, -size * 0.53)
-      }
-      if (lit > 0.5) ctx.fill()
-      else ctx.stroke()
-    }
+    return c.getContext('2d') as CanvasRenderingContext2D
+  }
+
+  /**
+   * A see-through figure is drawn opaque on a scratch canvas, then copied at `alpha`: drawn straight with alpha, its
+   * arms would show through the body where they overlap.
+   */
+  private faded(alpha: number, x: number, bottom: number, size: number, draw: () => void) {
+    const g = this.scratchCtx()
+    const d = this.dpr
+    const x0 = Math.max(0, Math.floor((x - size * 1.3) * d))
+    const y0 = Math.max(0, Math.floor((bottom - size * 1.7) * d))
+    const w = Math.ceil(size * 2.6 * d)
+    const h = Math.ceil(size * 2.1 * d)
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.clearRect(x0, y0, w, h)
+    g.setTransform(this.ctx.getTransform())
+    g.globalAlpha = 1
+    draw()
+    this.ctx.save()
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0)
+    this.ctx.globalAlpha = alpha
+    this.ctx.drawImage(this.scratch as HTMLCanvasElement, x0, y0, w, h, x0, y0, w, h)
+    this.ctx.restore()
   }
 
   private drawParticles() {
@@ -884,7 +838,7 @@ export class StageEngine {
       this.boxes.push({
         id: a.spec.id,
         x: a.x.x,
-        y: a.y.x - size * 0.18 - size / 2 - a.jy,
+        y: a.y.x - size * 0.1 - size * 0.51 - a.jy,
         size,
         shown: t >= a.enterAt && a.alpha.to > 0.05,
       })

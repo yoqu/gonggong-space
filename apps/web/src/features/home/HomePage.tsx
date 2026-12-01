@@ -1,4 +1,4 @@
-import { AGENT_META, type BotDto, type GroupDto, type MessageDto } from '@gonggong/protocol'
+import type { BotDto, GroupDto, MessageDto } from '@gonggong/protocol'
 import { type FormEvent, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
@@ -8,7 +8,6 @@ import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { toastError } from '../../lib/errors'
 import { Button, Composer, Icon } from '../../ui'
-import { avatarSrc, botFace, faceOf, ROLES } from '../bots/avatars'
 import { MessageComposer, uuid } from '../chat/MessageComposer'
 import { postMessage } from '../chat/pending'
 import { ThreadView } from '../chat/ThreadView'
@@ -24,6 +23,7 @@ import {
   targetForBot,
   targetKey,
 } from './resolve'
+import { bodyColor } from './stage/figure'
 import { Stage, type StageActor, type StageHandle } from './stage/Stage'
 import './home.css'
 
@@ -48,8 +48,8 @@ function useActors(available: BotDto[], meId: string, ghost: boolean): StageActo
     if (ghost)
       return GHOSTS.map((k) => ({
         id: `ghost:${k}`,
-        src: '',
-        tint: AGENT_META[k].color.to,
+        kind: k,
+        tint: bodyColor(k),
         state: 'offline' as const,
         pickable: false,
         ghost: true,
@@ -58,8 +58,8 @@ function useActors(available: BotDto[], meId: string, ghost: boolean): StageActo
       .slice(0, STAGE_MAX)
       .map((b) => ({
         id: b.id,
-        src: botFace(b),
-        tint: ROLES[faceOf(b)].to,
+        kind: b.agentKind,
+        tint: bodyColor(b.agentKind),
         state: stateOf(b),
         pickable: true,
         label: b.name,
@@ -68,8 +68,8 @@ function useActors(available: BotDto[], meId: string, ghost: boolean): StageActo
     if (list.length && list.length < 3)
       list.push({
         id: 'role-gong',
-        src: avatarSrc('role-gong'),
-        tint: ROLES['role-gong'].to,
+        kind: 'gong',
+        tint: bodyColor('gong'),
         state: 'online',
         pickable: false,
       })
