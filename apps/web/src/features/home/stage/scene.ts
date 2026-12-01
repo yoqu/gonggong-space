@@ -156,7 +156,12 @@ export class StageEngine {
 
   constructor(
     private canvas: HTMLCanvasElement,
-    private o: { reduced: boolean; onLayout?: (boxes: ActorBox[]) => void },
+    private o: {
+      reduced: boolean
+      onLayout?: (boxes: ActorBox[]) => void
+      /** Where the mark's eyes look this frame, -1..1 on each axis: the wordmark's pupil follows. */
+      onLook?: (x: number, y: number) => void
+    },
   ) {
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('2d canvas unavailable')
@@ -595,6 +600,12 @@ export class StageEngine {
     for (const a of list) if (front(a)) this.drawActor(a, t)
     this.drawParticles()
     this.report(t)
+    const [ex, ey] = EYES[0] as [number, number]
+    const [rx, ry] = PUPIL_REST[0] as [number, number]
+    this.o.onLook?.(
+      (this.logo.px[0].x - (ex - rx)) / PUPIL_TRAVEL,
+      (this.logo.py[0].x - (ey - ry)) / PUPIL_TRAVEL,
+    )
   }
 
   private drawGlow() {

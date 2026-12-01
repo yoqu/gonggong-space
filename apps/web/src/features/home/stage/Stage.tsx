@@ -1,6 +1,7 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { prefersReducedMotion } from '../../../lib/motion'
 import { type ActorBox, type ActorSpec, StageEngine } from './scene'
+import { PUPIL, Wordmark } from './Wordmark'
 
 export interface StageHandle {
   keystroke: (caret: number) => void
@@ -15,8 +16,8 @@ export interface StageActor extends ActorSpec {
   detail?: string
 }
 
-const HEIGHT = 176
-const HEIGHT_NARROW = 132
+const HEIGHT = 204
+const HEIGHT_NARROW = 156
 
 function readColors() {
   const css = getComputedStyle(document.documentElement)
@@ -51,13 +52,19 @@ export const Stage = forwardRef<
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const engine = useRef<StageEngine | null>(null)
+  const pupil = useRef<SVGCircleElement>(null)
+  /** Bumped on each send: the wordmark's sparks flash with the hero's dash. */
+  const [flash, setFlash] = useState(0)
 
   useImperativeHandle(
     ref,
     () => ({
       keystroke: (c) => engine.current?.keystroke(c),
       carry: (on) => engine.current?.carry(on),
-      send: () => engine.current?.send(),
+      send: () => {
+        engine.current?.send()
+        setFlash((n) => n + 1)
+      },
       celebrate: (id) => engine.current?.celebrate(id),
     }),
     [],
@@ -81,7 +88,13 @@ export const Stage = forwardRef<
     }
     let e: StageEngine
     try {
-      e = new StageEngine(el, { reduced: prefersReducedMotion(), onLayout: place })
+      const look = (x: number, y: number) => {
+        pupil.current?.setAttribute(
+          'transform',
+          `translate(${(x * PUPIL.dx).toFixed(1)} ${(y * PUPIL.dy).toFixed(1)})`,
+        )
+      }
+      e = new StageEngine(el, { reduced: prefersReducedMotion(), onLayout: place, onLook: look })
     } catch {
       // No 2d context (jsdom): the stage is decoration, the page works without it.
       return
@@ -145,6 +158,7 @@ export const Stage = forwardRef<
       <div className="home-stage__canvas" aria-hidden="true">
         <canvas ref={canvas} />
       </div>
+      <Wordmark ref={pupil} flash={flash} />
       <div ref={layer} className="home-stage__layer">
         {actors
           .filter((a) => a.pickable)

@@ -18,7 +18,7 @@
 
 .home-stage {
   position: relative;
-  height: 176px;
+  height: 204px;
   margin: 0 calc(var(--space-20) * -1);
 }
 .home-stage__canvas,
@@ -330,10 +330,127 @@
 
 @media (max-width: 519px) {
   .home-stage {
-    height: 132px;
+    height: 156px;
   }
   .home__title {
     font-size: var(--text-title-2-size);
     line-height: var(--text-title-2-line);
+  }
+}
+
+/* 「共工空间」: written stroke by stroke after the two g's pop in, then the orbit and sparks. */
+.home-wordmark {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  translate: -50% 0;
+  width: 188px;
+  height: auto;
+  overflow: visible;
+  pointer-events: none;
+}
+.home-wordmark__stroke.is-blue {
+  stroke: var(--brand-blue);
+}
+.home-wordmark__stroke.is-amber {
+  stroke: var(--brand-amber);
+}
+.home-wordmark .is-blue:not(.home-wordmark__stroke) {
+  fill: var(--brand-blue);
+}
+.home-wordmark .is-amber:not(.home-wordmark__stroke) {
+  fill: var(--brand-amber);
+}
+.home-wordmark__stroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: home-write 420ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+}
+.home-wordmark__orbit path {
+  stroke: color-mix(in srgb, var(--brand-blue) 70%, transparent);
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: home-write 900ms cubic-bezier(0.3, 0, 0.1, 1) 900ms both;
+}
+.home-wordmark__orbit path + path {
+  animation-delay: 1000ms;
+}
+.home-wordmark__pupil {
+  fill: var(--brand-amber);
+  animation: ui-fade-in var(--fade-in) 1100ms both;
+}
+.home-wordmark__spark,
+.home-wordmark__dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation:
+    home-spark-in var(--spring-bouncy) 1500ms both,
+    home-twinkle 6.4s ease-in-out 2600ms infinite;
+}
+.home-wordmark__spark + .home-wordmark__spark {
+  animation-delay: 1620ms, 4200ms;
+}
+.home-wordmark__dot {
+  animation-delay: 1700ms, 3400ms;
+}
+.home-wordmark__dot + .home-wordmark__dot {
+  animation-delay: 1780ms, 5000ms;
+}
+.home-wordmark__sparks[data-flash] .home-wordmark__spark,
+.home-wordmark__sparks[data-flash] .home-wordmark__dot {
+  animation: home-spark-flash var(--spring-bouncy) both;
+}
+/* Hidden until its turn: a round cap would show a dot at the start of an unwritten stroke. */
+@keyframes home-write {
+  from {
+    opacity: 0;
+  }
+  1% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+@keyframes home-spark-in {
+  from {
+    opacity: 0;
+    scale: 0.2;
+  }
+}
+@keyframes home-twinkle {
+  0%,
+  86%,
+  100% {
+    scale: 1;
+    rotate: 0deg;
+  }
+  92% {
+    scale: 1.35;
+    rotate: 45deg;
+  }
+}
+@keyframes home-spark-flash {
+  40% {
+    scale: 1.6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-wordmark__stroke,
+  .home-wordmark__orbit path {
+    stroke-dashoffset: 0;
+    animation: none;
+  }
+  .home-wordmark__spark,
+  .home-wordmark__dot,
+  .home-wordmark__pupil {
+    animation: none;
+  }
+}
+@media (max-width: 519px) {
+  .home-wordmark {
+    top: 8px;
+    width: 136px;
   }
 }
