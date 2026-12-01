@@ -116,10 +116,23 @@
 .home-card .composer {
   padding: 0;
 }
+/* The one place to start work: a roomier box than a chat's, three lines tall before any typing. */
 .home-card .pn-composer {
+  gap: var(--space-10);
+  padding: var(--space-16) var(--space-16) var(--space-10) var(--space-20);
+  border-radius: 22px;
+  --composer-font-size: 15px;
   box-shadow:
     inset 0 0 0 1px var(--control-stroke),
     0 2px 12px rgba(0, 0, 0, 0.06);
+}
+.home-card .pn-composer textarea {
+  min-height: 66px;
+}
+/* The mention mirror behind the input must keep the textarea's line height to the pixel. */
+.home-card .pn-composer textarea,
+.home-card .pn-composer__mirror {
+  line-height: 22px;
 }
 .home-card .pn-composer:focus-within {
   box-shadow:
@@ -329,6 +342,9 @@
 }
 
 @media (max-width: 519px) {
+  .home-card .pn-composer textarea {
+    min-height: 44px;
+  }
   .home-stage {
     height: 156px;
   }
