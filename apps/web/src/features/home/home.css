@@ -236,7 +236,6 @@
   padding: 0 var(--space-6);
   font-size: 11px;
   color: var(--label-secondary);
-  animation: ui-fade-in var(--fade-in) both;
 }
 .home-shelf__mode {
   margin-left: auto;
@@ -323,14 +322,27 @@
 }
 
 /* After a send the stage and title rise and fade, then the thread takes their place. */
+.home[data-leaving],
+.home[data-leaving] .home-stage__actor {
+  pointer-events: none;
+}
 .home[data-leaving] .home-stage,
-.home[data-leaving] .home-stage__canvas,
 .home[data-leaving] .home__title,
 .home[data-leaving] .home__recent {
   animation:
     ui-exit var(--spring-snappy) 120ms forwards,
     ui-fade-out var(--fade-out) 190ms forwards;
-  --exit-y: -12px;
+  --exit-y: -8px;
+}
+/* The figures dash off on their own: the canvas only fades, so the asked bot leaves from the shelf's edge. A name
+   tag the dash slid under the pointer goes with it. */
+.home[data-leaving] .home-stage__canvas,
+.home[data-leaving] .home-stage__layer {
+  animation: ui-fade-out var(--fade-out) 190ms forwards;
+}
+/* The composer stays put while the stage folds, then fades just as the thread arrives, so nothing is cut. */
+.home[data-leaving] .home-card {
+  animation: ui-fade-out var(--fade-out) 230ms forwards;
 }
 
 .home--focus {
@@ -339,6 +351,9 @@
 .home--focus .pn-threadpanel {
   width: min(820px, 100%);
   margin: 0 auto;
+  animation: ui-fade-in var(--fade-in) both;
+}
+.home--focus[data-arrived] .pn-threadpanel {
   animation:
     ui-fade-in var(--fade-in) both,
     ui-enter var(--spring-smooth) both;
@@ -366,6 +381,8 @@
 }
 .home-guide__prompt {
   align-self: stretch;
+  /* Two lines from the start: the sentence arriving does not push the card taller. */
+  min-height: calc(18px * 2 + var(--space-8) * 2);
   padding: var(--space-8) var(--space-10);
   border-radius: var(--radius-field);
   background: var(--group-bg);
@@ -385,6 +402,9 @@
 @media (max-width: 519px) {
   .home-card .pn-composer textarea {
     min-height: 44px;
+  }
+  .home-card__pending {
+    height: 138px;
   }
   .home-stage {
     height: 156px;
@@ -519,6 +539,10 @@
   max-height: min(420px, 60vh);
   margin: calc(var(--space-6) * -1);
 }
+.home-picker:has(> .home-picker__search-row) {
+  /* Opened upwards: a list shrinking under the typing would drag the search field down with it. */
+  height: min(420px, 60vh);
+}
 .home-picker__search {
   display: flex;
   margin: var(--space-4) var(--space-4) var(--space-6);
@@ -591,6 +615,7 @@
   color: inherit;
 }
 .home-picker__empty {
+  animation: ui-fade-in var(--fade-in) both;
   padding: var(--space-16);
   text-align: center;
   font-size: 12px;
@@ -626,7 +651,8 @@
 }
 /* The composer's place until a first DM exists: same size and words, so nothing jumps when the real one arrives. */
 .home-card__pending {
-  height: 128px;
+  /* The real composer's height to the pixel (measured: 130, 138 on a phone where its toolbar is taller). */
+  height: 130px;
   border-radius: var(--radius-bubble);
   box-shadow:
     inset 0 0 0 1px var(--control-stroke),
@@ -645,4 +671,24 @@
 }
 .home-card__pending[aria-busy="true"] {
   cursor: progress;
+}
+
+/* A later visit (back from a thread, from another page): the page is already in place and fades in as one. */
+.home[data-settled] .home__center {
+  animation: ui-fade-in var(--fade-in) both;
+}
+.home[data-settled] :is(.home__title, .home-card, .home__recent-item) {
+  animation: none;
+}
+.home .home__title.ui-fade-swap {
+  animation: ui-fade-in var(--fade-in) both;
+}
+.home[data-settled] .home-wordmark__stroke,
+.home[data-settled] .home-wordmark__orbit path,
+.home[data-settled] .home-wordmark__pupil {
+  stroke-dashoffset: 0;
+  animation: none;
+}
+.home[data-settled] .home-wordmark__sparks:not([data-flash]) :is(.home-wordmark__spark, .home-wordmark__dot) {
+  animation-name: none, home-twinkle;
 }

@@ -6,7 +6,9 @@ import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
+import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
+import { prefersReducedMotion } from '../../lib/motion'
 import { Button, Icon } from '../../ui'
 import { MessageComposer } from '../chat/MessageComposer'
 import { ThreadView } from '../chat/ThreadView'
@@ -22,6 +24,25 @@ const STAGE_MAX = 6
 /** How long the stage takes to fold away after a send, before the thread takes its place. */
 const LEAVE_MS = 340
 const GHOSTS = ['claude', 'codex', 'gemini', 'antigravity'] as const
+const INTRO_KEY = 'gg.home.intro'
+
+/**
+ * The stage's entrance (the logo writing itself, the figures hopping in) plays on the first visit of a session only:
+ * coming back from a thread or another page finds everything in place. A second mount right after the first (React's
+ * strict mode) still counts as the first.
+ */
+function useIntro(away: boolean) {
+  const [intro, setIntro] = useState(() => {
+    const now = Date.now()
+    const at = Number(sessionStorage.getItem(INTRO_KEY)) || 0
+    if (at && now - at > 1000) return false
+    if (!at) sessionStorage.setItem(INTRO_KEY, String(now))
+    return true
+  })
+  // A thread opened in place: coming back from it is a later visit too.
+  if (away && intro) setIntro(false)
+  return intro
+}
 
 const stateOf = (b: BotDto): StageActor['state'] =>
   b.presence === 'running' ? 'running' : b.presence === 'online' ? 'online' : 'offline'
@@ -106,6 +127,10 @@ export function HomePage({
   useFirstDm(target, wantDm)
   const stage = useRef<StageHandle>(null)
   const pageRef = useRef<HTMLDivElement>(null)
+  const leave = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(leave.current), [])
+  const intro = useIntro(!!(focusGroup && focusRoot))
+  const firstTitle = useRef<string | null>(null)
 
   const thread = !!target.bot && !(target.group && memory.main.includes(target.group.id))
   const pick = (next: HomeTarget, extra: Partial<HomeMemory> = {}) =>
@@ -124,7 +149,12 @@ export function HomePage({
     pick(next)
   }
 
-  const openFocus = (groupId: string, rootId: string) => setParams({ g: groupId, t: rootId })
+  /** The thread was opened from here (a send, 最近继续): it rises into place; opened by its link, it only fades. */
+  const arrived = useRef(false)
+  const openFocus = (groupId: string, rootId: string) => {
+    arrived.current = true
+    setParams({ g: groupId, t: rootId })
+  }
   const closeFocus = () => setParams({})
 
   const sent = (group: GroupDto, m: MessageDto) => {
@@ -141,10 +171,16 @@ export function HomePage({
     stage.current?.send()
     if (!inThread) return navigate(`/g/${group.id}`)
     setLeaving(true)
-    setTimeout(() => {
-      setLeaving(false)
-      openFocus(group.id, m.id)
-    }, LEAVE_MS)
+    // The composer fades with the page: nothing more is typed or sent into it on the way out.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    clearTimeout(leave.current)
+    leave.current = setTimeout(
+      () => {
+        setLeaving(false)
+        openFocus(group.id, m.id)
+      },
+      prefersReducedMotion() ? 0 : LEAVE_MS,
+    )
   }
 
   const typed = (e: FormEvent<HTMLDivElement>) => {
@@ -153,9 +189,10 @@ export function HomePage({
     stage.current?.keystroke(el.value.length ? (el.selectionStart ?? 0) / Math.max(40, el.value.length) : 0.5)
   }
 
-  if (focusGroup && focusRoot)
+  if (focusGroup && focusRoot) {
+    firstTitle.current = null
     return (
-      <div className="home home--focus" data-testid="home-focus">
+      <div className="home home--focus" data-arrived={arrived.current || undefined} data-testid="home-focus">
         <ThreadView
           key={focusRoot}
           group={focusGroup}
@@ -177,6 +214,7 @@ export function HomePage({
         />
       </div>
     )
+  }
 
   const machine = machines.find((m) => m.ownerId === meId) ?? null
   const title = ghost
@@ -191,6 +229,9 @@ export function HomePage({
         ? t('在 {group} 里让 {bot} 做什么？', { group: target.group.name, bot: target.bot.name })
         : t('今天让 {bot} 做什么？', { bot: target.bot.name })
   const recents = memory.recent.filter((r) => groups.some((g) => g.id === r.groupId))
+  firstTitle.current ??= title
+  // Only the title the page opened with comes in with the page; a new chat or bot just swaps the words.
+  const titleSwap = title !== firstTitle.current
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: a drop anywhere attaches to the composer (its own handler); this only animates
@@ -198,6 +239,7 @@ export function HomePage({
       ref={pageRef}
       className="home"
       data-leaving={leaving || undefined}
+      data-settled={!intro || undefined}
       data-testid="home"
       onDragEnter={() => stage.current?.carry(true)}
       onDragLeave={(e) => {
@@ -211,9 +253,10 @@ export function HomePage({
           actors={actors}
           heroId={target.bot?.id ?? null}
           focused={focused}
+          intro={intro}
           onPick={(id) => (id === target.bot?.id ? setMenu('bot') : pickBot(id))}
         >
-          <h1 className="home__title" key={title}>
+          <h1 className={cx('home__title', titleSwap && 'ui-fade-swap')} key={title}>
             {title}
           </h1>
           {ghost ? (

@@ -109,8 +109,9 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeSocket)
   Element.prototype.scrollIntoView = vi.fn()
   useSession.setState({ user: me, status: 'ready' })
-  useWorkspace.setState({ groups: [], bots: [], machines: [], activeGroupId: null })
+  useWorkspace.setState({ groups: [], bots: [], machines: [], activeGroupId: null, loaded: false })
   localStorage.clear()
+  sessionStorage.clear()
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -142,6 +143,8 @@ describe('主页', () => {
     )
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?g=g1&t=m9'))
     const focus = await screen.findByTestId('home-focus')
+    // Opened from here: it rises into place.
+    expect(focus.dataset.arrived).toBe('true')
     expect(within(focus).getByRole('button', { name: '新对话' })).toBeTruthy()
     expect(within(focus).getByRole('button', { name: /在群里查看/ })).toBeTruthy()
     expect(loadMemory('u1')).toMatchObject({
@@ -241,5 +244,88 @@ describe('主页', () => {
       await screen.findByRole('heading', { name: '在 麓客+服务监控告警 里让 小王的 Claude 做什么？' }),
     ).toBeTruthy()
     expect(loadMemory('u1').groupId).toBe('gx')
+  })
+  it('plays its entrance once a visit; back from a thread or on a new target it only fades', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const sent = msg({ body: '@小王的 Claude 查下报错', mentions: ['b1'] })
+    mockApi(
+      routes([group({}), group({ id: 'g2', name: '发版' })], [bot({})], {
+        'POST /groups/g1/messages': () => sent,
+        'GET /messages/m9/thread': () => ({
+          root: sent,
+          replies: [],
+          runs: [],
+          state: {
+            rootId: 'm9',
+            groupId: 'g1',
+            following: true,
+            lastReadSeq: 9,
+            unread: 0,
+            mentioned: false,
+          },
+        }),
+      }),
+    )
+    renderAt('/')
+    const first = await screen.findByRole('heading', { name: '在 退款 里让 小王的 Claude 做什么？' })
+    expect(screen.getByTestId('home').dataset.settled).toBeUndefined()
+    expect(first.classList.contains('ui-fade-swap')).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: '选择会话' }))
+    fireEvent.click(await screen.findByRole('option', { name: /发版/ }))
+    const swapped = await screen.findByRole('heading', { name: '在 发版 里让 小王的 Claude 做什么？' })
+    expect(swapped.classList.contains('ui-fade-swap')).toBe(true)
+
+    // Past the entrance: a later visit (here, 新对话 from a thread) finds everything already in place.
+    vi.advanceTimersByTime(5000)
+    fireEvent.click(screen.getByRole('button', { name: '选择会话' }))
+    fireEvent.click(await screen.findByRole('option', { name: /退款/ }))
+    const box = screen.getByPlaceholderText('输入任务，发给 @小王的 Claude') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: '查下报错' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    fireEvent.click(within(await screen.findByTestId('home-focus')).getByRole('button', { name: '新对话' }))
+    const back = await screen.findByTestId('home')
+    expect(back.dataset.settled).toBe('true')
+    // The page fades in as one; the title does not swap on its own.
+    expect(
+      screen
+        .getByRole('heading', { name: '在 退款 里让 小王的 Claude 做什么？' })
+        .classList.contains('ui-fade-swap'),
+    ).toBe(false)
+    vi.useRealTimers()
+  })
+  it('animates only what changes here: a thread opened by its link fades in, a new default star pops', async () => {
+    const root = msg({ body: '@小王的 Claude 查下报错', mentions: ['b1'] })
+    mockApi(
+      routes([group({})], [bot({})], {
+        'GET /messages/m9/thread': () => ({
+          root,
+          replies: [],
+          runs: [],
+          state: {
+            rootId: 'm9',
+            groupId: 'g1',
+            following: true,
+            lastReadSeq: 9,
+            unread: 0,
+            mentioned: false,
+          },
+        }),
+      }),
+    )
+    renderAt('/?g=g1&t=m9')
+    expect((await screen.findByTestId('home-focus')).dataset.arrived).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: '新对话' }))
+    const shelf = await screen.findByTestId('home-shelf')
+    expect(within(shelf).getByRole('button', { name: /话题/ }).querySelector('.ui-fade-swap')).toBeNull()
+    fireEvent.click(within(shelf).getByRole('button', { name: '选择 Bot' }))
+    fireEvent.click(await screen.findByRole('button', { name: '设为默认 Agent' }))
+    expect(shelf.querySelector('.home-shelf__pin')?.classList.contains('ui-pop-in')).toBe(true)
+    fireEvent.click(within(shelf).getByRole('button', { name: /话题/ }))
+    expect(
+      within(shelf)
+        .getByRole('button', { name: /群主线/ })
+        .querySelector('.ui-fade-swap'),
+    ).toBeTruthy()
   })
 })

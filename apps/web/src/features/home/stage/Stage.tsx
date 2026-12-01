@@ -53,11 +53,13 @@ export const Stage = forwardRef<
     actors: StageActor[]
     heroId: string | null
     focused: boolean
+    /** First visit this session: the logo writes itself and the figures hop in; later visits find them in place. */
+    intro: boolean
     onPick?: (id: string) => void
     /** The title and composer under the stage: the canvas overlays them so the asked bot can perch on the shelf. */
     children?: ReactNode
   }
->(function Stage({ actors, heroId, focused, onPick, children }, ref) {
+>(function Stage({ actors, heroId, focused, intro, onPick, children }, ref) {
   const box = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<HTMLDivElement>(null)
@@ -83,6 +85,7 @@ export const Stage = forwardRef<
     [],
   )
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the engine is made once; intro only decides how it starts
   useLayoutEffect(() => {
     const el = canvas.current
     const wrap = box.current
@@ -107,7 +110,7 @@ export const Stage = forwardRef<
           `translate(${(x * PUPIL.dx).toFixed(1)} ${(y * PUPIL.dy).toFixed(1)})`,
         )
       }
-      e = new StageEngine(el, { reduced: prefersReducedMotion(), onLayout: place, onLook: look })
+      e = new StageEngine(el, { reduced: prefersReducedMotion(), intro, onLayout: place, onLook: look })
     } catch {
       // No 2d context (jsdom): the stage is decoration, the page works without it.
       return

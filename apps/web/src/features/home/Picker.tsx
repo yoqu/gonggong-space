@@ -88,6 +88,7 @@ export function Picker({
           {items.length > SEARCH_FROM ? (
             // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys and Enter typed into the search field move the list
             <div
+              className="home-picker__search-row"
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault()

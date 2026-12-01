@@ -1,4 +1,5 @@
 import type { BotDto, GroupDto } from '@gonggong/protocol'
+import { useRef } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { Icon } from '../../ui'
@@ -22,6 +23,14 @@ function Dot({ bot }: { bot: BotDto }) {
 }
 
 export type ShelfMenu = 'chat' | 'bot' | null
+
+/** True once `value` differs from what the shelf mounted with: only a change made here animates, not what was there. */
+function useChanged(value: unknown) {
+  const first = useRef(value)
+  const changed = useRef(false)
+  if (value !== first.current) changed.current = true
+  return changed.current
+}
 
 /**
  * The strip on top of 主页's composer: which chat, which bot, and whether the task gets a thread of its own. It is the
@@ -61,6 +70,10 @@ export function ContextShelf({
   onThread: (on: boolean) => void
   onNewBot: () => void
 }) {
+  const offline = !!bot && !live(bot)
+  const pinChanged = useChanged(pinned)
+  const threadChanged = useChanged(thread)
+  const offlineChanged = useChanged(offline)
   const chats: PickItem[] = [
     ...groups
       .filter((g) => g.kind === 'dm')
@@ -135,7 +148,9 @@ export function ContextShelf({
               <span className="home-shelf__label">
                 <Dot bot={bot} />
                 {bot.name}
-                {pinned ? <Icon name="star" size={11} className="home-shelf__pin" /> : null}
+                {pinned ? (
+                  <Icon name="star" size={11} className={cx('home-shelf__pin', pinChanged && 'ui-pop-in')} />
+                ) : null}
               </span>
             ) : (
               <span className="home-shelf__label home-shelf__label--muted">{t('仅发群消息')}</span>
@@ -186,7 +201,11 @@ export function ContextShelf({
           </>
         )}
       />
-      {bot && !live(bot) ? <span className="home-shelf__note">{t('离线 · 上线后执行')}</span> : null}
+      {offline ? (
+        <span className={cx('home-shelf__note', offlineChanged && 'ui-fade-swap')}>
+          {t('离线 · 上线后执行')}
+        </span>
+      ) : null}
       {bot && group && group.kind !== 'dm' ? (
         <button
           type="button"
@@ -196,7 +215,9 @@ export function ContextShelf({
           onClick={() => onThread(!thread)}
         >
           <Icon name="thread" size={12} />
-          {thread ? t('话题#home') : t('群主线')}
+          <span key={String(thread)} className={threadChanged ? 'ui-fade-swap' : undefined}>
+            {thread ? t('话题#home') : t('群主线')}
+          </span>
         </button>
       ) : null}
     </div>

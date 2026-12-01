@@ -170,6 +170,8 @@ export class StageEngine {
     private canvas: HTMLCanvasElement,
     private o: {
       reduced: boolean
+      /** False on a later visit: the logo and the first figures are already in place, they only fade in. */
+      intro?: boolean
       onLayout?: (boxes: ActorBox[]) => void
       /** Where the mark's eyes look this frame, -1..1 on each axis: the wordmark's pupil follows. */
       onLook?: (x: number, y: number) => void
@@ -180,6 +182,10 @@ export class StageEngine {
     this.ctx = ctx
     for (const g of this.logo.g) g.to = 1
     this.logo.pupil.to = 1
+    if (o.intro === false) {
+      for (const g of this.logo.g) snap(g)
+      snap(this.logo.pupil)
+    }
     for (let i = 0; i < 24; i++)
       this.particles.push({ x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, color: '', r: 1 })
   }
@@ -223,6 +229,9 @@ export class StageEngine {
         a.size.to = a.size.x * 0.8
       }
     const fresh = this.actors.size === 0 || t - this.born < 600
+    const entrance = fresh && this.o.intro !== false
+    /** A later visit: the first figures are already standing in their places, shown with the page as it fades in. */
+    const placed: Actor[] = []
     let i = 0
     for (const spec of specs) {
       const a = this.actors.get(spec.id)
@@ -230,15 +239,22 @@ export class StageEngine {
         a.spec = spec
         a.leaving = false
         a.alpha.to = 1
-      } else this.add(spec, fresh ? t + 200 + 40 * i : t)
+      } else if (entrance) this.add(spec, t + 200 + 40 * i)
+      else if (fresh) placed.push(this.add(spec, t))
+      else this.add(spec, t)
       i++
     }
     const heroChanged = heroId !== this.heroId && this.heroId !== null
     this.heroId = heroId
     this.layout(false)
+    for (const a of placed) {
+      for (const s of [a.x, a.y, a.size, a.alpha]) snap(s)
+      a.jy = 0
+      a.jv = 0
+    }
     const hero = heroId ? this.actors.get(heroId) : undefined
     // On arrival the hero greets you once it has landed.
-    if (hero && fresh) this.setPose(hero, 'wave', hero.enterAt - t + 1800)
+    if (hero && entrance) this.setPose(hero, 'wave', hero.enterAt - t + 1800)
     if (hero && heroChanged) {
       if (hero.jv === 0) hero.jv = 340
       this.setPose(hero, 'wave', 1300)
