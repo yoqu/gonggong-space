@@ -186,7 +186,7 @@ describe('list_feishu_messages', () => {
     await w.mainApp()
     await w.bind()
     const me = await w.link()
-    t.feishu.history.set('omt_topic', [
+    t.feishu.history.set('om_root', [
       {
         messageId: 'om_reply',
         msgType: 'text',
@@ -198,8 +198,8 @@ describe('list_feishu_messages', () => {
         threadId: 'omt_topic',
       },
     ])
-    const out = await w.call({ thread: 'omt_topic' })
-    expect(out.text).toContain('话题 omt_topic 1 条')
+    const out = await w.call({ thread: 'om_root' })
+    expect(out.text).toContain('话题 om_root 1 条')
     expect(out.text).toContain('根消息 om_root，话题 omt_topic')
     expect(out.text).toContain('话题里的回复')
   })
