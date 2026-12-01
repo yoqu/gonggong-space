@@ -592,6 +592,18 @@ describe('message attachments and preview', () => {
     expect(screen.queryByRole('complementary', { name: '侧栏' })).toBeNull()
   })
 
+  it('keeps native right-click on a full-screen attachment image instead of opening the message menu', async () => {
+    mockApi()
+    renderChat()
+    const main = screen.getByRole('main')
+    fireEvent.click(await within(main).findByRole('button', { name: '查看大图 shot.png' }))
+    const lightbox = screen.getByRole('dialog', { name: 'shot.png' })
+    const img = within(lightbox).getByRole('img', { name: 'shot.png' })
+    const notPrevented = fireEvent.contextMenu(img)
+    expect(notPrevented).toBe(true)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
   it('plays audio right in the message, with the workbench and download at hand', async () => {
     mockApi()
     renderChat()

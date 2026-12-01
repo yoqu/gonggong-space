@@ -6,6 +6,7 @@ export default {
   适应窗口: 'Fit to window',
   上一张: 'Previous',
   下一张: 'Next',
+  复制图片: 'Copy image',
   没有项目: 'No items',
   操作: 'Actions',
   '：': ': ',

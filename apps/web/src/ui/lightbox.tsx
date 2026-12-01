@@ -10,9 +10,10 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '../i18n'
+import { copyImageWithToast } from '../lib/clipboard'
 import { cx } from '../lib/cx'
 import { motionTiming } from '../lib/motion'
-import { CloseButton } from './controls'
+import { Button, CloseButton } from './controls'
 import { Icon } from './icon'
 import { useEscape, useFocusTrap } from './overlay'
 import './lightbox.css'
@@ -200,6 +201,10 @@ export function Lightbox({
   }
   const goRef = useRef(go)
   goRef.current = go
+  const copyCurrentImage = (toastOnly = false) =>
+    void copyImageWithToast(item.src, img.current, { toastOnly })
+  const copyRef = useRef(copyCurrentImage)
+  copyRef.current = copyCurrentImage
   const paged = items.length > 1
   useEffect(() => {
     if (!paged) return
@@ -212,6 +217,12 @@ export function Lightbox({
   }, [paged, index])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
+        if (getSelection()?.toString()) return
+        e.preventDefault()
+        copyRef.current(true)
+        return
+      }
       const s = viewRef.current.s
       if (e.key === '+' || e.key === '=') zoomRef.current(s * STEP, undefined, undefined, 'discrete')
       else if (e.key === '-') zoomRef.current(s / STEP, undefined, undefined, 'discrete')
@@ -246,6 +257,8 @@ export function Lightbox({
     if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(p.clientY - from.y)) go(index + (dx < 0 ? 1 : -1))
   }
   const onPointerDown = (e: PointerEvent) => {
+    // Only the primary button/touch drags or pinches; right-click must leave the image free for the context menu.
+    if (e.button !== 0) return
     absorbFlyIn()
     e.currentTarget.setPointerCapture?.(e.pointerId)
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
@@ -296,6 +309,7 @@ export function Lightbox({
       tabIndex={-1}
       onTouchStart={paged ? onTouchStart : undefined}
       onTouchEnd={paged ? onTouchEnd : undefined}
+      onContextMenu={(e) => e.stopPropagation()}
     >
       <div className="ui-lightbox__scrim" onClick={close} aria-hidden="true" />
       <div className="ui-lightbox__bar">
@@ -332,6 +346,9 @@ export function Lightbox({
             <Icon name="plus" size={16} />
           </button>
         </div>
+        <Button size="small" onClick={() => copyCurrentImage()}>
+          {t('复制图片')}
+        </Button>
         {actions}
         <CloseButton onClick={close} />
       </div>

@@ -9,4 +9,6 @@ export default {
   '{n} 小时前': '{n} {n:hour|hours} ago',
   '{n} 天前': '{n} {n:day|days} ago',
   复制失败: 'Copy failed',
+  已复制图片: 'Image copied',
+  '复制失败，请右键图片复制': 'Copy failed. Right-click the image to copy it.',
 } satisfies Record<string, string>

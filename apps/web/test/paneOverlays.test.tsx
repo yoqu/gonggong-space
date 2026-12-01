@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AppFrame,
@@ -185,6 +186,20 @@ describe('ContextMenu', () => {
     expect(menu.isConnected).toBe(true)
     fireEvent.animationEnd(menu)
     expect(menu.isConnected).toBe(false)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('ignores contextmenu and menu keys from portaled overlays rendered inside it', () => {
+    render(
+      <ContextMenu items={SHARE}>
+        <button type="button">消息</button>
+        {createPortal(<img src="/a.png" alt="大图" />, document.body)}
+      </ContextMenu>,
+    )
+    const img = screen.getByRole('img', { name: '大图' })
+    expect(fireEvent.contextMenu(img)).toBe(true)
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.keyDown(img, { key: 'F10', shiftKey: true })
     expect(screen.queryByRole('menu')).toBeNull()
   })
 })

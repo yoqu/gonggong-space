@@ -30,6 +30,10 @@ interface Position {
 
 const EDGE = 8
 
+/** True when `target` lives inside `host`'s DOM subtree (false for React portals such as Lightbox or Dialog). */
+const inside = (host: HTMLElement, target: EventTarget | null) =>
+  target instanceof Node && host.contains(target)
+
 /**
  * Pane ContextMenu: right-click (or ⇧F10 / the menu key while focus is inside) opens a Menu at the pointer,
  * kept inside the viewport. Closes on select, Escape (refocusing where focus was), an outside press or window blur.
@@ -122,14 +126,17 @@ export function ContextMenu({
       className={cx('ui-ctx', className)}
       style={style}
       onPointerDown={(e) => {
+        if (!inside(e.currentTarget, e.target)) return
         touch.current = e.pointerType === 'touch'
       }}
       onContextMenu={(e) => {
+        if (!inside(e.currentTarget, e.target)) return
         if (nativeTouch && touch.current) return
         e.preventDefault()
         show(e.clientX, e.clientY, false)
       }}
       onKeyDown={(e) => {
+        if (!inside(e.currentTarget, e.target)) return
         // A touch laptop: after a finger tap the keyboard's contextmenu must not be left to the platform.
         touch.current = false
         if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return

@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageAttachments } from '../src/features/attachments/MessageAttachments'
-import { Lightbox } from '../src/ui'
+import { Lightbox, useToasts } from '../src/ui'
 
 const ITEMS = [
   { src: '/a.png', alt: 'a.png' },
@@ -131,6 +131,59 @@ describe('Lightbox', () => {
     fireEvent.keyDown(document, { key: 'ArrowRight' })
     const box = screen.getByRole('dialog', { name: 'two.png' })
     expect(within(box).getByRole('link', { name: '下载' }).getAttribute('href')).toContain('/attachments/a2')
+  })
+
+  it('ignores non-primary pointer presses so right-click does not start dragging or capture the pointer', () => {
+    render(<Lightbox src="/a.png" alt="a.png" onClose={() => {}} />)
+    const img = screen.getByRole('dialog').querySelector('.ui-lightbox__img img') as HTMLElement
+    const capture = vi.fn()
+    img.setPointerCapture = capture
+    fireEvent.pointerDown(img, { pointerId: 1, button: 2, clientX: 100, clientY: 100 })
+    expect(capture).not.toHaveBeenCalled()
+    expect(img.dataset.gesture).toBeUndefined()
+  })
+
+  it('copies the image itself from the toolbar button and Cmd/Ctrl+C without overriding text selection', async () => {
+    const writes: unknown[] = []
+    class FakeClipboardItem {
+      constructor(readonly items: Record<string, Blob | Promise<Blob>>) {}
+    }
+    vi.stubGlobal('ClipboardItem', FakeClipboardItem)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('png-bytes', { headers: { 'content-type': 'image/png' } })),
+    )
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: vi.fn(async (items: FakeClipboardItem[]) => {
+          for (const item of items) {
+            const blob = await item.items['image/png']
+            writes.push(blob)
+          }
+        }),
+      },
+    })
+    useToasts.setState({ items: [] })
+    try {
+      render(<Lightbox src="/a.png" alt="a.png" onClose={() => {}} />)
+      fireEvent.click(screen.getByRole('button', { name: '复制图片' }))
+      await vi.waitFor(() => expect(writes).toHaveLength(1))
+      expect((writes[0] as Blob).type).toBe('image/png')
+
+      fireEvent.keyDown(document, { key: 'c', metaKey: true })
+      await vi.waitFor(() => expect(writes).toHaveLength(2))
+      expect(useToasts.getState().items.at(-1)).toMatchObject({ type: 'success', message: '已复制图片' })
+
+      vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'a.png' } as Selection)
+      fireEvent.keyDown(document, { key: 'c', ctrlKey: true })
+      await Promise.resolve()
+      expect(writes).toHaveLength(2)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+      useToasts.setState({ items: [] })
+    }
   })
 })
 
