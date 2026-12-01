@@ -57,6 +57,8 @@ export type MessageMeta = {
   /** @所有人 by a group owner or admin: `userMentions` then holds every other member. */
   mentionsAll?: boolean
   clientId?: string
+  /** Sent with replyInThread: bot replies go to a thread of it. */
+  replyInThread?: boolean
   command?: string
   /** An agent command sent verbatim to the mentioned bots (RunStart.command). */
   agentCommand?: string

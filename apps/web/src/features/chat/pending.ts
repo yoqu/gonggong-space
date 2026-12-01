@@ -26,6 +26,7 @@ export interface SendBody {
   threadRootId?: string
   alsoSent?: boolean
   botId?: string
+  replyInThread?: boolean
 }
 
 /** No response at all (ApiError 0): the server may have stored the message, so only the same clientId may go again. */

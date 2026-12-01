@@ -3,7 +3,6 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { useSession } from '../src/app/session'
-import { Welcome } from '../src/app/Welcome'
 import { ROLES } from '../src/features/bots/avatars'
 import { runMascot } from '../src/features/runs/mascot'
 import { MASCOT_ACTIONS, MASCOT_MOVES, MASCOT_SCENES, Mascot, type MascotCostume } from '../src/ui'
@@ -120,44 +119,6 @@ describe('splash', () => {
     expect(logo?.getAttribute('width')).toBe('64')
     expect(splash.querySelector('.ui-mascot')).toBeNull()
     expect(splash.textContent).toContain('正在连接')
-  })
-})
-
-describe('welcome', () => {
-  it('greets a newcomer with 共字君 waving', () => {
-    const noop = () => {}
-    render(
-      <Welcome
-        name="王磊"
-        bound={false}
-        hasBot={false}
-        onBindMachine={noop}
-        onNewBot={noop}
-        onNewGroup={noop}
-      />,
-    )
-    const welcome = screen.getByRole('region', { name: '开始使用' })
-    expect(welcome.querySelector('.ui-mascot')?.getAttribute('data-action')).toBe('wave')
-  })
-
-  it('points a non-builder at groups they can join from the sidebar', () => {
-    const noop = () => {}
-    const onBrowse = vi.fn()
-    const props = {
-      name: '王磊',
-      bound: false,
-      hasBot: false,
-      onBindMachine: noop,
-      onNewBot: noop,
-      onNewGroup: noop,
-    }
-    const { rerender } = render(<Welcome {...props} />)
-    expect(screen.getByText('或等同事把你拉进群，在群里 @ Bot 直接提问就行。')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '查看可加入的群' })).toBeNull()
-    rerender(<Welcome {...props} onBrowse={onBrowse} />)
-    expect(screen.getByText('侧栏里的群可以直接申请加入，进群后 @ Bot 提问就行。')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '查看可加入的群' }))
-    expect(onBrowse).toHaveBeenCalled()
   })
 })
 

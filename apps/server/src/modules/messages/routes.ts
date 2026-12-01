@@ -170,6 +170,7 @@ export function messageRoutes(ctx: Ctx) {
         threadRootId: asked,
         alsoSent,
         botId: picked,
+        replyInThread,
       } = input
       if (!body.trim() && !attachmentIds.length) return fail('invalid', '消息不能为空')
       const bots = activeBots(ctx, group.id).execute()
@@ -251,6 +252,7 @@ export function messageRoutes(ctx: Ctx) {
           ...(canvas && { artifactRefs: [canvas.id], artifactNote: canvas.note, canvas: canvas.canvas }),
           ...(foreground && { artifactForeground: foreground }),
           ...(root && alsoSent && !chat && { alsoSent: true }),
+          ...(!root && replyInThread && { replyInThread: true }),
         }
         if (files.length) meta.attachments = files
         if (quoted) meta.quote = quoted

@@ -70,27 +70,17 @@ afterEach(() => {
 })
 
 describe('使用者 / 搭建者', () => {
-  it('shows a member owning nothing 消息, 市场 and 通知 (not 电脑与 Bot), and the 使用者 welcome', async () => {
+  it('shows a member owning nothing 消息, 市场 and 通知 (not 电脑与 Bot), and the 主页 guide', async () => {
     mockApi(routes())
     renderAt('/')
-    const welcome = await within(screen.getByRole('main')).findByRole('region', { name: '开始使用' })
-    expect(within(welcome).getByText('或等同事把你拉进群，在群里 @ Bot 直接提问就行。')).toBeTruthy()
-    // No look-alike buttons that do nothing: the only things to click are real actions.
-    expect(within(welcome).queryByText('@Bot 帮我查一下上个月的销售额')).toBeNull()
-    expect(within(welcome).queryByRole('button', { name: '开始绑定' })).toBeNull()
-    expect(within(welcome).queryByRole('button', { name: '播放演示' })).toBeNull()
+    const guide = await within(screen.getByRole('main')).findByRole('region', { name: '接入 Agent' })
     expect(within(rail()).getByRole('button', { name: '市场' })).toBeTruthy()
     expect(within(rail()).queryByRole('button', { name: '电脑与 Bot' })).toBeNull()
     expect(within(rail()).getByRole('button', { name: /^消息/ })).toBeTruthy()
     expect(within(rail()).getByRole('button', { name: /^通知/ })).toBeTruthy()
 
-    fireEvent.click(within(welcome).getByRole('button', { name: '绑定新电脑，搭自己的 Bot' }))
+    fireEvent.click(within(guide).getByRole('button', { name: '其他方式' }))
     expect(await screen.findByRole('dialog', { name: '绑定新电脑' })).toBeTruthy()
-    for (const b of ['开始绑定', '新建 Bot', '发起会话'])
-      expect(await within(welcome).findByRole('button', { name: b })).toBeTruthy()
-    // The tour plays above the steps on a click, never on its own.
-    expect(within(welcome).getByLabelText('共工空间使用演示').tagName).toBe('VIDEO')
-    expect(within(welcome).getByRole('button', { name: '播放演示' })).toBeTruthy()
     expect(localStorage.getItem('gg.builder')).toBe('1')
     expect(within(rail()).getByRole('button', { name: '电脑与 Bot' })).toBeTruthy()
   })
@@ -101,7 +91,7 @@ describe('使用者 / 搭建者', () => {
       'POST /bind-codes': () => ({ code: 'ABCD-EFGH', expiresAt: '2099-01-01T00:00:00Z' }),
     })
     renderAt('/')
-    await screen.findByRole('region', { name: '开始使用' })
+    await screen.findByRole('region', { name: '接入 Agent' })
     fireEvent.click(screen.getByRole('button', { name: '账户菜单' }))
     const menu = within(screen.getByRole('menu'))
     expect(menu.queryByRole('menuitem', { name: '搭建自己的 Bot' })).toBeNull()
@@ -138,7 +128,7 @@ describe('使用者 / 搭建者', () => {
   it('counts owning a machine, a group admin seat, a team role or sysadmin as a builder', async () => {
     mockApi(routes())
     renderAt('/')
-    await screen.findByRole('region', { name: '开始使用' })
+    await screen.findByRole('region', { name: '接入 Agent' })
     const builder = () => within(rail()).queryByRole('button', { name: '电脑与 Bot' }) !== null
     expect(builder()).toBe(false)
 

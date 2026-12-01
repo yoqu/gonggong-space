@@ -211,7 +211,7 @@ describe('使用者首次登录引导', () => {
       }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '新手指引' })).toBeNull())
-    expect(screen.getByTestId('at').textContent).toBe('/g/g1')
+    await waitFor(() => expect(screen.getByTestId('at').textContent).toBe('/g/g1'))
   })
 
   it('shows how to use it in Feishu, with the chat link or a way to link Feishu', async () => {
@@ -344,7 +344,7 @@ describe('使用者首次登录引导', () => {
   it('does not pop up before they are in any group, where every step would only say wait', async () => {
     const calls = mockApi({ ...routes(), 'GET /groups': () => [] })
     renderApp()
-    await screen.findByRole('region', { name: '开始使用' })
+    await screen.findByRole('region', { name: '接入 Agent' })
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByRole('dialog', { name: '新手指引' })).toBeNull()
     expect(calls.some((c) => c.path === '/me/onboarding')).toBe(false)

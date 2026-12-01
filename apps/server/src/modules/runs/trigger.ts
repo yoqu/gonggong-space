@@ -10,7 +10,14 @@ import { bots, groupBots, groups, messages, runs, users } from '../../db/schema.
 import { audienceOf } from '../bots/access.js'
 import { botRepliesInThreadOf, groupParams } from '../groups/params.js'
 import { activeBots } from '../groups/service.js'
-import { authorName, messageDto, postEvent, postMessage, publishMessage } from '../messages/service.js'
+import {
+  authorName,
+  type MessageMeta,
+  messageDto,
+  postEvent,
+  postMessage,
+  publishMessage,
+} from '../messages/service.js'
 import { publishThread, touchThread } from '../threads/service.js'
 import { adoptManaged, PAUSING, reasonText } from '../workspaces/provision.js'
 import { publishRun, type RunRow } from './dto.js'
@@ -157,6 +164,7 @@ export async function triggerRuns(
 /** Where a run for `message` answers: its thread, or a new one under it when the chat puts bot replies in threads. */
 async function replyThread(ctx: Ctx, message: typeof messages.$inferSelect) {
   if (message.threadRootId) return message.threadRootId
+  if ((message.meta as MessageMeta).replyInThread) return message.id
   const [group] = await ctx.db
     .select({ params: groups.params })
     .from(groups)

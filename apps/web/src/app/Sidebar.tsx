@@ -21,7 +21,7 @@ import {
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { botCostume } from '../features/bots/avatars'
 import { draftKey } from '../features/chat/MessageComposer'
-import { useThreadUnread, useThreadUnreadSync } from '../features/chat/threadUnread'
+import { ThreadsRow } from '../features/chat/ThreadsRow'
 import { UnreadsRow } from '../features/chat/UnreadsRow'
 import { groupsApi } from '../features/groups/api'
 import { channelKind } from '../features/groups/channel'
@@ -29,6 +29,7 @@ import { GroupAvatar } from '../features/groups/GroupAvatar'
 import { NOTIFY_LEVELS } from '../features/groups/notify'
 import { type SidebarDialog, SidebarDialogHost } from '../features/groups/SidebarDialogs'
 import { sectionsApi, teamSectionsApi, useSections, useTeamSections } from '../features/groups/sections'
+import { HomeRow } from '../features/home/HomeRow'
 import { middle } from '../features/repos/repo-access'
 import { LaterRow } from '../features/saved/LaterRow'
 import { t } from '../i18n'
@@ -362,24 +363,6 @@ const GroupRow = memo(function GroupRow({
     </ContextMenu>
   )
 })
-
-/** 话题: the threads I follow. Only an @ in one shows a count; new replies alone just say so (plan 话题). */
-function ThreadsRow() {
-  useThreadUnreadSync()
-  const { unread, mentioned } = useThreadUnread()
-  const detail = unread ? t('{n} 个话题有新回复', { n: unread }) : t('我关注的话题')
-  return (
-    <NavLink to="/threads" className="pn-shortcut" data-testid="threads-item" title={detail}>
-      <ShortcutContent
-        icon="thread"
-        label={t('话题#inbox')}
-        detail={detail}
-        count={mentioned}
-        bold={unread > 0}
-      />
-    </NavLink>
-  )
-}
 
 /** A machine terminal in the conversation list: its machine and directory under its name. */
 function SpaceRow({ s, tabStop }: { s: TerminalSpaceDto; tabStop: boolean }) {
@@ -925,6 +908,7 @@ export function Sidebar({
           ) : null}
           {anything ? (
             <nav className="sidebar__shortcuts" aria-label={t('快捷入口')}>
+              <HomeRow />
               <ThreadsRow />
               <UnreadsRow />
               <LaterRow />

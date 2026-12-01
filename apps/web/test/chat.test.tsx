@@ -383,31 +383,7 @@ describe('sidebar', () => {
     expect(within(nav).getByRole('link', { name: /发版/ })).toBeTruthy()
   })
 
-  it('welcomes a new user in the main area with the three first-run steps', async () => {
-    // Opted in as a builder: without that, a member owning nothing gets the 使用者 welcome (builder.test.tsx).
-    localStorage.setItem('gg.builder', '1')
-    mockApi({ ...baseRoutes([]), 'GET /bots': () => [] })
-    renderAt('/')
-    const welcome = await within(screen.getByRole('main')).findByRole('region', { name: '开始使用' })
-    expect(within(welcome).getByRole('heading', { name: /欢迎来到共工空间/ })).toBeTruthy()
-    for (const b of ['开始绑定', '新建 Bot', '发起会话'])
-      expect(within(welcome).getByRole('button', { name: b })).toBeTruthy()
-    expect(within(welcome).getByRole('heading', { name: '发起第一次对话' })).toBeTruthy()
-    expect(within(welcome).queryByText('建群并 @ Bot')).toBeNull()
-    // The main area carries the guide, so the sidebar doesn't repeat it.
-    expect(
-      within(screen.getByRole('navigation', { name: '会话列表' })).queryByRole('region', {
-        name: '开始使用',
-      }),
-    ).toBeNull()
-    act(() => {
-      useWorkspace.setState({ machines: [machine] })
-    })
-    expect(within(welcome).getByText('已完成')).toBeTruthy()
-  })
-
-  it('guides a new user to bind a machine and create a bot, then hides once both exist', async () => {
-    localStorage.setItem('gg.builder', '1')
+  it('guides a new user on 主页: the sentence for a local agent, then 新建 Bot on the bound computer', async () => {
     mockApi({
       ...baseRoutes([]),
       'GET /bots': () => [],
@@ -415,30 +391,45 @@ describe('sidebar', () => {
         code: 'K7QM-4X2P',
         expiresAt: new Date(Date.now() + 600_000).toISOString(),
         link: 'gonggong://bind?server=x&code=K7QM-4X2P',
+        agentPrompt: '请帮我接入共工：curl … | sh',
       }),
       'GET /bots/owners': () => [{ id: 'u1', name: '王磊', machines: [] }],
     })
     renderAt('/')
     const main = screen.getByRole('main')
-    const guide = await within(main).findByRole('region', { name: '开始使用' })
-    fireEvent.click(within(guide).getByRole('button', { name: /开始绑定/ }))
-    expect(await screen.findByRole('region', { name: '发给你的 Agent' })).toBeTruthy()
+    const guide = await within(main).findByRole('region', { name: '接入 Agent' })
+    expect(within(main).getByRole('heading', { name: '接入你的第一个 Agent' })).toBeTruthy()
+    expect(await within(guide).findByText('请帮我接入共工：curl … | sh')).toBeTruthy()
+    expect(within(guide).getByRole('button', { name: '复制接入指令' })).toBeTruthy()
+    // The main area carries the guide, so the sidebar doesn't repeat it.
+    expect(
+      within(screen.getByRole('navigation', { name: '会话列表' })).queryByRole('region', {
+        name: '开始使用',
+      }),
+    ).toBeNull()
+    fireEvent.click(within(guide).getByRole('button', { name: '其他方式' }))
+    expect(await screen.findByRole('dialog', { name: '绑定新电脑' })).toBeTruthy()
     fireEvent.click(
       within(screen.getByRole('dialog', { name: '绑定新电脑' })).getByRole('button', { name: '取消' }),
     )
 
-    fireEvent.click(within(guide).getByRole('button', { name: /新建 Bot/ }))
-    expect(
-      await screen.findByText('王磊 还没有绑定电脑。Bot 会以「待绑定」状态创建，可先选择 Agent 种类。'),
-    ).toBeTruthy()
+    act(() => {
+      useWorkspace.setState({ machines: [machine] })
+    })
+    expect(await within(main).findByRole('heading', { name: '在 wanglei-mbp 上启用第一个 Bot' })).toBeTruthy()
+    fireEvent.click(within(guide).getByRole('button', { name: '新建 Bot' }))
+    expect(await screen.findByRole('dialog', { name: /新建 Bot/ })).toBeTruthy()
     fireEvent.click(
       within(screen.getByRole('dialog', { name: /新建 Bot/ })).getByRole('button', { name: '取消' }),
     )
 
+    // The first bot turns the card into the composer, addressed to it.
     act(() => {
-      useWorkspace.setState({ machines: [machine], bots: [bot({})] })
+      useWorkspace.setState({ bots: [bot({ name: '小王的 Claude' })] })
     })
-    expect(within(guide).getAllByText('已完成')).toHaveLength(2)
+    expect(await within(main).findByRole('heading', { name: '今天让 小王的 Claude 做什么？' })).toBeTruthy()
+    expect(within(main).getByTestId('home-shelf')).toBeTruthy()
+    expect(within(main).queryByRole('region', { name: '接入 Agent' })).toBeNull()
   })
 
   it('offers only the main area 绑定新电脑 in an empty 电脑与 Bot, and no 新建 Bot yet', async () => {

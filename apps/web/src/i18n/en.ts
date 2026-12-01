@@ -18,6 +18,7 @@ import git from '../features/git/en'
 import gitLog from '../features/git/log-en'
 import groupTabs from '../features/group-tabs/en'
 import groups from '../features/groups/en'
+import home from '../features/home/en'
 import knowledge from '../features/knowledge/en'
 import machines from '../features/machines/en'
 import market from '../features/market/en'
@@ -68,6 +69,7 @@ export const en = {
   ...gitLog,
   ...groupTabs,
   ...groups,
+  ...home,
   ...knowledge,
   ...machines,
   ...market,

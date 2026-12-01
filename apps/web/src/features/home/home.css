@@ -1,0 +1,339 @@
+/* 主页: the stage, one line of title, the shelf and composer, the recent threads. */
+.home {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--content-bg);
+}
+.home__center {
+  width: min(720px, 100%);
+  margin: auto;
+  padding: var(--space-24) var(--space-20) var(--space-32);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.home-stage {
+  position: relative;
+  height: 176px;
+  margin: 0 calc(var(--space-20) * -1);
+}
+.home-stage__canvas,
+.home-stage__canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.home-stage__layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* Hit areas over the figures: moved by the engine each frame (transform only), so no transition here. */
+.home-stage__actor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-window);
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.home-stage__actor[data-shown="false"] {
+  visibility: hidden;
+}
+.home-stage__actor:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.home-stage__tag {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  translate: -50% 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: var(--radius-menu);
+  background: var(--glass-fill);
+  backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow:
+    inset 0 0 0 0.5px var(--glass-edge),
+    0 4px 14px rgba(0, 0, 0, 0.1);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--fade-out),
+    translate var(--spring-snappy);
+}
+.home-stage__actor:hover .home-stage__tag,
+.home-stage__actor:focus-visible .home-stage__tag {
+  opacity: 1;
+  translate: -50% 0;
+  transition:
+    opacity var(--fade-in),
+    translate var(--spring-snappy);
+}
+.home-stage__tag-name {
+  font: var(--text-footnote-weight, 600) var(--text-footnote-size, 12px) / 16px var(--font-sans);
+  font-weight: 600;
+  color: var(--label);
+}
+.home-stage__tag-detail {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--label-secondary);
+}
+
+.home__title {
+  margin: var(--space-4) 0 var(--space-20);
+  text-align: center;
+  font-family: var(--text-title-1-family);
+  font-size: var(--text-title-1-size);
+  line-height: var(--text-title-1-line);
+  letter-spacing: var(--text-title-1-tracking);
+  font-weight: 600;
+  color: var(--label);
+  animation:
+    ui-fade-in var(--fade-in) both,
+    ui-enter var(--spring-snappy) both;
+  --enter-y: 4px;
+}
+
+/* The shelf is a tray tucked under the composer's top edge. */
+.home-card {
+  display: flex;
+  flex-direction: column;
+}
+.home-card .composer {
+  padding: 0;
+}
+.home-card .pn-composer {
+  box-shadow:
+    inset 0 0 0 1px var(--control-stroke),
+    0 2px 12px rgba(0, 0, 0, 0.06);
+}
+.home-card .pn-composer:focus-within {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--label-secondary) 70%, transparent),
+    0 4px 18px rgba(0, 0, 0, 0.08);
+}
+.home-shelf {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 var(--space-12) -10px;
+  padding: var(--space-4) var(--space-6) 14px;
+  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
+  background: var(--group-bg);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+.home-shelf .ui-btn {
+  color: var(--label);
+}
+.home-shelf__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-shelf__label--muted {
+  color: var(--label-secondary);
+}
+.home-shelf__pin {
+  color: var(--brand-amber);
+}
+.home-shelf__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--system-green);
+  transition: background-color var(--fade-fast);
+}
+.home-shelf__dot.is-running {
+  background: var(--system-blue);
+}
+.home-shelf__dot.is-off {
+  background: var(--system-gray);
+}
+.home-shelf__bot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+.home-shelf__machine {
+  color: var(--label-tertiary);
+  font-size: 11px;
+}
+.home-shelf__note {
+  padding: 0 var(--space-6);
+  font-size: 11px;
+  color: var(--label-secondary);
+  animation: ui-fade-in var(--fade-in) both;
+}
+.home-shelf__mode {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 22px;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: none;
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.home-shelf__mode:hover {
+  background: var(--control-fill);
+}
+.home-shelf__mode:active {
+  scale: var(--press-button);
+}
+.home-shelf__mode[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.home__recent {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-6);
+  margin-top: var(--space-16);
+}
+.home__recent-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: 260px;
+  height: 24px;
+  padding: 0 var(--space-10);
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--separator);
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  animation:
+    ui-fade-in var(--fade-in) both,
+    ui-enter var(--spring-smooth) both;
+  --enter-y: 6px;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.home__recent-item:nth-child(2) {
+  animation-delay: var(--stagger-step);
+}
+.home__recent-item:nth-child(3) {
+  animation-delay: calc(var(--stagger-step) * 2);
+}
+.home__recent-item:hover {
+  background: var(--control-fill);
+  color: var(--label);
+}
+.home__recent-item:active {
+  scale: var(--press-button);
+}
+.home__recent-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home__recent-chat {
+  flex: none;
+  color: var(--label-tertiary);
+}
+
+/* After a send the stage and title rise and fade, then the thread takes their place. */
+.home[data-leaving] .home-stage,
+.home[data-leaving] .home__title,
+.home[data-leaving] .home__recent {
+  animation:
+    ui-exit var(--spring-snappy) 120ms forwards,
+    ui-fade-out var(--fade-out) 190ms forwards;
+  --exit-y: -12px;
+}
+
+.home--focus {
+  overflow: hidden;
+}
+.home--focus .pn-threadpanel {
+  width: min(820px, 100%);
+  margin: 0 auto;
+  animation:
+    ui-fade-in var(--fade-in) both,
+    ui-enter var(--spring-smooth) both;
+  --enter-y: 8px;
+}
+
+/* 零 Bot: the guide card sits where the composer will be, with the same radius and shadow. */
+.home-guide {
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border-radius: var(--radius-bubble);
+  background: var(--content-bg);
+  box-shadow:
+    inset 0 0 0 1px var(--control-stroke),
+    0 2px 12px rgba(0, 0, 0, 0.06);
+}
+.home-guide__steps .ui-steps {
+  justify-content: center;
+}
+.home-guide__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-12);
+}
+.home-guide__prompt {
+  align-self: stretch;
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-field);
+  background: var(--group-bg);
+  color: var(--label-secondary);
+  font: 12px / 18px var(--font-mono);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.home-guide__foot {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 calc(var(--space-8) * -1) calc(var(--space-8) * -1);
+}
+
+@media (max-width: 519px) {
+  .home-stage {
+    height: 132px;
+  }
+  .home__title {
+    font-size: var(--text-title-2-size);
+    line-height: var(--text-title-2-line);
+  }
+}

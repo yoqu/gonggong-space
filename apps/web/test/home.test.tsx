@@ -1,0 +1,213 @@
+import type { BotDto, GroupDto, MessageDto, ThreadDto, UserDto } from '@gonggong/protocol'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { App } from '../src/App'
+import { useSession } from '../src/app/session'
+import { useWorkspace } from '../src/app/workspace'
+import { loadMemory } from '../src/features/home/memory'
+
+const me = { id: 'u1', account: 'wanglei', name: '王磊', role: 'member' } as UserDto
+const bot = (o: Partial<BotDto>) =>
+  ({
+    id: 'b1',
+    name: '小王的 Claude',
+    ownerId: 'u1',
+    agentKind: 'claude',
+    avatar: 'role-no',
+    followAgent: true,
+    avatarUrl: null,
+    machineId: 'mc1',
+    machineName: 'wanglei-mbp',
+    binding: 'bound',
+    presence: 'online',
+    sharedWith: [],
+    catalog: null,
+    ...o,
+  }) as BotDto
+const group = (o: Partial<GroupDto>) =>
+  ({
+    id: 'g1',
+    teamId: 't1',
+    name: '退款',
+    kind: 'group',
+    members: [{ userId: 'u1', name: '王磊', avatar: null, isAdmin: true }],
+    botIds: ['b1'],
+    unread: 0,
+    lastSeq: 0,
+    last: '',
+    liveRunIds: [],
+    liveRuns: [],
+    ...o,
+  }) as GroupDto
+const msg = (o: Partial<MessageDto>) =>
+  ({
+    id: 'm9',
+    seq: 9,
+    groupId: 'g1',
+    kind: 'user',
+    authorId: 'u1',
+    authorName: '王磊',
+    body: '',
+    mentions: [],
+    runId: null,
+    createdAt: '2026-12-01T02:00:00.000Z',
+    attachments: [],
+    quote: null,
+    ...o,
+  }) as MessageDto
+
+class FakeSocket {
+  close() {}
+}
+
+type Call = { method: string; path: string; body: Record<string, unknown> | undefined }
+function mockApi(routes: Record<string, (body: Record<string, unknown> | undefined) => unknown>) {
+  const calls: Call[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = url.replace(/^\/api/, '')
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+      calls.push({ method, path, body })
+      const handler = routes[`${method} ${path.split('?')[0]}`]
+      if (!handler) return new Response(JSON.stringify({ error: 'not_found', message: '' }), { status: 404 })
+      return new Response(JSON.stringify(await handler(body)))
+    }),
+  )
+  return calls
+}
+
+function Where() {
+  const l = useLocation()
+  return <span data-testid="where">{l.pathname + l.search}</span>
+}
+const renderAt = (path: string) =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+      <Where />
+    </MemoryRouter>,
+  )
+
+const routes = (
+  groups: GroupDto[],
+  bots: BotDto[],
+  extra: Record<string, (b?: unknown) => unknown> = {},
+) => ({
+  'GET /groups': () => groups,
+  'GET /bots': () => bots,
+  'GET /machines': () => [],
+  'GET /users': () => [],
+  'GET /notifications/unread': () => ({ n: 0 }),
+  ...extra,
+})
+
+beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+  vi.stubGlobal('WebSocket', FakeSocket)
+  Element.prototype.scrollIntoView = vi.fn()
+  useSession.setState({ user: me, status: 'ready' })
+  useWorkspace.setState({ groups: [], bots: [], machines: [], activeGroupId: null })
+  localStorage.clear()
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('主页', () => {
+  it('sends a task to the chat’s bot without an @, in a thread of its own that opens in place', async () => {
+    const sent = msg({ body: '@小王的 Claude 查下报错', mentions: ['b1'] })
+    const thread: ThreadDto = {
+      root: sent,
+      replies: [],
+      runs: [],
+      state: { rootId: 'm9', groupId: 'g1', following: true, lastReadSeq: 9, unread: 0, mentioned: false },
+    }
+    const calls = mockApi(
+      routes([group({})], [bot({})], {
+        'POST /groups/g1/messages': () => sent,
+        'GET /messages/m9/thread': () => thread,
+      }),
+    )
+    renderAt('/')
+    expect(await screen.findByRole('heading', { name: '在 退款 里让 小王的 Claude 做什么？' })).toBeTruthy()
+    const box = screen.getByPlaceholderText('输入任务，发给 @小王的 Claude') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: '查下报错' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() =>
+      expect(calls.find((c) => c.path === '/groups/g1/messages')?.body).toMatchObject({
+        body: '@小王的 Claude 查下报错',
+        replyInThread: true,
+      }),
+    )
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?g=g1&t=m9'))
+    const focus = await screen.findByTestId('home-focus')
+    expect(within(focus).getByRole('button', { name: '新对话' })).toBeTruthy()
+    expect(within(focus).getByRole('button', { name: /在群里查看/ })).toBeTruthy()
+    expect(loadMemory('u1')).toMatchObject({
+      groupId: 'g1',
+      bot: { id: 'b1', pinned: false },
+      recent: [{ groupId: 'g1', rootId: 'm9', title: '查下报错' }],
+    })
+
+    fireEvent.click(within(focus).getByRole('button', { name: '新对话' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/'))
+    expect(await screen.findByRole('button', { name: /查下报错/ })).toBeTruthy()
+  })
+
+  it('posts to the main chat and opens it when 话题 is off', async () => {
+    const sent = msg({ body: '@小王的 Claude 跑一下', mentions: ['b1'] })
+    const calls = mockApi(
+      routes([group({})], [bot({})], {
+        'POST /groups/g1/messages': () => sent,
+        'GET /groups/g1/timeline': () => ({ messages: [], runs: [], hasMore: false }),
+      }),
+    )
+    renderAt('/')
+    fireEvent.click(await screen.findByRole('button', { name: /话题/ }))
+    expect(screen.getByRole('button', { name: /群主线/ }).getAttribute('aria-pressed')).toBe('false')
+    const box = screen.getByPlaceholderText('输入任务，发给 @小王的 Claude') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: '跑一下' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1'))
+    expect(calls.find((c) => c.path === '/groups/g1/messages')?.body?.replyInThread).toBeUndefined()
+  })
+
+  it('without any chat, makes the DM with my bot on the first send', async () => {
+    const dm = group({ id: 'd1', kind: 'dm', name: '小王的 Claude' })
+    const sent = msg({ id: 'm1', groupId: 'd1', body: '你好' })
+    const calls = mockApi(
+      routes([], [bot({})], {
+        'POST /groups': () => dm,
+        'POST /groups/d1/messages': () => sent,
+        'GET /messages/m1/thread': () => ({
+          root: sent,
+          replies: [],
+          runs: [],
+          state: {
+            rootId: 'm1',
+            groupId: 'd1',
+            following: true,
+            lastReadSeq: 1,
+            unread: 0,
+            mentioned: false,
+          },
+        }),
+      }),
+    )
+    renderAt('/')
+    expect(await screen.findByRole('heading', { name: '今天让 小王的 Claude 做什么？' })).toBeTruthy()
+    const box = screen.getByPlaceholderText('输入任务，发给 @小王的 Claude')
+    fireEvent.change(box, { target: { value: '你好' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?g=d1&t=m1'))
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/groups')?.body).toMatchObject({
+      kind: 'dm',
+      botIds: ['b1'],
+    })
+    expect(calls.find((c) => c.path === '/groups/d1/messages')?.body).toMatchObject({
+      body: '你好',
+      replyInThread: true,
+    })
+  })
+})

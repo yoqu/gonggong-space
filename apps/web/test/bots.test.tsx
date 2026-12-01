@@ -442,11 +442,13 @@ describe('新建 Bot', () => {
       expiresAt: new Date(Date.now() + 600_000).toISOString(),
       link: 'gonggong://bind?server=x&code=K7QM-4X2P',
     })
-    routes['GET /api/groups'] = () => []
+    routes['GET /api/groups'] = () => [group({ botIds: [] })]
     localStorage.setItem('gg.builder', '1')
     renderAt('/', wang)
-    const welcome = await within(screen.getByRole('main')).findByRole('region', { name: '开始使用' })
-    fireEvent.click(within(welcome).getByRole('button', { name: '新建 Bot' }))
+    const welcome = await within(screen.getByRole('navigation', { name: '会话列表' })).findByRole('region', {
+      name: '开始使用',
+    })
+    fireEvent.click(within(welcome).getByRole('button', { name: /新建 Bot/ }))
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
     // Until the owners load, the dialog shows a disabled placeholder 创建 that ignores clicks.
     await waitFor(() =>

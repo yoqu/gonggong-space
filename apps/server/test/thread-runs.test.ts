@@ -264,6 +264,28 @@ describe('Bot 回复进话题', () => {
     expect(notice).toMatchObject({ threadRootId: null })
   })
 
+  it('opens a thread of one message sent with replyInThread, the group setting off (主页)', async () => {
+    const w = await world()
+    const d = await daemon(w.token)
+    const asAlice = client(t, await t.seed.cookie(w.alice.id))
+    const sent = await asAlice.post<MessageDto>(`/api/groups/${w.group.id}/messages`, {
+      body: '@小王的 Claude 查下报错',
+      clientId: 'home-0001',
+      replyInThread: true,
+    })
+    expect(sent.status).toBe(200)
+    const start = await d.next()
+    const [run] = await t.db.select().from(runs).where(eq(runs.id, start.runId))
+    expect(run?.threadRootId).toBe(sent.body.id)
+
+    const plain = await asAlice.post<MessageDto>(`/api/groups/${w.group.id}/messages`, {
+      body: '@小王的 Claude 再看看',
+      clientId: 'home-0002',
+    })
+    const [other] = await t.db.select().from(runs).where(eq(runs.triggerMessageId, plain.body.id))
+    expect(other?.threadRootId).toBeNull()
+  })
+
   it('is a group setting for admins, announced in the group', async () => {
     const w = await world()
     const asAlice = client(t, await t.seed.cookie(w.alice.id))

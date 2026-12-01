@@ -7,6 +7,7 @@ import { InspectorPortal, useInspector } from '../src/app/inspector'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { useSections, useTeamSections } from '../src/features/groups/sections'
+import { saveMemory } from '../src/features/home/memory'
 import { apiError, mockApi } from './mockApi'
 
 const me: UserDto = {
@@ -197,7 +198,7 @@ describe('connection status', () => {
     mockApi(routes([]))
     renderAt('/')
     const nav = screen.getByRole('navigation', { name: '会话列表' })
-    await screen.findByRole('region', { name: '开始使用' })
+    await screen.findByRole('region', { name: '接入 Agent' })
     expect(within(nav).queryByText(/个 Bot 在线/)).toBeNull()
     expect(within(nav).queryByText(/台电脑在线/)).toBeNull()
   })
@@ -288,7 +289,7 @@ describe('sidebar', () => {
     expect(within(nav).queryByText(/还没有/)).toBeNull()
     await act(async () => answer(new Response('[]')))
     // No groups on desktop: the main-area welcome guides; the sidebar doesn't repeat "还没有…".
-    expect(await within(screen.getByRole('main')).findByRole('region', { name: '开始使用' })).toBeTruthy()
+    expect(await within(screen.getByRole('main')).findByRole('region', { name: '接入 Agent' })).toBeTruthy()
     expect(within(nav).queryByText(/还没有/)).toBeNull()
   })
 
@@ -829,33 +830,36 @@ describe('conversation order', () => {
 })
 
 describe('home route', () => {
-  it('opens the last opened group on desktop', async () => {
-    localStorage.setItem('gonggong.lastGroup', 'g2')
+  it('opens 主页 on desktop instead of jumping into the last chat', async () => {
     mockApi(routes([group('g1', '退款'), group('g2', '支付')]))
     renderAt('/')
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g2'))
+    expect(await screen.findByRole('heading', { name: '想在 退款 里说点什么？' })).toBeTruthy()
+    expect(screen.getByTestId('where').textContent).toBe('/')
   })
 
-  it('falls back to the first group and remembers the opened one', async () => {
+  it('resumes the chat picked on 主页, which opening another chat does not change', async () => {
+    saveMemory('u1', { groupId: 'g2', byGroup: {}, main: [], recent: [] })
     mockApi(routes([group('g1', '退款'), group('g2', '支付')]))
+    const view = renderAt('/g/g1')
+    expect(await screen.findByRole('heading', { name: '退款' })).toBeTruthy()
+    view.unmount()
     renderAt('/')
-    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1'))
-    // Remembered in a passive effect, which can run after the commit that updated the path.
-    await waitFor(() => expect(localStorage.getItem('gonggong.lastGroup')).toBe('g1'))
+    expect(await screen.findByRole('heading', { name: '想在 支付 里说点什么？' })).toBeTruthy()
   })
 
-  it('keeps the list on mobile and the empty state without groups', async () => {
+  it('keeps the list on mobile, with 主页 one tap away, and the guide without bots or groups', async () => {
     setWidth(700)
     mockApi(routes([group('g1', '退款')]))
     const mobile = renderAt('/')
     expect(await screen.findByRole('link', { name: /退款/ })).toBeTruthy()
     expect(screen.getByTestId('where').textContent).toBe('/')
+    expect(screen.getByTestId('home-item').getAttribute('href')).toBe('/home')
     mobile.unmount()
     setWidth(1440)
     useWorkspace.setState({ groups: [] })
     mockApi(routes([]))
     renderAt('/')
-    expect(await screen.findByText('欢迎来到共工空间，王磊')).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '接入你的第一个 Agent' })).toBeTruthy()
     expect(screen.getByTestId('where').textContent).toBe('/')
   })
 

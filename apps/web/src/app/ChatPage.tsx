@@ -12,6 +12,7 @@ import { useThreadLayout } from '../features/chat/threadLayout'
 import { UnreadInbox } from '../features/chat/UnreadInbox'
 import { JoinPreview } from '../features/groups/JoinPreview'
 import { loadSections, loadTeamSections, useTeamSections } from '../features/groups/sections'
+import { HomePage } from '../features/home/HomePage'
 import { AdminMachinePage, BindMachineDialog, MachinePage, MachinesOverview } from '../features/machines/lazy'
 import { MarketPage } from '../features/market/MarketPage'
 import { UserGuide } from '../features/onboarding/UserGuide'
@@ -37,7 +38,6 @@ import { ChatStrip, Sidebar } from './Sidebar'
 import { useSession } from './session'
 import { useSidebarCollapse, useSidebarShortcut } from './sidebarCollapse'
 import { useIsMobile } from './viewport'
-import { Welcome } from './Welcome'
 import { useWorkbench } from './workbench'
 import { useWorkspace } from './workspace'
 
@@ -46,24 +46,6 @@ const FeishuGroupDialog = named(() => import('../features/feishu/FeishuGroupDial
 const Workbench = named(() => import('../features/workbench/Workbench'), 'Workbench')
 const TerminalSpacePage = named(() => import('../features/terminal/TerminalSpacePage'), 'TerminalSpacePage')
 const FactoryPage = named(() => import('../features/factory/FactoryPage'), 'FactoryPage')
-
-const LAST_GROUP_KEY = 'gonggong.lastGroup'
-
-const lastGroup = () => {
-  try {
-    return localStorage.getItem(LAST_GROUP_KEY)
-  } catch {
-    return null
-  }
-}
-
-const rememberGroup = (id: string) => {
-  try {
-    localStorage.setItem(LAST_GROUP_KEY, id)
-  } catch {
-    // storage unavailable (private mode): home just falls back to the first group
-  }
-}
 
 function loadGroups(setState: (s: 'ready' | 'error') => void) {
   api.get<GroupDto[]>('/groups').then(
@@ -257,6 +239,10 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const market = isMarketPath(pathname)
   const factory = isFactoryPath(pathname)
   const mobile = useIsMobile()
+  // 主页: `/` on a desktop (a phone's `/` is the conversation list), `/home` on both.
+  const home = !notFound && (pathname === '/home' || (pathname === '/' && !mobile))
+  const [homeParams] = useSearchParams()
+  const homeFocus = home ? homeParams.get('g') : null
   const me = useSession((s) => s.user)
   const { groups, bots, machines, workspaceLoaded } = useWorkspace(
     useShallow((s) => ({ groups: s.groups, bots: s.bots, machines: s.machines, workspaceLoaded: s.loaded })),
@@ -288,7 +274,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   useLinkedArtifact(group?.id)
   useLinkedBot()
   const viewed = useGroupOutsideList(groupId, groupsState === 'ready' && !group)
-  const benchGroup = botId || machineId || spaceId ? null : (group?.id ?? null)
+  const benchGroup = botId || machineId || spaceId ? null : (group?.id ?? homeFocus)
   useEffect(() => useWorkbench.getState().setGroup(benchGroup), [benchGroup])
   const benchShown = useWorkbench((s) => !!benchGroup && s.groupId === benchGroup && s.open)
   const sidebarCollapsed = useSidebarCollapse((s) => s.collapsed)
@@ -296,45 +282,6 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   useSidebarShortcut(!mobile && inChat && !benchShown)
   useBackLayer('inspector', !!inspector, () => useInspector.getState().close(), mobile)
   useBackLayer('bench', benchShown, () => useWorkbench.getState().setOpen(false), mobile)
-  useEffect(() => {
-    if (group) rememberGroup(group.id)
-  }, [group])
-  // Desktop home resumes the last opened group; mobile home is the conversation list itself.
-  useEffect(() => {
-    if (
-      notFound ||
-      groupId ||
-      spaceId ||
-      managing ||
-      works ||
-      threads ||
-      unreads ||
-      later ||
-      market ||
-      factory ||
-      mobile ||
-      groupsState !== 'ready' ||
-      !groups.length
-    )
-      return
-    const target = groups.find((g) => g.id === lastGroup()) ?? groups[0]
-    if (target) navigate(`/g/${target.id}`, { replace: true })
-  }, [
-    notFound,
-    groupId,
-    spaceId,
-    managing,
-    works,
-    threads,
-    unreads,
-    later,
-    market,
-    factory,
-    mobile,
-    groupsState,
-    groups,
-    navigate,
-  ])
 
   return (
     <>
@@ -351,7 +298,8 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           factory ||
           threads ||
           unreads ||
-          later
+          later ||
+          home
             ? 'chat'
             : 'list'
         }
@@ -551,17 +499,15 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
               action={<Button onClick={retryGroups}>{t('重试')}</Button>}
             />
           </div>
-        ) : firstRun && me ? (
+        ) : home && me && workspaceLoaded ? (
+          <HomePage
+            onBindMachine={() => setBinding(true)}
+            onNewBot={(machineId) => setNewBot({ machineId })}
+            onBrowse={joinable ? () => navigate(`/g/${joinable}`) : undefined}
+          />
+        ) : home ? (
           <div className="chat__placeholder">
-            <Welcome
-              name={me.name}
-              bound={myMachines.length > 0}
-              hasBot={myBots.length > 0}
-              onBindMachine={() => setBinding(true)}
-              onNewBot={() => setNewBot({})}
-              onNewGroup={() => setCreating(true)}
-              onBrowse={joinable ? () => navigate(`/g/${joinable}`) : undefined}
-            />
+            <Mascot action="wait" size={72} label={t('加载中')} />
           </div>
         ) : (
           <div className="chat__placeholder">

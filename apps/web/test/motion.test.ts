@@ -113,9 +113,6 @@ describe('motion and touch CSS contract', () => {
 
   it('keeps hover lifts off touch screens, where they would stick after a tap', () => {
     expect(read('features/works/works.css')).toMatch(/@media \(hover: hover\) \{\s*\.works__card:hover \{/)
-    expect(read('app/shell.css')).toMatch(
-      /@media \(hover: hover\) \{\s*\.welcome__step\[data-state="todo"\]:hover,/,
-    )
   })
 
   it('eases empty states in and balances their description', () => {

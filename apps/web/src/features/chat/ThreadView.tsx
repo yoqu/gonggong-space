@@ -5,7 +5,7 @@ import {
   type RunDto,
   type ThreadStateDto,
 } from '@gonggong/protocol'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useSession } from '../../app/session'
 import { useIsMobile } from '../../app/viewport'
 import { useWorkspace } from '../../app/workspace'
@@ -60,6 +60,9 @@ export function ThreadView({
   onFocused,
   onBack,
   onClose,
+  backLabel,
+  extraActions,
+  addressRoot = false,
 }: {
   group: GroupDto
   rootId: string
@@ -68,6 +71,10 @@ export function ThreadView({
   onFocused?: () => void
   onBack?: () => void
   onClose: () => void
+  backLabel?: string
+  extraActions?: ReactNode
+  /** Replies @-ing no bot go to the bot the root asked (主页). */
+  addressRoot?: boolean
 }) {
   useEscape(onClose)
   const tl = useTimeline(group.id, rootId)
@@ -80,6 +87,9 @@ export function ThreadView({
   const olderAnchor = useRef<number | null>(null)
   const focusPages = useRef(0)
   const root = tl.messages.find((m) => m.id === rootId)
+  const asked = useWorkspace((s) =>
+    addressRoot ? s.bots.find((b) => b.id === root?.mentions[0] && group.botIds.includes(b.id)) : undefined,
+  )
   const replies = useMemo(() => tl.messages.filter((m) => m.id !== rootId), [tl.messages, rootId])
   const lastSeq = replies.at(-1)?.seq ?? 0
 
@@ -182,14 +192,15 @@ export function ThreadView({
           className="thread-view"
           heading={<ThreadTitle root={root} readOnly={readOnly} />}
           subtitle={`# ${group.name}`}
-          onClose={onBack || !inChatsPlace ? onClose : undefined}
+          onClose={!backLabel && (onBack || !inChatsPlace) ? onClose : undefined}
           onBack={onBack ?? (inChatsPlace ? onClose : undefined)}
-          backLabel={onBack ? undefined : t('返回群聊')}
+          backLabel={backLabel ?? (onBack ? undefined : t('返回群聊'))}
           scrollRef={scroll}
           onScroll={onScroll}
           replyCount={root?.thread?.replyCount ?? replies.length}
           actions={
             <>
+              {extraActions}
               {readOnly || !tl.loaded ? null : (
                 <Button
                   size="small"
@@ -234,7 +245,13 @@ export function ThreadView({
           composer={false}
           footer={
             readOnly ? undefined : (
-              <MessageComposer group={group} thread={rootId} onSent={tl.addMessage} lastEditable={editLast} />
+              <MessageComposer
+                group={group}
+                thread={rootId}
+                onSent={tl.addMessage}
+                lastEditable={editLast}
+                addressee={asked}
+              />
             )
           }
         >

@@ -19,6 +19,7 @@
 ## 领域现状（docs/domains，以代码为准）
 
 - `docs/domains/ACP与daemon协议.md` — ACP 与 daemon 协议
+- `docs/domains/主页.md` — 主页（默认对话区、记忆规则、Canvas 舞台）
 - `docs/domains/产物与原型编辑器.md` — 产物与原型编辑器
 - `docs/domains/供应商与Agent设置.md` — 供应商与 Agent 设置
 - `docs/domains/双机构建.md` — 双机构建与测试（peer.sh、check 分流、发版 x86_64 交给对端）

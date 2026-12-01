@@ -1,4 +1,4 @@
-import type { GroupDto, MessageDto } from '@gonggong/protocol'
+import type { BotDto, GroupDto, MessageDto } from '@gonggong/protocol'
 import {
   type KeyboardEvent,
   memo,
@@ -129,6 +129,8 @@ export const MessageComposer = memo(function MessageComposer({
   lastEditable,
   initialConnector,
   onConnectorOpened,
+  addressee,
+  replyInThread = false,
 }: {
   group: GroupDto
   onSent: (m: MessageDto) => void
@@ -150,6 +152,10 @@ export const MessageComposer = memo(function MessageComposer({
   /** `?connector=<id>` deep link (e.g. connector_expiring notification): opens its dialog once loaded. */
   initialConnector?: string | null
   onConnectorOpened?: () => void
+  /** A message @-ing no bot goes to this one, as if it were @-ed (主页 and its threads). */
+  addressee?: BotDto | null
+  /** Bot replies to a main-timeline message open a thread of it (主页). */
+  replyInThread?: boolean
 }) {
   const mobile = useIsMobile()
   /** The conversation this composer writes to: drafts, quotes and @s are per conversation. */
@@ -219,7 +225,16 @@ export const MessageComposer = memo(function MessageComposer({
       : null
   const canvasBotBypassed = bypassCanvasBot && !canvasChat && !!rawCanvasBot
   const canvasBot = canvasBotBypassed ? null : rawCanvasBot
-  const targets = !mentioned.length && soleDm && !command ? groupBots : canvasBot ? [canvasBot] : mentioned
+  const addressed =
+    addressee && !mentioned.length && !soleDm && !command && !appending && !canvasBot ? addressee : null
+  const targets =
+    !mentioned.length && soleDm && !command
+      ? groupBots
+      : canvasBot
+        ? [canvasBot]
+        : addressed
+          ? [addressed]
+          : mentioned
   const target = useArtifactTarget(canvasChat ? '' : canvasScope, editingContext)
   const artifact =
     canvasChat && !selection
@@ -553,12 +568,13 @@ export const MessageComposer = memo(function MessageComposer({
       if (pick) runOptions[b.id] = pick
     }
     const req: SendBody = {
-      body,
+      body: addressed ? `@${addressed.name} ${body}` : body,
       clientId: '',
       attachmentIds,
       quote: q,
       appendTo,
       ...(thread ? { threadRootId: thread, alsoSent } : chatRoot ? { threadRootId: chatRoot } : {}),
+      ...(replyInThread && !thread && !chatRoot ? { replyInThread: true } : {}),
     }
     if (Object.keys(runOptions).length) req.runOptions = runOptions
     if (canvasChat && canvasBot) req.botId = canvasBot.id
@@ -665,19 +681,21 @@ export const MessageComposer = memo(function MessageComposer({
         onFiles={uploads.add}
         maxInputHeight={Math.min(MAX_INPUT_PX, window.innerHeight * 0.4)}
         placeholder={
-          thread
-            ? soleDm
-              ? t('回复话题，直接发送即可触发 Bot')
-              : t('回复话题，@ 触发 Bot')
-            : chatRoot && !variations
-              ? t('描述要怎么改，Bot 的回复显示在「AI 对话」里')
-              : variations
-                ? t('描述变体方向，生成 {n} 个变体', { n: variations })
-                : canvasBot
-                  ? t('描述要怎么改，发给 @{name}', { name: canvasBot.name })
-                  : mobile
-                    ? t('发消息，@ 触发 Bot')
-                    : t('输入消息，@ 触发 Bot 或引用文件，/ 查看命令')
+          addressed
+            ? t('输入任务，发给 @{name}', { name: addressed.name })
+            : thread
+              ? soleDm
+                ? t('回复话题，直接发送即可触发 Bot')
+                : t('回复话题，@ 触发 Bot')
+              : chatRoot && !variations
+                ? t('描述要怎么改，Bot 的回复显示在「AI 对话」里')
+                : variations
+                  ? t('描述变体方向，生成 {n} 个变体', { n: variations })
+                  : canvasBot
+                    ? t('描述要怎么改，发给 @{name}', { name: canvasBot.name })
+                    : mobile
+                      ? t('发消息，@ 触发 Bot')
+                      : t('输入消息，@ 触发 Bot 或引用文件，/ 查看命令')
         }
         tools={
           canvasChat

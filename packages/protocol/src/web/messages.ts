@@ -320,4 +320,6 @@ export const SendMessageReq = z.object({
   alsoSent: z.boolean().default(false),
   /** In an artifact's 画布 AI 对话: the AI picked under its input, addressed instead of the artifact's bot. */
   botId: z.string().optional(),
+  /** A main-timeline message whose bot replies open a thread of it, whatever the chat's 回复进话题 (主页). */
+  replyInThread: z.boolean().default(false),
 })

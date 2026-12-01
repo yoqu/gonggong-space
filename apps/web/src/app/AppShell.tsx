@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState } from 'react'
-import { Outlet, useLocation } from 'react-router'
+import { Link, Outlet, useLocation } from 'react-router'
 import { create } from 'zustand'
 import { BotDialogHost } from '../features/bots/BotDialogHost'
 import { syncPush } from '../features/notifications/push'
@@ -36,7 +36,15 @@ export function ShellBar({ onNewGroup }: { onNewGroup?: () => void }) {
   const multiTeam = useMultiTeam()
   return (
     <div className="shellbar">
-      <Toolbar leading={<Logo size={20} />} title={multiTeam ? undefined : t('共工空间')} scrolled={false}>
+      <Toolbar
+        leading={
+          <Link to={mobile ? '/home' : '/'} className="shellbar__home" aria-label={t('主页')}>
+            <Logo size={20} />
+          </Link>
+        }
+        title={multiTeam ? undefined : t('共工空间')}
+        scrolled={false}
+      >
         <TeamSwitcher />
         {onNewGroup ? (
           <ToolbarGroup>

@@ -3,7 +3,7 @@ import { cx } from '../lib/cx'
 import './brand.css'
 
 // Paths come from docs/brand/logo (gg-symbol.svg, gg-symbol-small.svg); the small cut has thicker rings and no pupils.
-const MARK = {
+export const LOGO_PATHS = {
   full: [
     'M18 95A52 52 0 1 1 122 95A52 52 0 1 1 18 95ZM46 95A24 24 0 1 0 94 95A24 24 0 1 0 46 95ZM94 57A14 14 0 0 1 122 57V161A52 52 0 0 1 70 213H52A14 14 0 0 1 52 185H70A24 24 0 0 0 94 161Z',
     'M134 95A52 52 0 1 1 238 95A52 52 0 1 1 134 95ZM162 95A24 24 0 1 0 210 95A24 24 0 1 0 162 95ZM210 57A14 14 0 0 1 238 57V161A52 52 0 0 1 186 213H168A14 14 0 0 1 168 185H186A24 24 0 0 0 210 161Z',
@@ -29,7 +29,7 @@ export function Logo({
   className?: string
 }) {
   const small = size < 32
-  const [blue, amber] = small ? MARK.small : MARK.full
+  const [blue, amber] = small ? LOGO_PATHS.small : LOGO_PATHS.full
   return (
     <svg
       className={cx('ui-logo', motion && `ui-logo--${motion}`, className)}
