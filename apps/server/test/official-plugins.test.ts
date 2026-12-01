@@ -51,6 +51,7 @@ it('ships the creation plugins and the provider presets', () => {
     'agent-qwen',
     'provider-presets',
     'slides',
+    'stageshow',
     'web-prototype',
   ])
 })
@@ -669,5 +670,52 @@ describe('official plugin slides', () => {
     expect(state.log).toEqual(['ArrowRight', 'ArrowRight'])
     await tick(250)
     expect(w.location.hash).toBe('#3')
+  })
+})
+
+describe('official plugin stageshow', () => {
+  const { root, manifest, skillDir } = load('stageshow')
+
+  it('ships the 4 motion templates, 5 design systems, /stageshow command and site artifact kind', () => {
+    expect(manifest).toMatchObject({
+      name: 'stageshow',
+      title: '产品动效演示',
+      category: 'video',
+      scene: 'create',
+      license: 'MIT',
+      artifact: { kind: 'site' },
+    })
+    expect(manifest.templates.map((t) => t.id)).toEqual([
+      'hero-demo',
+      'cursor-walkthrough',
+      'feature-bento',
+      'device-motion',
+    ])
+    expect(manifest.designSystems.map((d) => d.id)).toEqual([
+      'luke-plus',
+      'clean-light',
+      'obsidian-dark',
+      'frosted-glass',
+      'blueprint-tech',
+    ])
+    expect(manifest.contributes.commands.map((c) => c.name)).toEqual(['stageshow'])
+    for (const f of ['LICENSE', 'NOTICE.md', 'assets/icon.svg'])
+      expect(existsSync(join(root, f)), f).toBe(true)
+    for (const f of ['kit/index.ts', 'kit/stage.css', 'starter/vite.config.ts', 'scripts/film.mjs'])
+      expect(existsSync(join(skillDir, f)), f).toBe(true)
+  })
+
+  it('includes Chinese font fallbacks across the kit and design systems, and omits third-party brand marks', () => {
+    expect(readFileSync(join(skillDir, 'kit/stage.css'), 'utf8')).toContain('PingFang SC')
+    for (const ds of manifest.designSystems) {
+      const css = readFileSync(join(skillDir, ds.dir, 'tokens.css'), 'utf8')
+      expect(css, ds.id).toContain('--ss-accent:')
+      expect(css, ds.id).toContain('PingFang SC')
+    }
+    const brandFiles = readdirSync(join(skillDir, 'kit/brands'))
+    expect(brandFiles.filter((f) => f.endsWith('.svg'))).toEqual([])
+    expect(existsSync(join(skillDir, 'assets/app-icons.ts'))).toBe(false)
+    for (const removed of ['figma', 'linear', 'slack', 'notion', 'brand-marks'])
+      expect(existsSync(join(skillDir, 'examples', removed)), removed).toBe(false)
   })
 })

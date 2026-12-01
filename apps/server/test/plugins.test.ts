@@ -380,6 +380,7 @@ describe('built-in plugins', () => {
       ['platform', 'agent-qwen', null],
       ['platform', 'provider-presets', null],
       ['platform', 'slides', null],
+      ['platform', 'stageshow', null],
       ['platform', 'web-prototype', null],
     ])
   })

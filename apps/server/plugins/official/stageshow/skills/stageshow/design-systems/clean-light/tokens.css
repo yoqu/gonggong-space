@@ -1,0 +1,32 @@
+/* 纯净浅色 — Stageshow look tokens */
+.look-clean-light .ss-stage,
+:root {
+  --ss-canvas: #f6f5f4;
+  --ss-well: #efeeec;
+  --ss-surface: #ffffff;
+  --ss-chrome: #ffffff;
+  --ss-raised: #ffffff;
+
+  --ss-line: rgba(0, 0, 0, 0.07);
+  --ss-line-faint: rgba(0, 0, 0, 0.04);
+
+  --ss-text-strong: #18181b;
+  --ss-text: #636369;
+  --ss-text-faint: #98989f;
+  --ss-icon: #68686e;
+  --ss-icon-faint: #c4c4c9;
+
+  --ss-accent: #2563eb;
+  --ss-accent-2: #0ea5e9;
+  --ss-accent-soft: rgba(37, 99, 235, 0.11);
+  --ss-accent-text: #1d4ed8;
+
+  --ss-radius-sm: 6px;
+  --ss-radius-md: 8px;
+  --ss-radius-lg: 10px;
+  --ss-radius-window: 12px;
+  --ss-radius-pill: 999px;
+
+  --ss-font: "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --ss-mono: "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", monospace;
+}

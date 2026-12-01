@@ -1,0 +1,51 @@
+.demo-stage,
+.demo-stage .ss-stage {
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.demo-win {
+  position: absolute;
+  top: 28px;
+  left: 28px;
+  right: -40px;
+  bottom: -40px;
+}
+
+.demo-body {
+  padding: 20px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.demo-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.demo-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ss-text-strong);
+}
+
+.demo-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-top: 8px;
+}
+
+.demo-rest {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+}
+
+.demo-filler {
+  margin-top: 10px;
+  display: grid;
+  gap: 14px;
+}

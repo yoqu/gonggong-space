@@ -1,0 +1,32 @@
+/* 曜石暗场 — Stageshow look tokens */
+.look-obsidian-dark .ss-stage,
+:root {
+  --ss-canvas: #0a0a0c;
+  --ss-well: #060608;
+  --ss-surface: #141417;
+  --ss-chrome: #18181c;
+  --ss-raised: #1e1e24;
+
+  --ss-line: rgba(255, 255, 255, 0.09);
+  --ss-line-faint: rgba(255, 255, 255, 0.05);
+
+  --ss-text-strong: #f4f4f5;
+  --ss-text: #a1a1aa;
+  --ss-text-faint: #71717a;
+  --ss-icon: #a1a1aa;
+  --ss-icon-faint: #52525b;
+
+  --ss-accent: #3b82f6;
+  --ss-accent-2: #38bdf8;
+  --ss-accent-soft: rgba(59, 130, 246, 0.18);
+  --ss-accent-text: #60a5fa;
+
+  --ss-radius-sm: 6px;
+  --ss-radius-md: 8px;
+  --ss-radius-lg: 10px;
+  --ss-radius-window: 12px;
+  --ss-radius-pill: 999px;
+
+  --ss-font: "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --ss-mono: "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", monospace;
+}

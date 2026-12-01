@@ -1,0 +1,32 @@
+/* 磨砂玻璃 — Stageshow look tokens */
+.look-frosted-glass .ss-stage,
+:root {
+  --ss-canvas: #eef2ff;
+  --ss-well: #e0e7ff;
+  --ss-surface: rgba(255, 255, 255, 0.82);
+  --ss-chrome: rgba(255, 255, 255, 0.72);
+  --ss-raised: rgba(255, 255, 255, 0.92);
+
+  --ss-line: rgba(15, 23, 42, 0.09);
+  --ss-line-faint: rgba(15, 23, 42, 0.05);
+
+  --ss-text-strong: #0f172a;
+  --ss-text: #475569;
+  --ss-text-faint: #64748b;
+  --ss-icon: #475569;
+  --ss-icon-faint: #94a3b8;
+
+  --ss-accent: #4f46e5;
+  --ss-accent-2: #0ea5e9;
+  --ss-accent-soft: rgba(79, 70, 229, 0.12);
+  --ss-accent-text: #4338ca;
+
+  --ss-radius-sm: 7px;
+  --ss-radius-md: 10px;
+  --ss-radius-lg: 12px;
+  --ss-radius-window: 14px;
+  --ss-radius-pill: 999px;
+
+  --ss-font: "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --ss-mono: "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", monospace;
+}

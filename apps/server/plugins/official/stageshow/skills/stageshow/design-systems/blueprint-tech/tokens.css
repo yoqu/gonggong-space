@@ -1,0 +1,32 @@
+/* 工程蓝图 — Stageshow look tokens */
+.look-blueprint-tech .ss-stage,
+:root {
+  --ss-canvas: #0f2942;
+  --ss-well: #0b1f33;
+  --ss-surface: #143454;
+  --ss-chrome: #163a5e;
+  --ss-raised: #1a446e;
+
+  --ss-line: rgba(186, 230, 253, 0.22);
+  --ss-line-faint: rgba(186, 230, 253, 0.11);
+
+  --ss-text-strong: #f0f9ff;
+  --ss-text: #bae6fd;
+  --ss-text-faint: #7dd3fc;
+  --ss-icon: #bae6fd;
+  --ss-icon-faint: #38bdf8;
+
+  --ss-accent: #38bdf8;
+  --ss-accent-2: #22d3ee;
+  --ss-accent-soft: rgba(56, 189, 248, 0.18);
+  --ss-accent-text: #7dd3fc;
+
+  --ss-radius-sm: 4px;
+  --ss-radius-md: 6px;
+  --ss-radius-lg: 8px;
+  --ss-radius-window: 8px;
+  --ss-radius-pill: 999px;
+
+  --ss-font: "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --ss-mono: "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", monospace;
+}

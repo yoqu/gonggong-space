@@ -1,0 +1,170 @@
+{
+  "name": "stageshow",
+  "version": "1.1.1",
+  "title": "产品动效演示",
+  "description": "高质感界面动效与产品功能演示：官网首屏动态演示、光标轨迹操作流、特性便当格、手机与桌面软件动效，内置克制动效编排与关键帧自查闭环，生成可交互网页并托管预览。基于 Benji Taylor 开源 Stageshow（MIT）。",
+  "category": "video",
+  "scene": "create",
+  "capabilities": ["create", "do"],
+  "agents": [
+    "claude",
+    "codex",
+    "gemini",
+    "codebuddy",
+    "pi",
+    "deepseek",
+    "antigravity",
+    "opencode",
+    "qwen",
+    "kimi",
+    "goose",
+    "copilot"
+  ],
+  "minDaemon": "0.3.5",
+  "entry": "stageshow",
+  "icon": "assets/icon.svg",
+  "artifact": {
+    "kind": "site"
+  },
+  "templates": [
+    {
+      "id": "hero-demo",
+      "title": "官网首屏演示",
+      "description": "带模拟光标、因果节拍与辅助卫星卡的产品主视觉动效，适合官网首屏、发布页与核心功能展示。",
+      "group": "官网展示",
+      "preview": "previews/hero-demo.webp",
+      "demo": "previews/hero-demo-demo.webp"
+    },
+    {
+      "id": "cursor-walkthrough",
+      "title": "光标操作流演示",
+      "description": "带真实光标轨迹、按压反馈、弹层菜单与状态切换的交互流程演示，适合功能拆解与上手指引。",
+      "group": "功能演示",
+      "preview": "previews/cursor-walkthrough.webp",
+      "demo": "previews/cursor-walkthrough-demo.webp"
+    },
+    {
+      "id": "feature-bento",
+      "title": "特性多格卡片",
+      "description": "主视觉、滚动指标、微交互与连线结构图组成的多格便当墙，适合版本亮点与产品卖点总览。",
+      "group": "功能演示",
+      "preview": "previews/feature-bento.webp",
+      "demo": "previews/feature-bento-demo.webp"
+    },
+    {
+      "id": "device-motion",
+      "title": "手机与桌面动效",
+      "description": "高仿真桌面窗口、手机屏幕、锁屏通知、消息气泡与双端联动动效，适合小程序、App 与客户端展示。",
+      "group": "界面动效",
+      "preview": "previews/device-motion.webp",
+      "demo": "previews/device-motion-demo.webp"
+    }
+  ],
+  "designSystems": [
+    {
+      "id": "luke-plus",
+      "title": "麓客+",
+      "description": "麓湖生活方式品牌视觉：冷灰白底、直角白卡、黑色粗体标题，深湖绿为主行动色",
+      "category": "品牌",
+      "swatches": ["#155332", "#F5F5F7", "#FFFFFF", "#000000", "#FEE70F"],
+      "dir": "design-systems/luke-plus"
+    },
+    {
+      "id": "clean-light",
+      "title": "纯净浅色",
+      "description": "Stageshow 默认暖灰白底、克制细线与高辨识蓝，适合通用 SaaS、后台与效率工具",
+      "category": "风格",
+      "swatches": ["#2563EB", "#F6F5F4", "#FFFFFF", "#262628", "#7A7A7D"],
+      "dir": "design-systems/clean-light"
+    },
+    {
+      "id": "obsidian-dark",
+      "title": "曜石暗场",
+      "description": "深炭黑层次面配单一点亮强调色，适合 AI 产品、开发者工具与发布会主视觉",
+      "category": "风格",
+      "swatches": ["#3B82F6", "#0A0A0C", "#16161A", "#F4F4F5", "#27272A"],
+      "dir": "design-systems/obsidian-dark"
+    },
+    {
+      "id": "frosted-glass",
+      "title": "磨砂玻璃",
+      "description": "彩底柔和光晕叠半透明磨砂面板，轻盈通透，适合消费级应用、桌面端与创意产品",
+      "category": "风格",
+      "swatches": ["#6366F1", "#EEF2FF", "#FFFFFF", "#1E293B", "#38BDF8"],
+      "dir": "design-systems/frosted-glass"
+    },
+    {
+      "id": "blueprint-tech",
+      "title": "工程蓝图",
+      "description": "深蓝精密网格底与细白线稿，理性克制，适合系统架构、数据平台与基础设施展示",
+      "category": "风格",
+      "swatches": ["#38BDF8", "#0F2942", "#163859", "#F0F9FF", "#93C5FD"],
+      "dir": "design-systems/blueprint-tech"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "title",
+      "label": "主题",
+      "type": "string",
+      "required": true,
+      "placeholder": "演示什么产品或功能，一句话说清"
+    },
+    {
+      "id": "prompt",
+      "label": "演示脚本与要点",
+      "type": "text",
+      "required": true,
+      "placeholder": "界面有哪些核心元素？想演哪几步交互或动效节奏？也可附参考截图或代码"
+    },
+    {
+      "id": "mode",
+      "label": "呈现形式",
+      "type": "select",
+      "options": ["循环动效", "单次播放", "悬停触发", "静态高精图"],
+      "default": "循环动效"
+    },
+    {
+      "id": "viewport",
+      "label": "画幅规格",
+      "type": "select",
+      "options": [
+        "官网首屏（宽屏+窄屏适配）",
+        "功能卡片（400×300）",
+        "移动端界面（390 宽）",
+        "多格便当墙（960+ 宽）"
+      ],
+      "default": "官网首屏（宽屏+窄屏适配）"
+    },
+    {
+      "id": "locale",
+      "label": "界面文案语言",
+      "type": "select",
+      "options": ["简体中文（默认）", "中英双语", "English"],
+      "default": "简体中文（默认）"
+    }
+  ],
+  "examples": [
+    "为「麓客+」会员权益页做一个官网首屏产品动效演示，展示领券与扫码核销流程",
+    "做一个带光标轨迹的 AI 助手演示：输入问题、思考中、流式输出答案并展开来源卡片",
+    "做一组 4 格产品特性便当墙，展示实时协作、指标增长、审批流与移动端提醒",
+    "做一个手机 App 通知气泡点击展开为详情页再平滑收起的循环动效"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "name": "stageshow",
+        "title": "产品动效演示",
+        "description": "制作高质感产品界面动效演示并发布在线预览",
+        "prompt": "用产品动效演示插件（stageshow）为下面的需求制作高质感交互产品动效演示，先查环境并按规范完成关键帧排练自查、打包为可预览网页并附关键帧预览图：{args}",
+        "where": "chat"
+      }
+    ]
+  },
+  "license": "MIT",
+  "source": {
+    "name": "stageshow",
+    "url": "https://github.com/benjitaylor/skills",
+    "revision": "299140fafd08df55a9c234e610c3f64af3f45531"
+  }
+}

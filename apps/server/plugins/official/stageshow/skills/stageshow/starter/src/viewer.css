@@ -1,0 +1,182 @@
+/* Showcase shell for Gonggong preview & hosted site delivery */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-capture="1"],
+html[data-capture="1"] body,
+html[data-capture="1"] #root {
+  background: var(--ss-canvas, #f6f5f4);
+}
+
+html[data-capture="1"][data-surface="dark"],
+html[data-capture="1"][data-surface="dark"] body,
+html[data-capture="1"][data-surface="dark"] #root {
+  background: var(--ss-canvas, #0a0a0c);
+}
+
+html[data-capture="1"][data-surface="blueprint"],
+html[data-capture="1"][data-surface="blueprint"] body,
+html[data-capture="1"][data-surface="blueprint"] #root {
+  background: var(--ss-canvas, #0f2942);
+}
+
+.gg-ss-capture {
+  padding: 24px;
+  display: flex;
+  justify-content: center;
+  background: transparent;
+}
+
+.gg-ss-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 28px 24px 72px;
+  background: #f5f5f7;
+  color: #18181b;
+}
+
+.gg-ss-shell[data-surface="dark"] {
+  background: #09090b;
+  color: #f4f4f5;
+}
+
+.gg-ss-shell[data-surface="blueprint"] {
+  background: #0b1f33;
+  color: #f0f9ff;
+}
+
+.gg-ss-stage-wrap {
+  width: min(100%, 1080px);
+  display: flex;
+  justify-content: center;
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gg-ss-stage-wrap[data-phone="true"] {
+  width: 390px;
+  max-width: 100%;
+}
+
+.gg-ss-stage-slot {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.gg-ss-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.16), 0 1px 2px rgba(0, 0, 0, 0.06);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 40;
+}
+
+.gg-ss-shell[data-surface="dark"] .gg-ss-dock,
+.gg-ss-shell[data-surface="blueprint"] .gg-ss-dock {
+  background: rgba(24, 24, 28, 0.84);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.55);
+}
+
+.gg-ss-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.gg-ss-shell[data-surface="dark"] .gg-ss-seg,
+.gg-ss-shell[data-surface="blueprint"] .gg-ss-seg {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.gg-ss-seg button,
+.gg-ss-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 500 12px/1 "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  padding: 6px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.gg-ss-seg button[aria-pressed="true"] {
+  background: #ffffff;
+  color: #18181b;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.gg-ss-shell[data-surface="dark"] .gg-ss-seg button[aria-pressed="true"],
+.gg-ss-shell[data-surface="blueprint"] .gg-ss-seg button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.gg-ss-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.gg-ss-shell[data-surface="dark"] .gg-ss-btn:hover,
+.gg-ss-shell[data-surface="blueprint"] .gg-ss-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.gg-ss-btn[aria-pressed="true"] {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.gg-ss-shell[data-surface="dark"] .gg-ss-btn[aria-pressed="true"],
+.gg-ss-shell[data-surface="blueprint"] .gg-ss-btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.gg-ss-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.gg-ss-shell[data-surface="dark"] .gg-ss-sep,
+.gg-ss-shell[data-surface="blueprint"] .gg-ss-sep {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.gg-ss-error {
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 13px;
+}
