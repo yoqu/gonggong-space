@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pre-push self-check: typecheck + lint, then only the tests named after the change (Jenkins still runs everything).
+# Pre-push self-check: typecheck + lint, then only the tests named after the change (Jenkins runs whole packages, nightly everything).
 # Usage: scripts/check.sh [--all] [--local] [base]   base defaults to origin/main; uncommitted and untracked files count.
 # With a peer machine set up (scripts/peer-setup.sh), part of the suites runs there at the same time (--local: none);
 # `--jobs <a,b>` is that half, run on the peer with the list of changed files in GG_CHECK_CHANGED.
@@ -25,6 +25,7 @@ else
   changed="$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)"
 fi
 
+# The Jenkins pipeline copies this package mapping to choose what a push tests: change both together.
 typecheck=true full_ts=false web=false desktop=false server=false protocol=false cargo=false tools=false vendor=false
 for f in $changed; do
   case "$f" in

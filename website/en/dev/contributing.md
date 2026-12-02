@@ -24,7 +24,7 @@ A change is done when all of the following hold:
 - You ran `pnpm check` before pushing (typecheck + lint + tests selected by the changed files; see [Local development and testing](/en/dev/local#pre-push-self-check-pnpm-check)), and `pnpm check --all` when the change has a wide impact;
 - You reviewed your own diff once more and fixed what you found.
 
-CI runs the full test suite as a backstop; if it breaks, the committer fixes it right away. When you change shared code such as `apps/web/src/ui/`, check every consumer too (the desktop app reuses web components). Changes that affect end-to-end behavior should also run the relevant `pnpm e2e` cases.
+CI runs the tests of the packages a push changed and the full suite every night as a backstop; if it breaks, the committer fixes it right away. When you change shared code such as `apps/web/src/ui/`, check every consumer too (the desktop app reuses web components). Changes that affect end-to-end behavior should also run the relevant `pnpm e2e` cases.
 
 ## Protocol change process
 
