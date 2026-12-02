@@ -140,6 +140,32 @@
   border-radius: 50%;
   background: var(--label-tertiary);
 }
+/* While a CLI connects, the dots carry the link from 共工 to the app, one after another. */
+.cn-detail__hero.is-linking .cn-detail__dots i {
+  animation: cn-link 1.2s var(--ease-standard) infinite;
+}
+.cn-detail__hero.is-linking .cn-detail__dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.cn-detail__hero.is-linking .cn-detail__dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes cn-link {
+  0%,
+  60%,
+  100% {
+    background: var(--label-tertiary);
+  }
+  25% {
+    background: var(--accent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cn-detail__hero.is-linking .cn-detail__dots i {
+    animation: none;
+    background: var(--accent);
+  }
+}
 .cn-detail__state {
   display: flex;
   flex-wrap: wrap;
@@ -315,36 +341,23 @@
   white-space: pre-wrap;
   color: var(--label-secondary);
 }
-.cn-steps {
-  display: flex;
-  justify-content: center;
-  gap: var(--space-16);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: cn-step;
-  font-size: 13px;
-  color: var(--label-secondary);
-}
-.cn-steps li {
-  counter-increment: cn-step;
-  transition: color var(--fade-fast);
-}
-.cn-steps li::before {
-  content: counter(cn-step) " · ";
-}
-.cn-steps li.is-current {
-  color: var(--label);
-  font-weight: 600;
-}
-.cn-steps li.is-done {
-  color: var(--system-green);
-}
 .cn-auth {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-8);
+}
+.cn-auth__ask {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: 13px;
+  font-weight: 600;
+}
+.cn-auth__step {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-secondary);
 }
 .cn-auth__code {
   display: inline-flex;
@@ -355,6 +368,51 @@
   font-family: var(--font-mono);
   font-size: 15px;
   letter-spacing: 0.1em;
+}
+.cn-auth__qr {
+  line-height: 0;
+}
+/* The machine is watching for the approval: a quiet breathing dot, not a spinner over the code. */
+.cn-auth__wait {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: 12px;
+  color: var(--label-secondary);
+}
+.cn-auth__wait i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--system-green);
+  animation: cn-breathe 1.6s ease-in-out infinite;
+}
+@keyframes cn-breathe {
+  50% {
+    opacity: 0.3;
+  }
+}
+.cn-run__done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-16) 0;
+  font-weight: 600;
+}
+.cn-run__check {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--system-green);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cn-auth__wait i {
+    animation: none;
+  }
 }
 .cn-machines {
   display: flex;

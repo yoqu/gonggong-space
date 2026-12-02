@@ -41,7 +41,9 @@ case "$1 $2" in
 "auth login")
   case "$*" in
   *--no-wait*) echo '{"verification_url":"https://accounts.feishu.cn/oauth/v1/device/verify?user_code=ABCD-EFGH","device_code":"dev-1","user_code":"ABCD-EFGH","expires_in":600}' ;;
-  *) while [ ! -f "$S/approve" ]; do sleep 0.05; done; touch "$S/logged-$P"
+  *) echo "[AI agent] 此命令最长阻塞约 10 分钟，请确保 runner 的 timeout >= 600s" >&2
+     while [ ! -f "$S/approve" ]; do sleep 0.05; done; touch "$S/logged-$P"
+     if [ -f "$S/hang" ]; then sleep 600; fi
      if [ -f "$S/partial" ]; then echo "登录未完成：本次已成功授权：calendar:calendar:read，未授权：mail:x"; exit 1; fi
      echo "授权成功" ;;
   esac ;;
@@ -220,6 +222,29 @@ async fn a_login_granting_only_some_scopes_still_connects() {
     let r = result(&mut rx).await;
     assert!(r.ok, "{:?}", r.error);
     assert_eq!(r.probe.unwrap().state, ConnectorCliState::Ready);
+}
+
+#[tokio::test]
+async fn a_login_ends_once_the_token_is_saved_even_if_the_cli_never_exits() {
+    let (_home, bin, c) = setup();
+    fake(bin.path(), "lark-cli", LARK);
+    for f in ["inited-default", "approve", "hang"] {
+        std::fs::write(bin.path().join(f), "").unwrap();
+    }
+    let (out, mut rx) = Outbox::channel();
+    c.cmd(cmd("r1", ConnectorsAction::Connect, lark(), ConnectorProfile::default_profile()), &out);
+    let mut lines = vec![];
+    let r = loop {
+        match next(&mut rx).await {
+            DaemonToServer::ConnectorsProgress { line, .. } => lines.push(line),
+            DaemonToServer::ConnectorsResult(r) => break r,
+            _ => {}
+        }
+    };
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!(r.probe.unwrap().state, ConnectorCliState::Ready);
+    // The CLI's hints for AI agents are not for the person watching.
+    assert!(!lines.iter().any(|l| l.contains("[AI agent]")), "{lines:?}");
 }
 
 #[tokio::test]

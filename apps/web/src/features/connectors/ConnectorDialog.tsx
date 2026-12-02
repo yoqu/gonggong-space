@@ -2,6 +2,7 @@ import { type ConnectorDto, SECRET_MIN_LENGTH, secretSpecsOf } from '@gonggong/p
 import { useState } from 'react'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/api'
+import { cx } from '../../lib/cx'
 import {
   Alert,
   AlertDialog,
@@ -141,7 +142,7 @@ export function ConnectorDialog({
       }}
     >
       <div className="cn-detail">
-        <div className="cn-detail__hero" aria-hidden="true">
+        <div className={cx('cn-detail__hero', cliRunning && 'is-linking')} aria-hidden="true">
           <span className="cn-detail__mark">
             <Logo size={44} />
           </span>

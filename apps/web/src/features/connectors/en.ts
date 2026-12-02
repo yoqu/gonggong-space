@@ -67,7 +67,6 @@ export default {
   '用 Bot 所在电脑主人的账号，群里任何人 @ 它都会用这个账号':
     "Uses the account of the bot's computer owner, for anyone here who @s it",
   '切换到 @{bot}': 'Switch to @{bot}',
-  创建飞书应用: 'Create Feishu app',
   各电脑的连接状态: 'Connection on each computer',
   '在 {machine} 上连接': 'Connect on {machine}',
   '已连接，正在继续': 'Connected, continuing',
@@ -75,7 +74,6 @@ export default {
   '已退出「{name}」': 'Signed out of "{name}"',
   我的: 'Mine',
   授权二维码: 'Authorization QR code',
-  授权登录: 'Authorize sign-in',
   未登录: 'Not signed in',
   查看日志: 'Show log',
   '正在准备 Node.js 环境…': 'Preparing Node.js…',
@@ -84,6 +82,11 @@ export default {
   '正在安装命令行工具…': 'Installing the command-line tool…',
   '用手机扫码或在浏览器中打开，同意授权': 'Scan with your phone or open in the browser, then approve',
   '用飞书扫码，创建你自己的飞书应用': 'Scan with Feishu to create your own Feishu app',
+  '再扫一次，授权 Bot 用你的账号': 'Scan once more to let bots use your account',
+  等待你在飞书里同意: 'Waiting for you to approve in Feishu',
+  验证码: 'Code',
+  复制验证码: 'Copy code',
+  已复制验证码: 'Code copied',
   '电脑 · {n}': 'Computers · {n}',
   立即连接: 'Connect now',
   '缺少权限：{domains}': 'Missing permissions: {domains}',
@@ -98,9 +101,6 @@ export default {
   '需要补充权限：{domains}': 'More permissions needed: {domains}',
   '飞书应用还没启用，请在飞书开放平台发布应用后重试':
     'The Feishu app is not enabled yet; publish it on the Feishu Open Platform and retry',
-  验证码: 'Code',
-  复制验证码: 'Copy code',
-  已复制验证码: 'Code copied',
   '无法打开连接器，请确认已在市场安装并启用':
     "Can't open connector. Make sure it is installed and enabled in the market",
   补充授权: 'Grant permissions',

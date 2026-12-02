@@ -60,6 +60,11 @@ pub fn lark_login_args(profile: &ConnectorProfile, domains: &[String]) -> Vec<St
     v
 }
 
+/// lark-cli's instructions for AI agents running it (`[AI agent] …`), meaningless to a person.
+pub fn is_agent_hint(line: &str) -> bool {
+    line.trim_start().starts_with("[AI agent]")
+}
+
 pub fn lark_wait_args(profile: &ConnectorProfile, device_code: &str) -> Vec<String> {
     with_profile(&["auth", "login", "--device-code", device_code], profile)
 }

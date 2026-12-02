@@ -147,7 +147,6 @@ describe('CLI 连接器 · 一站式连接', () => {
     emit({ t: 'connector.cli.progress', requestId: 'r1', stage: 'install', line: 'added 12 packages' })
     await act(async () => answer({ requestId: 'r1', machineId: 'mc1' }))
     expect(await within(dialog).findByText('正在安装命令行工具…')).toBeTruthy()
-    expect(within(dialog).getByText('创建飞书应用')).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: '查看日志' }))
     expect(within(dialog).getByText('added 12 packages')).toBeTruthy()
 
@@ -161,6 +160,7 @@ describe('CLI 连接器 · 一站式连接', () => {
       expiresAt: null,
     })
     expect(within(dialog).getByTitle('授权二维码')).toBeTruthy()
+    expect(within(dialog).getByText('1/2')).toBeTruthy()
     expect(within(dialog).getByText('用飞书扫码，创建你自己的飞书应用')).toBeTruthy()
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     fireEvent.click(within(dialog).getByRole('button', { name: '在浏览器中打开' }))
@@ -174,9 +174,18 @@ describe('CLI 连接器 · 一站式连接', () => {
       userCode: 'ABCD-1234',
       expiresAt: null,
     })
-    expect(within(dialog).getByText('ABCD-1234')).toBeTruthy()
-    expect(within(dialog).getByText('授权登录').className).toContain('is-current')
-    expect(within(dialog).getByText('创建飞书应用').className).toContain('is-done')
+    // A second scan, said plainly: the first one only created the app.
+    expect(within(dialog).getByText('2/2')).toBeTruthy()
+    expect(within(dialog).getByText('再扫一次，授权 Bot 用你的账号')).toBeTruthy()
+    expect(within(dialog).getByText('等待你在飞书里同意')).toBeTruthy()
+    // lark-cli's instructions for AI agents never reach the log.
+    emit({
+      t: 'connector.cli.progress',
+      requestId: 'r1',
+      stage: 'login',
+      line: '[AI agent] 此命令最长阻塞约 10 分钟',
+    })
+    expect(within(dialog).queryByText(/AI agent/)).toBeNull()
 
     emit({
       t: 'connector.cli.result',
@@ -186,9 +195,39 @@ describe('CLI 连接器 · 一站式连接', () => {
       probe: null,
       connector: lark(ready()),
     })
-    expect(await within(dialog).findByText('已连接 · 王磊')).toBeTruthy()
-    expect(within(dialog).getByRole('button', { name: '去试试' })).toBeTruthy()
+    // Connected takes the code's place a moment, then the dialog settles.
+    expect(within(dialog).getByRole('status').textContent).toBe('已连接 · 王磊')
+    expect(await within(dialog).findByRole('button', { name: '去试试' }, { timeout: 3000 })).toBeTruthy()
     expect(calls.some((c) => c.method === 'POST' && c.path.includes('/messages'))).toBe(false)
+  })
+
+  it('a lost result still lands: the machine turning ready while the person approves ends the wait', async () => {
+    let list = [lark(view())]
+    mockApi({
+      ...routes([]),
+      'GET /groups/g1/connectors': () => ({ connectors: list }),
+      'POST /groups/g1/connectors/c5/cli': () => ({ requestId: 'r1', machineId: 'mc1' }),
+    })
+    renderChat()
+    const dialog = await openDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: '连接' }))
+    await within(dialog).findByText('正在连接…')
+    emit({
+      t: 'connector.cli.auth',
+      requestId: 'r1',
+      step: 'login',
+      url: 'https://accounts.feishu.cn/device?user_code=ABCD-1234',
+      userCode: 'ABCD-1234',
+      expiresAt: null,
+    })
+    expect(within(dialog).getByText('用手机扫码或在浏览器中打开，同意授权')).toBeTruthy()
+    // The link already carries the code: nothing to type.
+    expect(within(dialog).queryByText('验证码')).toBeNull()
+    list = [lark(ready())]
+    // Coming back from the browser checks at once; no connector.cli.result ever arrives.
+    act(() => void window.dispatchEvent(new Event('focus')))
+    expect(await within(dialog).findByText('已连接 · 王磊', { selector: '.cn-run__done span' })).toBeTruthy()
+    expect(await within(dialog).findByRole('button', { name: '去试试' }, { timeout: 3000 })).toBeTruthy()
   })
 
   it('a failed connect says why in plain words and retries', async () => {

@@ -30,6 +30,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the person has to approve a login (or create the app).
 pub const AUTH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How often a login waiting for the person checks whether the token is already saved.
+const LOGIN_WATCH: Duration = Duration::from_secs(2);
 const SWEEP: Duration = Duration::from_secs(30 * 60);
 const RENEW_EVERY_SECS: i64 = 24 * 3600;
 const LINE_MAX_BYTES: usize = 2 << 10;
@@ -374,7 +376,10 @@ impl Connectors {
             _ => {}
         }
         match spec.driver {
-            ConnectorDriver::LarkCli => within(self.lark_login(spec, &cli, profile, &cmd.domains, r)).await,
+            ConnectorDriver::LarkCli => {
+                let ready = probe.state == ConnectorCliState::Ready;
+                within(self.lark_login(spec, &cli, profile, &cmd.domains, !ready, r)).await
+            }
             ConnectorDriver::Meegle => within(self.meegle_login(&cli, profile, r)).await,
         }
     }
@@ -438,17 +443,33 @@ impl Connectors {
         cli: &Path,
         profile: &ConnectorProfile,
         domains: &[String],
+        watch: bool,
         r: &Reporter<'_>,
     ) -> Result<()> {
         let out = self.output(cli, &drivers::lark_login_args(profile, domains), CALL_TIMEOUT).await?;
         let login = drivers::device_login(&String::from_utf8_lossy(&out.stdout))
             .with_context(|| t!("无法开始登录：{output}", output = tail(&out)))?;
         r.auth(ConnectorsAuthStep::Login, login.url.clone(), login.user_code.clone(), expires_at(login.expires_in));
-        let (status, last) = self
-            .stream(cli, &drivers::lark_wait_args(profile, &login.device_code), |l| {
+        let args = drivers::lark_wait_args(profile, &login.device_code);
+        let wait = self.stream(cli, &args, |l| {
+            if !drivers::is_agent_hint(l) {
                 r.progress(ConnectorsStage::Login, l)
-            })
-            .await?;
+            }
+        });
+        // Once the token is saved the login is done, even if the waiting CLI has not exited (it lingers on
+        // after saving the token on some machines).
+        let saved = async {
+            loop {
+                tokio::time::sleep(LOGIN_WATCH).await;
+                if self.probe(spec, profile, false).await.state == ConnectorCliState::Ready {
+                    return;
+                }
+            }
+        };
+        let (status, last) = tokio::select! {
+            done = wait => done?,
+            () = saved, if watch => return Ok(()),
+        };
         // A person who leaves some scopes out makes lark-cli exit non-zero, yet the login works.
         if !status.success() && self.probe(spec, profile, false).await.state != ConnectorCliState::Ready {
             bail!("{}", incomplete_login_error(Some(&last)));

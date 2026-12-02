@@ -7,9 +7,9 @@ import { errorText } from '../../lib/api'
 import { copyWithToast } from '../../lib/clipboard'
 import { cx } from '../../lib/cx'
 import { realtime } from '../../lib/realtime'
-import { Alert, Button, ConfirmActionDialog, Disclosure, Presence, Spinner, Tag, toast } from '../../ui'
+import { Alert, Button, ConfirmActionDialog, Disclosure, Icon, Presence, Spinner, Tag } from '../../ui'
 import { humanError } from './cli'
-import { cliAction, cliConnect, put } from './store'
+import { cliAction, cliConnect, loadConnectors, put } from './store'
 
 type CliEvent = Extract<
   WebEvent,
@@ -25,7 +25,17 @@ interface Run {
   auth: Auth | null
   /** Feishu's first time: 创建飞书应用 then 授权登录. */
   twoStep: boolean
+  /** The machine was not signed in yet: its turning ready means this login went through. */
+  fresh: boolean
+  /** Connected as this account: shown a moment before the dialog settles. */
+  done?: string
 }
+
+/** While the person approves, how often the dialog checks the machine itself (a missed result never strands it). */
+const WATCH_MS = 4000
+/** How long 已连接 stays in place of the QR code before the dialog settles. */
+const DONE_MS = 1200
+const isAgentHint = (line: string) => line.trimStart().startsWith('[AI agent]')
 
 const STAGE: Record<Stage, string> = {
   node: t('正在准备 Node.js 环境…'),
@@ -79,22 +89,27 @@ export function CliConnect({
   const [detectingId, setDetectingId] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState<{ machineId: string; machineName: string } | null>(null)
   useEffect(() => {
-    onRunningChange?.(!!run)
+    onRunningChange?.(!!run && !run.done)
   }, [run, onRunningChange])
   useEffect(() => () => onRunningChange?.(false), [onRunningChange])
   // The run's request: null while the POST is out (events meanwhile are buffered: they can beat its answer).
   const req = useRef<{ id: string | null; machineId: string | null; early: CliEvent[] } | null>(null)
 
+  const succeed = (account: string | null | undefined) => {
+    req.current = null
+    setLastFailed(null)
+    setRun((r) => r && { ...r, done: account ?? '' })
+  }
   const apply = (e: CliEvent) => {
     if (e.t === 'connector.cli.result') {
       const failedMachineId = req.current?.machineId ?? undefined
-      req.current = null
-      setRun(null)
       put(groupId, e.connector)
       if (e.ok) {
-        setLastFailed(null)
-        toast({ type: 'success', message: t('已连接「{name}」', { name: m.title }) })
+        const machineId = req.current?.machineId
+        succeed(e.probe?.account ?? e.connector.cli?.machines.find((x) => x.machineId === machineId)?.account)
       } else {
+        req.current = null
+        setRun(null)
         setLastFailed({ kind: 'connect', machineId: failedMachineId })
         setFailure(humanError(e.error ?? e.probe?.detail))
       }
@@ -108,7 +123,7 @@ export function CliConnect({
           : {
               ...r,
               stage: e.stage,
-              lines: [...r.lines, e.line].slice(-200),
+              lines: isAgentHint(e.line) ? r.lines : [...r.lines, e.line].slice(-200),
               twoStep: r.twoStep || e.stage === 'init',
             },
     )
@@ -131,17 +146,48 @@ export function CliConnect({
     }
   }, [groupId, c.id])
 
+  // The result can be lost (the page reconnected, the server restarted): while the person approves, the machine's
+  // own state tells when the login went through, and coming back from the browser checks at once.
+  const watching = !!run?.auth && run.fresh && !run.done
+  useEffect(() => {
+    if (!watching) return
+    const check = () => void loadConnectors(groupId)
+    const timer = setInterval(check, WATCH_MS)
+    window.addEventListener('focus', check)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', check)
+    }
+  }, [watching, groupId])
+  const landed = watching
+    ? cli.machines.find((x) => x.machineId === run?.machineId && x.state === 'ready')
+    : null
+  useEffect(() => {
+    if (landed) succeed(landed.account)
+  })
+  const done = run?.done !== undefined
+  useEffect(() => {
+    if (!done) return
+    const timer = setTimeout(() => setRun(null), DONE_MS)
+    return () => clearTimeout(timer)
+  }, [done])
+
   const connect = async (picked?: string) => {
     const machineId = picked ?? cardMachine ?? undefined
     setFailure(null)
     setLastFailed(null)
+    const state = machineId ? cli.machines.find((x) => x.machineId === machineId)?.state : cli.state
     const first =
-      m.connector?.cli?.driver === 'lark-cli' &&
-      ['needs_init', 'not_installed'].includes(
-        (machineId ? cli.machines.find((x) => x.machineId === machineId)?.state : cli.state) ?? '',
-      )
+      m.connector?.cli?.driver === 'lark-cli' && ['needs_init', 'not_installed'].includes(state ?? '')
     req.current = { id: null, machineId: machineId ?? null, early: [] }
-    setRun({ machineId: machineId ?? null, stage: null, lines: [], auth: null, twoStep: first })
+    setRun({
+      machineId: machineId ?? null,
+      stage: null,
+      lines: [],
+      auth: null,
+      twoStep: first,
+      fresh: state !== 'ready',
+    })
     try {
       const started = await cliConnect(groupId, c.id, { machineId, domains })
       const r = req.current
@@ -343,24 +389,30 @@ export function CliConnect({
 
 function CliProgress({ run, onCancel }: { run: Run; onCancel: () => void }) {
   const { auth } = run
-  const step = run.stage === 'login' ? 2 : 1
+  const step = auth?.step === 'init' ? 1 : 2
   return (
     <section className="cn-run" aria-label={t('连接进度')}>
-      {run.twoStep ? (
-        <ol className="cn-steps">
-          <li className={cx(step === 1 && 'is-current', step > 1 && 'is-done')}>{t('创建飞书应用')}</li>
-          <li className={cx(step === 2 && 'is-current')}>{t('授权登录')}</li>
-        </ol>
-      ) : null}
-      {auth ? (
-        <div className="cn-auth">
-          <QRCodeSVG value={auth.url} size={180} marginSize={2} title={t('授权二维码')} />
-          <span className="gs-note">
+      {run.done !== undefined ? (
+        <div className="cn-run__done" role="status">
+          <span className="cn-run__check ui-check-pop">
+            <Icon name="check" size={28} />
+          </span>
+          <span>{run.done ? t('已连接 · {account}', { account: run.done }) : t('已连接')}</span>
+        </div>
+      ) : auth ? (
+        <div key={auth.url} className="cn-auth">
+          <span className="cn-auth__ask">
+            {run.twoStep ? <span className="cn-auth__step">{step}/2</span> : null}
             {auth.step === 'init'
               ? t('用飞书扫码，创建你自己的飞书应用')
-              : t('用手机扫码或在浏览器中打开，同意授权')}
+              : run.twoStep
+                ? t('再扫一次，授权 Bot 用你的账号')
+                : t('用手机扫码或在浏览器中打开，同意授权')}
           </span>
-          {auth.userCode ? (
+          <span className="cn-auth__qr">
+            <QRCodeSVG value={auth.url} size={180} marginSize={2} title={t('授权二维码')} />
+          </span>
+          {auth.userCode && !auth.url.includes(auth.userCode) ? (
             <span className="cn-auth__code">
               {t('验证码')} <code>{auth.userCode}</code>
               <Button
@@ -374,6 +426,10 @@ function CliProgress({ run, onCancel }: { run: Run; onCancel: () => void }) {
               </Button>
             </span>
           ) : null}
+          <span className="cn-auth__wait" role="status">
+            <i aria-hidden="true" />
+            {t('等待你在飞书里同意')}
+          </span>
           <Button variant="primary" onClick={() => window.open(auth.url, '_blank', 'noopener,noreferrer')}>
             {t('在浏览器中打开')}
           </Button>
@@ -381,17 +437,23 @@ function CliProgress({ run, onCancel }: { run: Run; onCancel: () => void }) {
       ) : (
         <div className="cn-run__stage">
           <Spinner />
-          <span>{run.stage ? STAGE[run.stage] : t('正在连接…')}</span>
+          <span key={run.stage ?? ''} className="ui-fade-swap">
+            {run.stage ? STAGE[run.stage] : t('正在连接…')}
+          </span>
         </div>
       )}
-      {run.lines.length ? (
-        <Disclosure title={t('查看日志')}>
-          <pre className="cn-run__log">{run.lines.join('\n')}</pre>
-        </Disclosure>
+      {run.done === undefined ? (
+        <>
+          {run.lines.length ? (
+            <Disclosure title={t('查看日志')}>
+              <pre className="cn-run__log">{run.lines.join('\n')}</pre>
+            </Disclosure>
+          ) : null}
+          <div className="cn-detail__actions">
+            <Button onClick={onCancel}>{t('取消')}</Button>
+          </div>
+        </>
       ) : null}
-      <div className="cn-detail__actions">
-        <Button onClick={onCancel}>{t('取消')}</Button>
-      </div>
     </section>
   )
 }
