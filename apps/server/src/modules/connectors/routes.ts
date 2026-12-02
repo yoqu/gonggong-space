@@ -19,6 +19,8 @@ import { dropMachine, putProbe, setProbes } from './state.js'
 import { cliSpec, syncConnectors } from './sync.js'
 import { cliMachines, cliView } from './view.js'
 
+const LARK_BASIC_DOMAINS = ['docs', 'sheets', 'base', 'wiki', 'drive', 'calendar', 'task']
+
 /** Installing Node and the CLI, then waiting up to 10 minutes for the person to approve. */
 const CONNECT_TIMEOUT_MS = 20 * 60_000
 const ACTION_TIMEOUT_MS = 60_000
@@ -132,6 +134,15 @@ export function connectorCliRoutes(ctx: Ctx) {
           pluginId: found.plugin.id,
           connector: spec.connector,
         }
+        // A first Feishu login asks only the everyday scopes, none of which an admin has to approve; a bot asks
+        // for the others (a 补充授权 card) when it needs them.
+        const domains =
+          body.action === 'connect' &&
+          !body.domains.length &&
+          spec.driver === 'lark-cli' &&
+          on.state !== 'ready'
+            ? LARK_BASIC_DOMAINS
+            : body.domains
         const cmd = (action: 'detect' | 'connect' | 'cancel' | 'logout', requestId: string = randomUUID()) =>
           ({
             t: 'connectors.cmd',
@@ -139,11 +150,11 @@ export function connectorCliRoutes(ctx: Ctx) {
             action,
             spec,
             profile: on.profile,
-            domains: body.domains,
+            domains,
           }) as const
         if (body.action === 'connect') {
           const msg = cmd('connect')
-          connect(op, msg.requestId, msg, body.domains)
+          connect(op, msg.requestId, msg, domains)
           return reply
             .status(202)
             .send({ requestId: msg.requestId, machineId: on.machineId } satisfies ConnectorCliStarted)

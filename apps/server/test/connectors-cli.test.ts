@@ -253,7 +253,8 @@ describe('CLI connectors', () => {
         action: 'connect',
         spec: { connector: 'feishu', driver: 'lark-cli', npm: '@larksuite/cli' },
         profile: 'default',
-        domains: [],
+        // A first login asks only the everyday scopes, none an admin approves; the rest come when a bot needs them.
+        domains: ['docs', 'sheets', 'base', 'wiki', 'drive', 'calendar', 'task'],
       },
     ])
     w.daemon({ t: 'connectors.progress', requestId, stage: 'install', line: 'added 1 package' })
