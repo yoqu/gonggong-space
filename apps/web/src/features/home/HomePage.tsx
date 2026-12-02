@@ -10,6 +10,7 @@ import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { prefersReducedMotion } from '../../lib/motion'
 import { Button, Icon } from '../../ui'
+import { faceOf } from '../bots/avatars'
 import { MessageComposer } from '../chat/MessageComposer'
 import { ThreadView } from '../chat/ThreadView'
 import { ContextShelf, type ShelfMenu } from './ContextShelf'
@@ -17,6 +18,7 @@ import { GuideCard } from './GuideCard'
 import { type HomeMemory, loadMemory, type Recent, remember, saveMemory } from './memory'
 import { availableBots, type HomeTarget, rankBots, resolveTarget, targetForBot, targetKey } from './resolve'
 import { bodyColor } from './stage/figure'
+import { figureOfFace } from './stage/looks'
 import { Stage, type StageActor, type StageHandle } from './stage/Stage'
 import './home.css'
 
@@ -54,6 +56,12 @@ const firstLine = (body: string, bot: BotDto | null) =>
     .split('\n')[0]
     ?.slice(0, 40) ?? ''
 
+/** A bot on the stage wears its face: its personality, else its agent's figure, or 共字君. */
+const figure = (b: BotDto) => {
+  const kind = figureOfFace(faceOf(b))
+  return { kind, tint: bodyColor(kind) }
+}
+
 /** The figures on the stage: the bots I can ask, the hero first; 共字君 keeps one or two bots company. */
 function useActors(available: BotDto[], meId: string, ghost: boolean): StageActor[] {
   return useMemo(() => {
@@ -70,8 +78,7 @@ function useActors(available: BotDto[], meId: string, ghost: boolean): StageActo
       .slice(0, STAGE_MAX)
       .map((b) => ({
         id: b.id,
-        kind: b.agentKind,
-        tint: bodyColor(b.agentKind),
+        ...figure(b),
         state: stateOf(b),
         pickable: true,
         label: b.name,

@@ -1,0 +1,54 @@
+import { AGENT_KINDS, AGENT_META } from '@gonggong/protocol'
+import { describe, expect, it } from 'vitest'
+import { ROLES } from '../src/features/bots/avatars'
+import { chestPaths, FIGURE_KINDS, figureOfFace, LOOKS, perchHands } from '../src/features/home/stage/looks'
+
+const PERSONAS = FIGURE_KINDS.filter((k) => k !== 'gong' && !(AGENT_KINDS as string[]).includes(k))
+
+describe('stage looks (IP 2.0)', () => {
+  it('has a figure for every face a bot can wear: 12 agents, 共字君 and 12 personalities', () => {
+    expect(FIGURE_KINDS).toHaveLength(25)
+    for (const face of Object.keys(ROLES)) {
+      const kind = figureOfFace(face as keyof typeof ROLES)
+      expect(LOOKS[kind], face).toBeDefined()
+    }
+    expect(figureOfFace('agent-claude')).toBe('claude')
+    expect(figureOfFace('role-gong')).toBe('gong')
+    expect(figureOfFace('role-hammock')).toBe('hammock')
+  })
+
+  it('wears the official agent mark on the chest, and no Claude spark on a personality', () => {
+    for (const k of AGENT_KINDS) expect(chestPaths(k)).toEqual(AGENT_META[k].mark)
+    const spark = AGENT_META.claude.mark.join()
+    expect(PERSONAS).toHaveLength(12)
+    for (const k of PERSONAS) expect(chestPaths(k).join()).not.toContain(spark)
+  })
+
+  it('dresses 共字君 in brand blue with a white 共 and an amber orb', () => {
+    expect(LOOKS.gong.body).toBe('#3b7bff')
+    expect(LOOKS.gong.wear).toContain('orb')
+    expect(LOOKS.gong.cheeks).toBe(true)
+    expect(chestPaths('gong').length).toBeGreaterThan(0)
+  })
+
+  it('keeps the red antenna on 哨兵 only', () => {
+    expect(LOOKS.sentry.wear).toContain('antenna')
+    expect(LOOKS.pi.wear).not.toContain('antenna')
+  })
+
+  it('perches each character its own way, with a rest pose under reduced motion', () => {
+    const rests = new Set(FIGURE_KINDS.map((k) => JSON.stringify(LOOKS[k].perch)))
+    expect(rests.size).toBe(25)
+    for (const k of FIGURE_KINDS) {
+      const rest = perchHands(k, null)
+      // Both gloves stay over the composer's edge or above it, never hidden below it.
+      expect(rest[1], k).toBeLessThanOrEqual(-0.3)
+      expect(rest[3], k).toBeLessThanOrEqual(-0.3)
+      expect(perchHands(k, null)).toEqual(rest)
+      const moved = Array.from({ length: 200 }, (_, i) => perchHands(k, i * 0.05)).some(
+        (h) => JSON.stringify(h) !== JSON.stringify(rest),
+      )
+      expect(moved, k).toBe(true)
+    }
+  })
+})

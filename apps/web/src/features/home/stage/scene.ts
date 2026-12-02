@@ -1,5 +1,6 @@
 import { LOGO_PATHS } from '../../../ui/brand'
 import { drawFigure, drawGhostFigure, type Face, type FigureKind, type FigurePose } from './figure'
+import { perchHands } from './looks'
 import { type Spring, snap, spring, step, TUNE } from './spring'
 
 export type ActorState = 'online' | 'running' | 'offline'
@@ -83,14 +84,12 @@ const GRAVITY = 2600
 const IDLE_MS = 5000
 const DT_MAX = 0.05
 const BLINK_MS = 140
-const HAND_REST: Record<Pose, [number, number, number, number]> = {
+const HAND_REST: Record<Exclude<Pose, 'lean'>, [number, number, number, number]> = {
   rest: [-0.7, -0.32, 0.7, -0.32],
   wave: [-0.7, -0.32, 0.66, -0.86],
   carry: [-0.52, -1.16, 0.52, -1.16],
   dash: [-0.72, -0.58, 0.68, -0.28],
   sleep: [-0.36, -0.12, 0.36, -0.12],
-  // Perched on the composer: both gloves resting on its top edge.
-  lean: [-0.44, -0.33, 0.44, -0.33],
 }
 /** Logo eye centres and pupil travel, in the mark's 256-unit box (the ring's hole is 24 units). */
 const EYES: [number, number][] = [
@@ -392,6 +391,23 @@ export class StageEngine {
     return a
   }
 
+  /**
+   * Where the gloves go: the pose's place, or perched on the composer the character's own grip and signature move
+   * (`t` null under reduced motion: at rest, still).
+   */
+  private aim(a: Actor, t: number | null) {
+    if (a.perched && (a.pose === 'rest' || a.pose === 'sleep') && a.jy === 0) a.pose = 'lean'
+    if (!a.perched && a.pose === 'lean') a.pose = a.spec.state === 'offline' ? 'sleep' : 'rest'
+    const [lx, ly, rx, ry] =
+      a.pose === 'lean' ? perchHands(a.spec.kind, t === null ? null : t / 1000 + a.phase) : HAND_REST[a.pose]
+    const wave = t !== null && a.pose === 'wave' ? Math.sin(t / 95) * 0.11 : 0
+    const work = t !== null && a.spec.state === 'running' ? Math.sin(t / 120 + a.phase) * 0.05 : 0
+    a.hx[0].to = lx
+    a.hy[0].to = ly + work
+    a.hx[1].to = rx + wave
+    a.hy[1].to = ry - work
+  }
+
   private setPose(a: Actor, pose: Pose, ms: number) {
     a.pose = pose
     a.poseUntil = now() + ms
@@ -482,6 +498,7 @@ export class StageEngine {
     for (const g of this.logo.g) snap(g)
     snap(this.logo.pupil)
     for (const a of this.actors.values()) {
+      this.aim(a, null)
       for (const s of [a.x, a.y, a.size, a.alpha, a.tilt, a.squash, ...a.hx, ...a.hy, a.lit]) snap(s)
       a.jy = 0
       a.jv = 0
@@ -546,16 +563,8 @@ export class StageEngine {
       if (a.pose === 'rest' && a.spec.state === 'offline') a.pose = 'sleep'
       if (a.pose === 'sleep' && a.spec.state !== 'offline') a.pose = 'rest'
       if (a.spec.ghost) a.pose = a.lit.to > 0.5 ? 'wave' : 'sleep'
-      if (a.perched && (a.pose === 'rest' || a.pose === 'sleep') && a.jy === 0) a.pose = 'lean'
-      if (!a.perched && a.pose === 'lean') a.pose = 'rest'
       this.gaze(a)
-      const [lx, ly, rx, ry] = HAND_REST[a.pose]
-      const wave = a.pose === 'wave' ? Math.sin(t / 95) * 0.11 : 0
-      const work = a.spec.state === 'running' ? Math.sin(t / 120 + a.phase) * 0.05 : 0
-      a.hx[0].to = lx
-      a.hy[0].to = ly + work
-      a.hx[1].to = rx + wave
-      a.hy[1].to = ry - work
+      this.aim(a, t)
       a.tilt.to =
         a.pose === 'dash' ? 0.28 : a.spec.state === 'running' ? 0.07 : a.spec.state === 'offline' ? 0.05 : 0
       for (const s of [
@@ -859,6 +868,7 @@ export class StageEngine {
       look: [a.lookX.x, a.lookY.x],
       step: a.spec.state === 'running' ? Math.sin(t / 110 + a.phase) * 0.03 : 0,
       rim: this.colors.rim,
+      time: this.o.reduced ? 0 : t / 1000,
     }
     const fade = alpha * lit
     if (fade > 0.99) drawFigure(ctx, pose)

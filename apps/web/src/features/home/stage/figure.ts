@@ -1,47 +1,32 @@
-import { AGENT_META, type AgentKind } from '@gonggong/protocol'
+import { chestPaths, type FigureKind, LOOKS, type Look } from './looks'
+import { drawWear } from './wear'
 
 /*
- * The stage's characters, redrawn from the 主页 concept art (共字君Codex, 2026-12-01): a gumdrop body in the agent's
- * brand colour with its white mark on the chest, dot eyes and a small smile above it, stubby arms ending in white
- * mitten gloves, two white oval feet. Everything is vector, drawn around the body's bottom centre (y grows down), so
- * it stays sharp at any size and every part can move on its own.
+ * The stage's characters, the IP 2.0 matte gumdrop (docs/brand/ip-v2): a body in the character's colour with its mark
+ * on the chest, dot eyes and a small smile, stubby arms ending in white mitten gloves, two white oval feet, and what
+ * it wears (`wear.ts`). Everything is vector, drawn around the body's bottom centre (y grows down), so it stays sharp
+ * at any size and every part can move on its own.
  */
 
-export type FigureKind = AgentKind | 'gong'
+export type { FigureKind } from './looks'
 export type Face = 'smile' | 'happy' | 'focus' | 'o' | 'sleep'
 
 const INK = '#10203a'
 const WHITE = '#fff'
 const OFFLINE_BODY = '#8e9aab'
-/** 共字君: the brand amber with a four-point spark. */
-const GONG_SPARK = 'M12 2c.9 5.1 4.9 9.1 10 10-5.1.9-9.1 4.9-10 10-.9-5.1-4.9-9.1-10-10 5.1-.9 9.1-4.9 10-10z'
 
 const marks = new Map<FigureKind, Path2D[]>()
 function markOf(kind: FigureKind): Path2D[] {
   let m = marks.get(kind)
   if (!m) {
-    m = kind === 'gong' ? [new Path2D(GONG_SPARK)] : AGENT_META[kind].mark.map((d) => new Path2D(d))
+    m = chestPaths(kind).map((d) => new Path2D(d))
     marks.set(kind, m)
   }
   return m
 }
 
-function mix(a: string, b: string, k: number) {
-  const n = (h: string, i: number) => Number.parseInt(h.slice(1 + i * 2, 3 + i * 2), 16)
-  const c = [0, 1, 2].map((i) => Math.round(n(a, i) * (1 - k) + n(b, i) * k))
-  return `#${c.map((x) => x.toString(16).padStart(2, '0')).join('')}`
-}
-
-const bodies = new Map<FigureKind, string>()
-/** The flat body colour: the middle of the brand gradient, as the concept art paints it. */
-export function bodyColor(kind: FigureKind) {
-  let c = bodies.get(kind)
-  if (!c) {
-    c = kind === 'gong' ? '#ffb224' : mix(AGENT_META[kind].color.from, AGENT_META[kind].color.to, 0.55)
-    bodies.set(kind, c)
-  }
-  return c
-}
+/** The flat body colour, also the stage's tint for it. */
+export const bodyColor = (kind: FigureKind) => LOOKS[kind].body
 
 /** Gumdrop outline: a flat rounded base, sides swelling up into a soft dome. */
 function body(ctx: CanvasRenderingContext2D, w: number, h: number) {
@@ -97,12 +82,15 @@ export interface FigurePose {
   look: [number, number]
   /** Outline that keeps a dark body apart from a dark stage. */
   rim: string
+  /** Seconds, for the parts that float (0 under reduced motion). */
+  time: number
 }
 
 export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   const w = p.size
   const h = w * 1.02
-  const fill = p.offline ? OFFLINE_BODY : bodyColor(p.kind)
+  const look = LOOKS[p.kind]
+  const fill = p.offline ? OFFLINE_BODY : look.body
   const [lx, ly, rx, ry] = p.hands
 
   // Arms: body-coloured stubs from the shoulders to the gloves, behind the body.
@@ -119,6 +107,7 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
     ctx.stroke()
   }
 
+  drawWear(ctx, look.wear, 'back', w, h, p.time)
   body(ctx, w, h)
   ctx.fillStyle = fill
   ctx.fill()
@@ -132,6 +121,7 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   ctx.fillRect(-w, -h * 1.1, w * 2, h * 1.2)
   ctx.restore()
 
+  drawWear(ctx, look.wear, 'over', w, h, p.time)
   // The agent's mark on the chest.
   const m = (0.38 * w) / 24
   ctx.save()
@@ -141,7 +131,8 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   for (const path of markOf(p.kind)) ctx.fill(path, 'evenodd')
   ctx.restore()
 
-  drawFace(ctx, w, h, p.face, p.blink, p.look)
+  drawFace(ctx, w, h, p.face, p.blink, p.look, look)
+  drawWear(ctx, look.wear, 'front', w, h, p.time)
 
   // Feet in front of the body's base, as in the concept art.
   ctx.fillStyle = WHITE
@@ -170,16 +161,32 @@ function drawFace(
   h: number,
   face: Face,
   blink: number,
-  look: [number, number] = [0, 0],
+  look: [number, number],
+  who: Look,
 ) {
+  if (who.plate) {
+    ctx.beginPath()
+    ctx.roundRect(-0.33 * w, -0.86 * h, 0.66 * w, 0.3 * h, 0.13 * w)
+    ctx.fillStyle = who.plate.fill
+    ctx.fill()
+  }
   // The whole face turns a little toward what it looks at; the eyes travel further than the mouth.
   ctx.save()
   ctx.translate(look[0] * 0.04 * w, look[1] * 0.035 * h)
   const ey = -0.72 * h
   const ex = 0.15 * w
   const r = 0.042 * w
-  ctx.fillStyle = INK
-  ctx.strokeStyle = INK
+  const ink = who.plate?.ink ?? who.ink ?? INK
+  if (who.cheeks && face !== 'sleep') {
+    ctx.fillStyle = 'rgba(255,128,150,.55)'
+    for (const s of [-1, 1]) {
+      ctx.beginPath()
+      ctx.ellipse(s * 0.27 * w, -0.66 * h, 0.06 * w, 0.04 * w, 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  ctx.fillStyle = ink
+  ctx.strokeStyle = ink
   ctx.lineCap = 'round'
   ctx.lineWidth = Math.max(1, w * 0.03)
   const arcEyes = (down: boolean) => {
@@ -198,16 +205,31 @@ function drawFace(
       ctx.ellipse(s * ex, ey, r, r * Math.max(0.12, 1 - blink), 0, 0, Math.PI * 2)
       ctx.fill()
     }
-  if (face === 'focus')
+  const brow = face === 'focus' ? 'stern' : who.brow
+  if (brow)
     for (const s of [-1, 1]) {
+      // Stern brows slope down to the nose; worried ones up.
+      const k = brow === 'stern' ? 1 : -1
       ctx.beginPath()
-      ctx.moveTo(s * (ex + r * 1.6), ey - r * 2.6)
-      ctx.lineTo(s * (ex - r * 0.8), ey - r * 1.7)
+      ctx.moveTo(s * (ex + r * 1.6), ey - r * (2.15 + 0.45 * k))
+      ctx.lineTo(s * (ex - r * 0.8), ey - r * (2.15 - 0.45 * k))
       ctx.stroke()
     }
   const my = -0.63 * h
   ctx.beginPath()
-  if (face === 'o' || face === 'sleep') {
+  if (who.mouth === 'beak') {
+    ctx.moveTo(-0.06 * w, my - r * 1.2)
+    ctx.lineTo(0.06 * w, my - r * 1.2)
+    ctx.lineTo(0, my + r * 0.4)
+    ctx.closePath()
+    ctx.fillStyle = '#f5a524'
+    ctx.fill()
+  } else if (who.mouth === 'wavy' && face === 'smile') {
+    ctx.moveTo(-0.06 * w, my - r * 0.5)
+    ctx.quadraticCurveTo(-0.03 * w, my - r * 1.4, 0, my - r * 0.5)
+    ctx.quadraticCurveTo(0.03 * w, my + r * 0.4, 0.06 * w, my - r * 0.5)
+    ctx.stroke()
+  } else if (face === 'o' || face === 'sleep') {
     ctx.ellipse(0, my + r * 0.3, r * 0.55, r * 0.7, 0, 0, Math.PI * 2)
     ctx.fill()
   } else if (face === 'happy') {
