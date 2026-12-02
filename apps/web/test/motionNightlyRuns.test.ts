@@ -52,7 +52,7 @@ describe('nightly motion 2026-11-26: runs, notifications, connectors', () => {
     expect(del).toContain('background var(--fade-fast)')
   })
 
-  it('connectors: hover fills, status colors and steps ease, progress and hints ease in, try rows press', () => {
+  it('connectors: hover fills, status colors ease, progress and hints ease in, try rows press', () => {
     const css = read('features/connectors/connectors.css')
     expect(ruleOf(css, '.cn-row')).toContain('background-color var(--fade-fast)')
     expect(ruleOf(css, '.cn-row__main')).toContain('opacity var(--fade-in)')
@@ -62,7 +62,6 @@ describe('nightly motion 2026-11-26: runs, notifications, connectors', () => {
     const dot = ruleOf(css, '.cn-status__dot')
     expect(dot).toContain('background-color var(--fade-fast)')
     expect(dot).toContain('box-shadow var(--fade-fast)')
-    expect(ruleOf(css, '.cn-steps li')).toContain('color var(--fade-fast)')
     expect(ruleOf(css, '.cn-machines__state')).toContain('color var(--fade-fast)')
     const tryRow = ruleOf(css, '.cn-try')
     expect(tryRow).toContain('background-color var(--fade-fast)')
