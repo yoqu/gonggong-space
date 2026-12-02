@@ -37,6 +37,7 @@ import secrets from '../features/secrets/en'
 import settings from '../features/settings/en'
 import sync from '../features/sync/en'
 import teams from '../features/teams/en'
+import updates from '../features/updates/en'
 import usage from '../features/usage/en'
 import users from '../features/users/en'
 import webhooks from '../features/webhooks/en'
@@ -88,6 +89,7 @@ export const en = {
   ...sync,
   ...teams,
   ...settings,
+  ...updates,
   ...usage,
   ...users,
   ...webhooks,

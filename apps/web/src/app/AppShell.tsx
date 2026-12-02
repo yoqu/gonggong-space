@@ -5,6 +5,7 @@ import { BotDialogHost } from '../features/bots/BotDialogHost'
 import { syncPush } from '../features/notifications/push'
 import { SettingsHost } from '../features/settings/SettingsHost'
 import { TeamSwitcher, useMultiTeam } from '../features/teams/TeamSwitcher'
+import { UpdateCards } from '../features/updates/UpdateCards'
 import { t } from '../i18n'
 import { named } from '../lib/lazy'
 import { useRealtimeStatus } from '../lib/realtime'
@@ -168,6 +169,7 @@ export function AppShell() {
       <SettingsHost />
       <BotDialogHost />
       <Toaster />
+      <UpdateCards />
     </div>
   )
 }
