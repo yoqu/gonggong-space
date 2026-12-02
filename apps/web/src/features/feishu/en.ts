@@ -172,12 +172,17 @@ export default {
   // 接入进度
   接入进度: 'Setup progress',
   已接通: 'Connected and approved',
-  已保存并连上飞书: 'Saved and connected to Feishu',
+  等待飞书管理员审核: 'Waiting for the Feishu admin to approve',
+  '管理员通过后自动生效，无需回来操作': 'Takes effect once approved; no need to come back',
+  去审核: 'Review',
+  立即检查: 'Check now',
+  确认应用已发布: 'Confirm the app is published',
+  已连上飞书: 'Connected to Feishu',
+  正在连接飞书: 'Connecting to Feishu',
+  连接飞书失败: 'Could not connect to Feishu',
+  开放给成员: 'Open to members',
   飞书管理员已审核通过: 'Approved by the Feishu admin',
-  '等待企业飞书管理员审核，通过后自动完成，无需回来操作':
-    "Waiting for your enterprise's Feishu admin to approve it; setup then finishes by itself, no need to come back",
   请在飞书开发者后台确认已发布: 'Check in the Feishu developer console that it is published',
-  成员可以使用: 'Members can use it',
   '新应用默认只有创建者可用。请在飞书管理后台把可用范围改为需要的成员':
     'A new app is available only to its creator. Set its availability to the members who need it in the Feishu admin console',
   打开飞书管理后台: 'Open the Feishu admin console',

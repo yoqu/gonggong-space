@@ -194,6 +194,84 @@
   color: var(--label-secondary);
 }
 
+.feishu-steps__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.feishu-steps__more {
+  font-size: var(--text-footnote-size);
+  color: var(--label-secondary);
+}
+.feishu-steps__more summary {
+  cursor: pointer;
+}
+.feishu-steps__more[open] .feishu-steps__detail {
+  display: block;
+  margin-top: 4px;
+  animation: var(--fade-in) ui-fade-in;
+}
+
+/* Step marks: a waiting ring turns; on completion it closes and the check draws (only when it happens in view). */
+.feishu-mark circle,
+.feishu-mark path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.feishu-mark__track {
+  opacity: 0.22;
+}
+.feishu-mark__ring {
+  transform-origin: 8px 8px;
+  stroke-dasharray: 100 0;
+}
+.feishu-mark__check {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+}
+.feishu-mark--wait .feishu-mark__ring {
+  stroke-dasharray: 28 72;
+  animation: feishu-mark-spin 1.2s linear infinite;
+}
+.feishu-mark--wait .feishu-mark__check {
+  stroke-dashoffset: 100;
+}
+.feishu-mark--landed {
+  --enter-scale: 0.8;
+  animation: var(--spring-bouncy) ui-enter;
+}
+.feishu-mark--landed .feishu-mark__ring {
+  animation: feishu-mark-close var(--motion-data) backwards;
+}
+.feishu-mark--landed .feishu-mark__check {
+  animation: feishu-mark-draw var(--draw) 120ms backwards;
+}
+@keyframes feishu-mark-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes feishu-mark-close {
+  from {
+    stroke-dasharray: 28 72;
+  }
+}
+@keyframes feishu-mark-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feishu-mark--wait .feishu-mark__ring {
+    animation: none;
+  }
+}
+
 .feishu-steps__done {
   display: flex;
   flex-direction: column;

@@ -171,13 +171,13 @@ describe('FeishuAppForm', () => {
     })
     render(<FeishuAppForm path="/bots/b1/feishu" removeLabel="移除飞书应用" />)
     const steps = await screen.findByRole('list', { name: '接入进度' })
-    expect(within(steps).getByText('等待企业飞书管理员审核，通过后自动完成，无需回来操作')).toBeTruthy()
+    expect(within(steps).getByText('管理员通过后自动生效，无需回来操作', { exact: false })).toBeTruthy()
     expect(within(steps).getByText('自动配置失败：scope not granted')).toBeTruthy()
     expect(within(steps).getByText(/新应用默认只有创建者可用/)).toBeTruthy()
     expect(screen.getByRole('link', { name: '飞书后台配置说明' }).getAttribute('href')).toBe(
       'https://yoqu.github.io/gonggong-space/admin/feishu',
     )
-    fireEvent.click(within(steps).getByRole('button', { name: '重试' }))
+    fireEvent.click(within(steps).getByRole('button', { name: '立即检查' }))
     // Approved and connected: the checklist folds into one line.
     expect(await screen.findByText('已接通')).toBeTruthy()
     expect(screen.queryByRole('list', { name: '接入进度' })).toBeNull()

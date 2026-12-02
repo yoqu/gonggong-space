@@ -108,7 +108,7 @@ describe('扫码创建或接入', () => {
     expect(screen.getByLabelText('App ID')).toBeTruthy()
   })
 
-  it('lists what is left while the first version awaits approval, and retries it', async () => {
+  it('says it is waiting while the first version awaits approval, and checks again on demand', async () => {
     const pendingApp = {
       ...bound.app!,
       configError: '自动配置失败：no permission',
@@ -134,10 +134,29 @@ describe('扫码创建或接入', () => {
     fireEvent.click(screen.getByRole('button', { name: '扫码创建或接入' }))
     const dialog = await screen.findByRole('dialog')
     const steps = await within(dialog).findByRole('list', { name: '接入进度' })
-    expect(within(steps).getByText('等待企业飞书管理员审核，通过后自动完成，无需回来操作')).toBeTruthy()
-    expect(within(steps).getByText('自动配置失败：no permission')).toBeTruthy()
-    fireEvent.click(within(steps).getByRole('button', { name: '重试' }))
+    // Pending never reads as done.
+    expect(within(steps).queryByText('飞书管理员已审核通过')).toBeNull()
+    expect(within(steps).getByText('等待飞书管理员审核')).toBeTruthy()
+    expect(within(steps).getByText('管理员通过后自动生效，无需回来操作', { exact: false })).toBeTruthy()
+    // Feishu's raw reason is the expected symptom of waiting: kept out of sight, one click away.
+    expect(within(steps).getByText('自动配置失败：no permission').closest('details')?.open).toBe(false)
+    fireEvent.click(within(steps).getByRole('button', { name: '立即检查' }))
     expect(await within(dialog).findByText('已接通')).toBeTruthy()
+  })
+
+  it('checks the approval by itself while waiting', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let view: FeishuAppView = { app: { ...bound.app!, configError: 'x', review: 'pending' } }
+      mockApi({ 'GET /bots/b1/feishu': () => view })
+      render(<FeishuAppForm path="/bots/b1/feishu" removeLabel="移除飞书应用" />)
+      expect(await screen.findByText('等待飞书管理员审核')).toBeTruthy()
+      view = bound
+      await vi.advanceTimersByTimeAsync(10_000)
+      await waitFor(() => expect(screen.queryByText('等待飞书管理员审核')).toBeNull())
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('cannot tell approval of an app Feishu will not let us modify', async () => {
