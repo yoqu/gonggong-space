@@ -1034,9 +1034,12 @@ describe('Stitch round 2 fixes', () => {
     await waitFor(() => expect(zoomText()).toBe('48%'))
     expect(screen.queryByTestId('art-state-home')).toBeNull()
     expect(titleOf('首页').classList.contains('art-title--narrow')).toBe(true)
+    expect(titleOf('首页').style.maxWidth).not.toBe('')
     fireEvent.click(node('home'))
     expect(titleOf('首页').classList.contains('art-title--narrow')).toBe(false)
     expect(screen.getByTestId('art-state-home')).toBeTruthy()
+    // Capped at the screen's width, the name and 编写页面文档 left the pill no room to be clicked (12-02).
+    expect(titleOf('首页').style.maxWidth).toBe('')
     expect(screen.queryByTestId('art-state-detail')).toBeNull()
     key('0', { shiftKey: true, code: 'Digit0' })
     expect(zoomText()).toBe('100%')

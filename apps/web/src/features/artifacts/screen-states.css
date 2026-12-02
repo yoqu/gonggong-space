@@ -48,3 +48,8 @@
 .art-title--narrow {
   overflow: hidden;
 }
+/* Selected, the title is not capped at its screen's width (Canvas.tsx) so the pill keeps room to be clicked;
+   it may then run over the next screen's title and stays on top of it. */
+.art-title--on {
+  z-index: 1;
+}

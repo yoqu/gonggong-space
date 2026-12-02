@@ -1948,7 +1948,7 @@ export function Canvas({
                           style={{
                             left: r.left + shift.dx,
                             top: r.top - 26 + shift.dy,
-                            maxWidth: Math.max(r.width, TITLE_MIN),
+                            maxWidth: on && !tiny ? undefined : Math.max(r.width, TITLE_MIN),
                           }}
                         >
                           <span
