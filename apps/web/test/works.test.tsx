@@ -7,7 +7,7 @@ import type {
   WorkDto,
   WorkGroupDto,
 } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppRail } from '../src/app/AppRail'
@@ -15,6 +15,7 @@ import { AppShell } from '../src/app/AppShell'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { ArtifactCardView } from '../src/features/artifacts/ArtifactCard'
+import { openTab } from '../src/features/workbench/open'
 import { resetWorks, WorksPage } from '../src/features/works/WorksPage'
 import { mockApi } from './mockApi'
 
@@ -522,6 +523,25 @@ describe('作品 page', () => {
       }),
     )
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ visibility: 'team' })
+  })
+
+  it('shows 查看过程 in a side panel on the work page, which has no workbench', async () => {
+    mockApi({
+      'GET /works/groups': GROUPS,
+      'GET /works': WORKS,
+      'GET /artifacts/a1': { id: 'a1', groupId: 'g1', title: '湖畔露营地预约', createdBy: 'u1' },
+      'GET /artifacts/a1/versions': [],
+    })
+    renderAt('/works/a1')
+    await screen.findByTestId('editor')
+    act(() => {
+      expect(openTab({ kind: 'run', runId: 'r1', view: 'process', file: null })).toBe(true)
+    })
+    const panel = await screen.findByRole('dialog')
+    expect(within(panel).getByText('Bot · 运行')).toBeTruthy()
+    expect(screen.queryByText(/标签页已满/)).toBeNull()
+    fireEvent.click(within(panel).getByRole('button', { name: '关闭' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('switches teams when opening /works/:id belonging to another of my teams', async () => {

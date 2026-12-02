@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { holdTab, liveFrames, tabKey, useWorkbench, WORKBENCH_MAX_TABS } from '../src/app/workbench'
-import { openTab } from '../src/features/workbench/open'
+import { hostRuns, openTab } from '../src/features/workbench/open'
 import { useToasts } from '../src/ui'
 
 const bench = () => {
@@ -152,5 +152,21 @@ describe('openTab', () => {
     expect(useWorkbench.getState().groupId).toBe('g2')
     expect(useWorkbench.getState().benches.g1!.tabs.map(tabKey)).toContain('run:r0')
     vi.restoreAllMocks()
+  })
+
+  it('hands a run to the page showing runs itself when there is no workbench (作品页)', () => {
+    useWorkbench.setState({ groupId: null })
+    const shown: unknown[] = []
+    const stop = hostRuns((tab) => shown.push(tab))
+    expect(openTab(run('r1'))).toBe(true)
+    expect(shown).toEqual([run('r1')])
+    expect(useToasts.getState().items).toEqual([])
+    stop()
+  })
+
+  it('does not claim the tabs are full when there is no workbench to open in', () => {
+    useWorkbench.setState({ groupId: null })
+    expect(openTab(web('p1'))).toBe(false)
+    expect(useToasts.getState().items[0]?.message).not.toContain('标签页已满')
   })
 })

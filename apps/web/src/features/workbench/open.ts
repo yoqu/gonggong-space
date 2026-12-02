@@ -6,6 +6,17 @@ import { toast } from '../../ui'
 const titles = new Map<string, string>()
 export const rememberTabTitle = (key: string, title: string) => titles.set(key, title)
 
+type RunTabSpec = Extract<WorkbenchTab, { kind: 'run' }>
+let runHost: ((tab: RunTabSpec) => void) | null = null
+
+/** A page without a workbench (作品 `/works/:id`) shows runs itself; returns the undo. */
+export function hostRuns(show: (tab: RunTabSpec) => void) {
+  runHost = show
+  return () => {
+    if (runHost === show) runHost = null
+  }
+}
+
 const titleOf = (tab: WorkbenchTab) =>
   titles.get(tabKey(tab)) ?? ('title' in tab ? tab.title : t('标签页#one'))
 
@@ -14,15 +25,23 @@ const titleOf = (tab: WorkbenchTab) =>
  * read-only one makes room (and can be reopened from the toast), else the user is told there is no room.
  */
 export function openTab(tab: WorkbenchTab, groupId = useWorkbench.getState().groupId): boolean {
+  if (!groupId) {
+    if (tab.kind === 'run' && runHost) {
+      runHost(tab)
+      return true
+    }
+    toast({ type: 'warning', message: t('请到群聊里打开') })
+    return false
+  }
   const s = useWorkbench.getState()
-  const bench = groupId ? s.benches[groupId] : undefined
+  const bench = s.benches[groupId]
   const key = tabKey(tab)
   const stale =
     bench && bench.tabs.length >= WORKBENCH_MAX_TABS && !bench.tabs.some((x) => tabKey(x) === key)
       ? staleTab(bench)
       : undefined
-  if (stale) s.closeTab(tabKey(stale), groupId ?? undefined)
-  if (!groupId || !s.show(tab, groupId)) {
+  if (stale) s.closeTab(tabKey(stale), groupId)
+  if (!s.show(tab, groupId)) {
     toast({ type: 'error', message: t('标签页已满（最多 {n} 个），请先关闭一些', { n: WORKBENCH_MAX_TABS }) })
     return false
   }

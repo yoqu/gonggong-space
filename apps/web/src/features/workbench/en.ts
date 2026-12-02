@@ -1,6 +1,7 @@
 export default {
   '已关闭最久未用的「{title}」': 'Closed the least recently used tab "{title}"',
   '标签页已满（最多 {n} 个），请先关闭一些': 'Too many tabs (max {n}). Close some first.',
+  请到群聊里打开: 'Open it in a group chat',
   '标签页#one': 'Tab',
   预览已关闭: 'Preview closed',
   关闭标签页: 'Close tab',

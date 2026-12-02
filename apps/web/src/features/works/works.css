@@ -544,3 +544,9 @@
     grid-template-columns: 1fr;
   }
 }
+
+.works__run {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}

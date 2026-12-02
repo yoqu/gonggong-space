@@ -9,6 +9,7 @@ import { ArtifactTab } from '../artifacts/ArtifactTab'
 import { ArtifactPage } from '../artifacts/host'
 import { useArtifactManager } from '../artifacts/share'
 import { hostArtifact, setArtifactVisibility, useArtifact } from '../artifacts/store'
+import { WorkRunDrawer } from './WorkRunDrawer'
 
 /**
  * A work I may change, on its own page: the editor straight away, no group chat beside it. Discussion happens where it
@@ -43,6 +44,7 @@ export function WorkEditor({ work, onBack }: { work: WorkDto; onBack: () => void
           <ShareToChatDialog artifact={a} groupKind={work.groupKind} onClose={() => setSharing(false)} />
         ) : null}
       </Presence>
+      <WorkRunDrawer />
     </section>
   )
 }
