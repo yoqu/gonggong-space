@@ -7,7 +7,7 @@ import type { WearKey } from './looks'
  */
 
 type Ctx = CanvasRenderingContext2D
-type Draw = (ctx: Ctx, w: number, h: number, t: number) => void
+type Draw = (ctx: Ctx, w: number, h: number, t: number, tilt: number) => void
 
 const WHITE = '#fff'
 const EDGE = 'rgba(16,32,58,.14)'
@@ -70,6 +70,16 @@ function cloud(ctx: Ctx, x: number, y: number, r: number) {
 }
 
 const DRAW: Record<WearKey, Draw> = {
+  led(ctx, w, h) {
+    circle(ctx, 0.24 * w, -0.62 * h, 0.03 * w)
+    ctx.fillStyle = '#4ade80'
+    ctx.fill()
+  },
+  statusDot(ctx, w, h) {
+    circle(ctx, 0.36 * w, -1.0 * h, 0.04 * w)
+    ctx.fillStyle = '#5eead4'
+    ctx.fill()
+  },
   tuft(ctx, w, h) {
     ctx.fillStyle = '#f7a23b'
     for (const [x, y, r] of [
@@ -99,35 +109,53 @@ const DRAW: Record<WearKey, Draw> = {
     ctx.fill()
   },
   hood(ctx, w, h) {
+    // A thick matte hood round the head, the teal face showing through its opening.
     ctx.beginPath()
-    ctx.moveTo(-0.5 * w, -0.4 * h)
-    ctx.bezierCurveTo(-0.58 * w, -0.9 * h, -0.32 * w, -1.1 * h, 0, -1.1 * h)
-    ctx.bezierCurveTo(0.32 * w, -1.1 * h, 0.58 * w, -0.9 * h, 0.5 * w, -0.4 * h)
-    ctx.quadraticCurveTo(0, -0.5 * h, -0.5 * w, -0.4 * h)
+    ctx.moveTo(-0.52 * w, -0.42 * h)
+    ctx.bezierCurveTo(-0.6 * w, -0.92 * h, -0.34 * w, -1.12 * h, 0, -1.12 * h)
+    ctx.bezierCurveTo(0.34 * w, -1.12 * h, 0.6 * w, -0.92 * h, 0.52 * w, -0.42 * h)
+    ctx.quadraticCurveTo(0, -0.54 * h, -0.52 * w, -0.42 * h)
     ctx.closePath()
-    ctx.ellipse(0, -0.7 * h, 0.35 * w, 0.24 * h, 0, 0, Math.PI * 2)
-    ctx.fillStyle = '#f3f4f8'
-    ctx.fill('evenodd')
-    ctx.strokeStyle = EDGE
-    line(ctx, w, 0.016)
+    ctx.fillStyle = '#f6f7fa'
+    ctx.fill()
+    ctx.strokeStyle = '#cbd5e1'
+    line(ctx, w, 0.03)
     ctx.stroke()
     ctx.beginPath()
-    ctx.ellipse(0, -0.7 * h, 0.35 * w, 0.24 * h, 0, 0, Math.PI * 2)
+    ctx.ellipse(0, -0.71 * h, 0.37 * w, 0.26 * h, 0, 0, Math.PI * 2)
+    ctx.strokeStyle = '#dce3f0'
+    line(ctx, w, 0.06)
+    ctx.stroke()
     ctx.fillStyle = '#36b6a8'
     ctx.fill()
-    ctx.strokeStyle = '#c9cbd6'
-    line(ctx, w, 0.022)
+    // Drawstrings hang either side of the chest mark, never across it.
     for (const s of [-1, 1]) {
       ctx.beginPath()
-      ctx.moveTo(s * 0.12 * w, -0.47 * h)
-      ctx.lineTo(s * 0.13 * w, -0.38 * h)
+      ctx.moveTo(s * 0.27 * w, -0.47 * h)
+      ctx.lineTo(s * 0.28 * w, -0.37 * h)
+      ctx.strokeStyle = WHITE
+      line(ctx, w, 0.03)
       ctx.stroke()
+      circle(ctx, s * 0.28 * w, -0.36 * h, 0.028 * w)
+      ctx.fillStyle = '#6c4dff'
+      ctx.fill()
     }
   },
   cube(ctx, w, h, t) {
-    const up = Math.abs(Math.sin(t * Math.PI * 1.2)) * 0.12 * h
-    round(ctx, 0.66 * w, -0.8 * h - up, 0.13 * w, 0.13 * w, 0.025 * w)
-    fillEdge(ctx, WHITE, w)
+    const up = Math.abs(Math.sin(t * Math.PI * 1.2)) * 0.1 * h
+    const x = 0.62 * w
+    const y = -0.86 * h - up
+    round(ctx, x, y, 0.17 * w, 0.17 * w, 0.035 * w)
+    ctx.fillStyle = WHITE
+    ctx.fill()
+    ctx.strokeStyle = '#7b8798'
+    line(ctx, w, 0.022)
+    ctx.stroke()
+    ctx.fillStyle = '#10203a'
+    for (const s of [-1, 1]) {
+      circle(ctx, x + s * 0.03 * w, y - 0.005 * w, 0.014 * w)
+      ctx.fill()
+    }
   },
   wave(ctx, w, h, t) {
     ctx.beginPath()
@@ -148,7 +176,7 @@ const DRAW: Record<WearKey, Draw> = {
   },
   halo(ctx, w, h, t) {
     ctx.beginPath()
-    ctx.ellipse(0, -1.13 * h + Math.sin(t * 2) * 0.025 * h, 0.26 * w, 0.07 * w, 0, 0, Math.PI * 2)
+    ctx.ellipse(0, -1.13 * h + Math.sin(t * 2) * 0.025 * h, 0.26 * w, 0.07 * w, -0.24, 0, Math.PI * 2)
     ctx.strokeStyle = '#b9a8ff'
     line(ctx, w, 0.045)
     ctx.stroke()
@@ -185,8 +213,8 @@ const DRAW: Record<WearKey, Draw> = {
   },
   feathers(ctx, w, h) {
     ctx.fillStyle = WHITE
-    ctx.strokeStyle = EDGE
-    line(ctx, w, 0.014)
+    ctx.strokeStyle = 'rgba(16,32,58,.28)'
+    line(ctx, w, 0.016)
     for (const [x, y, a] of [
       [-0.07, -1.03, -0.45],
       [0, -1.07, 0],
@@ -250,8 +278,8 @@ const DRAW: Record<WearKey, Draw> = {
   thought(ctx, w, h, t) {
     const f = Math.sin(t * 1.4) * 0.02 * h
     ctx.fillStyle = WHITE
-    ctx.strokeStyle = '#a9b1ff'
-    line(ctx, w, 0.02)
+    ctx.strokeStyle = '#7a8bff'
+    line(ctx, w, 0.026)
     for (const [x, y, r] of [
       [0.32, -1.02, 0.025],
       [0.4, -1.1, 0.035],
@@ -276,26 +304,34 @@ const DRAW: Record<WearKey, Draw> = {
       ctx.quadraticCurveTo(x, -0.76 * h, x, -0.72 * h)
       ctx.lineTo(x, -0.66 * h)
       ctx.quadraticCurveTo(x, -0.58 * h, x + k, -0.58 * h)
-      ctx.strokeStyle = EDGE
+      ctx.strokeStyle = '#5b6678'
       line(ctx, w, 0.085)
       ctx.stroke()
       ctx.strokeStyle = WHITE
-      line(ctx, w, 0.055)
+      line(ctx, w, 0.05)
       ctx.stroke()
     }
   },
   headphones(ctx, w, h) {
+    const OUTLINE = 'rgba(16,32,58,.24)'
     ctx.beginPath()
     ctx.ellipse(0, -0.72 * h, 0.5 * w, 0.4 * h, 0, Math.PI, Math.PI * 2)
-    ctx.strokeStyle = EDGE
-    line(ctx, w, 0.09)
+    ctx.strokeStyle = OUTLINE
+    line(ctx, w, 0.095)
     ctx.stroke()
     ctx.strokeStyle = WHITE
     line(ctx, w, 0.065)
     ctx.stroke()
     for (const s of [-1, 1]) {
       round(ctx, s * 0.5 * w, -0.7 * h, 0.15 * w, 0.26 * w, 0.07 * w)
-      fillEdge(ctx, WHITE, w)
+      ctx.fillStyle = WHITE
+      ctx.fill()
+      ctx.strokeStyle = OUTLINE
+      line(ctx, w, 0.022)
+      ctx.stroke()
+      round(ctx, s * 0.52 * w, -0.7 * h, 0.05 * w, 0.16 * w, 0.025 * w)
+      ctx.fillStyle = '#e3e7ef'
+      ctx.fill()
     }
   },
   flame(ctx, w, h) {
@@ -310,26 +346,44 @@ const DRAW: Record<WearKey, Draw> = {
     })
   },
   sprout(ctx, w, h) {
-    ctx.strokeStyle = '#3a9a28'
-    line(ctx, w, 0.03)
-    ctx.beginPath()
-    ctx.moveTo(0, -0.98 * h)
-    ctx.lineTo(0, -1.06 * h)
-    ctx.stroke()
-    ctx.fillStyle = '#8ee66a'
-    for (const [x, a] of [
-      [-0.09, -0.55],
-      [0.09, 0.55],
+    ctx.strokeStyle = '#2f8a1f'
+    line(ctx, w, 0.022)
+    ctx.fillStyle = '#6be34a'
+    for (const [a, len] of [
+      [-0.9, 0.11],
+      [0, 0.12],
+      [0.9, 0.11],
     ] as const) {
+      ctx.save()
+      ctx.translate(0, -0.99 * h)
+      ctx.rotate(a)
       ctx.beginPath()
-      ctx.ellipse(x * w, -1.09 * h, 0.1 * w, 0.05 * w, a, 0, Math.PI * 2)
+      ctx.ellipse(0, -len * w, 0.05 * w, len * w, 0, 0, Math.PI * 2)
       ctx.fill()
       ctx.stroke()
+      ctx.restore()
     }
   },
   sakura(ctx, w, h) {
     const x = -0.24 * w
     const y = -0.97 * h
+    ctx.fillStyle = '#7fd36a'
+    for (const a of [-2.5, 2.6]) {
+      ctx.beginPath()
+      ctx.ellipse(
+        x + Math.cos(a) * 0.09 * w,
+        y + Math.sin(a) * 0.06 * w,
+        0.045 * w,
+        0.022 * w,
+        a,
+        0,
+        Math.PI * 2,
+      )
+      ctx.fill()
+    }
+    circle(ctx, 0.3 * w, -0.6 * h, 0.012 * w)
+    ctx.fillStyle = '#b8456f'
+    ctx.fill()
     ctx.fillStyle = '#ffd3e2'
     ctx.strokeStyle = '#f39abd'
     line(ctx, w, 0.012)
@@ -344,12 +398,12 @@ const DRAW: Record<WearKey, Draw> = {
     ctx.fill()
   },
   collar(ctx, w, h) {
-    ctx.beginPath()
+    // Two rounded flaps meeting under the chin, well below the mouth.
     for (const s of [-1, 1]) {
-      ctx.moveTo(s * 0.18 * w, -0.5 * h)
-      ctx.arc(s * 0.09 * w, -0.5 * h, 0.09 * w, s < 0 ? Math.PI : 0, s < 0 ? 0 : Math.PI, s < 0)
+      ctx.beginPath()
+      ctx.ellipse(s * 0.1 * w, -0.42 * h, 0.11 * w, 0.045 * w, s * 0.25, 0, Math.PI * 2)
+      fillEdge(ctx, WHITE, w)
     }
-    fillEdge(ctx, WHITE, w)
   },
   clipboard(ctx, w, h) {
     const x = 0.26 * w
@@ -373,11 +427,16 @@ const DRAW: Record<WearKey, Draw> = {
     }
   },
   glasses(ctx, w, h) {
-    ctx.strokeStyle = '#0b6475'
-    line(ctx, w, 0.04)
-    for (const s of [-1, 1]) {
-      circle(ctx, s * 0.15 * w, -0.72 * h, 0.1 * w)
-      ctx.stroke()
+    for (const [c, k] of [
+      ['#0b6475', 0.058],
+      ['#62e2f5', 0.036],
+    ] as const) {
+      ctx.strokeStyle = c
+      line(ctx, w, k)
+      for (const s of [-1, 1]) {
+        circle(ctx, s * 0.16 * w, -0.72 * h, 0.11 * w)
+        ctx.stroke()
+      }
     }
     ctx.beginPath()
     ctx.moveTo(-0.05 * w, -0.73 * h)
@@ -401,8 +460,8 @@ const DRAW: Record<WearKey, Draw> = {
   hourglass(ctx, w, h) {
     const x = 0.26 * w
     const y = -0.52 * h
-    const a = 0.06 * w
-    const b = 0.09 * w
+    const a = 0.07 * w
+    const b = 0.105 * w
     ctx.beginPath()
     ctx.moveTo(x - a, y - b)
     ctx.lineTo(x + a, y - b)
@@ -469,7 +528,7 @@ const DRAW: Record<WearKey, Draw> = {
       ctx.stroke()
     }
   },
-  compass(ctx, w, h) {
+  compass(ctx, w, h, _t, tilt) {
     const x = 0.04 * w
     const y = -1.15 * h
     const r = 0.1 * w
@@ -484,17 +543,22 @@ const DRAW: Record<WearKey, Draw> = {
     circle(ctx, x, y, r * 0.72)
     ctx.fillStyle = WHITE
     ctx.fill()
+    // The needle keeps pointing north however the body leans.
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(-tilt)
     for (const [s, c] of [
       [1, '#ff4d4d'],
       [-1, '#9aa6b8'],
     ] as const) {
       ctx.beginPath()
-      ctx.moveTo(x + s * r * 0.45, y - s * r * 0.45)
-      ctx.lineTo(x + r * 0.12, y + r * 0.12)
-      ctx.lineTo(x - r * 0.12, y - r * 0.12)
+      ctx.moveTo(0, -s * r * 0.62)
+      ctx.lineTo(r * 0.16, 0)
+      ctx.lineTo(-r * 0.16, 0)
       ctx.fillStyle = c
       ctx.fill()
     }
+    ctx.restore()
   },
   heart(ctx, w, h) {
     const x = 0.32 * w
@@ -556,6 +620,7 @@ export function drawWear(
   w: number,
   h: number,
   t: number,
+  tilt = 0,
 ) {
-  for (const k of wear) if ((LAYER[k] ?? 'front') === layer) DRAW[k](ctx, w, h, t)
+  for (const k of wear) if ((LAYER[k] ?? 'front') === layer) DRAW[k](ctx, w, h, t, tilt)
 }

@@ -1,6 +1,6 @@
 import { LOGO_PATHS } from '../../../ui/brand'
 import { drawFigure, drawGhostFigure, type Face, type FigureKind, type FigurePose } from './figure'
-import { perchHands } from './looks'
+import { LOOKS, perchHands } from './looks'
 import { type Spring, snap, spring, step, TUNE } from './spring'
 
 export type ActorState = 'online' | 'running' | 'offline'
@@ -406,6 +406,16 @@ export class StageEngine {
     a.hy[0].to = ly + work
     a.hx[1].to = rx + wave
     a.hy[1].to = ry - work
+    a.tilt.to =
+      a.pose === 'dash'
+        ? 0.28
+        : a.pose === 'lean'
+          ? (LOOKS[a.spec.kind].perch.tilt ?? 0)
+          : a.spec.state === 'running'
+            ? 0.07
+            : a.spec.state === 'offline'
+              ? 0.05
+              : 0
   }
 
   private setPose(a: Actor, pose: Pose, ms: number) {
@@ -565,8 +575,6 @@ export class StageEngine {
       if (a.spec.ghost) a.pose = a.lit.to > 0.5 ? 'wave' : 'sleep'
       this.gaze(a)
       this.aim(a, t)
-      a.tilt.to =
-        a.pose === 'dash' ? 0.28 : a.spec.state === 'running' ? 0.07 : a.spec.state === 'offline' ? 0.05 : 0
       for (const s of [
         a.x,
         a.y,
@@ -869,6 +877,7 @@ export class StageEngine {
       step: a.spec.state === 'running' ? Math.sin(t / 110 + a.phase) * 0.03 : 0,
       rim: this.colors.rim,
       time: this.o.reduced ? 0 : t / 1000,
+      tilt: a.tilt.x,
     }
     const fade = alpha * lit
     if (fade > 0.99) drawFigure(ctx, pose)

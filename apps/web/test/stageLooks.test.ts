@@ -51,4 +51,22 @@ describe('stage looks (IP 2.0)', () => {
       expect(moved, k).toBe(true)
     }
   })
+  it('never covers the eyes with a glove, and keeps a glove on the head outside it', () => {
+    for (const k of FIGURE_KINDS)
+      for (let i = 0; i < 400; i++) {
+        const [lx, ly, rx, ry] = perchHands(k, i * 0.03)
+        for (const [x, y] of [
+          [lx, ly],
+          [rx, ry],
+        ] as const) {
+          const onEye = Math.abs(Math.abs(x) - 0.15) < 0.14 && Math.abs(y + 0.73) < 0.14
+          expect(onEye, `${k} at ${i * 0.03}s`).toBe(false)
+          if (y < -0.85) expect(Math.abs(x), `${k} glove on the crown`).toBeGreaterThanOrEqual(0.44)
+        }
+      }
+  })
+
+  it('leans 灰度 over the composer', () => {
+    expect(LOOKS.compass.perch.tilt).toBeLessThan(0)
+  })
 })

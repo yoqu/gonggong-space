@@ -57,6 +57,8 @@ export type WearKey =
   | 'compass'
   | 'heart'
   | 'cycle'
+  | 'led'
+  | 'statusDot'
 
 /** A glove's place in body widths from the body's bottom centre; the composer's edge is at y ≈ -0.34. */
 type Point = [number, number]
@@ -68,11 +70,15 @@ type Point = [number, number]
 export interface Perch {
   l: Point
   r: Point
+  /** Leaning over the composer, in radians (negative leans left). */
+  tilt?: number
   move: { hand: 'l' | 'r' | 'lr' | 'alt'; dx: number; dy: number; hz: number; every: number; dur: number }
 }
 
 export interface Look {
   body: string
+  /** Top to bottom, where the art shades the body (else flat `body`). */
+  gradient?: [string, string]
   /** Light eyes on a dark body. */
   ink?: string
   /** A screen or visor behind the eyes. */
@@ -109,18 +115,33 @@ export const LOOKS: Record<FigureKind, Look> = {
   },
   codex: {
     body: agentBody('codex'),
-    wear: ['earPods'],
-    perch: perch([-0.44, -0.33], [0.5, -0.66], { hand: 'r', dx: 0, dy: -0.06, hz: 2, every: 6, dur: 1 }),
+    wear: ['earPods', 'statusDot'],
+    perch: perch([-0.44, -0.34], [0.46, -0.36], {
+      hand: 'alt',
+      dx: 0,
+      dy: -0.06,
+      hz: 4,
+      every: 4.5,
+      dur: 1.2,
+    }),
   },
   gemini: {
     body: agentBody('gemini'),
     wear: ['sparkles'],
-    perch: perch([-0.44, -0.33], [0.2, -0.95], { hand: 'r', dx: 0.06, dy: 0, hz: 0.8, every: 6, dur: 1.6 }),
+    perch: perch([-0.44, -0.33], [0.5, -0.6], {
+      hand: 'r',
+      dx: 0.03,
+      dy: -0.04,
+      hz: 0.8,
+      every: 6,
+      dur: 1.6,
+    }),
   },
   codebuddy: {
     body: agentBody('codebuddy'),
+    gradient: ['#2ea99d', '#6c4dff'],
     wear: ['hood'],
-    perch: perch([-0.46, -0.34], [0.36, -1.0], { hand: 'r', dx: 0, dy: 0.06, hz: 0, every: 5.5, dur: 0.8 }),
+    perch: perch([-0.46, -0.34], [0.5, -0.52], { hand: 'r', dx: 0, dy: 0.06, hz: 0, every: 5.5, dur: 0.8 }),
   },
   pi: {
     body: agentBody('pi'),
@@ -148,13 +169,20 @@ export const LOOKS: Record<FigureKind, Look> = {
   opencode: {
     body: agentBody('opencode'),
     plate: { fill: '#444a55', ink: '#f4f6fb' },
-    wear: [],
+    wear: ['led'],
     perch: perch([-0.38, -0.34], [0.38, -0.34], { hand: 'alt', dx: 0, dy: -0.05, hz: 5, every: 5, dur: 1 }),
   },
   qwen: {
     body: agentBody('qwen'),
     wear: ['crown'],
-    perch: perch([-0.44, -0.33], [0.28, -1.0], { hand: 'r', dx: -0.06, dy: 0, hz: 1.6, every: 6, dur: 1.2 }),
+    perch: perch([-0.44, -0.33], [0.54, -0.84], {
+      hand: 'r',
+      dx: 0.03,
+      dy: -0.04,
+      hz: 1.6,
+      every: 6,
+      dur: 1.2,
+    }),
   },
   kimi: {
     body: agentBody('kimi'),
@@ -173,7 +201,14 @@ export const LOOKS: Record<FigureKind, Look> = {
     body: agentBody('copilot'),
     ink: LIGHT,
     wear: ['goggles', 'scarf'],
-    perch: perch([-0.44, -0.33], [0.3, -0.92], { hand: 'r', dx: 0.04, dy: -0.04, hz: 0, every: 5.5, dur: 1 }),
+    perch: perch([-0.44, -0.33], [0.54, -0.82], {
+      hand: 'r',
+      dx: 0.04,
+      dy: -0.04,
+      hz: 0,
+      every: 5.5,
+      dur: 1,
+    }),
   },
   gong: {
     body: '#3b7bff',
@@ -192,7 +227,7 @@ export const LOOKS: Record<FigureKind, Look> = {
     body: '#8792f2',
     cheeks: true,
     wear: ['cloudScarf', 'thought'],
-    perch: perch([-0.44, -0.33], [0.16, -0.56], { hand: 'r', dx: 0, dy: -0.03, hz: 0.5, every: 7, dur: 2 }),
+    perch: perch([-0.44, -0.33], [0.44, -0.33], { hand: 'lr', dx: 0, dy: -0.03, hz: 0.5, every: 7, dur: 2 }),
   },
   braces: {
     body: '#7b818c',
@@ -215,7 +250,7 @@ export const LOOKS: Record<FigureKind, Look> = {
     body: '#ef89b0',
     cheeks: true,
     wear: ['sakura', 'collar'],
-    perch: perch([-0.2, -0.6], [0.42, -0.33], { hand: 'l', dx: 0, dy: -0.03, hz: 0.6, every: 7, dur: 2 }),
+    perch: perch([-0.42, -0.58], [0.42, -0.33], { hand: 'l', dx: 0, dy: -0.03, hz: 0.6, every: 7, dur: 2 }),
   },
   no: {
     body: '#f5900f',
@@ -226,13 +261,13 @@ export const LOOKS: Record<FigureKind, Look> = {
   abacus: {
     body: '#16afc8',
     wear: ['glasses', 'beads'],
-    perch: perch([-0.44, -0.33], [0.42, -0.34], {
+    perch: perch([-0.44, -0.33], [0.44, -0.34], {
       hand: 'r',
-      dx: -0.24,
-      dy: -0.42,
+      dx: 0.1,
+      dy: -0.68,
       hz: 0,
       every: 5.5,
-      dur: 1,
+      dur: 1.2,
     }),
   },
   invert: {
@@ -256,7 +291,10 @@ export const LOOKS: Record<FigureKind, Look> = {
   compass: {
     body: '#b9773a',
     wear: ['compass'],
-    perch: perch([-0.56, -0.33], [0.2, -0.35], { hand: 'lr', dx: 0.08, dy: 0, hz: 0.7, every: 6, dur: 1.6 }),
+    perch: {
+      ...perch([-0.44, -0.33], [0.44, -0.33], { hand: 'lr', dx: 0.04, dy: 0, hz: 0.7, every: 6, dur: 1.6 }),
+      tilt: -0.16,
+    },
   },
   loop: {
     body: '#ec5642',

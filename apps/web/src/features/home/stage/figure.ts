@@ -28,6 +28,13 @@ function markOf(kind: FigureKind): Path2D[] {
 /** The flat body colour, also the stage's tint for it. */
 export const bodyColor = (kind: FigureKind) => LOOKS[kind].body
 
+function gradient(ctx: CanvasRenderingContext2D, h: number, [from, to]: [string, string]) {
+  const g = ctx.createLinearGradient(0, -h, 0, 0)
+  g.addColorStop(0.3, from)
+  g.addColorStop(1, to)
+  return g
+}
+
 /** Gumdrop outline: a flat rounded base, sides swelling up into a soft dome. */
 function body(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.beginPath()
@@ -84,7 +91,12 @@ export interface FigurePose {
   rim: string
   /** Seconds, for the parts that float (0 under reduced motion). */
   time: number
+  /** How far the whole figure leans, in radians: a compass needle stays pointing up. */
+  tilt: number
 }
+
+/** A glove reaching in front of the body (to a cheek, say): its forearm is drawn over the body from the edge. */
+const inFront = (x: number, y: number) => Math.abs(x) < 0.44 && y < -0.38
 
 export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   const w = p.size
@@ -93,23 +105,25 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   const fill = p.offline ? OFFLINE_BODY : look.body
   const [lx, ly, rx, ry] = p.hands
 
+  const hands = [
+    [lx, ly, -1],
+    [rx, ry, 1],
+  ] as const
   // Arms: body-coloured stubs from the shoulders to the gloves, behind the body.
   ctx.strokeStyle = fill
   ctx.lineCap = 'round'
   ctx.lineWidth = w * 0.17
-  for (const [hx, hy, side] of [
-    [lx, ly, -1],
-    [rx, ry, 1],
-  ] as const) {
+  for (const [hx, hy, side] of hands) {
+    if (inFront(hx, hy)) continue
     ctx.beginPath()
     ctx.moveTo(side * 0.38 * w, -0.46 * h)
     ctx.lineTo(hx * w, hy * w)
     ctx.stroke()
   }
 
-  drawWear(ctx, look.wear, 'back', w, h, p.time)
+  drawWear(ctx, look.wear, 'back', w, h, p.time, p.tilt)
   body(ctx, w, h)
-  ctx.fillStyle = fill
+  ctx.fillStyle = look.gradient && !p.offline ? gradient(ctx, h, look.gradient) : fill
   ctx.fill()
   ctx.strokeStyle = p.rim
   ctx.lineWidth = 1
@@ -121,7 +135,7 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   ctx.fillRect(-w, -h * 1.1, w * 2, h * 1.2)
   ctx.restore()
 
-  drawWear(ctx, look.wear, 'over', w, h, p.time)
+  drawWear(ctx, look.wear, 'over', w, h, p.time, p.tilt)
   // The agent's mark on the chest.
   const m = (0.38 * w) / 24
   ctx.save()
@@ -132,7 +146,21 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   ctx.restore()
 
   drawFace(ctx, w, h, p.face, p.blink, p.look, look)
-  drawWear(ctx, look.wear, 'front', w, h, p.time)
+  drawWear(ctx, look.wear, 'front', w, h, p.time, p.tilt)
+
+  // A forearm reaching in front, from the body's edge, outlined so it reads against the body.
+  for (const [hx, hy, side] of hands) {
+    if (!inFront(hx, hy)) continue
+    ctx.beginPath()
+    ctx.moveTo(side * 0.46 * w, -0.36 * w)
+    ctx.lineTo(hx * w, hy * w)
+    ctx.lineWidth = w * 0.17
+    ctx.strokeStyle = 'rgba(16,32,58,.18)'
+    ctx.stroke()
+    ctx.lineWidth = w * 0.14
+    ctx.strokeStyle = fill
+    ctx.stroke()
+  }
 
   // Feet in front of the body's base, as in the concept art.
   ctx.fillStyle = WHITE
