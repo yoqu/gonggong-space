@@ -121,10 +121,14 @@ describe('CLI 连接器 · 状态', () => {
     expect(humanError('keychain is locked')).toMatch(/钥匙串/)
     expect(humanError('app has not been enabled')).toMatch(/飞书应用还没启用/)
     expect(humanError('boom')).toBe('boom')
+    expect(humanError('登录未完成：Device code expired, please try again')).toBe(EXPIRED)
+    expect(humanError('等待授权超时，请重新连接')).toBe(EXPIRED)
     expect(linksTo('看下 https://abc.feishu.cn/docx/1 这篇', ['feishu.cn'])).toBe(true)
     expect(linksTo('https://notfeishu.cn/x', ['feishu.cn'])).toBe(false)
   })
 })
+
+const EXPIRED = '二维码已过期。飞书提示要管理员审批的话，等审批通过再重试'
 
 describe('CLI 连接器 · 一站式连接', () => {
   it('connects: installs, two steps with a QR code, then turns green without posting to chat', async () => {
@@ -250,6 +254,35 @@ describe('CLI 连接器 · 一站式连接', () => {
     })
     expect(await within(dialog).findByText('这台电脑的 macOS 钥匙串已锁定，解锁后重试')).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(n).toBe(2))
+  })
+
+  it('an expired code (an admin still to approve) offers a fresh one in place', async () => {
+    let n = 0
+    mockApi({
+      ...routes([lark(view())]),
+      'POST /groups/g1/connectors/c5/cli': (b: unknown) =>
+        (b as { action: string }).action === 'connect'
+          ? { requestId: `r${++n}`, machineId: 'mc1' }
+          : lark(view()),
+    })
+    renderChat()
+    const dialog = await openDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: '连接' }))
+    await within(dialog).findByText('正在连接…')
+    await waitFor(() => expect(n).toBe(1))
+    emit({
+      t: 'connector.cli.auth',
+      requestId: 'r1',
+      step: 'login',
+      url: 'https://accounts.feishu.cn/device?user_code=ABCD-1234',
+      userCode: 'ABCD-1234',
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
+    })
+    expect(await within(dialog).findByText('二维码已过期')).toBeTruthy()
+    expect(within(dialog).queryByTitle('授权二维码')).toBeNull()
+    expect(within(dialog).getByText('飞书提示要管理员审批的话，等审批通过再获取')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '重新获取二维码' }))
     await waitFor(() => expect(n).toBe(2))
   })
 

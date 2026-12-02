@@ -84,6 +84,14 @@ export default {
   '用飞书扫码，创建你自己的飞书应用': 'Scan with Feishu to create your own Feishu app',
   '再扫一次，授权 Bot 用你的账号': 'Scan once more to let bots use your account',
   等待你在飞书里同意: 'Waiting for you to approve in Feishu',
+  二维码已过期: 'The QR code has expired',
+  重新获取二维码: 'Get a new QR code',
+  '飞书提示要管理员审批的话，等审批通过再获取':
+    'If Feishu asked for admin approval, get a new one once it is approved',
+  '飞书提示要管理员审批的话，等审批通过后再扫一次':
+    'If Feishu asked for admin approval, scan again once it is approved',
+  '二维码已过期。飞书提示要管理员审批的话，等审批通过再重试':
+    'The QR code has expired. If Feishu asked for admin approval, retry once it is approved',
   验证码: 'Code',
   复制验证码: 'Copy code',
   已复制验证码: 'Code copied',

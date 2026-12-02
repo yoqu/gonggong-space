@@ -23,6 +23,8 @@ interface Run {
   stage: Stage | null
   lines: string[]
   auth: Auth | null
+  /** When the link arrived (ms): a long wait hints that Feishu may be waiting on an admin. */
+  authAt?: number
   /** Feishu's first time: 创建飞书应用 then 授权登录. */
   twoStep: boolean
   /** The machine was not signed in yet: its turning ready means this login went through. */
@@ -35,6 +37,8 @@ interface Run {
 const WATCH_MS = 4000
 /** How long 已连接 stays in place of the QR code before the dialog settles. */
 const DONE_MS = 1200
+/** After this long with no approval, the wait says what may hold it: an admin approving the app's scopes. */
+const SLOW_MS = 60_000
 const isAgentHint = (line: string) => line.trimStart().startsWith('[AI agent]')
 
 const STAGE: Record<Stage, string> = {
@@ -119,7 +123,7 @@ export function CliConnect({
       !r
         ? r
         : e.t === 'connector.cli.auth'
-          ? { ...r, auth: e, stage: e.step, twoStep: r.twoStep || e.step === 'init' }
+          ? { ...r, auth: e, authAt: Date.now(), stage: e.step, twoStep: r.twoStep || e.step === 'init' }
           : {
               ...r,
               stage: e.stage,
@@ -209,6 +213,11 @@ export function CliConnect({
     setRun(null)
     void cliAction(groupId, c.id, 'cancel', r?.machineId ?? undefined).catch(() => {})
   }
+  const refresh = () => {
+    const machineId = run?.machineId ?? undefined
+    cancel()
+    void connect(machineId)
+  }
   const detect = async (machineId?: string) => {
     const id = machineId ?? mine?.machineId
     setDetectingId(id ?? '')
@@ -242,7 +251,7 @@ export function CliConnect({
         <Alert variant="error" title={failure} onRetry={retryFailed} retryLabel={t('重试')} />
       ) : null}
       {run ? (
-        <CliProgress run={run} onCancel={cancel} />
+        <CliProgress run={run} onCancel={cancel} onRefresh={refresh} />
       ) : cli.state === 'no_machine' ? (
         <Alert variant="info" title={t('Bot 所在电脑不在线')} />
       ) : cli.state === 'ready' && !domains.length && (!target || target.state === 'ready') ? (
@@ -387,9 +396,20 @@ export function CliConnect({
   )
 }
 
-function CliProgress({ run, onCancel }: { run: Run; onCancel: () => void }) {
+function CliProgress({
+  run,
+  onCancel,
+  onRefresh,
+}: {
+  run: Run
+  onCancel: () => void
+  onRefresh: () => void
+}) {
   const { auth } = run
   const step = auth?.step === 'init' ? 1 : 2
+  const now = useNow(!!auth && run.done === undefined)
+  const expired = !!auth?.expiresAt && Date.parse(auth.expiresAt) <= now
+  const slow = auth?.step === 'login' && !!run.authAt && now - run.authAt >= SLOW_MS
   return (
     <section className="cn-run" aria-label={t('连接进度')}>
       {run.done !== undefined ? (
@@ -398,6 +418,14 @@ function CliProgress({ run, onCancel }: { run: Run; onCancel: () => void }) {
             <Icon name="check" size={28} />
           </span>
           <span>{run.done ? t('已连接 · {account}', { account: run.done }) : t('已连接')}</span>
+        </div>
+      ) : auth && expired ? (
+        <div className="cn-auth">
+          <span className="cn-auth__ask">{t('二维码已过期')}</span>
+          <span className="gs-note">{t('飞书提示要管理员审批的话，等审批通过再获取')}</span>
+          <Button variant="primary" onClick={onRefresh}>
+            {t('重新获取二维码')}
+          </Button>
         </div>
       ) : auth ? (
         <div key={auth.url} className="cn-auth">
@@ -428,7 +456,9 @@ function CliProgress({ run, onCancel }: { run: Run; onCancel: () => void }) {
           ) : null}
           <span className="cn-auth__wait" role="status">
             <i aria-hidden="true" />
-            {t('等待你在飞书里同意')}
+            <span key={String(slow)} className="ui-fade-swap">
+              {slow ? t('飞书提示要管理员审批的话，等审批通过后再扫一次') : t('等待你在飞书里同意')}
+            </span>
           </span>
           <Button variant="primary" onClick={() => window.open(auth.url, '_blank', 'noopener,noreferrer')}>
             {t('在浏览器中打开')}
@@ -456,4 +486,16 @@ function CliProgress({ run, onCancel }: { run: Run; onCancel: () => void }) {
       ) : null}
     </section>
   )
+}
+
+/** The clock, ticking each second while `on`. */
+function useNow(on: boolean) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!on) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [on])
+  return now
 }

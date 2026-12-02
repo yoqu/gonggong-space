@@ -15,6 +15,10 @@ const ERRORS: [RegExp, string][] = [
     /(mirror|registry|npm|镜像|download|下载).*(time ?out|timed out|ETIMEDOUT|超时)|(time ?out|timed out|ETIMEDOUT|超时).*(mirror|registry|npm|镜像)/i,
     t('下载命令行工具超时，请检查这台电脑的网络后重试'),
   ],
+  [
+    /device code expired|expired_token|等待授权超时/i,
+    t('二维码已过期。飞书提示要管理员审批的话，等审批通过再重试'),
+  ],
   [/keychain|钥匙串/i, t('这台电脑的 macOS 钥匙串已锁定，解锁后重试')],
   [
     /app.*(not (been )?enabled|disabled|not (been )?published)|应用未启用|应用未发布/i,
