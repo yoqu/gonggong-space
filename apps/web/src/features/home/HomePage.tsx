@@ -18,7 +18,7 @@ import { GuideCard } from './GuideCard'
 import { type HomeMemory, loadMemory, type Recent, remember, saveMemory } from './memory'
 import { availableBots, type HomeTarget, rankBots, resolveTarget, targetForBot, targetKey } from './resolve'
 import { bodyColor } from './stage/figure'
-import { figureOfFace } from './stage/looks'
+import { castOf, figureOfFace } from './stage/looks'
 import { Stage, type StageActor, type StageHandle } from './stage/Stage'
 import './home.css'
 
@@ -62,7 +62,7 @@ const figure = (b: BotDto) => {
   return { kind, tint: bodyColor(kind) }
 }
 
-/** The figures on the stage: the bots I can ask, the hero first; 共字君 keeps one or two bots company. */
+/** The figures on the stage: the bots I can ask, the hero first, then the rest of the IP cast behind them. */
 function useActors(available: BotDto[], meId: string, ghost: boolean): StageActor[] {
   return useMemo(() => {
     if (ghost)
@@ -84,15 +84,8 @@ function useActors(available: BotDto[], meId: string, ghost: boolean): StageActo
         label: b.name,
         detail: [b.machineName, presenceText(b)].filter(Boolean).join(' · '),
       }))
-    if (list.length && list.length < 3)
-      list.push({
-        id: 'role-gong',
-        kind: 'gong',
-        tint: bodyColor('gong'),
-        state: 'online',
-        pickable: false,
-      })
-    return list
+    if (!list.length) return list
+    return [...list, ...castOf(list.map((a) => a.kind))]
   }, [available, meId, ghost])
 }
 

@@ -320,6 +320,17 @@ export function chestPaths(kind: FigureKind): readonly string[] {
 /** The figure a bot wears on the stage, from its face (see `faceOf`). */
 export const figureOfFace = (face: FaceKey): FigureKind => face.replace(/^(agent|role)-/, '') as FigureKind
 
+/** The rest of the 25 characters, as decoration around the bots already on the stage: each kind once. */
+export function castOf(onStage: readonly FigureKind[]) {
+  return FIGURE_KINDS.filter((k) => !onStage.includes(k)).map((kind) => ({
+    id: `cast:${kind}`,
+    kind,
+    tint: LOOKS[kind].body,
+    state: 'online' as const,
+    pickable: false,
+  }))
+}
+
 /** 0 → 1 → 0 over a beat of `dur` seconds every `every` seconds, eased in and out. */
 const beat = (t: number, every: number, dur: number) => {
   const p = t % every
