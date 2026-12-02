@@ -82,4 +82,14 @@ describe('screen states on the canvas', () => {
     fireEvent.click(screen.getByText('link'))
     expect(screen.getByTestId('src-detail').textContent).toBe('screens/detail.html?role=guest&order=refunded')
   })
+
+  it('opens its menu outside the title row, whose overflow is clipped so long names give way', () => {
+    render(
+      <div className="art-title" style={{ overflow: 'hidden' }}>
+        <Harness />
+      </div>,
+    )
+    fireEvent.click(screen.getByTestId('art-state-list'))
+    expect(screen.getByRole('menu').closest('.art-title')).toBeNull()
+  })
 })

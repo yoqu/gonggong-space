@@ -49,6 +49,7 @@ export function useScreenStates(manifest: GgArtifactManifest | null | undefined)
     return (
       <MenuButton
         className={cx('art-state', changed.length > 0 && 'art-state--on')}
+        portal
         title={t('切换这个页面的状态')}
         aria-label={t('状态：{label}', { label })}
         data-testid={`art-state-${id}`}
