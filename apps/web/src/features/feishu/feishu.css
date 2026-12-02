@@ -236,7 +236,7 @@
 }
 .feishu-mark--wait .feishu-mark__ring {
   stroke-dasharray: 28 72;
-  animation: feishu-mark-spin 1.2s linear infinite;
+  animation: feishu-mark-spin var(--spin) infinite;
 }
 .feishu-mark--wait .feishu-mark__check {
   stroke-dashoffset: 100;
@@ -249,7 +249,7 @@
   animation: feishu-mark-close var(--motion-data) backwards;
 }
 .feishu-mark--landed .feishu-mark__check {
-  animation: feishu-mark-draw var(--draw) 120ms backwards;
+  animation: feishu-mark-draw var(--draw) calc(var(--stagger-step) * 6) backwards;
 }
 @keyframes feishu-mark-spin {
   to {

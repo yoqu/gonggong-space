@@ -22,6 +22,7 @@
   --shake: 360ms ease-in-out;
   --draw: 320ms ease-out;
   --pulse: 1.6s ease-in-out;
+  --spin: 1s linear;
   --live-ring: 1.8s ease-out;
   /* Pressed scale, applied with the `scale` property on a `scale var(--spring-interactive)` transition. */
   --press-button: 0.97;

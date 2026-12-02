@@ -78,6 +78,7 @@ describe('motion and touch CSS contract', () => {
       expect(tokens).toContain(t)
     for (const t of [
       '--pulse: 1.6s ease-in-out',
+      '--spin: 1s linear',
       '--press-button: 0.97',
       '--press-card: 0.98',
       '--press-icon: 0.92',
