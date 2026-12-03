@@ -16,7 +16,7 @@ import { ThreadView } from '../chat/ThreadView'
 import { ContextShelf, type ShelfMenu } from './ContextShelf'
 import { GuideCard } from './GuideCard'
 import { type HomeMemory, loadMemory, type Recent, remember, saveMemory } from './memory'
-import { availableBots, type HomeTarget, rankBots, resolveTarget, targetForBot, targetKey } from './resolve'
+import { availableBots, type HomeTarget, resolveTarget, stageBots, targetForBot, targetKey } from './resolve'
 import { bodyColor } from './stage/figure'
 import { figureOfFace } from './stage/looks'
 import { Stage, type StageActor, type StageHandle } from './stage/Stage'
@@ -63,7 +63,14 @@ const figure = (b: BotDto) => {
 }
 
 /** The figures on the stage: the bots I can ask, the hero first; 共字君 keeps one or two bots company. */
-function useActors(available: BotDto[], meId: string, ghost: boolean): StageActor[] {
+function useActors(
+  available: BotDto[],
+  target: HomeTarget,
+  memory: HomeMemory,
+  meId: string,
+  ghost: boolean,
+): StageActor[] {
+  const { group, bot } = target
   return useMemo(() => {
     if (ghost)
       return GHOSTS.map((k) => ({
@@ -74,16 +81,14 @@ function useActors(available: BotDto[], meId: string, ghost: boolean): StageActo
         pickable: false,
         ghost: true,
       }))
-    const list: StageActor[] = rankBots(available, meId)
-      .slice(0, STAGE_MAX)
-      .map((b) => ({
-        id: b.id,
-        ...figure(b),
-        state: stateOf(b),
-        pickable: true,
-        label: b.name,
-        detail: [b.machineName, presenceText(b)].filter(Boolean).join(' · '),
-      }))
+    const list: StageActor[] = stageBots(available, { group, bot }, memory, meId, STAGE_MAX).map((b) => ({
+      id: b.id,
+      ...figure(b),
+      state: stateOf(b),
+      pickable: true,
+      label: b.name,
+      detail: [b.machineName, presenceText(b)].filter(Boolean).join(' · '),
+    }))
     if (list.length && list.length < 3)
       list.push({
         id: 'role-gong',
@@ -93,7 +98,7 @@ function useActors(available: BotDto[], meId: string, ghost: boolean): StageActo
         pickable: false,
       })
     return list
-  }, [available, meId, ghost])
+  }, [available, group, bot, memory, meId, ghost])
 }
 
 /**
@@ -122,7 +127,7 @@ export function HomePage({
   }
   const target = resolveTarget(groups, bots, memory, meId)
   const ghost = !available.length && !groups.length
-  const actors = useActors(available, meId, ghost)
+  const actors = useActors(available, target, memory, meId, ghost)
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const focusGroup = groups.find((g) => g.id === params.get('g'))
@@ -150,6 +155,7 @@ export function HomePage({
   const pickBot = (id: string) => {
     const bot = available.find((b) => b.id === id)
     if (!bot) return
+    stage.current?.summon(id)
     const next = targetForBot(groups, target.group, bot)
     // Picking a bot I have no DM with is asking for one: make it now, so the composer is ready.
     if (!next.group) setWantDm(true)

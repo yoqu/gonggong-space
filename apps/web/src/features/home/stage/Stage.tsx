@@ -17,6 +17,8 @@ export interface StageHandle {
   send: () => void
   celebrate: (id: string) => void
   greet: () => void
+  /** `id` was picked off the stage: it drops in through a beam instead of running in. */
+  summon: (id: string) => void
 }
 
 export interface StageActor extends ActorSpec {
@@ -81,6 +83,7 @@ export const Stage = forwardRef<
       },
       celebrate: (id) => engine.current?.celebrate(id),
       greet: () => engine.current?.greet(),
+      summon: (id) => engine.current?.summon(id),
     }),
     [],
   )

@@ -1,13 +1,41 @@
 import type { BotDto, GroupDto } from '@gonggong/protocol'
 import { describe, expect, it } from 'vitest'
 import { type HomeMemory, remember } from '../src/features/home/memory'
-import { availableBots, botFor, resolveTarget, targetForBot } from '../src/features/home/resolve'
+import { availableBots, botFor, resolveTarget, stageBots, targetForBot } from '../src/features/home/resolve'
 
 const bot = (id: string, o: Partial<BotDto> = {}) =>
   ({ id, name: id, ownerId: 'me', sharedWith: [], presence: 'online', ...o }) as BotDto
 const group = (id: string, botIds: string[], o: Partial<GroupDto> = {}) =>
   ({ id, name: id, kind: 'group', botIds, ...o }) as GroupDto
 const mem = (o: Partial<HomeMemory> = {}): HomeMemory => ({ byGroup: {}, main: [], recent: [], ...o })
+
+describe('主页 stage cast', () => {
+  const ids = (bs: BotDto[]) => bs.map((b) => b.id)
+
+  it('puts the asked bot first, then the chat’s bots, then those used here, then the best of the rest', () => {
+    const bots = [
+      bot('m1'),
+      bot('m2'),
+      bot('m3'),
+      bot('used', { ownerId: 'x', sharedWith: ['me'], presence: 'offline' }),
+      bot('c1', { ownerId: 'x' }),
+      bot('c2', { ownerId: 'x', presence: 'offline' }),
+      bot('asked', { ownerId: 'x', sharedWith: ['me'] }),
+    ]
+    const g = group('g', ['c1', 'c2'])
+    const memory = mem({ byGroup: { other: 'used' } })
+    const cast = stageBots(bots, { group: g, bot: bots[6] ?? null }, memory, 'me', 6)
+    expect(ids(cast)).toEqual(['asked', 'c1', 'c2', 'used', 'm1', 'm2'])
+  })
+
+  it('keeps the asked bot on the stage however far down it ranks', () => {
+    const bots = [...'abcdefg'].map((id) => bot(id))
+    const far = bot('far', { ownerId: 'x', sharedWith: ['me'], presence: 'offline' })
+    const cast = stageBots([...bots, far], { group: null, bot: far }, mem(), 'me', 6)
+    expect(cast).toHaveLength(6)
+    expect(cast[0]?.id).toBe('far')
+  })
+})
 
 describe('主页 target', () => {
   it('counts my bots, those shared with me and those in my chats, not others', () => {

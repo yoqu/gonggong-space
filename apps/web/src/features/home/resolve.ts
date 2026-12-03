@@ -77,3 +77,25 @@ export function targetForBot(groups: GroupDto[], group: GroupDto | null, bot: Bo
   if (group?.botIds.includes(bot.id)) return { group, bot }
   return { group: dmOf(groups, bot.id), bot }
 }
+
+/**
+ * Who stands on the stage, best first: the asked bot, the other bots of the chat being asked, those asked from 主页
+ * before, then the best of the rest.
+ */
+export function stageBots(
+  available: BotDto[],
+  target: HomeTarget,
+  memory: HomeMemory,
+  meId: string,
+  max: number,
+) {
+  const ranked = rankBots(available, meId)
+  const used = new Set([memory.bot?.id, ...Object.values(memory.byGroup)])
+  const tier = (b: BotDto) =>
+    b.id === target.bot?.id ? 0 : target.group?.botIds.includes(b.id) ? 1 : used.has(b.id) ? 2 : 3
+  return ranked
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) => tier(x.b) - tier(y.b) || x.i - y.i)
+    .slice(0, max)
+    .map((x) => x.b)
+}

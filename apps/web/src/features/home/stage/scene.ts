@@ -1,4 +1,6 @@
 import { LOGO_PATHS } from '../../../ui/brand'
+import { approach, descend, drawSummon, retreat, type Summon } from './entrance'
+import { drawFaded } from './fade'
 import { drawFigure, drawGhostFigure, type Face, type FigureKind, type FigurePose } from './figure'
 import { LOOKS, perchHands } from './looks'
 import { type Spring, snap, spring, step, TUNE } from './spring'
@@ -164,6 +166,9 @@ export class StageEngine {
   private lastActive = now()
   private born = now()
   private destroyed = false
+  /** A bot just picked off the stage, about to be summoned onto it. */
+  private summoning: { id: string; at: number } | null = null
+  private summonFx: Summon | null = null
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -224,13 +229,13 @@ export class StageEngine {
     for (const a of this.actors.values())
       if (!ids.has(a.spec.id) && !a.leaving) {
         a.leaving = true
-        a.alpha.to = 0
-        a.size.to = a.size.x * 0.8
+        retreat(a, this.w / 2, this.horizon())
       }
     const fresh = this.actors.size === 0 || t - this.born < 600
     const entrance = fresh && this.o.intro !== false
     /** A later visit: the first figures are already standing in their places, shown with the page as it fades in. */
     const placed: Actor[] = []
+    const arriving: Actor[] = []
     let i = 0
     for (const spec of specs) {
       const a = this.actors.get(spec.id)
@@ -240,7 +245,7 @@ export class StageEngine {
         a.alpha.to = 1
       } else if (entrance) this.add(spec, t + 200 + 40 * i)
       else if (fresh) placed.push(this.add(spec, t))
-      else this.add(spec, t)
+      else arriving.push(this.add(spec, t))
       i++
     }
     const heroChanged = heroId !== this.heroId && this.heroId !== null
@@ -259,7 +264,36 @@ export class StageEngine {
       this.setPose(hero, 'wave', 1300)
       this.ping()
     }
+    this.arrive(arriving, t)
     this.invalidate()
+  }
+
+  /** `id` was picked while off the stage: when it is added, it is summoned rather than running in. */
+  summon(id: string) {
+    const a = this.actors.get(id)
+    if (!a || a.leaving) this.summoning = { id, at: now() }
+  }
+
+  /** New figures after the first ones: a summoned one drops in through a beam, the rest run in from far away. */
+  private arrive(list: Actor[], t: number) {
+    const s = this.summoning && t - this.summoning.at < 1000 ? this.summoning.id : null
+    let j = 0
+    for (const a of list) {
+      if (a.spec.id !== s) {
+        approach(a, this.w / 2, this.horizon(), t, j++)
+        continue
+      }
+      this.summoning = null
+      const lands = descend(a, t)
+      this.summonFx = { x: a.x.to, y: a.y.to, tint: a.spec.tint, at: t }
+      this.setPose(a, 'wave', 1700)
+      setTimeout(() => !this.destroyed && this.burst(a.x.x, a.y.x - 4, 6), lands)
+    }
+  }
+
+  private horizon() {
+    const { ground, logo } = this.geometry()
+    return ground - logo * 0.55
   }
 
   setHover(id: string | null) {
@@ -714,7 +748,9 @@ export class StageEngine {
     ctx.clearRect(0, 0, this.w, this.h)
     this.drawGlow()
     const list = [...this.actors.values()].sort((a, b) => b.slot - a.slot)
-    const front = (a: Actor) => a.jy > 6 || (a.slot < 2 && !a.leaving)
+    // Far away (running in, leaving) is behind the mark.
+    const front = (a: Actor) => !a.leaving && a.size.x > a.size.to * 0.7 && (a.jy > 6 || a.slot < 2)
+    if (this.summonFx && !this.o.reduced) drawSummon(this.ctx, this.summonFx, this.hero()?.size.to ?? 46, t)
     for (const a of list) if (!front(a)) this.drawActor(a, t)
     this.drawLogo()
     for (const a of list) if (front(a)) this.drawActor(a, t)
@@ -881,7 +917,8 @@ export class StageEngine {
     }
     const fade = alpha * lit
     if (fade > 0.99) drawFigure(ctx, pose)
-    else if (fade > 0.01) this.faded(fade, a.x.x, bodyBottom, size, () => drawFigure(this.scratchCtx(), pose))
+    else if (fade > 0.01)
+      drawFaded(ctx, this.dpr, fade, { x: a.x.x, bottom: bodyBottom, size }, (g) => drawFigure(g, pose))
     ctx.restore()
 
     if (a.spec.state === 'running') {
@@ -919,40 +956,6 @@ export class StageEngine {
     if (a.pose === 'carry') return 'o'
     if (a.jy > 10 || (a.pose === 'wave' && t < a.poseUntil)) return 'happy'
     return 'smile'
-  }
-
-  private scratch: HTMLCanvasElement | null = null
-  private scratchCtx() {
-    if (!this.scratch) this.scratch = document.createElement('canvas')
-    const c = this.scratch
-    if (c.width !== this.canvas.width || c.height !== this.canvas.height) {
-      c.width = this.canvas.width
-      c.height = this.canvas.height
-    }
-    return c.getContext('2d') as CanvasRenderingContext2D
-  }
-
-  /**
-   * A see-through figure is drawn opaque on a scratch canvas, then copied at `alpha`: drawn straight with alpha, its
-   * arms would show through the body where they overlap.
-   */
-  private faded(alpha: number, x: number, bottom: number, size: number, draw: () => void) {
-    const g = this.scratchCtx()
-    const d = this.dpr
-    const x0 = Math.max(0, Math.floor((x - size * 1.3) * d))
-    const y0 = Math.max(0, Math.floor((bottom - size * 1.7) * d))
-    const w = Math.ceil(size * 2.6 * d)
-    const h = Math.ceil(size * 2.1 * d)
-    g.setTransform(1, 0, 0, 1, 0, 0)
-    g.clearRect(x0, y0, w, h)
-    g.setTransform(this.ctx.getTransform())
-    g.globalAlpha = 1
-    draw()
-    this.ctx.save()
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0)
-    this.ctx.globalAlpha = alpha
-    this.ctx.drawImage(this.scratch as HTMLCanvasElement, x0, y0, w, h, x0, y0, w, h)
-    this.ctx.restore()
   }
 
   private drawParticles() {
