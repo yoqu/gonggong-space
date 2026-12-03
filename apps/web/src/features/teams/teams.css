@@ -230,17 +230,239 @@
   color: var(--tint-red-text);
 }
 
-/* 团队设置 page: the admin console shell; forms and lists keep a readable measure, analytics take the full width. */
+/* 团队设置 page: the admin console shell; forms and lists keep a readable, centered measure, analytics take the full width. */
 .team-manage__name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.team-manage__page:not(.team-manage__page--wide) {
-  max-width: calc(760px + 2 * var(--space-20));
+.admin__page.team-manage__page {
+  padding-top: var(--space-24);
 }
+.team-manage__page:not(.team-manage__page--wide) {
+  width: 100%;
+  max-width: calc(760px + 2 * var(--space-20));
+  margin-inline: auto;
+}
+.team-manage__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  margin-bottom: var(--space-4);
+}
+.team-manage__head-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-field);
+  color: var(--on-accent);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.3),
+    0 1px 2px rgba(0, 0, 0, 0.16);
+  --enter-scale: 0.92;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
+}
+.team-manage__head-icon > svg {
+  width: 20px;
+  height: 20px;
+}
+.team-manage__titles {
+  min-width: 0;
+}
+.team-manage__title {
+  margin: 0;
+  font-family: var(--text-title-1-family);
+  font-size: var(--text-title-1-size);
+  line-height: var(--text-title-1-line);
+  font-weight: 600;
+  letter-spacing: var(--text-title-1-tracking);
+  color: var(--label);
+}
+.team-manage__team {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-subheadline-size);
+  color: var(--label-secondary);
+}
+
+/* 概览 head card */
+.team-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-16) var(--space-20);
+  border-radius: var(--radius-menu);
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--tint-blue) 55%, var(--group-bg)) 0%,
+    var(--group-bg) 70%
+  );
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+.team-hero__id {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.team-hero__id .ui-avatar,
+.team-hero__id > :first-child {
+  flex: none;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent-fill) 20%, transparent);
+}
+.team-hero__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.team-hero__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-title-2-size);
+  line-height: var(--text-title-2-line);
+  font-weight: 600;
+  color: var(--label);
+}
+.team-hero__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--text-footnote-size);
+  color: var(--label-secondary);
+}
+.team-hero__stats {
+  display: flex;
+  gap: var(--space-8);
+}
+.team-hero__stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 76px;
+  padding: var(--space-8) var(--space-12);
+  border: 0;
+  border-radius: var(--radius-field);
+  background: color-mix(in srgb, var(--content-bg) 70%, transparent);
+  color: var(--label);
+  font: inherit;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.team-hero__stat--link {
+  cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    box-shadow var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.team-hero__stat--link:hover {
+  background: var(--content-bg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.team-hero__stat--link:active {
+  scale: var(--press-card);
+}
+.team-hero__stat--link:focus-visible {
+  outline: 2px solid var(--ring, var(--accent-fill));
+  outline-offset: 2px;
+}
+.team-hero__value {
+  font-size: var(--text-title-2-size);
+  line-height: var(--text-title-2-line);
+  font-weight: 600;
+}
+.team-hero__label {
+  font-size: var(--text-footnote-size);
+  color: var(--label-secondary);
+}
+
+/* Lists: rows stagger in the first time they arrive, later visits just fade (动效回归记录 · 错峰只播首屏). */
+.team-rows--fade {
+  animation: var(--fade-in) ui-fade-in;
+}
+.team-rows--intro > * {
+  --enter-y: 6px;
+  animation:
+    var(--fade-in) ui-fade-in backwards,
+    var(--spring-smooth) ui-enter backwards;
+}
+.team-rows--intro > :nth-child(2) {
+  animation-delay: var(--stagger-step);
+}
+.team-rows--intro > :nth-child(3) {
+  animation-delay: calc(2 * var(--stagger-step));
+}
+.team-rows--intro > :nth-child(4) {
+  animation-delay: calc(3 * var(--stagger-step));
+}
+.team-rows--intro > :nth-child(5) {
+  animation-delay: calc(4 * var(--stagger-step));
+}
+.team-rows--intro > :nth-child(n + 6) {
+  animation-delay: calc(5 * var(--stagger-step));
+}
+.team-repo-installs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  --enter-y: 4px;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
+}
+.team-empty {
+  border-radius: var(--radius-menu);
+  background: var(--group-bg);
+}
+.team-group__ops {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
 @media (max-width: 767px) {
+  .admin__page.team-manage__page {
+    padding-top: var(--space-16);
+  }
+  .team-manage__head-icon {
+    width: 30px;
+    height: 30px;
+  }
+  .team-manage__head-icon > svg {
+    width: 17px;
+    height: 17px;
+  }
+  .team-manage__title {
+    font-size: var(--text-title-2-size);
+    line-height: var(--text-title-2-line);
+  }
+  /* Items scrolled under either edge fade out instead of being cut mid-label. */
+  .team-manage .admin__nav-scroll {
+    mask-image: linear-gradient(90deg, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+    scroll-padding-inline: 16px;
+  }
+  .team-hero {
+    padding: var(--space-12) var(--space-16);
+  }
+  .team-hero__stats {
+    flex: 1 1 100%;
+  }
+  .team-hero__stat {
+    flex: 1;
+    min-width: 0;
+  }
   .team-manage__page .ui-group__row {
     flex-wrap: wrap;
     row-gap: var(--space-8);
@@ -253,5 +475,16 @@
   }
   .team-manage__page .gs-value-line {
     flex-wrap: wrap;
+  }
+  .team-group__ops {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    margin-left: calc(-1 * var(--space-8));
+  }
+  /* Segmented filters too wide for a phone scroll sideways instead of overflowing the page. */
+  .team-manage__page .ui-seg {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 }

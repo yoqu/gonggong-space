@@ -9,7 +9,11 @@ export function useActiveNavScroll(ref: RefObject<HTMLElement | null>, active: u
       const item = nav?.querySelector<HTMLElement>('[aria-current="page"]')
       if (!nav || !item) return
       if (nav.scrollWidth > nav.clientWidth && typeof nav.scrollTo === 'function') {
-        const left = Math.max(0, item.offsetLeft - (nav.clientWidth - item.offsetWidth) / 2)
+        // Measured against the strip itself: offsetLeft counts from the nav, which also holds 返回消息.
+        const box = nav.getBoundingClientRect()
+        const at = item.getBoundingClientRect()
+        const offset = at.left - box.left + nav.scrollLeft
+        const left = Math.max(0, offset - (nav.clientWidth - at.width) / 2)
         nav.scrollTo({ left, behavior: 'instant' })
       } else {
         item.scrollIntoView?.({ block: 'nearest', inline: 'center' })

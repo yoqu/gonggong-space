@@ -607,6 +607,50 @@ describe('team management tabs', () => {
     expect(useWorkspace.getState().groups.map((g) => g.id)).toEqual(['g1'])
   })
 
+  it('heads 概览 with the team and its counts, each count opening its tab', async () => {
+    mockApi({
+      'GET /teams/t1/members': members,
+      'GET /teams/t1/groups': [teamGroup({ id: 'g1' }), teamGroup({ id: 'g2' }), teamGroup({ id: 'g3' })],
+    })
+    signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
+    render(<TeamManage team={team({ role: 'admin' })} onClose={() => {}} />)
+    const hero = screen.getByRole('region', { name: '支付组' })
+    expect(within(hero).getByText('管理员')).toBeTruthy()
+    await waitFor(() => expect(within(hero).getByRole('button', { name: /2\s*成员/ })).toBeTruthy())
+    await waitFor(() => expect(within(hero).getByRole('button', { name: /3\s*群/ })).toBeTruthy())
+    fireEvent.click(within(hero).getByRole('button', { name: /成员/ }))
+    expect(screen.getByRole('heading', { name: '成员' })).toBeTruthy()
+  })
+
+  it('staggers rows in only the first time a list arrives; coming back just fades', async () => {
+    const mine = team({ id: 't9', role: 'admin' })
+    mockApi({ 'GET /teams/t9/members': members, 'GET /teams/t9/groups': [teamGroup({ teamId: 't9' })] })
+    render(
+      <MemoryRouter>
+        <TeamManage team={mine} tab="groups" onClose={() => {}} />
+      </MemoryRouter>,
+    )
+    const first = (await screen.findByText('支付服务重构')).closest('.ui-group') as HTMLElement
+    expect(first.className).toContain('team-rows--intro')
+    fireEvent.click(screen.getByRole('button', { name: '成员' }))
+    fireEvent.click(screen.getByRole('button', { name: '群' }))
+    const again = (await screen.findByText('支付服务重构')).closest('.ui-group') as HTMLElement
+    expect(again.className).toContain('team-rows--fade')
+    expect(again.className).not.toContain('team-rows--intro')
+  })
+
+  it('shows an empty state when the team has no groups or repos', async () => {
+    mockApi({ 'GET /teams/t1/groups': [], 'GET /teams/t1/repos': [] })
+    render(
+      <MemoryRouter>
+        <TeamManage team={team({ role: 'admin' })} tab="groups" onClose={() => {}} />
+      </MemoryRouter>,
+    )
+    expect((await screen.findByText('团队里还没有群')).closest('.ui-empty')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '仓库' }))
+    expect((await screen.findByText('团队里还没有仓库')).closest('.ui-empty')).toBeTruthy()
+  })
+
   it('saves the team MCP layer under the team', async () => {
     const calls = mockApi({
       'GET /teams/t1/mcp': [

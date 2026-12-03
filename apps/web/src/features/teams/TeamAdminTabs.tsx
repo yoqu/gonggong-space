@@ -21,8 +21,10 @@ import {
   Avatar,
   Button,
   Dialog,
+  EmptyState,
   GroupBox,
   GroupRow,
+  NoGroupsArt,
   Presence,
   Select,
   Spinner,
@@ -40,6 +42,7 @@ import { MarketReviewList } from '../market/ReviewList'
 import { PluginLayerList } from '../plugins/PluginLayer'
 import { SecretLayerList } from '../secrets/SecretLayer'
 import { UsageWorkspace } from '../usage/UsageWorkspace'
+import { useFirstReveal } from './reveal'
 import { teamsApi } from './store'
 import { TakeoverDialog } from './TakeoverDialog'
 import '../config/config.css'
@@ -113,6 +116,7 @@ export function TeamInstallsView({ team }: { team: TeamDto }) {
 /** 团队设置 · 仓库: the team's repos, each opening what is installed for groups working in it. */
 export function TeamReposTab({ team, readOnly = false }: { team: TeamDto; readOnly?: boolean }) {
   const { data, error, loading, reload } = useGet<RepoDto[]>(`/teams/${team.id}/repos`)
+  const intro = useFirstReveal(`repos:${team.id}`, !!data)
   const [open, setOpen] = useState<string | null>(null)
   if (!data)
     return error ? (
@@ -124,7 +128,7 @@ export function TeamReposTab({ team, readOnly = false }: { team: TeamDto; readOn
     <>
       <div className="gs-note">{t('对主仓库是它的群生效；优先于团队层，群层可再覆盖。')}</div>
       {data.length ? (
-        <GroupBox>
+        <GroupBox className={intro ? 'team-rows--intro' : 'team-rows--fade'}>
           {data.map((r) => (
             <GroupRow key={r.id} label={r.name} description={r.key}>
               <Button
@@ -141,15 +145,15 @@ export function TeamReposTab({ team, readOnly = false }: { team: TeamDto; readOn
           ))}
         </GroupBox>
       ) : (
-        <div className="gs-note">{t('团队里还没有仓库')}</div>
+        <EmptyState compact className="team-empty" icon="folder-git" title={t('团队里还没有仓库')} />
       )}
       {open ? (
-        <>
+        <div key={open} className="team-repo-installs">
           <div className="cfg__eyebrow">
             {t('「{name}」已引入', { name: data.find((r) => r.id === open)?.name ?? '' })}
           </div>
           <InstallList base={`/teams/${team.id}/repos/${open}`} readOnly={readOnly} />
-        </>
+        </div>
       ) : null}
     </>
   )
@@ -386,6 +390,7 @@ export function TeamOnboardingTab({
 /** 团队设置 · 群: every group of the team; admins open theirs, view or take over the others (plan D19). */
 export function TeamGroupsTab({ team }: { team: TeamDto }) {
   const { data, error, loading, reload } = useGet<TeamGroupDto[]>(`/teams/${team.id}/groups`)
+  const intro = useFirstReveal(`groups:${team.id}`, !!data)
   const navigate = useNavigate()
   const [open, setOpen] = useState<TeamGroupDto | null>(null)
   const [taking, setTaking] = useState<TeamGroupDto | null>(null)
@@ -399,7 +404,7 @@ export function TeamGroupsTab({ team }: { team: TeamDto }) {
   return (
     <>
       {data.length ? (
-        <GroupBox>
+        <GroupBox className={intro ? 'team-rows--intro' : 'team-rows--fade'}>
           {data.map((g) => (
             <GroupRow
               key={g.id}
@@ -411,28 +416,30 @@ export function TeamGroupsTab({ team }: { team: TeamDto }) {
               }
               description={t('{members} 位成员 · {bots} 个 Bot', { members: g.members, bots: g.bots })}
             >
-              <Button variant="plain" size="small" onClick={() => setOpen(g)}>
-                {t('查看成员')}
-              </Button>
-              {g.archivedAt ? null : g.joined ? (
-                <Button variant="plain" size="small" onClick={() => go(g.id)}>
-                  {t('打开')}
+              <span className="team-group__ops">
+                <Button variant="plain" size="small" onClick={() => setOpen(g)}>
+                  {t('查看成员')}
                 </Button>
-              ) : (
-                <>
+                {g.archivedAt ? null : g.joined ? (
                   <Button variant="plain" size="small" onClick={() => go(g.id)}>
-                    {t('查看')}
+                    {t('打开')}
                   </Button>
-                  <Button variant="plain" size="small" onClick={() => setTaking(g)}>
-                    {t('进群并成为管理员')}
-                  </Button>
-                </>
-              )}
+                ) : (
+                  <>
+                    <Button variant="plain" size="small" onClick={() => go(g.id)}>
+                      {t('查看')}
+                    </Button>
+                    <Button variant="plain" size="small" onClick={() => setTaking(g)}>
+                      {t('进群并成为管理员')}
+                    </Button>
+                  </>
+                )}
+              </span>
             </GroupRow>
           ))}
         </GroupBox>
       ) : (
-        <div className="gs-note">{t('团队里还没有群')}</div>
+        <EmptyState className="team-empty" illustration={<NoGroupsArt />} title={t('团队里还没有群')} />
       )}
       <Presence>
         {open ? (

@@ -17,6 +17,7 @@ import {
   ConfirmActionDialog,
   DiscardChangesDialog,
   Disclosure,
+  EmptyState,
   GroupBox,
   GroupRow,
   Icon,
@@ -28,11 +29,11 @@ import {
   Tag,
   TextField,
   Toaster,
-  Toolbar,
   toast,
 } from '../../ui'
 import { SkillLayerList, SkillLayerView } from '../config/SkillLayer'
 import { InstallList } from '../market/InstallList'
+import { useFirstReveal } from './reveal'
 import {
   inviteLink,
   openTeamOf,
@@ -56,6 +57,7 @@ import {
   TeamUsageTab,
 } from './TeamAdminTabs'
 import { TeamAvatar, teamImage } from './TeamAvatar'
+import { TeamHero } from './TeamHero'
 import '../admin/admin.css'
 import { useActiveNavScroll } from '../admin/useActiveNavScroll'
 import '../groups/groups.css'
@@ -173,7 +175,13 @@ export function TeamManage({
           icon: 'info',
           color: 'var(--system-blue)',
           body: (
-            <OverviewTab team={team} onDirtyChange={setDirty} onSavingChange={setSaving} onClose={onClose} />
+            <OverviewTab
+              team={team}
+              onDirtyChange={setDirty}
+              onSavingChange={setSaving}
+              onClose={onClose}
+              onOpen={selectTab}
+            />
           ),
         },
         {
@@ -353,7 +361,6 @@ export function TeamManage({
         </div>
       </nav>
       <main className="admin__main">
-        <Toolbar title={current?.label} subtitle={team.name} className="admin__toolbar" />
         <div
           key={current?.value}
           className={cx(
@@ -361,6 +368,17 @@ export function TeamManage({
             current && WIDE.has(current.value) && 'team-manage__page--wide',
           )}
         >
+          {current ? (
+            <header className="team-manage__head">
+              <span className="team-manage__head-icon" style={{ background: current.color }}>
+                <Icon name={current.icon} />
+              </span>
+              <div className="team-manage__titles">
+                <h1 className="team-manage__title">{current.label}</h1>
+                <div className="team-manage__team">{team.name}</div>
+              </div>
+            </header>
+          ) : null}
           {current?.body}
         </div>
       </main>
@@ -443,11 +461,13 @@ function OverviewTab({
   onDirtyChange,
   onSavingChange,
   onClose,
+  onOpen,
 }: {
   team: TeamDto
   onDirtyChange?: (dirty: boolean) => void
   onSavingChange?: (saving: boolean) => void
   onClose: () => void
+  onOpen: (tab: ActiveTab) => void
 }) {
   const admin = team.role !== 'member'
   const [name, setName] = useState(team.name)
@@ -505,6 +525,7 @@ function OverviewTab({
   }
   return (
     <>
+      <TeamHero team={team} members={members?.length ?? null} onOpen={onOpen} />
       <GroupBox>
         <GroupRow label={t('团队名称')}>
           {admin ? (
@@ -625,6 +646,7 @@ function useMembers(teamId: string) {
 function MembersTab({ team }: { team: TeamDto }) {
   const me = useSession((s) => s.user)
   const { data, error, reload } = useMembers(team.id)
+  const intro = useFirstReveal(`members:${team.id}`, !!data)
   const [account, setAccount] = useState('')
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<TeamMemberDto | null>(null)
@@ -683,7 +705,7 @@ function MembersTab({ team }: { team: TeamDto }) {
         </form>
       ) : null}
       {data ? (
-        <GroupBox>
+        <GroupBox className={intro ? 'team-rows--intro' : 'team-rows--fade'}>
           {data.map((m) => (
             <div key={m.userId} className="gs-member" data-testid={`team-member-${m.userId}`}>
               <Avatar name={m.name} src={m.avatar ?? undefined} size={28} />
@@ -756,6 +778,7 @@ type CreatedInvite = {
 
 function InvitesTab({ team }: { team: TeamDto }) {
   const { data, error, reload } = useGet<TeamInviteDto[]>(`/teams/${team.id}/invites`)
+  const intro = useFirstReveal(`invites:${team.id}`, !!data)
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const [days, setDays] = useState<(typeof EXPIRY)[number]>(7)
   const [uses, setUses] = useState<(typeof USES)[number]>('unlimited')
@@ -917,7 +940,7 @@ function InvitesTab({ team }: { team: TeamDto }) {
             <span>{t('邀请链接#list')}</span>
             <span className="team-invites__count">{data.length}</span>
           </div>
-          <GroupBox>
+          <GroupBox className={intro ? 'team-rows--intro' : 'team-rows--fade'}>
             {data.map((i) => {
               const st = inviteState(i)
               return (
@@ -954,7 +977,7 @@ function InvitesTab({ team }: { team: TeamDto }) {
       ) : error ? (
         <Alert variant="error" title={error} onRetry={reload} retryLabel={t('重试')} />
       ) : data ? (
-        <div className="team-invites__empty">{t('暂无邀请链接')}</div>
+        <EmptyState compact className="team-empty" icon="link" title={t('暂无邀请链接')} />
       ) : (
         <div className="team-invites__loading">
           <Spinner />

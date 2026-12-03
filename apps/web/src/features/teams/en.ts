@@ -165,4 +165,5 @@ export default {
   团队统一插件: 'Team-wide plugins',
   '对本团队所有群生效；群管理员可在群设置中按需开关或覆盖。':
     'Applies to all groups in this team; group admins can toggle or override per group.',
+  '创建于 {date}': 'Created {date}',
 }
