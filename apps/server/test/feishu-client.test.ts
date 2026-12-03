@@ -12,7 +12,7 @@ vi.mock('@larksuiteoapi/node-sdk', () => ({
   withUserAccessToken: vi.fn(() => ({ userToken: true })),
 }))
 
-import { FeishuError, larkApi } from '../src/modules/feishu/client.js'
+import { larkApi } from '../src/modules/feishu/client.js'
 
 const app = { appId: 'cli_app', appSecret: 'secret' }
 const body = { msgType: 'text' as const, content: JSON.stringify({ text: '回复' }) }
@@ -23,34 +23,14 @@ describe('Feishu message reply', () => {
     reply.mockReset()
   })
 
-  it('puts replies into a topic by default', async () => {
+  it('quote-replies without opening a topic', async () => {
     reply.mockResolvedValue({ data: { message_id: 'om_reply' } })
 
     await expect(larkApi().send(app, 'oc_chat', body, { replyTo: 'om_root' })).resolves.toEqual({
       messageId: 'om_reply',
     })
     expect(reply).toHaveBeenCalledWith(
-      {
-        path: { message_id: 'om_root' },
-        data: { msg_type: 'text', content: body.content, reply_in_thread: true },
-      },
-      undefined,
-    )
-  })
-
-  it('falls back to a normal quote reply when Feishu refuses a topic reply', async () => {
-    reply
-      .mockRejectedValueOnce(new FeishuError(230071, 'topic reply unsupported'))
-      .mockResolvedValueOnce({ data: { message_id: 'om_fallback' } })
-
-    await expect(larkApi().send(app, 'oc_chat', body, { replyTo: 'om_root' })).resolves.toEqual({
-      messageId: 'om_fallback',
-    })
-    expect(reply).toHaveBeenLastCalledWith(
-      {
-        path: { message_id: 'om_root' },
-        data: { msg_type: 'text', content: body.content },
-      },
+      { path: { message_id: 'om_root' }, data: { msg_type: 'text', content: body.content } },
       undefined,
     )
   })

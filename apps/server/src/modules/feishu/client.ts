@@ -159,7 +159,7 @@ export interface FeishuApi {
   verify(app: FeishuCreds): Promise<void>
   /**
    * Sends to a chat (or, with an open_id / union_id `receiveIdType`, to a user's DM with the app) as the app, or as the user
-   * when `userToken` is given; `replyTo` replies to that message. Replies are placed in its topic by default.
+   * when `userToken` is given; `replyTo` quote-replies to that message (Feishu keeps it in the topic when that message is in one).
    */
   send(
     app: FeishuCreds,
@@ -167,7 +167,6 @@ export interface FeishuApi {
     body: FeishuBody,
     opts?: {
       replyTo?: string
-      replyInThread?: boolean
       userToken?: string
       receiveIdType?: 'chat_id' | 'open_id' | 'union_id'
     },
@@ -304,21 +303,8 @@ export function larkApi(): FeishuApi {
       const data = { msg_type: body.msgType, content: body.content }
       const sent = replyTo
         ? await call(
-            client(app).im.v1.message.reply(
-              {
-                path: { message_id: replyTo },
-                data: { ...data, ...(opts.replyInThread !== false && { reply_in_thread: true }) },
-              },
-              as(opts.userToken),
-            ),
-          ).catch(async (err) => {
-            // Older chats or app permissions may reject topic replies; preserve the old quote behavior.
-            if (!(err instanceof FeishuError) || err.code !== 230071 || opts.replyInThread === false)
-              throw err
-            return call(
-              client(app).im.v1.message.reply({ path: { message_id: replyTo }, data }, as(opts.userToken)),
-            )
-          })
+            client(app).im.v1.message.reply({ path: { message_id: replyTo }, data }, as(opts.userToken)),
+          )
         : await call(
             client(app).im.v1.message.create(
               {

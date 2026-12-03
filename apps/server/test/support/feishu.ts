@@ -26,7 +26,6 @@ export interface SentMessage {
   /** Parsed `content`. */
   content: Record<string, unknown>
   replyTo?: string
-  replyInThread?: boolean
   /** Sent as this user (token) instead of as the app. */
   userToken?: string
   /** `chatId` is a user's open_id or union_id: a DM with the app. */
@@ -206,6 +205,8 @@ export class FakeFeishu {
       messageId?: string
       parentId?: string
       rootId?: string
+      /** The Feishu topic it is in: set for topic replies, not for plain quote replies. */
+      threadId?: string
       mentions?: { key: string; name: string; openId: string }[]
       /** 'p2p': a user's single chat with the app. */
       chatType?: 'group' | 'p2p'
@@ -222,6 +223,7 @@ export class FakeFeishu {
         message_id: messageId,
         parent_id: o.parentId,
         root_id: o.rootId ?? o.parentId,
+        thread_id: o.threadId,
         create_time: String(Date.now()),
         chat_id: o.chatId,
         chat_type: o.chatType ?? 'group',
@@ -406,7 +408,6 @@ export class FakeFeishu {
         msgType: body.msgType,
         content: JSON.parse(body.content),
         ...(opts.replyTo && { replyTo: opts.replyTo }),
-        ...(opts.replyTo && { replyInThread: opts.replyInThread !== false }),
         ...(opts.userToken && { userToken: opts.userToken }),
         ...(opts.receiveIdType && opts.receiveIdType !== 'chat_id' && { receiveIdType: opts.receiveIdType }),
       })

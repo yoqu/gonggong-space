@@ -55,9 +55,12 @@ type File = { key: string; type: 'image' | 'file'; name: string }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Maps a Feishu topic root to its mirrored 共工 root, when the root was already received. */
-async function localThreadRoot(ctx: Ctx, chatId: string, msg: { root_id?: string; parent_id?: string }) {
-  const rootId = msg.root_id ?? msg.parent_id
+/**
+ * Maps a Feishu topic root to its mirrored 共工 root, when the root was already received. A plain quote reply also has
+ * root_id / parent_id but no thread_id: it stays in the main timeline as a quote.
+ */
+async function localThreadRoot(ctx: Ctx, chatId: string, msg: { root_id?: string; thread_id?: string }) {
+  const rootId = msg.thread_id && msg.root_id
   if (!rootId) return undefined
   const [link] = await ctx.db
     .select({ messageId: messages.id })
