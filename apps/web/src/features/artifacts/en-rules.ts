@@ -35,4 +35,11 @@ export default {
   已删除规则: 'Rule deleted',
   '几个页面都用到的规则写在这里，页面规则里用 S1 引用':
     'Rules several pages share go here; page rules refer to them as S1',
+  文字格式: 'Text format',
+  默认颜色: 'Default color',
+  红色: 'Red',
+  橙色: 'Orange',
+  绿色: 'Green',
+  蓝色: 'Blue',
+  紫色: 'Purple',
 }

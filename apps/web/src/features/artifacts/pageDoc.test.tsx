@@ -66,6 +66,12 @@ it('keeps the edited page rules when saving them fails', async () => {
   )
 })
 
+/** Writes into the rule's rich text box as the browser would. */
+function type(box: HTMLElement, html: string) {
+  box.innerHTML = html
+  fireEvent.input(box)
+}
+
 const RULES_MD = '# 首页\n\n1. **福利 Tab** `#tab-welfare`：四块都没数据时隐藏\n2. 整页说明\n\n备注\n'
 
 function OneRule({ saveMd }: { saveMd: (md: string) => Promise<boolean> }) {
@@ -99,19 +105,21 @@ it('edits one rule in place on a click, saving the file with only that rule chan
   const saveMd = vi.fn(async () => true)
   render(<OneRule saveMd={saveMd} />)
   fireEvent.click(screen.getByText('四块都没数据时隐藏'))
-  const box = screen.getByRole('textbox', { name: '规则说明' }) as HTMLTextAreaElement
-  expect(box.value).toBe('四块都没数据时隐藏')
+  const box = screen.getByRole('textbox', { name: '规则说明' })
+  expect(box.textContent).toBe('四块都没数据时隐藏')
   expect((screen.getByRole('textbox', { name: '规则挂在' }) as HTMLInputElement).value).toBe('福利 Tab')
-  fireEvent.change(box, { target: { value: '四块都没数据时隐藏，默认选中下一个 Tab' } })
+  type(box, '四块都没数据时<b>隐藏</b>，<font color="#e5484d">默认选中</font>下一个 Tab')
   fireEvent.click(screen.getByRole('checkbox', { name: '待确认' }))
   fireEvent.blur(box)
   await waitFor(() =>
     expect(saveMd).toHaveBeenCalledWith(
-      '# 首页\n\n1. **福利 Tab** `#tab-welfare` [待确认]：四块都没数据时隐藏，默认选中下一个 Tab\n2. 整页说明\n\n备注\n',
+      '# 首页\n\n1. **福利 Tab** `#tab-welfare` [待确认]：四块都没数据时<b>隐藏</b>，<span style="color:#e5484d">默认选中</span>下一个 Tab\n2. 整页说明\n\n备注\n',
     ),
   )
   await waitFor(() => expect(screen.queryByRole('textbox', { name: '规则说明' })).toBeNull())
-  expect(screen.getByText('四块都没数据时隐藏，默认选中下一个 Tab')).toBeTruthy()
+  const shown = screen.getByTestId('art-pagedoc-rule-1')
+  expect(shown.querySelector('strong')?.textContent).toBe('隐藏')
+  expect((shown.querySelector('span[style]') as HTMLElement).style.color).toBe('rgb(229, 72, 77)')
 })
 
 it('drops a rule edit on Esc, and keeps the typing when saving fails', async () => {
@@ -120,17 +128,15 @@ it('drops a rule edit on Esc, and keeps the typing when saving fails', async () 
   fireEvent.click(screen.getByText('整页说明'))
   expect(screen.queryByRole('textbox', { name: '规则挂在' })).toBeNull()
   let box = screen.getByRole('textbox', { name: '规则说明' })
-  fireEvent.change(box, { target: { value: '不要了' } })
+  type(box, '不要了')
   fireEvent.keyDown(box, { key: 'Escape' })
   expect(screen.queryByRole('textbox', { name: '规则说明' })).toBeNull()
   expect(saveMd).not.toHaveBeenCalled()
 
   fireEvent.click(screen.getByText('整页说明'))
   box = screen.getByRole('textbox', { name: '规则说明' })
-  fireEvent.change(box, { target: { value: '改了' } })
+  type(box, '改了')
   fireEvent.blur(box)
   await waitFor(() => expect(saveMd).toHaveBeenCalledWith(RULES_MD.replace('2. 整页说明', '2. 改了')))
-  expect(((await screen.findByRole('textbox', { name: '规则说明' })) as HTMLTextAreaElement).value).toBe(
-    '改了',
-  )
+  expect((await screen.findByRole('textbox', { name: '规则说明' })).textContent).toBe('改了')
 })

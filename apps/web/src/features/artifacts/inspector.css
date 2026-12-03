@@ -798,6 +798,51 @@ fieldset.art-el {
   flex-direction: column;
   gap: 6px;
 }
+.art-rich {
+  border-radius: var(--radius-field);
+  background: var(--content-bg);
+  box-shadow: inset 0 0 0 1px var(--control-stroke);
+}
+.art-rich:focus-within {
+  outline: 3px solid var(--focus-ring);
+}
+.art-rich__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--separator);
+}
+.art-rich__bar .ui-colorrow__dot {
+  width: 14px;
+  height: 14px;
+}
+.art-rich__bar .art-rich__auto {
+  --ui-c: var(--label);
+}
+.art-rich__sep {
+  width: 1px;
+  height: 14px;
+  background: var(--separator);
+}
+.art-rich__text {
+  min-height: 44px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 6px var(--space-8);
+  color: var(--label);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.art-rich__text--empty::before {
+  content: attr(data-placeholder);
+  color: var(--label-tertiary);
+  pointer-events: none;
+}
 .art-pagedoc__rule .art-rule__text {
   margin: 2px 0 0;
 }

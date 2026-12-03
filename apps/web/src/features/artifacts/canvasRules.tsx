@@ -14,6 +14,7 @@ import { type BridgeMessage, postToScreen } from './bridge'
 import { elementBox, inDocument, NO_SCROLL, type Scroll, scrolledBy } from './elements'
 import type { CanvasNode, Rect, View } from './geometry'
 import { type RulesAdding, RulesBadge } from './RulesPanel'
+import { ruleWords } from './ruleRich'
 import {
   addRuleOps,
   anchorSpots,
@@ -280,7 +281,7 @@ export function useCanvasRules(o: {
               screenId === n.id && selected === i && 'art-rule-mark--on',
             )}
             data-testid={`art-rule-mark-${n.id}-${i + 1}`}
-            title={r.text}
+            title={ruleWords(r.text)}
             style={at}
             onClick={() => {
               open(n.id, i)

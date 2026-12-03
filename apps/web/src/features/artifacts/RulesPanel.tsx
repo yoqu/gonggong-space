@@ -1,6 +1,7 @@
 import type { PageRule } from '@gonggong/protocol'
 import { t } from '../../i18n'
-import { isWholePage, type RuleTarget, ruleStats, splitRefs, WHOLE_PAGE } from './rules'
+import { RichRuleText } from './ruleEditor'
+import { isWholePage, type RuleTarget, ruleStats, WHOLE_PAGE } from './rules'
 
 /** How a rule names what it hangs on: its element, or 整页. */
 export const ruleLabel = (r: PageRule) =>
@@ -43,24 +44,7 @@ export function RulesBadge({
 export function RuleText({ text, onShared }: { text: string; onShared: (id: string) => void }) {
   return (
     <p className="art-rule__text">
-      {splitRefs(text).map((part, i) =>
-        i % 2 ? (
-          <button
-            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text
-            key={i}
-            type="button"
-            className="art-rule__ref"
-            onClick={(e) => {
-              e.stopPropagation()
-              onShared(part)
-            }}
-          >
-            {part}
-          </button>
-        ) : (
-          part
-        ),
-      )}
+      <RichRuleText text={text} onShared={onShared} />
     </p>
   )
 }

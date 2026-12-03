@@ -5,6 +5,7 @@ import { cx } from '../../lib/cx'
 import { prefersReducedMotion } from '../../lib/motion'
 import { Button, Checkbox, Input, Textarea } from '../../ui'
 import { type RulesAdding, RuleText, ruleLabel } from './RulesPanel'
+import { RuleTextEditor } from './ruleEditor'
 import type { ScreenRules } from './rules'
 
 /** What the canvas hands a 页面文档 of one page's rules (canvasRules `pageRules`). */
@@ -242,14 +243,7 @@ function RuleEditor({
           onChange={(e) => setLabel(e.target.value)}
         />
       ) : null}
-      <Textarea
-        aria-label={t('规则说明')}
-        value={text}
-        rows={Math.min(8, Math.max(2, text.split('\n').length + 1))}
-        // biome-ignore lint/a11y/noAutofocus: the rule was clicked to be written
-        autoFocus
-        onChange={(e) => setText(e.target.value)}
-      />
+      <RuleTextEditor label={t('规则说明')} value={rule.text} autoFocus onChange={setText} />
       <Checkbox label={t('待确认')} checked={pending} onChange={setPending} />
     </div>
   )
@@ -280,14 +274,12 @@ function AddRule({ rules, n }: { rules: PageRulesProps; n: number }) {
               <strong>{adding.scriptMade ? t('脚本生成的元素只能挂整页') : t('整页')}</strong>
             )}
           </div>
-          <Textarea
-            aria-label={t('规则说明')}
-            value={text}
-            rows={3}
-            // biome-ignore lint/a11y/noAutofocus: the rule is being written
+          <RuleTextEditor
+            label={t('规则说明')}
+            value=""
             autoFocus
             placeholder={t('例如：库存为 0 时置灰并提示已售罄')}
-            onChange={(e) => setText(e.target.value)}
+            onChange={setText}
           />
           <Checkbox label={t('待确认')} checked={pending} onChange={setPending} />
           <span className="art-pagedoc__acts">

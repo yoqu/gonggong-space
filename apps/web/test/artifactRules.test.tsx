@@ -338,7 +338,7 @@ describe('page rules on the canvas', () => {
     fireEvent.click(mark)
     expect(within(doc()).getByTestId('art-pagedoc-rule-1').className).toContain('art-pagedoc__rule--on')
     // An editor writes the rule of the clicked mark right there.
-    expect((within(doc()).getByRole('textbox', { name: '规则说明' }) as HTMLTextAreaElement).value).toBe(
+    expect(within(doc()).getByRole('textbox', { name: '规则说明' }).textContent).toBe(
       '未登录时点击先去登录。',
     )
     expect(screen.getByTestId('art-rule-mark-home-1').className).toContain('art-rule-mark--on')
@@ -445,9 +445,9 @@ describe('page rules on the canvas', () => {
       'Remark box',
     )
     expect(screen.getByTestId('art-rule-draft').textContent).toBe('3')
-    fireEvent.change(within(card).getByRole('textbox', { name: '规则说明' }), {
-      target: { value: '超过 200 字时禁止继续输入。' },
-    })
+    const box = within(card).getByRole('textbox', { name: '规则说明' })
+    box.textContent = '超过 200 字时禁止继续输入。'
+    fireEvent.input(box)
     fireEvent.click(within(card).getByRole('checkbox', { name: '待确认' }))
     fireEvent.click(within(card).getByRole('button', { name: '添加' }))
     await waitFor(() => expect(bodies(calls, 'POST', '/artifacts/a1/edits')).toHaveLength(1))

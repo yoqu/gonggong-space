@@ -5,6 +5,8 @@ import { cx } from '../../lib/cx'
 import { Button, CloseButton, EmptyState, Icon, Tag, usePresence } from '../../ui'
 import { Markdown } from '../chat/Markdown'
 import { ruleLabel } from './RulesPanel'
+import { RichRuleText } from './ruleEditor'
+import { ruleWords } from './ruleRich'
 
 /** Where a rule shows: its element (marked), out of sight (no mark), gone from the page, or the whole page. */
 export type RulePlace = 'element' | 'hidden' | 'missing' | 'page' | 'unknown'
@@ -157,7 +159,7 @@ export function NotesPanel({
       {/* Read out as ←/→ walk the rules. */}
       <p className="proto-notes__live" role="status">
         {picked && selected !== null
-          ? `${t('规则 {n}：{label}', { n: selected + 1, label: ruleLabel(picked) })}${picked.pending ? ` · ${t('待确认')}` : ''} · ${picked.text}`
+          ? `${t('规则 {n}：{label}', { n: selected + 1, label: ruleLabel(picked) })}${picked.pending ? ` · ${t('待确认')}` : ''} · ${ruleWords(picked.text)}`
           : ''}
       </p>
       <div className="art-panel__body proto-notes__body">
@@ -252,7 +254,7 @@ function Note({
           {place === 'hidden' ? <Tag>{t('当前不可见 · 点击定位')}</Tag> : null}
         </div>
         <div className="proto-note__text">
-          <Markdown text={rule.text} />
+          <RichRuleText text={rule.text} />
         </div>
         {refs.map((s) => {
           const shown = opened.has(s.id)
@@ -294,6 +296,8 @@ export const plainText = (md: string) =>
   md
     .replace(/```[^\n]*\n?/g, '')
     .replace(/`([^`]*)`/g, '$1')
+    .replace(/<\/?(?:b|strong|i|em|u|s|del|strike|code|span)\b[^>]*>/g, '')
+    .replace(/~~([^~]+)~~/g, '$1')
     .replace(/\*\*([^*]+)\*\*|__([^_]+)__|\*([^*]+)\*/g, '$1$2$3')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s*(?:[-*+]|\d+\.|>)\s+/gm, '')
