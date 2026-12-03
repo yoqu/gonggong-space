@@ -5,9 +5,9 @@ import { type MessageKey, t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { appDto, botApp, mainApp, saveApp } from './apps.js'
 import {
-  BOT_CALLBACKS,
   BOT_EVENTS,
   BOT_TENANT_SCOPES,
+  CARD_CALLBACKS,
   type FeishuCreds,
   FeishuRegisterError,
   MAIN_EVENTS,
@@ -113,7 +113,7 @@ export async function startRegister(
       ? { tenant: MAIN_TENANT_SCOPES, user: USER_SCOPES }
       : { tenant: BOT_TENANT_SCOPES, user: [] },
     events: main ? MAIN_EVENTS : BOT_EVENTS,
-    callbacks: main ? [] : BOT_CALLBACKS,
+    callbacks: CARD_CALLBACKS,
     ...(update && { appId: update.appId }),
     signal: s.abort.signal,
     onUrl: (url, expireIn) => {

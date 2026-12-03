@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { feishuIdentities, groupMembers, messages, systemParams } from '../src/db/schema.js'
 import { seal } from '../src/lib/seal.js'
 import { forgetSysParams } from '../src/modules/admin/params.js'
-import { MAIN_EVENTS } from '../src/modules/feishu/client.js'
+import { CARD_CALLBACKS, MAIN_EVENTS } from '../src/modules/feishu/client.js'
 import { createTestApp, type TestApp } from './support/app.js'
 import type { FakeUser } from './support/feishu.js'
 import { client } from './support/http.js'
@@ -206,7 +206,7 @@ describe('共工群 → 飞书群 members', () => {
     expect(t.feishu.configs.at(-1)).toEqual({
       appId: MAIN,
       config: {
-        websocket: { events: MAIN_EVENTS, callbacks: [] },
+        websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS },
         redirectUrls: [`${BASE}/api/auth/feishu/callback`],
       },
     })

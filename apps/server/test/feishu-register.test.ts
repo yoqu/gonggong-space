@@ -2,9 +2,9 @@ import type { FeishuAppView, FeishuRegisterDto } from '@gonggong/protocol'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { auditLogs, feishuApps } from '../src/db/schema.js'
 import {
-  BOT_CALLBACKS,
   BOT_EVENTS,
   BOT_TENANT_SCOPES,
+  CARD_CALLBACKS,
   MAIN_EVENTS,
   USER_SCOPES,
 } from '../src/modules/feishu/client.js'
@@ -43,6 +43,8 @@ describe('扫码创建 · main app', () => {
     expect(reg.scopes.user).toEqual(USER_SCOPES)
     expect(reg.scopes.tenant).toContain('im:chat.members:write_only')
     expect(reg.events).toEqual(MAIN_EVENTS)
+    // Cards the main app sends for bots without their own app have buttons.
+    expect(reg.callbacks).toEqual(CARD_CALLBACKS)
 
     t.feishu.approve({ appId: 'cli_new01', appSecret: 'new-secret' })
     await settled(http, start.body.id)
@@ -55,7 +57,7 @@ describe('扫码创建 · main app', () => {
       {
         appId: 'cli_new01',
         config: {
-          websocket: { events: MAIN_EVENTS, callbacks: [] },
+          websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS },
           redirectUrls: ['https://gg.example.com/api/auth/feishu/callback'],
         },
       },
@@ -73,7 +75,7 @@ describe('扫码创建 · main app', () => {
     expect(done.status).toBe('succeeded')
     expect(done.configError).toMatch(/对外地址/)
     expect(t.feishu.configs).toEqual([
-      { appId: 'cli_new01', config: { websocket: { events: MAIN_EVENTS, callbacks: [] } } },
+      { appId: 'cli_new01', config: { websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS } } },
     ])
   })
 
@@ -161,7 +163,7 @@ describe('扫码创建 · bot app', () => {
       name: 'codex-bot',
       scopes: { tenant: BOT_TENANT_SCOPES, user: [] },
       events: BOT_EVENTS,
-      callbacks: BOT_CALLBACKS,
+      callbacks: CARD_CALLBACKS,
     })
 
     t.feishu.approve({ appId: 'cli_bot01', appSecret: 's' })
@@ -172,7 +174,7 @@ describe('扫码创建 · bot app', () => {
     })
     expect((await http.get<FeishuAppView>(`/api/bots/${bot.id}/feishu`)).body.app?.appId).toBe('cli_bot01')
     expect(t.feishu.configs).toEqual([
-      { appId: 'cli_bot01', config: { websocket: { events: BOT_EVENTS, callbacks: BOT_CALLBACKS } } },
+      { appId: 'cli_bot01', config: { websocket: { events: BOT_EVENTS, callbacks: CARD_CALLBACKS } } },
     ])
   })
 
@@ -212,7 +214,7 @@ describe('自动配置 pending until the first version is approved', () => {
       {
         appId: 'cli_new01',
         config: {
-          websocket: { events: MAIN_EVENTS, callbacks: [] },
+          websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS },
           redirectUrls: ['https://gg.example.com/api/auth/feishu/callback'],
         },
       },

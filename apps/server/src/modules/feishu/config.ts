@@ -6,7 +6,7 @@ import { t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { saveSysParams } from '../admin/params.js'
 import { mainApp } from './apps.js'
-import { BOT_CALLBACKS, BOT_EVENTS, type FeishuDevConfig, FeishuError, MAIN_EVENTS } from './client.js'
+import { BOT_EVENTS, CARD_CALLBACKS, type FeishuDevConfig, FeishuError, MAIN_EVENTS } from './client.js'
 import { credsOf, type FeishuAppRow } from './gateway.js'
 import { publicUrl } from './identity.js'
 
@@ -38,11 +38,11 @@ export const configReview = (raw: string | null) =>
  */
 export async function configureApp(ctx: Ctx, row: FeishuAppRow) {
   let error: string | null = null
-  let config: FeishuDevConfig = { websocket: { events: BOT_EVENTS, callbacks: BOT_CALLBACKS } }
+  let config: FeishuDevConfig = { websocket: { events: BOT_EVENTS, callbacks: CARD_CALLBACKS } }
   if (row.kind === 'main') {
     const base = await publicUrl(ctx)
     config = {
-      websocket: { events: MAIN_EVENTS, callbacks: [] },
+      websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS },
       ...(base && { redirectUrls: [`${base}/api/auth/feishu/callback`] }),
     }
     if (!base) error = NO_PUBLIC_URL

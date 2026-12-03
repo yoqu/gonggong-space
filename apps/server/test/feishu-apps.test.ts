@@ -2,7 +2,7 @@ import type { AuthOptionsDto, FeishuAppView, SystemParams } from '@gonggong/prot
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { feishuApps, users } from '../src/db/schema.js'
-import { BOT_CALLBACKS, BOT_EVENTS, MAIN_EVENTS } from '../src/modules/feishu/client.js'
+import { BOT_EVENTS, CARD_CALLBACKS, MAIN_EVENTS } from '../src/modules/feishu/client.js'
 import { onFeishu, reloadFeishu } from '../src/modules/feishu/gateway.js'
 import { createTestApp, type TestApp } from './support/app.js'
 import { client } from './support/http.js'
@@ -58,11 +58,11 @@ describe('main app (管理后台 · 飞书)', () => {
     expect(ok.body.app?.configError).toBeNull()
     expect(ok.body.app?.review).toBe('approved')
     expect(t.feishu.configs).toEqual([
-      { appId: 'cli_main01', config: { websocket: { events: MAIN_EVENTS, callbacks: [] } } },
+      { appId: 'cli_main01', config: { websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS } } },
       {
         appId: 'cli_main01',
         config: {
-          websocket: { events: MAIN_EVENTS, callbacks: [] },
+          websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS },
           redirectUrls: ['https://gg.example.com/api/auth/feishu/callback'],
         },
       },
@@ -132,7 +132,7 @@ describe('bot app', () => {
     expect(row).toMatchObject({ kind: 'bot', botId: bot.id, teamId: bot.teamId })
     expect(t.feishu.connected('cli_bot01')).toBe(true)
     expect(t.feishu.configs).toEqual([
-      { appId: 'cli_bot01', config: { websocket: { events: BOT_EVENTS, callbacks: BOT_CALLBACKS } } },
+      { appId: 'cli_bot01', config: { websocket: { events: BOT_EVENTS, callbacks: CARD_CALLBACKS } } },
     ])
 
     expect((await http.del(`/api/bots/${bot.id}/feishu`)).status).toBe(204)

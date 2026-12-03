@@ -64,7 +64,8 @@ export const MAIN_EVENTS = [
   'im.chat.member.user.withdrawn_v1',
   'im.chat.member.bot.added_v1',
 ]
-export const BOT_CALLBACKS = ['card.action.trigger']
+/** Both apps send cards with buttons: the main app sends them for bots without their own app. */
+export const CARD_CALLBACKS = ['card.action.trigger']
 
 /** What 扫码创建 pre-fills on Feishu's confirm page; `appId` updates that app instead of letting the admin choose. */
 export interface FeishuRegistration {
