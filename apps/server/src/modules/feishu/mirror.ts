@@ -47,6 +47,7 @@ import { type FeishuBody, FeishuError } from './client.js'
 import { credsOf, type FeishuAppRow } from './gateway.js'
 import { type CardUrl, cardUrl } from './identity.js'
 import { hintParams, issueOf } from './issues.js'
+import { removeChatTab } from './tabs.js'
 
 /** Patched (non-streaming) run cards change at most this often; the final state is never held back. */
 const CARD_THROTTLE_MS = 2000
@@ -216,6 +217,7 @@ export async function unbindChat(ctx: Ctx, groupId: string) {
     .set({ unboundAt: ctx.now() })
     .where(and(eq(feishuChats.groupId, groupId), isNull(feishuChats.unboundAt)))
     .returning()
+  if (row) await removeChatTab(ctx, groupId, row.chatId)
   return row
 }
 

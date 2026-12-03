@@ -24,6 +24,7 @@ import { credsOf } from './gateway.js'
 import { botIssue, failFeishu, hintParams, issueOf, setBotIssue } from './issues.js'
 import { joinFromFeishu, syncFromFeishu } from './members.js'
 import { boundChat, markBound, unbindChat } from './mirror.js'
+import { addChatTab } from './tabs.js'
 
 type Params = { Params: { id: string } }
 
@@ -324,6 +325,7 @@ export function feishuChatRoutes(ctx: Ctx) {
         },
       )
       markBound(ctx, groupId)
+      await addChatTab(ctx, groupId, chatId)
       const sync = await syncFromFeishu(ctx, { id: groupId, teamId }, members)
       await audit(ctx, {
         category: 'admin',
@@ -353,6 +355,7 @@ export function feishuChatRoutes(ctx: Ctx) {
         .returning()
       if (!row) return fail('conflict', '该飞书群已关联其他群')
       markBound(ctx, group.id)
+      await addChatTab(ctx, group.id, chatId)
       await joinFromFeishu(ctx, group, members)
       const { added } = await pullBots(ctx, group.id, main, chatId)
       await publishGroup(ctx, group.id)
@@ -416,6 +419,7 @@ export function feishuChatRoutes(ctx: Ctx) {
           .returning()
         if (!row) return fail('conflict', '该群已关联飞书群，请先取消关联')
         markBound(ctx, group.id)
+        await addChatTab(ctx, group.id, chatId)
         for (let i = CREATE_USERS; i < unionIds.length; i += CREATE_USERS)
           await feishu(ctx.feishu.api.addUsers(credsOf(main), chatId, unionIds.slice(i, i + CREATE_USERS)))
         // Bots join after the chat exists, one by one: one Feishu refuses (e.g. an unpublished app) must not fail the

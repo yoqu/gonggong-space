@@ -82,7 +82,7 @@ Enable these under 「权限管理」 (Permissions & Scopes):
 
 | App | Identity | Permissions |
 | --- | --- | --- |
-| Main app | App identity | `im:message:send_as_bot`, `im:chat:readonly`, `im:chat.members:write_only`, `im:chat:create`, `im:resource`, `im:message.reactions:write_only`, `cardkit:card:write`, `application:application:patch` |
+| Main app | App identity | `im:message:send_as_bot`, `im:chat:readonly`, `im:chat.members:write_only`, `im:chat:create`, `im:chat.tabs:write_only`, `im:resource`, `im:message.reactions:write_only`, `cardkit:card:write`, `application:application:patch` |
 | Main app | User identity | `offline_access`, `contact:user.email:readonly`, `contact:user.employee_id:readonly`, `im:message`, `im:message.send_as_user`, `im:message.group_msg:get_as_user` |
 | Bot app | App identity | `im:message.group_at_msg:readonly`, `im:message.p2p_msg:readonly`, `im:message:send_as_bot`, `im:message:readonly`, `im:chat:readonly`, `im:resource`, `im:message.reactions:write_only`, `cardkit:card:write`, `application:application:patch` |
 
@@ -130,6 +130,8 @@ Once linked, the sync settings are grouped by direction:
 - **「飞书 → 共工」 (Feishu → Gonggong)**: 「只同步 @Bot 的消息」 (Only messages that @ a bot) or 「同步全部消息」 (All messages).
 
 There are also 「同步飞书群成员」 (Sync Feishu chat members) and 「改为飞书群名」 (Use Feishu chat name).
+
+Once linked, the main app adds a 「共工」 tab at the top of the Feishu chat that opens the linked Gonggong group; unlinking removes it. It needs the public URL saved and the main app's `im:chat.tabs:write_only` permission; chats linked before get the tab when the server starts, and one that failed (e.g. a missing permission) is retried at the next start.
 
 When the main app's calls to Feishu fail (e.g. the App Secret was reset, or Feishu is unreachable), a linked group shows 「飞书调用失败」 (Feishu call failed) and why at the top, and the sync settings and 「取消关联」 (Unlink) still work; sysadmins also get 「去管理后台检查飞书」 (Check Feishu in Admin). When adding a Bot fails, the toast only says 「没能拉入，原因见列表」 (Couldn't add it; see the list for why), and the reason stays on that Bot's row.
 

@@ -42,6 +42,7 @@ import { startFeishuMembers } from './modules/feishu/members.js'
 import { feishuIdle, stopFeishuMirror } from './modules/feishu/mirror.js'
 import { stopRegister } from './modules/feishu/register.js'
 import { feishuRoutes } from './modules/feishu/routes.js'
+import { startChatTabSync } from './modules/feishu/tabs.js'
 import { gitRoutes } from './modules/git/routes.js'
 import { startGitOperationSweep } from './modules/git/service.js'
 import { gitAccountRoutes } from './modules/git-accounts/routes.js'
@@ -255,6 +256,7 @@ export async function buildApp(ctx: Ctx, opts: { https?: TlsOptions | null; logS
     await feishuIdle(ctx)
   })
   app.addHook('onClose', await startFeishu(ctx))
+  app.addHook('onClose', startChatTabSync(ctx))
   // Base-branch mirrors serve both the @ file candidates and ⌘K file search.
   const mirrors = new Mirrors(join(process.env.GONGGONG_DATA_DIR ?? '.gonggong-dev/data', 'mirrors'), ctx.now)
   await migrateMcpSecrets(ctx)

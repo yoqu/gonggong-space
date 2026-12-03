@@ -32,6 +32,7 @@ export const MAIN_TENANT_SCOPES = [
   'im:chat:readonly',
   'im:chat.members:write_only',
   'im:chat:create',
+  'im:chat.tabs:write_only',
   'im:resource',
   'im:message.reactions:write_only',
   'cardkit:card:write',
@@ -118,6 +119,13 @@ export interface FeishuChat {
   avatar: string | null
   /** Union id of the chat's owner; absent when a bot owns it or Feishu does not say. */
   ownerUnionId?: string
+}
+
+/** A chat tab; `url` is set for url tabs only. */
+export interface FeishuTab {
+  tabId: string
+  name: string
+  url: string | null
 }
 
 export interface FeishuHistoryItem {
@@ -221,6 +229,11 @@ export interface FeishuApi {
   createChat(app: FeishuCreds, o: { name: string; ownerUnionId: string; unionIds: string[] }): Promise<string>
   /** Adds users (by union id) to the chat; the calling app must be in it. */
   addUsers(app: FeishuCreds, chatId: string, unionIds: string[]): Promise<void>
+  /** The chat's tabs; the calling app must be in it. */
+  listTabs(app: FeishuCreds, chatId: string): Promise<FeishuTab[]>
+  /** Adds a url tab opening inside Feishu; the calling app must be in the chat. */
+  addTab(app: FeishuCreds, chatId: string, tab: { name: string; url: string }): Promise<void>
+  deleteTabs(app: FeishuCreds, chatId: string, tabIds: string[]): Promise<void>
   /** 扫码创建: resolves once the scanning admin confirmed; throws FeishuRegisterError otherwise. */
   register(reg: FeishuRegistration): Promise<FeishuCreds>
   /** Applies dev config the QR cannot carry; the app must already hold its long connection for `websocket`. */
@@ -595,6 +608,39 @@ export function larkApi(): FeishuApi {
           params: { member_id_type: 'union_id', succeed_type: 2 },
           data: { id_list: unionIds },
         }),
+      )
+    },
+
+    async listTabs(app, chatId) {
+      const data = await call(client(app).im.v1.chatTab.listTabs({ path: { chat_id: chatId } }))
+      return (data?.chat_tabs ?? []).map((x) => ({
+        tabId: x.tab_id ?? '',
+        name: x.tab_name ?? '',
+        url: x.tab_type === 'url' ? (x.tab_content?.url ?? null) : null,
+      }))
+    },
+
+    async addTab(app, chatId, tab) {
+      await call(
+        client(app).im.v1.chatTab.create({
+          path: { chat_id: chatId },
+          data: {
+            chat_tabs: [
+              {
+                tab_name: tab.name,
+                tab_type: 'url',
+                tab_content: { url: tab.url },
+                tab_config: { is_built_in: true },
+              },
+            ],
+          },
+        }),
+      )
+    },
+
+    async deleteTabs(app, chatId, tabIds) {
+      await call(
+        client(app).im.v1.chatTab.deleteTabs({ path: { chat_id: chatId }, data: { tab_ids: tabIds } }),
       )
     },
 

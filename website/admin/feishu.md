@@ -82,7 +82,7 @@
 
 | 应用 | 身份 | 权限 |
 | --- | --- | --- |
-| 主应用 | 应用身份 | `im:message:send_as_bot`、`im:chat:readonly`、`im:chat.members:write_only`、`im:chat:create`、`im:resource`、`im:message.reactions:write_only`、`cardkit:card:write`、`application:application:patch` |
+| 主应用 | 应用身份 | `im:message:send_as_bot`、`im:chat:readonly`、`im:chat.members:write_only`、`im:chat:create`、`im:chat.tabs:write_only`、`im:resource`、`im:message.reactions:write_only`、`cardkit:card:write`、`application:application:patch` |
 | 主应用 | 用户身份 | `offline_access`、`contact:user.email:readonly`、`contact:user.employee_id:readonly`、`im:message`、`im:message.send_as_user`、`im:message.group_msg:get_as_user` |
 | Bot 应用 | 应用身份 | `im:message.group_at_msg:readonly`、`im:message.p2p_msg:readonly`、`im:message:send_as_bot`、`im:message:readonly`、`im:chat:readonly`、`im:resource`、`im:message.reactions:write_only`、`cardkit:card:write`、`application:application:patch` |
 
@@ -130,6 +130,8 @@
 - **飞书 → 共工**：「只同步 @Bot 的消息 / 同步全部消息」二选一。
 
 另外还有「同步飞书群成员」和「改为飞书群名」。
+
+关联后，主应用会在飞书群顶部加一个「共工」标签页，点开就是对应的共工群；取消关联时删掉。需要保存对外地址，主应用要有 `im:chat.tabs:write_only` 权限；关联前已有的群在服务启动时补上，加失败（如缺权限）的下次启动再试。
 
 主应用调用飞书失败（如 App Secret 被重置、飞书不可达）时，已关联的群顶部显示「飞书调用失败」和原因，同步设置和「取消关联」照常可用；系统管理员另有「去管理后台检查飞书」。拉 Bot 失败时只弹出「没能拉入，原因见列表」，原因写在该 Bot 一行里。
 

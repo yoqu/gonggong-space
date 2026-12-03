@@ -10,6 +10,7 @@ import {
   type FeishuHistoryItem,
   FeishuRegisterError,
   type FeishuRegistration,
+  type FeishuTab,
   type FeishuTokens,
   type FeishuUser,
 } from '../../src/modules/feishu/client.js'
@@ -95,6 +96,14 @@ export class FakeFeishu {
   }[] = []
   /** `createCard` fails with this message when set (e.g. the app lacks cardkit:card:write). */
   cardkitError: string | null = null
+  /** Tabs of each chat (the built-in message tab left out). */
+  readonly tabs = new Map<string, FeishuTab[]>()
+  /** Every tab call, to tell which app made it. */
+  readonly tabCalls: { appId: string; chatId: string; op: 'list' | 'add' | 'delete' }[] = []
+  /** Tab calls fail with this when set (99991672: the scope is missing). */
+  tabError: { code: number; message: string } | null = null
+  /** Tab calls on these chats fail as Feishu does when the app left the chat (232011). */
+  readonly tabErrorChats = new Set<string>()
   /** Chats each app's bot is in. */
   readonly chats = new Map<string, FeishuChat[]>()
   /** Union ids of the users in each chat (bots excluded, as Feishu does). */
@@ -121,6 +130,13 @@ export class FakeFeishu {
   private readonly tokens = new Map<string, FakeUser>()
   private readonly conns = new Map<string, { hooks: Hooks; open: boolean }>()
   private n = 0
+
+  private tabCall(appId: string, chatId: string, op: 'list' | 'add' | 'delete') {
+    this.check(appId)
+    if (this.tabError) throw new FeishuError(this.tabError.code, this.tabError.message)
+    if (this.tabErrorChats.has(chatId)) throw new FeishuError(232011, 'Operator can NOT be out of the chat.')
+    this.tabCalls.push({ appId, chatId, op })
+  }
 
   private next(prefix: string) {
     return `${prefix}_${++this.n}`
@@ -528,6 +544,21 @@ export class FakeFeishu {
       if (this.addUsersError) throw new FeishuError(232017, this.addUsersError)
       this.usersAdded.push({ appId: app.appId, chatId, unionIds })
       this.members.set(chatId, [...(this.members.get(chatId) ?? []), ...unionIds])
+    },
+    listTabs: async (app, chatId) => {
+      this.tabCall(app.appId, chatId, 'list')
+      return [...(this.tabs.get(chatId) ?? [])]
+    },
+    addTab: async (app, chatId, tab) => {
+      this.tabCall(app.appId, chatId, 'add')
+      this.tabs.set(chatId, [...(this.tabs.get(chatId) ?? []), { tabId: this.next('tab'), ...tab }])
+    },
+    deleteTabs: async (app, chatId, tabIds) => {
+      this.tabCall(app.appId, chatId, 'delete')
+      this.tabs.set(
+        chatId,
+        (this.tabs.get(chatId) ?? []).filter((x) => !tabIds.includes(x.tabId)),
+      )
     },
     register: (reg) =>
       new Promise<FeishuCreds>((resolve, reject) => {
