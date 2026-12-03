@@ -1098,6 +1098,35 @@ describe('插件 · 管理', () => {
     await waitFor(() => expect(screen.getByText('插件 · 2')).toBeTruthy())
   })
 
+  it("群设置 · Bot 可用性: a connector the viewer has not connected is not the bot's problem, and a missing key points to the team", async () => {
+    const dw = plugin({
+      id: 'p3',
+      manifest: manifest({
+        name: 'dw',
+        title: '数仓',
+        category: 'connector',
+        secrets: ['DW_MANAGER_API_KEY'],
+      }),
+      bots: [
+        { botId: 'b1', blocker: 'secret' },
+        { botId: 'b2', blocker: 'secret' },
+      ],
+    })
+    const keyed = { ...poster, enabledInGroup: true, bots: [{ botId: 'b2', blocker: 'secret' as const }] }
+    mockApi(chatRoutes([dw, keyed]))
+    renderAt('/g/g1')
+    fireEvent.click(await screen.findByRole('button', { name: '打开群设置' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('button', { name: '插件与能力' }))
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }),
+    )
+    const avail = await within(dialog).findByRole('group', { name: 'Bot 可用性' })
+    expect(avail.textContent).not.toContain('DW_MANAGER_API_KEY')
+    expect(avail.textContent).not.toContain('群设置')
+    expect(avail.textContent).toContain('缺少密钥 OPENAI_API_KEY，请在团队设置「凭据与授权」里填写')
+  })
+
   it("群设置 · 插件与能力: a plugin's own icon replaces its category glyph", async () => {
     const withIcon = plugin({ manifest: manifest({ icon: 'assets/icon.svg' }) })
     mockApi(chatRoutes([withIcon, poster]))

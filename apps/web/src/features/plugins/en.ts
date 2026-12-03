@@ -53,8 +53,8 @@ export default {
   '{bot} 不支持（仅 {agents}）': '{bot} is not supported ({agents} only)',
   '共工客户端版本过低，需升级到 {min} 才能使用插件':
     'Gonggong client is too old; upgrade to {min} to use plugins',
-  '缺少密钥 {names}，请在群设置「密钥」里填写':
-    'Missing secrets {names}; fill them in under group settings > Secrets',
+  '缺少密钥 {names}，请在团队设置「凭据与授权」里填写':
+    'Missing secrets {names}; fill them in under team settings > Credentials',
   不支持: 'Unsupported',
   需升级: 'Upgrade needed',
   缺密钥: 'Missing secrets',

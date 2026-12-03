@@ -55,7 +55,7 @@ export function blockerText(blocker: PluginBlocker, m: PluginManifest, botName: 
     case 'offline':
       return t('电脑离线')
     case 'secret':
-      return t('缺少密钥 {names}，请在群设置「密钥」里填写', { names: m.secrets.join(t('、')) })
+      return t('缺少密钥 {names}，请在团队设置「凭据与授权」里填写', { names: m.secrets.join(t('、')) })
     case 'code':
       return t('插件代码未开启')
     case 'trust':

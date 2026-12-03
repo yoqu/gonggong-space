@@ -212,7 +212,10 @@ export function PluginLayerList({ base }: { base: string }) {
 
 /** What a bot can do with the group's enabled plugins: how many it can use, or why none. */
 function botAvailability(plugins: GroupPluginDto[], botId: string, botName: string) {
-  const states = plugins.map((p) => ({ p, blocker: p.bots.find((b) => b.botId === botId)?.blocker ?? null }))
+  const states = plugins
+    .map((p) => ({ p, blocker: p.bots.find((b) => b.botId === botId)?.blocker ?? null }))
+    // A connector's keys are each member's own, connected once per team from the composer, not the bot's state.
+    .filter((s) => !(s.blocker === 'secret' && s.p.manifest.category === 'connector'))
   const usable = states.filter((s) => !s.blocker).length
   if (usable)
     return { text: t('可使用 {n} 个插件', { n: usable }), tag: { label: t('可用'), tone: 'green' as const } }
