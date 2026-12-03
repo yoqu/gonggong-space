@@ -11,6 +11,7 @@ import { isSharedWith } from '../bots/shares.js'
 import { postEvent } from '../messages/service.js'
 import { branchKnownMissing } from '../repos/probe.js'
 import { recordRepo } from '../repos/service.js'
+import { ABSOLUTE } from '../workspaces/cd.js'
 import { joinWorkspace } from '../workspaces/provision.js'
 import { repoProblem } from './repo.js'
 import { publishGroup } from './service.js'
@@ -90,6 +91,13 @@ export async function createGroup(
         uniq([...invitedIds, ...picked.map((b) => b.ownerId)]).filter((id) => id !== me.id),
       )
   const sharer = picked.find((b) => b.ownerId !== me.id)
+  const workspaces = body.workspaces ?? {}
+  for (const [botId, path] of Object.entries(workspaces)) {
+    const bot = picked.find((b) => b.id === botId)
+    if (!bot) return fail('invalid', '该 Bot 不在群内')
+    if (bot.ownerId !== me.id) return fail('forbidden', '只有 Bot 主人可以选择它的工作目录')
+    if (path !== null && !ABSOLUTE.test(path)) return fail('invalid', '需要本机绝对路径')
+  }
 
   const group = { id: randomUUID() }
   await ctx.db.transaction(async (tx) => {
@@ -101,7 +109,7 @@ export async function createGroup(
       kind: body.kind,
       visibility: dm ? 'private' : (body.visibility ?? 'private'),
       createdBy: me.id,
-      protectBase: true,
+      protectBase: body.protectBase ?? true,
       params: { replyStyle: 'business' },
     })
     await tx.insert(groupMembers).values([
@@ -141,7 +149,11 @@ export async function createGroup(
     repo ? { url: publicRepoUrl(repo.url), branch: repo.branch } : undefined,
   )
   if (repo) await recordRepo(ctx, { ...repo, teamId, userId: me.id })
-  for (const b of picked) await joinWorkspace(ctx, group.id, b, { joined: true })
+  for (const b of picked)
+    await joinWorkspace(ctx, group.id, b, {
+      joined: true,
+      ...(b.id in workspaces && { chosen: workspaces[b.id] ?? null }),
+    })
   await publishGroup(ctx, group.id)
   return group.id
 }

@@ -92,13 +92,16 @@ async function world() {
   const asAlice = client(t, await t.seed.cookie(alice.id))
   const asBob = client(t, await t.seed.cookie(bob.id))
   const repo = bareRepo()
-  const createGroup = async (o: { repo?: boolean; botIds?: string[] } = {}) =>
+  const createGroup = async (
+    o: { repo?: boolean; botIds?: string[]; workspaces?: Record<string, string | null> } = {},
+  ) =>
     (
       await asAlice.post<GroupDto>('/api/groups', {
         name: '仓库协作',
         kind: 'group',
         botIds: o.botIds ?? [bot.id],
         repo: o.repo === false ? null : { url: repo.url, branch: 'main' },
+        ...(o.workspaces && { workspaces: o.workspaces }),
       })
     ).body
   const states = async (groupId: string) =>
@@ -213,6 +216,65 @@ describe('confirming the workspace of a bot joining a repo group', () => {
     expect((await pending).body).toEqual({ managedPath: '/h/workspaces/x', paths: ['/src/pay'] })
     await w.asAlice.post(`/api/groups/${g.id}/members`, { userIds: [w.bob.id] })
     expect((await w.asBob.get(url)).status).toBe(403)
+  })
+})
+
+describe('choosing workspaces while creating a group', () => {
+  it('binds the creator’s bot to the directory picked in the dialog', async () => {
+    const w = await world()
+    const d = await daemon(w.a.token)
+    const g = await w.createGroup({ repo: false, workspaces: { [w.bot.id]: '/src/notes' } })
+    const req = await d.next()
+    expect(req).toMatchObject({ t: 'workspace.cd', groupId: g.id, repo: null, path: '/src/notes' })
+    d.send(reply(req, { path: '/src/notes', git: null }))
+    await until(async () => (await w.stateOf(g.id)).state === 'ready')
+    expect(await w.stateOf(g.id)).toMatchObject({ workspace: 'cd', path: '/src/notes' })
+  })
+
+  it('clones a repo group right away when the creator left the directory to the system', async () => {
+    const w = await world()
+    const d = await daemon(w.a.token)
+    const g = await w.createGroup({ workspaces: { [w.bot.id]: null } })
+    await joinEnsure(d, g.id)
+    expect(await w.stateOf(g.id)).toMatchObject({ state: 'cloning', workspace: 'managed' })
+    expect((await w.bodies(g.id)).some((b) => b.includes('确认工作区'))).toBe(false)
+  })
+
+  it('checks a directory picked for a repo group against the repo instead of asking again', async () => {
+    const w = await world()
+    const d = await daemon(w.a.token)
+    const g = await w.createGroup({ workspaces: { [w.bot.id]: '/src/pay' } })
+    const req = await d.next()
+    expect(req).toMatchObject({ t: 'workspace.cd', path: '/src/pay', repo: { url: w.repo.url } })
+    d.send(reply(req, { path: '/src/pay' }))
+    await until(async () => (await w.stateOf(g.id)).state === 'ready')
+    expect(await w.stateOf(g.id)).toMatchObject({ workspace: 'cd', path: '/src/pay' })
+  })
+
+  it('leaves other owners’ bots to their owners and wants absolute paths', async () => {
+    const w = await world()
+    const post = (workspaces: Record<string, string | null>) =>
+      w.asAlice.post('/api/groups', {
+        name: '仓库协作',
+        kind: 'group',
+        botIds: [w.bot.id, w.bobBot.id],
+        repo: null,
+        workspaces,
+      })
+    expect((await post({ [w.bobBot.id]: '/src/x' })).status).toBe(403)
+    expect((await post({ [w.bot.id]: 'src/x' })).status).toBe(400)
+  })
+
+  it('may turn off base-branch protection for the new group', async () => {
+    const w = await world()
+    const res = await w.asAlice.post<GroupDto>('/api/groups', {
+      name: '仓库协作',
+      kind: 'group',
+      botIds: [],
+      repo: { url: w.repo.url, branch: 'main' },
+      protectBase: false,
+    })
+    expect(res.body.protectBase).toBe(false)
   })
 })
 

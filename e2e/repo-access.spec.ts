@@ -71,6 +71,7 @@ test('bots whose machine cannot read the group repo are shown, paused and not ru
     // With two rows the open picker covers its trigger: dismiss it with Escape (closes only the topmost layer).
     await page.keyboard.press('Escape')
     await expect(pick).toBeHidden()
+    await dialog.getByRole('button', { name: '高级设置' }).click()
     await dialog.getByRole('button', { name: '仓库', exact: true }).click()
     const panel = page.getByRole('dialog', { name: '选择仓库' })
     await panel.getByLabel('搜索仓库').fill(repo.url)

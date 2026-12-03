@@ -1206,6 +1206,8 @@ const history = [
 
 /** Opens the repo popover of `scope` and returns it. */
 async function openRepoPanel(scope: HTMLElement) {
+  const advanced = within(scope).queryByRole('button', { name: /^高级设置/ })
+  if (advanced?.getAttribute('aria-expanded') === 'false') fireEvent.click(advanced)
   fireEvent.click(within(scope).getByRole('button', { name: '仓库' }))
   return screen.findByRole('dialog', { name: '选择仓库' })
 }
@@ -1251,7 +1253,13 @@ describe('new group dialog', () => {
     expect(within(dialog).queryByRole('switch', { name: '公开频道' })).toBeNull()
     expect(screen.getByRole('dialog', { name: '发起会话' })).toBe(dialog)
 
-    expect(within(dialog).getByText('不绑定 · 各 Bot 使用本机目录')).toBeTruthy()
+    // The repo is for developers only: folded away, with each bot on a directory of its own.
+    expect(within(dialog).getByRole('button', { name: '高级设置' }).getAttribute('aria-expanded')).toBe(
+      'false',
+    )
+    expect(within(dialog).getByRole('button', { name: '小王的 Claude 的工作目录' }).textContent).toBe(
+      '自动创建',
+    )
     fireEvent.click(within(dialog).getByRole('button', { name: '开始私聊' }))
     expect(await screen.findByRole('heading', { name: '小王的 Claude' })).toBeTruthy()
     expect(calls.find((c) => c.method === 'POST' && c.path === '/groups')?.body).toEqual({
@@ -1260,6 +1268,45 @@ describe('new group dialog', () => {
       memberIds: [],
       botIds: ['b1'],
       repo: null,
+      workspaces: { b1: null },
+    })
+  })
+
+  it('lets me pick the working directory of my own bot, and only mine', async () => {
+    const calls = mockApi({
+      ...baseRoutes([]),
+      'GET /machines/mc1/dirs': () => ({
+        path: '/Users/w/notes',
+        entries: [],
+        git: null,
+        unusable: null,
+        roots: ['/'],
+        places: [],
+        canCreate: false,
+      }),
+      'POST /groups': () => group({ id: 'g7', name: '笔记' }),
+      'GET /groups/g7/timeline': () => ({ messages: [], runs: [] }),
+      'POST /groups/g7/read': () => group({ id: 'g7' }),
+    })
+    renderAt('/')
+    fireEvent.click(screen.getByRole('button', { name: '发起会话' }))
+    const dialog = await screen.findByRole('dialog', { name: '发起会话' })
+    fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '笔记' } })
+    await addBot(dialog, /小王的 Claude/)
+    await addBot(dialog, /老李的 Codex/)
+    expect(within(dialog).queryByRole('button', { name: '老李的 Codex 的工作目录' })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: '小王的 Claude 的工作目录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '选择此目录' }))
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: '小王的 Claude 的工作目录' }).textContent).toBe(
+        'notes',
+      ),
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建群' }))
+    await waitFor(() => expect(calls.some((c) => c.path === '/groups' && c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.path === '/groups' && c.method === 'POST')?.body).toMatchObject({
+      botIds: ['b1', 'b2'],
+      workspaces: { b1: '/Users/w/notes' },
     })
   })
 
@@ -1355,6 +1402,8 @@ describe('new group dialog', () => {
       memberIds: ['u3'],
       botIds: ['b2'],
       repo: { url: 'git@git.corp:pay/refund.git', branch: 'release' },
+      workspaces: {},
+      protectBase: true,
       visibility: 'public',
     })
   })

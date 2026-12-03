@@ -203,6 +203,7 @@ describe('NewGroupDialog · flat 3-way tabs, draft preservation, missing reason 
       memberIds: [],
       botIds: ['b2'],
       repo: null,
+      workspaces: {},
       visibility: 'private',
     })
   })

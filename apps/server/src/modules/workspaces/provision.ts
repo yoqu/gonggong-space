@@ -194,12 +194,24 @@ export async function requestCd(
  * owner's explicit choice (/cd or the picker), never shared implicitly. Repo-less
  * groups use the bot's default directory, validated by the owner's daemon; without one (or when it is refused) the bot
  * starts on a managed directory so the first @ runs, and its owner may change it from the chat. Also used after a
- * repo change.
+ * repo change. `chosen` is what the owner already picked while creating the group (a directory, or null for the
+ * system's choice), so nothing is left to confirm.
  */
-export async function joinWorkspace(ctx: Ctx, groupId: string, bot: BotRef, o: { joined: boolean }) {
+export async function joinWorkspace(
+  ctx: Ctx,
+  groupId: string,
+  bot: BotRef,
+  o: { joined: boolean; chosen?: string | null },
+) {
   const lead = joinedName(bot.name, o.joined)
+  if (o.chosen) return bindDefault(ctx, groupId, bot, o.chosen, lead, o.joined)
   if (await currentRepo(ctx, groupId)) {
-    if (o.joined && onlineMachine(ctx, bot.machineId) && (await confirmable(ctx, groupId, bot.id))) {
+    if (
+      o.chosen === undefined &&
+      o.joined &&
+      onlineMachine(ctx, bot.machineId) &&
+      (await confirmable(ctx, groupId, bot.id))
+    ) {
       await updateBotState(ctx, groupId, bot.id, { ...MANAGED, workspaceState: 'confirm' })
       return void (await postEvent(
         ctx,
@@ -231,13 +243,25 @@ export async function joinWorkspace(ctx: Ctx, groupId: string, bot: BotRef, o: {
   const [row] = await ctx.db.select({ path: bots.defaultWorkspace }).from(bots).where(eq(bots.id, bot.id))
   const path = row?.path
   if (!path) return adoptManaged(ctx, groupId, bot, lead)
+  await bindDefault(ctx, groupId, bot, path, lead, o.joined)
+}
+
+/** Binds a local directory checked by the owner's daemon; a refusal falls back to a managed workspace. */
+async function bindDefault(
+  ctx: Ctx,
+  groupId: string,
+  bot: BotRef,
+  path: string,
+  lead: ReturnType<typeof joinedName>,
+  joined: boolean,
+) {
   await updateBotState(ctx, groupId, bot.id, {
     ...MANAGED,
     workspaceKind: 'cd',
     cdPath: path,
     workspaceState: 'pending',
   })
-  if (!(await sendCd(ctx, groupId, bot, path, 'default', o.joined)))
+  if (!(await sendCd(ctx, groupId, bot, path, 'default', joined)))
     await postEvent(ctx, groupId, '{bot} · 所在电脑离线，上线后使用默认工作区', { bot: lead })
 }
 

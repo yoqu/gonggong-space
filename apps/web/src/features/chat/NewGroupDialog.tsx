@@ -7,7 +7,7 @@ import {
   type UserBriefDto,
   type UserDto,
 } from '@gonggong/protocol'
-import { useId, useRef, useState } from 'react'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useWorkspace } from '../../app/workspace'
 import { api, errorText } from '../../lib/api'
@@ -17,11 +17,13 @@ import {
   AgentIcon,
   Button,
   Dialog,
+  Disclosure,
   GroupBox,
   GroupRow,
   Icon,
   IconButton,
   Input,
+  Presence,
   Switch,
   Tabs,
   toast,
@@ -29,7 +31,7 @@ import {
 import { useAuthOptions } from '../auth/options'
 import { BotAvatar } from '../bots/avatars'
 import { BotPicker, BotPresence, MemberPicker } from '../groups/pickers'
-import { RepoPicker } from '../repos/RepoPicker'
+import { RepoPicker, repoPath } from '../repos/RepoPicker'
 import {
   AccessResult,
   branchMissing,
@@ -41,6 +43,7 @@ import {
 } from '../repos/repo-access'
 import { useSettings } from '../settings/store'
 import { TerminalFormBody, useTerminalForm } from '../terminal/NewTerminalDialog'
+import { DirPicker } from '../workspaces/DirPicker'
 import { repoName } from './repo'
 import './chat.css'
 import { t } from '../../i18n'
@@ -72,7 +75,79 @@ function repoMissingReason(repo: RepoDraft) {
   return ''
 }
 
-function BotRow({ bot, result, onRemove }: { bot: BotDto; result?: BotProbeDto; onRemove: () => void }) {
+const baseName = (path: string) =>
+  path
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+    .pop() || path
+
+/** My bot's working directory in the new chat: a folder on its machine, or null for the system's choice. */
+function Workdir({
+  bot,
+  repoBound,
+  value,
+  onChange,
+}: {
+  bot: BotDto
+  repoBound: boolean
+  value: string | null
+  onChange: (path: string | null) => void
+}) {
+  const [picking, setPicking] = useState(false)
+  if (!bot.machineId) return null
+  const fallback = repoBound ? null : bot.defaultWorkspace
+  const shown = value ?? fallback
+  return (
+    <>
+      <button
+        type="button"
+        className="ng-workdir"
+        title={shown ?? undefined}
+        aria-label={t('{name} 的工作目录', { name: bot.name })}
+        onClick={() => setPicking(true)}
+      >
+        <Icon name="folder" size={11} />
+        {shown ? baseName(shown) : t('自动创建')}
+      </button>
+      {value ? (
+        <button
+          type="button"
+          className="ng-workdir__reset"
+          aria-label={t('不指定 {name} 的工作目录', { name: bot.name })}
+          onClick={() => onChange(null)}
+        >
+          <Icon name="xmark" size={8} weight={2.4} />
+        </button>
+      ) : null}
+      <Presence>
+        {picking ? (
+          <DirPicker
+            machineId={bot.machineId}
+            title={t('{name} 的工作目录', { name: bot.name })}
+            start={shown}
+            onPick={(path) => {
+              onChange(path)
+              setPicking(false)
+            }}
+            onClose={() => setPicking(false)}
+          />
+        ) : null}
+      </Presence>
+    </>
+  )
+}
+
+function BotRow({
+  bot,
+  result,
+  workdir,
+  onRemove,
+}: {
+  bot: BotDto
+  result?: BotProbeDto
+  workdir?: ReactNode
+  onRemove: () => void
+}) {
   return (
     <div className="ng-botrow">
       <BotAvatar id={bot.id} name={bot.name} size={24} />
@@ -80,6 +155,7 @@ function BotRow({ bot, result, onRemove }: { bot: BotDto; result?: BotProbeDto; 
         <span className="pick__name">{bot.name}</span>
         <span className="pick__sub">
           <AgentIcon kind={bot.agentKind} size={12} /> {AGENT_META[bot.agentKind].name} · {bot.ownerName}
+          {workdir ? <> · {workdir}</> : null}
         </span>
       </span>
       {result ? <AccessResult result={result} /> : <BotPresence bot={bot} />}
@@ -107,6 +183,9 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
   const [people, setPeople] = useState<string[]>([])
   const [repo, setRepo] = useState<RepoDraft>(() => emptyRepo())
   const [withFeishu, setWithFeishu] = useState(false)
+  const [protectBase, setProtectBase] = useState(true)
+  /** Directories I picked for my own bots, shared by the group and DM tabs. */
+  const [workdirs, setWorkdirs] = useState<Record<string, string>>({})
 
   // DM draft
   const [dmBotId, setDmBotId] = useState<string | null>(null)
@@ -171,6 +250,25 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
           ? t('检查中…')
           : t('创建群')
 
+  const workdirOf = (b: BotDto, repoBound: boolean) =>
+    b.ownerId === me.id ? (
+      <Workdir
+        bot={b}
+        repoBound={repoBound}
+        value={workdirs[b.id] ?? null}
+        onChange={(path) =>
+          setWorkdirs(({ [b.id]: _, ...rest }) => (path ? { ...rest, [b.id]: path } : rest))
+        }
+      />
+    ) : undefined
+  /** My bots get what I picked here (or the system's choice), so none of them waits for a confirmation. */
+  const workspacesFor = (ids: string[]) =>
+    Object.fromEntries(
+      ids
+        .filter((id) => allBots.find((b) => b.id === id)?.ownerId === me.id)
+        .map((id) => [id, workdirs[id] ?? null]),
+    )
+
   const submitChat = async () => {
     if (submitDisabled || mode === 'terminal') return
     const isDm = mode === 'dm'
@@ -182,6 +280,8 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
         memberIds: isDm ? [] : manual,
         botIds: isDm ? (dmBot ? [dmBot.id] : []) : botIds,
         repo: isDm ? (dmBound ? repoBody(dmRepo) : null) : groupBound ? repoBody(repo) : null,
+        workspaces: workspacesFor(isDm ? (dmBot ? [dmBot.id] : []) : botIds),
+        ...((isDm ? dmBound : groupBound) && { protectBase }),
         ...(!isDm && { visibility: isPublic ? 'public' : 'private' }),
       })
       useWorkspace.getState().applyEvent({ t: 'group.updated', group })
@@ -206,6 +306,24 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
   const onSubmit = () => (mode === 'terminal' ? terminal.submit() : submitChat())
   const results = repoResults(repo)
   const dmResults = repoResults(dmRepo)
+
+  // For developers: everyone else never needs a repo, and each bot already has a directory of its own.
+  const advanced = (draft: RepoDraft, set: (o: Partial<RepoDraft>) => void, ids: string[]) => (
+    <Disclosure
+      className="ng-advanced"
+      title={t('高级设置')}
+      summary={draft.url.trim() ? repoPath(draft.url) : undefined}
+    >
+      <GroupBox>
+        <RepoPicker draft={draft} set={set} botIds={ids} clearable />
+        {draft.url.trim() ? (
+          <GroupRow label={t('禁止直推基准分支')}>
+            <Switch aria-label={t('禁止直推基准分支')} checked={protectBase} onChange={setProtectBase} />
+          </GroupRow>
+        ) : null}
+      </GroupBox>
+    </Disclosure>
+  )
 
   const tabs = (
     <Tabs
@@ -342,6 +460,7 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
                     key={b.id}
                     bot={b}
                     result={results.get(b.id)}
+                    workdir={workdirOf(b, groupBound)}
                     onRemove={() => setBotIds(botIds.filter((id) => id !== b.id))}
                   />
                 ))}
@@ -431,11 +550,7 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
               </GroupBox>
             </section>
 
-            <section className="ng-section">
-              <GroupBox>
-                <RepoPicker draft={repo} set={setRepoDraft} botIds={botIds} clearable />
-              </GroupBox>
-            </section>
+            {advanced(repo, setRepoDraft, botIds)}
           </>
         ) : mode === 'dm' ? (
           <>
@@ -443,7 +558,12 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
               <h3 className="ng-section__title">Bot · {dmBot ? 1 : 0}</h3>
               <GroupBox>
                 {dmBot ? (
-                  <BotRow bot={dmBot} result={dmResults.get(dmBot.id)} onRemove={() => setDmBotId(null)} />
+                  <BotRow
+                    bot={dmBot}
+                    result={dmResults.get(dmBot.id)}
+                    workdir={workdirOf(dmBot, dmBound)}
+                    onRemove={() => setDmBotId(null)}
+                  />
                 ) : null}
                 <BotPicker
                   className="ng-add"
@@ -465,11 +585,7 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
               ) : null}
             </section>
 
-            <section className="ng-section">
-              <GroupBox>
-                <RepoPicker draft={dmRepo} set={setDmRepoDraft} botIds={dmBot ? [dmBot.id] : []} clearable />
-              </GroupBox>
-            </section>
+            {advanced(dmRepo, setDmRepoDraft, dmBot ? [dmBot.id] : [])}
           </>
         ) : (
           <TerminalFormBody form={terminal} />

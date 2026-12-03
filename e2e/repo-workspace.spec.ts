@@ -62,6 +62,7 @@ test('picks a recent repo and moves my bot to a local checkout', async ({ page }
       .getByRole('menuitemcheckbox', { name: new RegExp(botName) })
       .click()
     await dialog.getByRole('button', { name: '添加 Bot…' }).click()
+    await dialog.getByRole('button', { name: '高级设置' }).click()
     await dialog.getByRole('button', { name: '仓库', exact: true }).click()
     const panel = page.getByRole('dialog', { name: '选择仓库' })
     await panel.getByRole('option', { name: /team\/remote/ }).click()

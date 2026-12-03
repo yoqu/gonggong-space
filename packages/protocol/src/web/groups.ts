@@ -91,6 +91,13 @@ export const CreateGroupReq = z.object({
   botIds: z.array(z.string()).default([]),
   repo: z.object({ url: z.string(), branch: z.string() }).nullable().default(null),
   visibility: GroupVisibility.optional(),
+  /**
+   * The creator's choice of working directory for each of their own bots: an absolute path on the bot's machine, or
+   * null to leave it to the system (a managed clone, or the bot's default directory without a repo). A bot listed here
+   * skips the join-time workspace confirmation.
+   */
+  workspaces: z.record(z.string(), z.string().nullable()).optional(),
+  protectBase: z.boolean().optional(),
 })
 export const GroupMemberReq = z.object({ userIds: z.array(z.string()).min(1).max(200) })
 export const GroupBotReq = z.object({ botId: z.string() })

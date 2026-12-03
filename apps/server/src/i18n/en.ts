@@ -371,6 +371,7 @@ export const en = {
   'Bot 不能覆盖 Agent 设置「{id}」': 'A Bot cannot override the Agent setting "{id}"',
   'Agent 设置「{id}」的取值无效': 'Invalid value for the Agent setting "{id}"',
   '该 Bot 不在群内': 'This Bot is not in the group',
+  '只有 Bot 主人可以选择它的工作目录': 'Only the Bot owner can choose its working directory',
   只有电脑主人可以确认: "Only the computer's owner can confirm",
   '该 Bot 无需确认': "This Bot doesn't need confirming",
   'Bot 不在本群': 'The Bot is not in this group',

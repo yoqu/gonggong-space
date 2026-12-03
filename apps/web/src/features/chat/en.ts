@@ -382,4 +382,8 @@ export default {
   '话题，{n} 个未读': 'Threads, {n} unread',
   加载更早回复失败: "Couldn't load earlier replies",
   话题不存在或已删除: 'Thread not found or deleted',
+  '{name} 的工作目录': "{name}'s working directory",
+  '不指定 {name} 的工作目录': "Don't choose {name}'s working directory",
+  自动创建: 'Created automatically',
+  高级设置: 'Advanced',
 } satisfies Record<string, string>
