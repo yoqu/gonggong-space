@@ -1206,21 +1206,21 @@ const history = [
 
 /** Opens the repo popover of `scope` and returns it. */
 async function openRepoPanel(scope: HTMLElement) {
-  const advanced = within(scope).queryByRole('button', { name: /^高级设置/ })
-  if (advanced?.getAttribute('aria-expanded') === 'false') fireEvent.click(advanced)
+  const more = within(scope).queryByRole('button', { name: /^更多设置/ })
+  if (more?.getAttribute('aria-expanded') === 'false') fireEvent.click(more)
   fireEvent.click(within(scope).getByRole('button', { name: '仓库' }))
   return screen.findByRole('dialog', { name: '选择仓库' })
 }
 
 async function addBot(dialog: HTMLElement, name: RegExp) {
-  fireEvent.click(within(dialog).getByRole('button', { name: '添加 Bot…' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: '添加 Bot' }))
   const pick = await screen.findByRole('dialog', { name: '添加 Bot' })
   fireEvent.click(within(pick).getByRole('menuitemcheckbox', { name }))
-  fireEvent.click(within(dialog).getByRole('button', { name: '添加 Bot…' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: '添加 Bot' }))
 }
 
 describe('new group dialog', () => {
-  it('offers a flat 私聊 tab and a 切到私聊 suggestion when picking one of my bots in 建群', async () => {
+  it('offers a flat 私聊 tab; 建群 keeps name, bots and members up front and folds the rest', async () => {
     const created = group({
       id: 'd9',
       kind: 'dm',
@@ -1243,23 +1243,29 @@ describe('new group dialog', () => {
     expect(within(dialog).getByRole('tab', { name: '新建终端' })).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: '创建群' })).toBeTruthy()
 
-    await addBot(dialog, /小王的 Claude/)
-    expect(await within(dialog).findByText('只有你和 小王的 Claude，也可以直接发起私聊')).toBeTruthy()
-    // 建群 fields never vanish.
-    expect(within(dialog).getByLabelText('名称')).toBeTruthy()
-    expect(within(dialog).getByRole('switch', { name: '公开频道' })).toBeTruthy()
-    fireEvent.click(within(dialog).getByRole('button', { name: '切到私聊' }))
-    expect(within(dialog).queryByLabelText('名称')).toBeNull()
+    // Explanations are help tags, not text on screen; 公开频道 and the repo are folded under 更多设置.
+    expect(within(dialog).queryByText('团队成员可在「浏览频道」中找到并自行加入')).toBeNull()
+    const more = within(dialog).getByRole('button', { name: '更多设置' })
+    expect(more.getAttribute('aria-expanded')).toBe('false')
     expect(within(dialog).queryByRole('switch', { name: '公开频道' })).toBeNull()
-    expect(screen.getByRole('dialog', { name: '发起会话' })).toBe(dialog)
+    fireEvent.click(more)
+    expect(within(dialog).getByRole('switch', { name: '公开频道' })).toBeTruthy()
+    expect(
+      within(dialog).getByRole('button', { name: '团队成员可在「浏览频道」中找到并自行加入' }),
+    ).toBeTruthy()
+    // Developers who opened it find it open next time.
+    expect(localStorage.getItem('gg.newGroup.more')).toBe('1')
+    fireEvent.click(more)
 
-    // The repo is for developers only: folded away, with each bot on a directory of its own.
-    expect(within(dialog).getByRole('button', { name: '高级设置' }).getAttribute('aria-expanded')).toBe(
-      'false',
-    )
-    expect(within(dialog).getByRole('button', { name: '小王的 Claude 的工作目录' }).textContent).toBe(
-      '自动创建',
-    )
+    fireEvent.click(within(dialog).getByRole('tab', { name: '私聊' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Bot' }))
+    const pick = await screen.findByRole('dialog', { name: '添加 Bot' })
+    fireEvent.click(within(pick).getByRole('menuitemcheckbox', { name: /小王的 Claude/ }))
+    expect(within(dialog).queryByLabelText('群名称')).toBeNull()
+    expect(screen.getByRole('dialog', { name: '发起会话' })).toBe(dialog)
+    // My bot's chip opens its working-directory menu; the help tag says where it will work.
+    expect(within(dialog).getByRole('button', { name: '小王的 Claude 的工作目录' })).toBeTruthy()
+    expect(document.body.textContent).toContain('Claude Code · 王磊 · 目录 自动创建')
     fireEvent.click(within(dialog).getByRole('button', { name: '开始私聊' }))
     expect(await screen.findByRole('heading', { name: '小王的 Claude' })).toBeTruthy()
     expect(calls.find((c) => c.method === 'POST' && c.path === '/groups')?.body).toEqual({
@@ -1291,17 +1297,14 @@ describe('new group dialog', () => {
     renderAt('/')
     fireEvent.click(screen.getByRole('button', { name: '发起会话' }))
     const dialog = await screen.findByRole('dialog', { name: '发起会话' })
-    fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '笔记' } })
+    fireEvent.change(within(dialog).getByLabelText('群名称'), { target: { value: '笔记' } })
     await addBot(dialog, /小王的 Claude/)
     await addBot(dialog, /老李的 Codex/)
     expect(within(dialog).queryByRole('button', { name: '老李的 Codex 的工作目录' })).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: '小王的 Claude 的工作目录' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '选择目录…' }))
     fireEvent.click(await screen.findByRole('button', { name: '选择此目录' }))
-    await waitFor(() =>
-      expect(within(dialog).getByRole('button', { name: '小王的 Claude 的工作目录' }).textContent).toBe(
-        'notes',
-      ),
-    )
+    await waitFor(() => expect(dialog.textContent).toContain('Claude Code · 王磊 · 目录 notes'))
     fireEvent.click(within(dialog).getByRole('button', { name: '创建群' }))
     await waitFor(() => expect(calls.some((c) => c.path === '/groups' && c.method === 'POST')).toBe(true))
     expect(calls.find((c) => c.path === '/groups' && c.method === 'POST')?.body).toMatchObject({
@@ -1321,7 +1324,7 @@ describe('new group dialog', () => {
     renderAt('/')
     fireEvent.click(screen.getByRole('button', { name: '发起会话' }))
     const dialog = await screen.findByRole('dialog', { name: '发起会话' })
-    const name = within(dialog).getByLabelText('名称')
+    const name = within(dialog).getByLabelText('群名称')
     expect(document.activeElement).toBe(name)
     fireEvent.change(name, { target: { value: '退款' } })
     fireEvent.keyDown(name, { key: 'Enter' })
@@ -1343,7 +1346,7 @@ describe('new group dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '发起会话' }))
     const dialog = await screen.findByRole('dialog', { name: '发起会话' })
     fireEvent.click(within(dialog).getByRole('tab', { name: '私聊' }))
-    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Bot…' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Bot' }))
     const pick = await screen.findByRole('dialog', { name: '添加 Bot' })
     fireEvent.click(within(pick).getByRole('menuitemcheckbox', { name: /老李的 Codex/ }))
     expect(within(dialog).getByRole('button', { name: '开始私聊' }).hasAttribute('disabled')).toBe(false)
@@ -1362,9 +1365,8 @@ describe('new group dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '发起会话' }))
     const dialog = await screen.findByRole('dialog', { name: '发起会话' })
     await addBot(dialog, /老李的 Codex/)
-    expect(within(dialog).getByText('Bot · 1')).toBeTruthy()
     // Someone else's Bot (not shared with me) brings its owner in: a group, never a DM.
-    expect(within(dialog).getByLabelText('名称')).toBeTruthy()
+    expect(within(dialog).getByLabelText('群名称')).toBeTruthy()
     expect(within(dialog).queryByText('将创建与它的私聊，之后不能再加人')).toBeNull()
 
     const panel = await openRepoPanel(dialog)
@@ -1372,12 +1374,12 @@ describe('new group dialog', () => {
     expect(option.textContent).toContain('3 个群在用 · release · 本机已有')
     fireEvent.mouseDown(option)
     // The repo name fills the empty name field.
-    expect((within(dialog).getByLabelText('名称') as HTMLInputElement).value).toBe('refund')
+    expect((within(dialog).getByLabelText('群名称') as HTMLInputElement).value).toBe('refund')
     expect((within(dialog).getByLabelText('基准分支') as HTMLInputElement).value).toBe('release')
     expect(within(dialog).getByRole('button', { name: '检查中…' }).hasAttribute('disabled')).toBe(true)
 
     const row = await within(dialog).findByText('可访问 · SSH')
-    expect(row.closest('.ng-botrow')?.textContent).toContain('老李的 Codex')
+    expect(row.closest('.ng-chip')?.textContent).toContain('老李的 Codex')
     expect(within(dialog).getByText('1 个 Bot 可访问')).toBeTruthy()
     expect(calls.find((c) => c.path === '/repos/probe')?.body).toEqual({
       url: 'git@git.corp:pay/refund.git',
@@ -1386,11 +1388,13 @@ describe('new group dialog', () => {
     })
 
     const people = within(dialog).getByRole('group', { name: '成员' })
-    expect(within(people).getByText('李建国').parentElement?.textContent).toContain('Bot 主人')
+    // The owner joins on their own; the help tag says why.
+    expect(within(people).getByText('李建国').closest('.ng-chip')?.className).toContain('ng-chip--auto')
+    expect(people.textContent).toContain('Bot 主人，自动加入')
     fireEvent.click(within(people).getByRole('button', { name: '添加成员' }))
     fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /赵敏/ }))
     fireEvent.click(screen.getByRole('button', { name: '添加 1 人' }))
-    expect(within(dialog).getByText(/成员 · 3/)).toBeTruthy()
+    expect(within(people).getByRole('button', { name: '移除 赵敏' })).toBeTruthy()
 
     fireEvent.click(within(dialog).getByRole('switch', { name: '公开频道' }))
     const create = within(dialog).getByRole('button', { name: '创建群' })
@@ -1425,7 +1429,7 @@ describe('new group dialog', () => {
     const create = async () => {
       fireEvent.click(screen.getAllByRole('button', { name: '发起会话' })[0]!)
       const dialog = await screen.findByRole('dialog', { name: '发起会话' })
-      fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '研发' } })
+      fireEvent.change(within(dialog).getByLabelText('群名称'), { target: { value: '研发' } })
       const sync = await within(dialog).findByRole('switch', { name: '同时创建飞书群' })
       expect(sync.getAttribute('aria-checked')).toBe('false')
       fireEvent.click(sync)
@@ -1460,7 +1464,7 @@ describe('new group dialog', () => {
     const dialog = await screen.findByRole('dialog', { name: '发起会话' })
     const sync = await within(dialog).findByRole('switch', { name: '同时创建飞书群' })
     expect(sync.hasAttribute('disabled')).toBe(true)
-    expect(within(dialog).getByText('先在设置 › 账户中绑定飞书账号')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: '先绑定飞书 ›' })).toBeTruthy()
   })
 
   it('creates a group from a Feishu chat: picks the chat, keeps its name editable and reports who was left out', async () => {
@@ -1551,7 +1555,7 @@ describe('new group dialog', () => {
     const dialog = await screen.findByRole('dialog', { name: '发起会话' })
     // Someone else's Bot makes it a group, which needs a name.
     await addBot(dialog, /老李的 Codex/)
-    fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '仓库协作' } })
+    fireEvent.change(within(dialog).getByLabelText('群名称'), { target: { value: '仓库协作' } })
     const panel = await openRepoPanel(dialog)
     fireEvent.change(within(panel).getByLabelText('搜索仓库'), {
       target: { value: 'https://git.corp/pay/demo.git' },
@@ -1559,7 +1563,7 @@ describe('new group dialog', () => {
     fireEvent.mouseDown(
       await within(panel).findByRole('option', { name: /使用地址 https:\/\/git.corp\/pay\/demo.git/ }),
     )
-    expect((within(dialog).getByLabelText('名称') as HTMLInputElement).value).toBe('仓库协作')
+    expect((within(dialog).getByLabelText('群名称') as HTMLInputElement).value).toBe('仓库协作')
     fireEvent.change(within(dialog).getByLabelText('基准分支'), { target: { value: 'dev' } })
     const checking = await within(dialog).findByRole('button', { name: '检查中…' })
     expect(checking.hasAttribute('disabled')).toBe(true)
@@ -1572,7 +1576,7 @@ describe('new group dialog', () => {
     expect(within(dialog).getAllByText('分支 dev 不存在').length).toBeGreaterThan(0)
     expect(within(dialog).getByRole('button', { name: '创建群' }).hasAttribute('disabled')).toBe(true)
 
-    fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '' } })
+    fireEvent.change(within(dialog).getByLabelText('群名称'), { target: { value: '' } })
     fireEvent.change(within(dialog).getByLabelText('基准分支'), { target: { value: 'main' } })
     await act(async () => {
       await new Promise((r) => setTimeout(r, 450))
@@ -1583,7 +1587,7 @@ describe('new group dialog', () => {
     )
     expect(within(dialog).getByText('1 个 Bot 进群后暂停，主人配置凭据后可重新检查')).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: '创建群' }).hasAttribute('disabled')).toBe(true)
-    fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '仓库协作' } })
+    fireEvent.change(within(dialog).getByLabelText('群名称'), { target: { value: '仓库协作' } })
     expect(within(dialog).getByRole('button', { name: '创建群' }).hasAttribute('disabled')).toBe(false)
   })
 })

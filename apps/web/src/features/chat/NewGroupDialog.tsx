@@ -7,30 +7,33 @@ import {
   type UserBriefDto,
   type UserDto,
 } from '@gonggong/protocol'
-import { type ReactNode, useId, useRef, useState } from 'react'
+import { type ReactElement, type ReactNode, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useWorkspace } from '../../app/workspace'
 import { api, errorText } from '../../lib/api'
+import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { useGet } from '../../lib/useGet'
 import {
-  AgentIcon,
+  Avatar,
   Button,
   Dialog,
   Disclosure,
   GroupBox,
   GroupRow,
   Icon,
-  IconButton,
   Input,
+  MenuButton,
   Presence,
   Switch,
   Tabs,
+  Tooltip,
   toast,
 } from '../../ui'
 import { useAuthOptions } from '../auth/options'
 import { BotAvatar } from '../bots/avatars'
-import { BotPicker, BotPresence, MemberPicker } from '../groups/pickers'
+import { FeishuMark } from '../feishu/FeishuChatLink'
+import { BotPicker, MemberPicker } from '../groups/pickers'
 import { RepoPicker, repoPath } from '../repos/RepoPicker'
 import {
   AccessResult,
@@ -81,90 +84,164 @@ const baseName = (path: string) =>
     .split(/[\\/]/)
     .pop() || path
 
-/** My bot's working directory in the new chat: a folder on its machine, or null for the system's choice. */
-function Workdir({
-  bot,
-  repoBound,
-  value,
-  onChange,
-}: {
-  bot: BotDto
-  repoBound: boolean
-  value: string | null
-  onChange: (path: string | null) => void
-}) {
-  const [picking, setPicking] = useState(false)
-  if (!bot.machineId) return null
-  const fallback = repoBound ? null : bot.defaultWorkspace
-  const shown = value ?? fallback
+const MORE_KEY = 'gg.newGroup.more'
+
+/** A labelled line of the form: the label column keeps 群名称 / Bot / 成员 aligned like Feishu's dialog. */
+function Line({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <>
-      <button
-        type="button"
-        className="ng-workdir"
-        title={shown ?? undefined}
-        aria-label={t('{name} 的工作目录', { name: bot.name })}
-        onClick={() => setPicking(true)}
-      >
-        <Icon name="folder" size={11} />
-        {shown ? baseName(shown) : t('自动创建')}
+    <div className="ng-line">
+      <span className="ng-line__label">{label}</span>
+      <div className="ng-line__body">{children}</div>
+    </div>
+  )
+}
+
+/** What used to be an on-screen description, now a hover / focus help tag. */
+function Hint({ text }: { text: string }) {
+  return (
+    <Tooltip content={text} delay={400}>
+      <button type="button" className="ng-hint-btn" aria-label={text}>
+        <Icon name="info" size={13} />
       </button>
-      {value ? (
+    </Tooltip>
+  )
+}
+
+function Chip({
+  avatar,
+  name,
+  tip,
+  auto,
+  trail,
+  onRemove,
+  face,
+  children,
+}: {
+  avatar: ReactNode
+  name: string
+  tip?: string
+  /** Joined on its own (a bot's owner): arrives with a brief tint. */
+  auto?: boolean
+  trail?: ReactNode
+  onRemove?: () => void
+  /** A focusable face to use instead of the plain one (my bot's directory menu). */
+  face?: ReactElement
+  children?: ReactNode
+}) {
+  const body = face ?? (
+    <span className="ng-chip__face" tabIndex={tip ? 0 : undefined}>
+      {avatar}
+      <span className="ng-chip__name">{name}</span>
+      {trail}
+    </span>
+  )
+  return (
+    <span className={cx('ng-chip', auto && 'ng-chip--auto', onRemove && 'ng-chip--removable')}>
+      {tip ? (
+        <Tooltip content={tip} delay={400}>
+          {body}
+        </Tooltip>
+      ) : (
+        body
+      )}
+      {onRemove ? (
         <button
           type="button"
-          className="ng-workdir__reset"
-          aria-label={t('不指定 {name} 的工作目录', { name: bot.name })}
-          onClick={() => onChange(null)}
+          className="ng-chip__x"
+          aria-label={t('移除 {name}', { name })}
+          onClick={onRemove}
         >
           <Icon name="xmark" size={8} weight={2.4} />
         </button>
       ) : null}
+      {children}
+    </span>
+  )
+}
+
+/** A bot in the new chat. My own bots open a menu to pick their working directory on their machine. */
+function BotChip({
+  bot,
+  mine,
+  repoBound,
+  workdir,
+  result,
+  onWorkdir,
+  onRemove,
+}: {
+  bot: BotDto
+  mine: boolean
+  repoBound: boolean
+  workdir: string | null
+  result?: BotProbeDto
+  onWorkdir: (path: string | null) => void
+  onRemove: () => void
+}) {
+  const [picking, setPicking] = useState(false)
+  const avatar = <BotAvatar id={bot.id} name={bot.name} size={20} />
+  const canPick = mine && !!bot.machineId
+  const shown = workdir ?? (repoBound ? null : bot.defaultWorkspace)
+  const dir = shown ? baseName(shown) : t('自动创建')
+  const tip = [
+    AGENT_META[bot.agentKind].name,
+    bot.ownerName,
+    ...(canPick ? [t('目录 {dir}', { dir })] : []),
+  ].join(' · ')
+  const trail = (
+    <>
+      {workdir ? <Icon name="folder" size={11} className="ng-chip__dir" /> : null}
+      {result ? <AccessResult result={result} /> : null}
+    </>
+  )
+  return (
+    <Chip
+      avatar={avatar}
+      name={bot.name}
+      tip={tip}
+      trail={trail}
+      onRemove={onRemove}
+      face={
+        canPick ? (
+          <MenuButton
+            className="ng-chip__face"
+            aria-label={t('{name} 的工作目录', { name: bot.name })}
+            items={[
+              { header: t('工作目录：{dir}', { dir }) },
+              { label: t('选择目录…'), value: 'pick', icon: 'folder' },
+              ...(workdir ? [{ label: t('改回自动创建'), value: 'reset' }] : []),
+            ]}
+            onSelect={(v) => (v === 'pick' ? setPicking(true) : onWorkdir(null))}
+          >
+            {avatar}
+            <span className="ng-chip__name">{bot.name}</span>
+            {trail}
+          </MenuButton>
+        ) : undefined
+      }
+    >
       <Presence>
-        {picking ? (
+        {picking && bot.machineId ? (
           <DirPicker
             machineId={bot.machineId}
             title={t('{name} 的工作目录', { name: bot.name })}
             start={shown}
             onPick={(path) => {
-              onChange(path)
+              onWorkdir(path)
               setPicking(false)
             }}
             onClose={() => setPicking(false)}
           />
         ) : null}
       </Presence>
-    </>
+    </Chip>
   )
 }
 
-function BotRow({
-  bot,
-  result,
-  workdir,
-  onRemove,
-}: {
-  bot: BotDto
-  result?: BotProbeDto
-  workdir?: ReactNode
-  onRemove: () => void
-}) {
-  return (
-    <div className="ng-botrow">
-      <BotAvatar id={bot.id} name={bot.name} size={24} />
-      <span className="pick__main">
-        <span className="pick__name">{bot.name}</span>
-        <span className="pick__sub">
-          <AgentIcon kind={bot.agentKind} size={12} /> {AGENT_META[bot.agentKind].name} · {bot.ownerName}
-          {workdir ? <> · {workdir}</> : null}
-        </span>
-      </span>
-      {result ? <AccessResult result={result} /> : <BotPresence bot={bot} />}
-      <IconButton size="small" title={t('移除 {name}', { name: bot.name })} onClick={onRemove}>
-        {'minus' as const}
-      </IconButton>
-    </div>
-  )
-}
+const plus = (label: string) => (
+  <button type="button" className="ng-plus" aria-label={label}>
+    <Icon name="plus" size={12} weight={2} />
+  </button>
+)
 
 /** The top bar's「+」: flat 建群 | 私聊 | 新建终端 tabs, preserving drafts across switches. */
 export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
@@ -186,6 +263,7 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
   const [protectBase, setProtectBase] = useState(true)
   /** Directories I picked for my own bots, shared by the group and DM tabs. */
   const [workdirs, setWorkdirs] = useState<Record<string, string>>({})
+  const [moreOpen, setMoreOpen] = useState(() => !!localStorage.getItem(MORE_KEY))
 
   // DM draft
   const [dmBotId, setDmBotId] = useState<string | null>(null)
@@ -208,14 +286,6 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
   const setDmRepoDraft = (o: Partial<RepoDraft>) => setDmRepo((r) => ({ ...r, ...o }))
 
   const picked = botIds.map((id) => allBots.find((b) => b.id === id)).filter((b): b is BotDto => !!b)
-  const only = picked.length === 1 ? picked[0] : undefined
-  const suggestDm =
-    !!only &&
-    (only.ownerId === me.id || only.sharedWith.includes(me.id)) &&
-    !people.length &&
-    !nameTouched &&
-    !isPublic &&
-    !withFeishu
   const owners = [...new Set(picked.filter((b) => b.ownerId !== me.id).map((b) => b.ownerId))]
   const manual = people.filter((id) => !owners.includes(id))
   const userName = (id: string) =>
@@ -250,17 +320,18 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
           ? t('检查中…')
           : t('创建群')
 
-  const workdirOf = (b: BotDto, repoBound: boolean) =>
-    b.ownerId === me.id ? (
-      <Workdir
-        bot={b}
-        repoBound={repoBound}
-        value={workdirs[b.id] ?? null}
-        onChange={(path) =>
-          setWorkdirs(({ [b.id]: _, ...rest }) => (path ? { ...rest, [b.id]: path } : rest))
-        }
-      />
-    ) : undefined
+  const botChip = (b: BotDto, repoBound: boolean, result: BotProbeDto | undefined, onRemove: () => void) => (
+    <BotChip
+      key={b.id}
+      bot={b}
+      mine={b.ownerId === me.id}
+      repoBound={repoBound}
+      workdir={workdirs[b.id] ?? null}
+      result={result}
+      onWorkdir={(path) => setWorkdirs(({ [b.id]: _, ...rest }) => (path ? { ...rest, [b.id]: path } : rest))}
+      onRemove={onRemove}
+    />
+  )
   /** My bots get what I picked here (or the system's choice), so none of them waits for a confirmation. */
   const workspacesFor = (ids: string[]) =>
     Object.fromEntries(
@@ -307,14 +378,20 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
   const results = repoResults(repo)
   const dmResults = repoResults(dmRepo)
 
-  // For developers: everyone else never needs a repo, and each bot already has a directory of its own.
-  const advanced = (draft: RepoDraft, set: (o: Partial<RepoDraft>) => void, ids: string[]) => (
+  // Rarely changed, so folded; developers who open it once find it open next time.
+  const more = (draft: RepoDraft, set: (o: Partial<RepoDraft>) => void, ids: string[], extra?: ReactNode) => (
     <Disclosure
-      className="ng-advanced"
-      title={t('高级设置')}
+      className="ng-more"
+      title={t('更多设置')}
       summary={draft.url.trim() ? repoPath(draft.url) : undefined}
+      open={moreOpen}
+      onToggle={(open) => {
+        setMoreOpen(open)
+        localStorage.setItem(MORE_KEY, open ? '1' : '')
+      }}
     >
       <GroupBox>
+        {extra}
         <RepoPicker draft={draft} set={set} botIds={ids} clearable />
         {draft.url.trim() ? (
           <GroupRow label={t('禁止直推基准分支')}>
@@ -340,6 +417,50 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
     />
   )
 
+  const submit = (
+    <Button
+      variant="primary"
+      disabled={submitDisabled}
+      loading={busy}
+      aria-describedby={missingReason ? reasonId : undefined}
+      onClick={() => void onSubmit()}
+    >
+      {submitLabel}
+    </Button>
+  )
+
+  const feishuLine =
+    feishu && feishuId ? (
+      <div className="ng-feishu">
+        <span className="ng-feishu__mark">
+          <FeishuMark size={16} />
+        </span>
+        <span className="ng-feishu__label">{t('同时创建飞书群')}</span>
+        {feishuId.identity ? (
+          <Hint text={t('用群名称新建飞书群并关联，拉入已绑定飞书的成员和 Bot')} />
+        ) : (
+          <button
+            type="button"
+            className="ng-link"
+            onClick={() => {
+              onClose()
+              useSettings.getState().open('account')
+            }}
+          >
+            {t('先绑定飞书 ›')}
+          </button>
+        )}
+        <Switch
+          aria-label={t('同时创建飞书群')}
+          checked={withFeishu}
+          disabled={!feishuId.identity}
+          onChange={setWithFeishu}
+        />
+      </div>
+    ) : null
+
+  const memberUser = (id: string) => users.find((u) => u.id === id)
+
   return (
     <Dialog
       open
@@ -357,23 +478,18 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
                 {t('从飞书群创建…')}
               </Button>
             ) : null}
-            <span id={reasonId} className="ng-foot__msg" aria-live="polite">
-              {missingReason}
-            </span>
             {pausedNote ? <span className="ng-foot__warn">{pausedNote}</span> : null}
           </div>
           <Button disabled={busy} onClick={onClose}>
             {t('取消')}
           </Button>
-          <Button
-            variant="primary"
-            disabled={submitDisabled}
-            loading={busy}
-            aria-describedby={missingReason ? reasonId : undefined}
-            onClick={() => void onSubmit()}
-          >
-            {submitLabel}
-          </Button>
+          {/* Why it can't be created yet shows on hover instead of a line of text in the footer. */}
+          <span className="ng-submit">
+            {submit}
+            <span id={reasonId} role="tooltip" className="ng-submit__why" aria-live="polite">
+              {mode === 'terminal' ? '' : missingReason}
+            </span>
+          </span>
         </>
       }
     >
@@ -381,155 +497,85 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
         {tabs}
         {mode === 'group' ? (
           <>
-            <section className="ng-section">
-              <h3 className="ng-section__title">{t('名称')}</h3>
-              <GroupBox>
-                <div className="ng-name">
-                  <Input
-                    aria-label={t('名称')}
-                    value={name}
-                    maxLength={60}
-                    placeholder={t('如：退款 v2 迁移')}
-                    autoFocus
-                    enterKeyHint="done"
-                    onCompositionStart={() => {
-                      composing.current = true
-                    }}
-                    onCompositionEnd={() => {
-                      setTimeout(() => {
-                        composing.current = false
-                      })
-                    }}
-                    onKeyDown={(e) => {
-                      if (
-                        e.key === 'Enter' &&
-                        !composing.current &&
-                        !e.nativeEvent.isComposing &&
-                        e.keyCode !== 229
-                      )
-                        void submitChat()
-                    }}
-                    onChange={(e) => {
-                      setNameTouched(true)
-                      setName(e.target.value)
-                    }}
+            <div className="ng-form">
+              <Line label={t('群名称')}>
+                <Input
+                  aria-label={t('群名称')}
+                  value={name}
+                  maxLength={60}
+                  placeholder={t('输入群名称')}
+                  autoFocus
+                  enterKeyHint="done"
+                  onCompositionStart={() => {
+                    composing.current = true
+                  }}
+                  onCompositionEnd={() => {
+                    setTimeout(() => {
+                      composing.current = false
+                    })
+                  }}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' &&
+                      !composing.current &&
+                      !e.nativeEvent.isComposing &&
+                      e.keyCode !== 229
+                    )
+                      void submitChat()
+                  }}
+                  onChange={(e) => {
+                    setNameTouched(true)
+                    setName(e.target.value)
+                  }}
+                />
+              </Line>
+
+              <Line label="Bot">
+                <div className="ng-chips">
+                  {picked.map((b) =>
+                    botChip(b, groupBound, results.get(b.id), () =>
+                      setBotIds(botIds.filter((id) => id !== b.id)),
+                    ),
+                  )}
+                  <BotPicker
+                    trigger={plus(t('添加 Bot'))}
+                    bots={allBots}
+                    isOn={(id) => botIds.includes(id)}
+                    onPick={(b) => setBotIds(toggle(botIds, b.id))}
                   />
                 </div>
-                <GroupRow label={t('公开频道')} description={t('团队成员可在「浏览频道」中找到并自行加入')}>
-                  <Switch aria-label={t('公开频道')} checked={isPublic} onChange={setPublic} />
-                </GroupRow>
-                {feishu && feishuId ? (
-                  <GroupRow
-                    label={t('同时创建飞书群')}
-                    description={
-                      feishuId.identity ? (
-                        t('用群名称新建飞书群并关联，拉入已绑定飞书的成员和 Bot')
-                      ) : (
-                        <>
-                          {t('先在设置 › 账户中绑定飞书账号')}{' '}
-                          <button
-                            type="button"
-                            className="ng-link"
-                            onClick={() => {
-                              onClose()
-                              useSettings.getState().open('account')
-                            }}
-                          >
-                            {t('去绑定 ›')}
-                          </button>
-                        </>
-                      )
-                    }
-                  >
-                    <Switch
-                      aria-label={t('同时创建飞书群')}
-                      checked={withFeishu}
-                      disabled={!feishuId.identity}
-                      onChange={setWithFeishu}
-                    />
-                  </GroupRow>
-                ) : null}
-              </GroupBox>
-            </section>
+              </Line>
 
-            <section className="ng-section">
-              <h3 className="ng-section__title">Bot · {picked.length}</h3>
-              <GroupBox>
-                {picked.map((b) => (
-                  <BotRow
-                    key={b.id}
-                    bot={b}
-                    result={results.get(b.id)}
-                    workdir={workdirOf(b, groupBound)}
-                    onRemove={() => setBotIds(botIds.filter((id) => id !== b.id))}
+              <Line label={t('成员')}>
+                <fieldset className="ng-chips" aria-label={t('成员')}>
+                  <Chip
+                    avatar={<Avatar name={me.name} src={me.avatar ?? undefined} size={20} />}
+                    name={me.name}
+                    tip={t('群管理员')}
                   />
-                ))}
-                <BotPicker
-                  className="ng-add"
-                  trigger={
-                    <button type="button" className="ng-add__trigger">
-                      {t('添加 Bot…')}
-                    </button>
-                  }
-                  bots={allBots}
-                  isOn={(id) => botIds.includes(id)}
-                  onPick={(b) => setBotIds(toggle(botIds, b.id))}
-                />
-              </GroupBox>
-              {suggestDm && only ? (
-                <p className="ng-hint ng-hint--row">
-                  <span>{t('只有你和 {name}，也可以直接发起私聊', { name: only.name })}</span>
-                  <button
-                    type="button"
-                    className="ng-link"
-                    onClick={() => {
-                      setDmBotId(only.id)
-                      if (!dmRepo.url.trim() && repo.url.trim()) setDmRepo(repo)
-                      setMode('dm')
-                    }}
-                  >
-                    {t('切到私聊')}
-                  </button>
-                </p>
-              ) : null}
-            </section>
-
-            <section className="ng-section">
-              <h3 className="ng-section__title">
-                {t('成员 · {n}', { n: 1 + owners.length + manual.length })}
-                {owners.length ? t('（Bot 主人自动加入）') : ''}
-              </h3>
-              <GroupBox>
-                <fieldset className="ng-members" aria-label={t('成员')}>
-                  <span className="ng-member ng-member--fixed" title={t('群管理员')}>
-                    {me.name}
-                    <span className="ng-member__sub">{t('群管理员')}</span>
-                  </span>
                   {owners.map((id) => (
-                    <span key={id} className="ng-member ng-member--fixed" title={t('Bot 主人，自动加入')}>
-                      {userName(id)}
-                      <span className="ng-member__sub">{t('Bot 主人')}</span>
-                    </span>
+                    <Chip
+                      key={id}
+                      auto
+                      avatar={
+                        <Avatar name={userName(id)} src={memberUser(id)?.avatar ?? undefined} size={20} />
+                      }
+                      name={userName(id)}
+                      tip={t('Bot 主人，自动加入')}
+                    />
                   ))}
                   {manual.map((id) => (
-                    <span key={id} className="ng-member">
-                      {userName(id)}
-                      <button
-                        type="button"
-                        className="ng-member__x"
-                        aria-label={t('移除 {name}', { name: userName(id) })}
-                        onClick={() => setPeople(people.filter((p) => p !== id))}
-                      >
-                        <Icon name="xmark" size={9} weight={2.4} />
-                      </button>
-                    </span>
+                    <Chip
+                      key={id}
+                      avatar={
+                        <Avatar name={userName(id)} src={memberUser(id)?.avatar ?? undefined} size={20} />
+                      }
+                      name={userName(id)}
+                      onRemove={() => setPeople(people.filter((p) => p !== id))}
+                    />
                   ))}
                   <MemberPicker
-                    trigger={
-                      <button type="button" className="ng-member ng-member--add" aria-label={t('添加成员')}>
-                        <Icon name="plus" size={11} weight={2} />
-                      </button>
-                    }
+                    trigger={plus(t('添加成员'))}
                     users={users.filter(
                       (u) => u.id !== me.id && !owners.includes(u.id) && !manual.includes(u.id),
                     )}
@@ -547,45 +593,50 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
                     onAdd={(ids) => setPeople([...people, ...ids])}
                   />
                 </fieldset>
-              </GroupBox>
-            </section>
+              </Line>
+            </div>
 
-            {advanced(repo, setRepoDraft, botIds)}
+            {feishuLine}
+
+            {more(
+              repo,
+              setRepoDraft,
+              botIds,
+              <GroupRow
+                label={
+                  <span className="ng-label-hint">
+                    {t('公开频道')}
+                    <Hint text={t('团队成员可在「浏览频道」中找到并自行加入')} />
+                  </span>
+                }
+              >
+                <Switch aria-label={t('公开频道')} checked={isPublic} onChange={setPublic} />
+              </GroupRow>,
+            )}
           </>
         ) : mode === 'dm' ? (
           <>
-            <section className="ng-section">
-              <h3 className="ng-section__title">Bot · {dmBot ? 1 : 0}</h3>
-              <GroupBox>
-                {dmBot ? (
-                  <BotRow
-                    bot={dmBot}
-                    result={dmResults.get(dmBot.id)}
-                    workdir={workdirOf(dmBot, dmBound)}
-                    onRemove={() => setDmBotId(null)}
+            <div className="ng-form">
+              <Line label="Bot">
+                <div className="ng-chips">
+                  {dmBot ? botChip(dmBot, dmBound, dmResults.get(dmBot.id), () => setDmBotId(null)) : null}
+                  <BotPicker
+                    trigger={plus(dmBot ? t('更换 Bot') : t('选择 Bot'))}
+                    bots={dmBots}
+                    isOn={(id) => dmBotId === id}
+                    onPick={(b, close) => {
+                      setDmBotId(b.id)
+                      close()
+                    }}
                   />
-                ) : null}
-                <BotPicker
-                  className="ng-add"
-                  trigger={
-                    <button type="button" className="ng-add__trigger">
-                      {dmBot ? t('更换 Bot…') : t('选择 Bot…')}
-                    </button>
-                  }
-                  bots={dmBots}
-                  isOn={(id) => dmBotId === id}
-                  onPick={(b, close) => {
-                    setDmBotId(b.id)
-                    close()
-                  }}
-                />
-              </GroupBox>
+                </div>
+              </Line>
               {!dmBots.length ? (
-                <p className="ng-hint">{t('还没有可用于私聊的 Bot，先新建或请同事共享一个 Bot')}</p>
+                <p className="ng-empty">{t('还没有可用于私聊的 Bot，先新建或请同事共享一个 Bot')}</p>
               ) : null}
-            </section>
+            </div>
 
-            {advanced(dmRepo, setDmRepoDraft, dmBot ? [dmBot.id] : [])}
+            {more(dmRepo, setDmRepoDraft, dmBot ? [dmBot.id] : [])}
           </>
         ) : (
           <TerminalFormBody form={terminal} />

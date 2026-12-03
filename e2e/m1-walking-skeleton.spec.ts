@@ -59,12 +59,12 @@ test('admin creates a member → member binds a machine, creates a bot and gets 
     await rail.getByRole('button', { name: /^消息/ }).click()
     await page.getByRole('button', { name: '发起会话', description: '发起会话' }).click()
     const dm = page.getByRole('dialog', { name: '发起会话' })
-    await dm.getByRole('button', { name: '添加 Bot…' }).click()
+    await dm.getByRole('tab', { name: '私聊' }).click()
+    await dm.getByRole('button', { name: '选择 Bot' }).click()
     await page
       .getByRole('dialog', { name: '添加 Bot' })
       .getByRole('menuitemcheckbox', { name: /小王的 Claude/ })
       .click()
-    await dm.getByRole('button', { name: '添加 Bot…' }).click()
     await dm.getByRole('button', { name: '开始私聊' }).click()
 
     // The bot starts on a managed directory; its owner moves it to a local one from the bot bar's menu.

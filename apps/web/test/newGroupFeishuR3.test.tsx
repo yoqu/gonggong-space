@@ -127,10 +127,10 @@ const bots = [
 ]
 
 async function pickBot(dialog: HTMLElement, name: RegExp) {
-  fireEvent.click(within(dialog).getByRole('button', { name: '添加 Bot…' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: '添加 Bot' }))
   const pick = await screen.findByRole('dialog', { name: '添加 Bot' })
   fireEvent.click(within(pick).getByRole('menuitemcheckbox', { name }))
-  fireEvent.click(within(dialog).getByRole('button', { name: '添加 Bot…' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: '添加 Bot' }))
 }
 
 function deferred<T>() {
@@ -153,7 +153,7 @@ afterEach(() => {
 })
 
 describe('NewGroupDialog · flat 3-way tabs, draft preservation, missing reason & close lock', () => {
-  it('keeps 建群 fields stable when picking 1 Bot, suggests 切到私聊 with Bot pre-selected, and creates cleanly', async () => {
+  it('keeps 建群 to name, bots and members when picking 1 Bot, folds the rest, and creates cleanly', async () => {
     const onClose = vi.fn()
     const calls = mockApi({
       'GET /auth/options': { registrationOpen: false, feishuLogin: false },
@@ -173,28 +173,15 @@ describe('NewGroupDialog · flat 3-way tabs, draft preservation, missing reason 
 
     await pickBot(dialog, /老李的 Codex/)
 
-    // 建群 stays stable: Name, Public switch, Members (including Bot owner), and 创建群 remain visible.
-    expect(within(dialog).getByLabelText('名称')).toBeTruthy()
-    expect(within(dialog).getByRole('switch', { name: '公开频道' })).toBeTruthy()
+    expect(within(dialog).getByLabelText('群名称')).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: '创建群' })).toBeTruthy()
-    expect(within(dialog).getByRole('heading', { name: '成员 · 2（Bot 主人自动加入）' })).toBeTruthy()
     const members = within(dialog).getByRole('group', { name: '成员' })
     expect(within(members).getByText('李建国')).toBeTruthy()
+    // No hint lines: neither a DM suggestion nor section counts.
+    expect(within(dialog).queryByText(/也可以直接发起私聊/)).toBeNull()
+    expect(within(dialog).queryByText(/成员 ·/)).toBeNull()
 
-    // Calm inline suggestion under Bot section switches to 私聊 with the Bot pre-selected.
-    expect(within(dialog).getByText('只有你和 老李的 Codex，也可以直接发起私聊')).toBeTruthy()
-    fireEvent.click(within(dialog).getByRole('button', { name: '切到私聊' }))
-    expect(within(dialog).getByRole('tab', { name: '私聊' }).getAttribute('aria-selected')).toBe('true')
-    expect(within(dialog).queryByLabelText('名称')).toBeNull()
-    expect(within(dialog).queryByRole('switch', { name: '公开频道' })).toBeNull()
-    expect(within(dialog).queryByRole('group', { name: '成员' })).toBeNull()
-    expect(within(dialog).getByText('老李的 Codex')).toBeTruthy()
-    expect(within(dialog).getByRole('button', { name: '开始私聊' }).hasAttribute('disabled')).toBe(false)
-
-    // Switching back to 建群 preserves the group draft and submits as a group.
-    fireEvent.click(within(dialog).getByRole('tab', { name: '建群' }))
-    expect(within(dialog).getByText('老李的 Codex')).toBeTruthy()
-    fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '共享协作' } })
+    fireEvent.change(within(dialog).getByLabelText('群名称'), { target: { value: '共享协作' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '创建群' }))
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
     expect(calls.find((c) => c.method === 'POST' && c.path === '/groups')?.body).toEqual({
@@ -235,12 +222,12 @@ describe('NewGroupDialog · flat 3-way tabs, draft preservation, missing reason 
       </MemoryRouter>,
     )
     const dialog = screen.getByRole('dialog', { name: '发起会话' })
-    fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '跨端联调' } })
+    fireEvent.change(within(dialog).getByLabelText('群名称'), { target: { value: '跨端联调' } })
     await pickBot(dialog, /小王的 Claude/)
 
     // Switch to 私聊 and select a Bot.
     fireEvent.click(within(dialog).getByRole('tab', { name: '私聊' }))
-    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Bot…' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Bot' }))
     const dmPick = await screen.findByRole('dialog', { name: '添加 Bot' })
     fireEvent.click(within(dmPick).getByRole('menuitemcheckbox', { name: /老李的 Codex/ }))
     expect(within(dialog).getByText('老李的 Codex')).toBeTruthy()
@@ -253,7 +240,7 @@ describe('NewGroupDialog · flat 3-way tabs, draft preservation, missing reason 
 
     // Switch back through 建群 -> 私聊 -> 新建终端: all drafts intact.
     fireEvent.click(within(dialog).getByRole('tab', { name: '建群' }))
-    expect((within(dialog).getByLabelText('名称') as HTMLInputElement).value).toBe('跨端联调')
+    expect((within(dialog).getByLabelText('群名称') as HTMLInputElement).value).toBe('跨端联调')
     expect(within(dialog).getByText('小王的 Claude')).toBeTruthy()
 
     fireEvent.click(within(dialog).getByRole('tab', { name: '私聊' }))
@@ -299,7 +286,7 @@ describe('NewGroupDialog · flat 3-way tabs, draft preservation, missing reason 
 
     // Back to 建群: Safari IME Enter (keyCode 229 / isComposing) does not submit.
     fireEvent.click(within(dialog).getByRole('tab', { name: '建群' }))
-    const nameInput = within(dialog).getByLabelText('名称')
+    const nameInput = within(dialog).getByLabelText('群名称')
     fireEvent.change(nameInput, { target: { value: '发版群' } })
     fireEvent.keyDown(nameInput, { key: 'Enter', keyCode: 229 })
     fireEvent.keyDown(nameInput, { key: 'Enter', isComposing: true })
@@ -314,53 +301,6 @@ describe('NewGroupDialog · flat 3-way tabs, draft preservation, missing reason 
 
     await act(async () => pending.resolve(group({ id: 'g8', name: '发版群' })))
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-  })
-
-  it('hides the DM suggestion once name, 公开频道 or 同时创建飞书群 is touched', async () => {
-    mockApi({
-      'GET /auth/options': { registrationOpen: false, feishuLogin: true },
-      'GET /users': users,
-      'GET /me/feishu': linkedIdentity,
-      'GET /bots/recent': [],
-    })
-
-    const first = render(
-      <MemoryRouter>
-        <NewGroupDialog me={me} onClose={() => {}} />
-      </MemoryRouter>,
-    )
-    const d1 = screen.getByRole('dialog', { name: '发起会话' })
-    const nameInput = within(d1).getByLabelText('名称') as HTMLInputElement
-    fireEvent.change(nameInput, { target: { value: '发版准备' } })
-    await pickBot(d1, /小王的 Claude/)
-    expect(nameInput.value).toBe('发版准备')
-    expect(within(d1).queryByText(/也可以直接发起私聊/)).toBeNull()
-    first.unmount()
-
-    const second = render(
-      <MemoryRouter>
-        <NewGroupDialog me={me} onClose={() => {}} />
-      </MemoryRouter>,
-    )
-    const d2 = screen.getByRole('dialog', { name: '发起会话' })
-    const pub = within(d2).getByRole('switch', { name: '公开频道' }) as HTMLInputElement
-    fireEvent.click(pub)
-    await pickBot(d2, /小王的 Claude/)
-    expect(pub.checked).toBe(true)
-    expect(within(d2).queryByText(/也可以直接发起私聊/)).toBeNull()
-    second.unmount()
-
-    render(
-      <MemoryRouter>
-        <NewGroupDialog me={me} onClose={() => {}} />
-      </MemoryRouter>,
-    )
-    const d3 = screen.getByRole('dialog', { name: '发起会话' })
-    const feishuSw = (await within(d3).findByRole('switch', { name: '同时创建飞书群' })) as HTMLInputElement
-    fireEvent.click(feishuSw)
-    await pickBot(d3, /小王的 Claude/)
-    expect(feishuSw.checked).toBe(true)
-    expect(within(d3).queryByText(/也可以直接发起私聊/)).toBeNull()
   })
 
   it('wires /users loading and error + retry into MemberPicker', async () => {
@@ -598,12 +538,10 @@ describe('Mobile 390px touch targets & narrow wrap CSS · R3A P1-5', () => {
       /@media \(pointer: coarse\) \{[\s\S]*?\.ui-dialog__actions \.ui-btn \{[^}]*min-height: 34px;/,
     )
     const chat = read('features/chat/chat.css')
-    expect(chat).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.ng-member \{[^}]*min-height: 28px;/)
+    expect(chat).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.ng-chip__face \{[^}]*height: 32px;/)
+    expect(chat).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.ng-plus \{[^}]*width: 32px;\s*height: 32px;/)
     expect(chat).toMatch(
-      /@media \(pointer: coarse\) \{[\s\S]*?\.ng-member--add \{[^}]*width: 32px;\s*height: 32px;/,
-    )
-    expect(chat).toMatch(
-      /@media \(pointer: coarse\) \{[\s\S]*?\.ng-member__x \{[^}]*min-width: 24px;\s*min-height: 24px;/,
+      /@media \(pointer: coarse\) \{[\s\S]*?\.ng-chip__x \{[^}]*width: 24px;\s*height: 24px;/,
     )
     expect(chat).toMatch(/@media \(max-width: 767px\) \{[\s\S]*?\.ng-foot \{[^}]*flex: 1 0 100%;/)
     expect(read('features/repos/repos.css')).toMatch(

@@ -18,7 +18,7 @@
 - 托管克隆带 `core.autocrlf=false`（`workspace.rs`）；每轮前不 fetch、不快进，只记录改动跟踪（`session.rs::pre_turn`）。
 - 默认工作区 `bots.default_workspace`，仅主人设，daemon 校验后才写（`PUT /api/bots/:id/default-workspace`）。
 - `joinWorkspace`：有仓库的群用托管克隆；无仓库群有默认目录则用（快照进 `cd_path`），否则直接用托管空目录（`adoptManaged`）；共享私聊一律独立托管（`workspaces/provision.ts`）。
-- 新建群/私聊（2026-12-03）：仓库与「禁止直推基准分支」收进折叠的「高级设置」；每个自己的 Bot 行可选工作目录。请求体 `workspaces: {botId: path|null}` 只收创建者本人的 Bot，列出的 Bot 不走入群确认：选了目录按默认工作区流程下发 `workspace.cd`（不可用回退托管），`null` 交给系统（有仓库直接托管克隆，无仓库用默认目录或托管空目录）；未列出的（他人的 Bot）照旧（`groups/create.ts`、`joinWorkspace` 的 `chosen`）。
+- 新建群/私聊（2026-12-03）：主体只有群名称、Bot、成员（标签列 + 小卡片），下方是「同时创建飞书群」（带飞书图标），公开频道、仓库与「禁止直推基准分支」收进折叠的「更多设置」（展开状态记在 `localStorage['gg.newGroup.more']`）；说明文字一律改成 ⓘ / 悬停提示。点自己 Bot 的卡片可选工作目录。请求体 `workspaces: {botId: path|null}` 只收创建者本人的 Bot，列出的 Bot 不走入群确认：选了目录按默认工作区流程下发 `workspace.cd`（不可用回退托管），`null` 交给系统（有仓库直接托管克隆，无仓库用默认目录或托管空目录）；未列出的（他人的 Bot）照旧（`groups/create.ts`、`joinWorkspace` 的 `chosen`）。
 - 本机目录只由主人显式选择（`/cd` 或选择器），`PUT /api/groups/:id/bots/:botId/workspace`（仅主人，`path=null` 即托管）；强制同步群只能托管。
 - `/cd @bot <路径>`：仅主人、仅分区群；路径指向某附加仓库的克隆（remote 一致）则改用该克隆，否则重绑主工作区（`commands/cd.ts`）；有主仓库时 daemon `check_cd` 要求 remote 一致。
 - 路径校验 `unusable`：绝对、存在、是目录，不是根、主目录或 `SYSTEM_DIRS`（`workspace.rs`）；目录浏览 `dir.list` 最多 500 项（`DIR_LIST_MAX`），`GET /api/machines/:id/dirs` 仅机器主人。

@@ -56,18 +56,18 @@ test('picks a recent repo and moves my bot to a local checkout', async ({ page }
     const dialog = page.getByRole('dialog', { name: '新建群' })
     // One Bot of mine alone would make it a DM.
     await dialog.getByRole('radio', { name: '群聊' }).click()
-    await dialog.getByRole('button', { name: '添加 Bot…' }).click()
+    await dialog.getByRole('button', { name: '添加 Bot' }).click()
     await page
       .getByRole('dialog', { name: '添加 Bot' })
       .getByRole('menuitemcheckbox', { name: new RegExp(botName) })
       .click()
-    await dialog.getByRole('button', { name: '添加 Bot…' }).click()
-    await dialog.getByRole('button', { name: '高级设置' }).click()
+    await dialog.getByRole('button', { name: '添加 Bot' }).click()
+    await dialog.getByRole('button', { name: '更多设置' }).click()
     await dialog.getByRole('button', { name: '仓库', exact: true }).click()
     const panel = page.getByRole('dialog', { name: '选择仓库' })
     await panel.getByRole('option', { name: /team\/remote/ }).click()
     await expect(dialog.getByLabel('名称')).toHaveValue('remote')
-    await expect(dialog.locator('.ng-botrow', { hasText: botName })).toContainText('可访问', {
+    await expect(dialog.locator('.ng-chip', { hasText: botName })).toContainText('可访问', {
       timeout: 60_000,
     })
     const created = page.waitForResponse(
