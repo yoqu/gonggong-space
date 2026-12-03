@@ -1,5 +1,4 @@
 import { LOGO_PATHS } from '../../../ui/brand'
-import { crowdSpots } from './crowd'
 import { drawFigure, drawGhostFigure, type Face, type FigureKind, type FigurePose } from './figure'
 import { LOOKS, perchHands } from './looks'
 import { type Spring, snap, spring, step, TUNE } from './spring'
@@ -459,18 +458,11 @@ export class StageEngine {
         snap(perched.size)
       }
     }
-    const crowd = crowdSpots(this.w, ground, k)
     order.forEach((a, i) => {
       a.slot = i
-      if (i >= slots) {
-        const spot = crowd[i - slots]
-        if (spot) [a.x.to, a.y.to, a.size.to] = [spot.x, spot.y, spot.size]
-        a.alpha.to = !spot ? 0 : this.focused ? 0.5 : 0.78
-        if (jump) for (const s of [a.x, a.y, a.size]) snap(s)
-        return
-      }
       const ring = Math.floor(i / 2)
       const side = i % 2 === 0 ? -1 : 1
+      const hidden = i >= slots
       const dx = (spread[ring] ?? 230) * Math.max(0.72, k)
       const isHero = a === hero
       const lead = isHero && this.focused
@@ -480,7 +472,7 @@ export class StageEngine {
       if (!jump && was !== 0 && was !== side && a.jy === 0) a.jv = 640
       a.y.to = ground - dx * dx * 0.00036 + (lead ? 4 : 0)
       a.size.to = (sizes[ring] ?? 30) * Math.max(0.82, k) * (a.hover ? 1.12 : lead ? 1.08 : 1)
-      a.alpha.to = this.focused && !isHero ? 0.7 : ring === 0 ? 1 : ring === 1 ? 0.92 : 0.82
+      a.alpha.to = hidden ? 0 : this.focused && !isHero ? 0.7 : ring === 0 ? 1 : ring === 1 ? 0.92 : 0.82
       if (jump) {
         snap(a.x)
         snap(a.y)

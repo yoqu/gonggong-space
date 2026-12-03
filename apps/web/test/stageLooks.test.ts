@@ -1,15 +1,7 @@
 import { AGENT_KINDS, AGENT_META } from '@gonggong/protocol'
 import { describe, expect, it } from 'vitest'
 import { ROLES } from '../src/features/bots/avatars'
-import { crowdSpots } from '../src/features/home/stage/crowd'
-import {
-  castOf,
-  chestPaths,
-  FIGURE_KINDS,
-  figureOfFace,
-  LOOKS,
-  perchHands,
-} from '../src/features/home/stage/looks'
+import { chestPaths, FIGURE_KINDS, figureOfFace, LOOKS, perchHands } from '../src/features/home/stage/looks'
 
 const PERSONAS = FIGURE_KINDS.filter((k) => k !== 'gong' && !(AGENT_KINDS as string[]).includes(k))
 
@@ -76,25 +68,5 @@ describe('stage looks (IP 2.0)', () => {
 
   it('leans 灰度 over the composer', () => {
     expect(LOOKS.compass.perch.tilt).toBeLessThan(0)
-  })
-
-  it('puts the whole cast on the stage: the bots first, then every other character once', () => {
-    const cast = castOf(['claude', 'claude', 'hammock'])
-    expect(cast.map((a) => a.kind).sort()).toEqual(
-      FIGURE_KINDS.filter((k) => k !== 'claude' && k !== 'hammock').sort(),
-    )
-    expect(cast.every((a) => !a.pickable)).toBe(true)
-  })
-
-  it('fits the 19 characters behind the front six on a wide stage, clear of the wordmark and the edges', () => {
-    const w = 760
-    const spots = crowdSpots(w, 182, 1)
-    expect(spots.length).toBeGreaterThanOrEqual(19)
-    for (const s of spots) {
-      expect(Math.abs(s.x - w / 2)).toBeGreaterThan(100)
-      expect(s.x - s.size / 2).toBeGreaterThanOrEqual(0)
-      expect(s.x + s.size / 2).toBeLessThanOrEqual(w)
-      expect(s.y - s.size * 1.6).toBeGreaterThan(0)
-    }
   })
 })
