@@ -10,7 +10,7 @@ import {
   TeamParamsTab,
   TeamReposTab,
 } from '../src/features/teams/TeamAdminTabs'
-import { TeamSettingsDialog } from '../src/features/teams/TeamSettingsDialog'
+import { TeamManage } from '../src/features/teams/TeamManagePage'
 import { apiError, mockApi } from './mockApi'
 
 const me: UserDto = {
@@ -110,7 +110,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
         <TeamParamsTab team={team} />
         <TeamOnboardingTab team={team} />
         <TeamReposTab team={team} />
-        <TeamGroupsTab team={team} onClose={() => {}} />
+        <TeamGroupsTab team={team} />
       </MemoryRouter>,
     )
 
@@ -136,7 +136,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
 
     render(
       <MemoryRouter>
-        <TeamSettingsDialog team={team} tab="onboarding" onClose={() => {}} />
+        <TeamManage team={team} tab="onboarding" onClose={() => {}} />
       </MemoryRouter>,
     )
 
@@ -151,7 +151,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
     expect(await screen.findByRole('alertdialog')).toBeTruthy()
   })
 
-  it('U-12: TeamMcpTab guards unsaved edits on tab switch in TeamSettingsDialog', async () => {
+  it('U-12: TeamMcpTab guards unsaved edits on tab switch in TeamManage', async () => {
     mockApi({
       'GET /teams/t1/mcp': [
         {
@@ -166,7 +166,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
 
     render(
       <MemoryRouter>
-        <TeamSettingsDialog team={team} tab="mcp" onClose={() => {}} />
+        <TeamManage team={team} tab="mcp" onClose={() => {}} />
       </MemoryRouter>,
     )
 
@@ -192,7 +192,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
     const Where = () => <span data-testid="where">{useLocation().pathname}</span>
     render(
       <MemoryRouter initialEntries={['/']}>
-        <TeamSettingsDialog team={team} tab="mcp" onClose={onClose} />
+        <TeamManage team={team} tab="mcp" onClose={onClose} />
         <Where />
       </MemoryRouter>,
     )
@@ -211,7 +211,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开市场' }))
     const alert2 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
     fireEvent.click(within(alert2).getByRole('button', { name: '放弃更改' }))
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
     expect(screen.getByTestId('where').textContent).toBe('/market')
   })
 })

@@ -39,7 +39,7 @@ import { InstalledSection, InstallList } from '../market/InstallList'
 import { MarketReviewList } from '../market/ReviewList'
 import { PluginLayerList } from '../plugins/PluginLayer'
 import { SecretLayerList } from '../secrets/SecretLayer'
-import { UsagePanel } from '../usage/UsagePage'
+import { UsageWorkspace } from '../usage/UsageWorkspace'
 import { teamsApi } from './store'
 import { TakeoverDialog } from './TakeoverDialog'
 import '../config/config.css'
@@ -384,7 +384,7 @@ export function TeamOnboardingTab({
 }
 
 /** 团队设置 · 群: every group of the team; admins open theirs, view or take over the others (plan D19). */
-export function TeamGroupsTab({ team, onClose }: { team: TeamDto; onClose: () => void }) {
+export function TeamGroupsTab({ team }: { team: TeamDto }) {
   const { data, error, loading, reload } = useGet<TeamGroupDto[]>(`/teams/${team.id}/groups`)
   const navigate = useNavigate()
   const [open, setOpen] = useState<TeamGroupDto | null>(null)
@@ -395,10 +395,7 @@ export function TeamGroupsTab({ team, onClose }: { team: TeamDto; onClose: () =>
     ) : (
       <Spinner />
     )
-  const go = (id: string) => {
-    onClose()
-    navigate(`/g/${id}`)
-  }
+  const go = (id: string) => navigate(`/g/${id}`)
   return (
     <>
       {data.length ? (
@@ -474,9 +471,9 @@ export function TeamConversationStatsTab({ team }: { team: TeamDto }) {
   return <ConversationStatsPanel base={`/teams/${team.id}/conversation-stats`} />
 }
 
-/** 团队设置 · 用量: every bot of the team, last 30 days. */
+/** 团队设置 · 用量: the admin console's analytics, scoped to every bot of the team. */
 export function TeamUsageTab({ team }: { team: TeamDto }) {
-  return <UsagePanel teamId={team.id} />
+  return <UsageWorkspace base={`/teams/${team.id}/usage`} showTeamFilter={false} />
 }
 
 /** 团队设置 · 审计: the team's own rows (audit_logs.team_id). */

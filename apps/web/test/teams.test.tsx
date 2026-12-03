@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { type Tenancy, useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
-import { TeamSettingsDialog } from '../src/features/teams/TeamSettingsDialog'
+import { TeamManage } from '../src/features/teams/TeamManagePage'
 import { mockCrop, uploadAvatar } from './crop'
 import { apiError, mockApi } from './mockApi'
 
@@ -162,8 +162,9 @@ describe('team switcher', () => {
     const view = renderAt('/')
     fireEvent.click(await screen.findByRole('button', { name: '切换团队，当前：支付组' }))
     fireEvent.click(within(screen.getByRole('menu')).getByText('邀请成员'))
-    const dialog = await screen.findByRole('dialog', { name: '邀请 · 支付组' })
-    expect(within(dialog).getByRole('button', { name: '生成并复制链接' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: '生成并复制链接' })).toBeTruthy()
+    expect(screen.getByTestId('where').textContent).toBe('/team/t1/invites')
+    expect(screen.getByRole('heading', { name: '邀请' })).toBeTruthy()
     view.unmount()
 
     signIn({ teams: [team({ role: 'member' })], singleTeamMode: false, canCreateTeam: false })
@@ -207,7 +208,7 @@ describe('team settings', () => {
   it('is read-only for members: no editing, no invites, no member actions', async () => {
     mockApi({ 'GET /teams/t1/members': members })
     signIn(null)
-    render(<TeamSettingsDialog team={team()} onClose={() => {}} />)
+    render(<TeamManage team={team()} onClose={() => {}} />)
     expect(screen.queryByRole('textbox', { name: '团队名称' })).toBeNull()
     expect(screen.queryByRole('button', { name: '邀请' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '成员' }))
@@ -220,7 +221,7 @@ describe('team settings', () => {
     const owners = (list: TeamMemberDto[]) => {
       mockApi({ 'GET /teams/t1/members': list })
       signIn(null)
-      return render(<TeamSettingsDialog team={team({ role: 'owner' })} onClose={() => {}} />)
+      return render(<TeamManage team={team({ role: 'owner' })} onClose={() => {}} />)
     }
     const asOwner = members.map((m) => ({
       ...m,
@@ -242,7 +243,7 @@ describe('team settings', () => {
   it('lets a member leave after confirming', async () => {
     mockApi({ 'GET /teams/t1/members': members })
     signIn(null)
-    render(<TeamSettingsDialog team={team()} onClose={() => {}} />)
+    render(<TeamManage team={team()} onClose={() => {}} />)
     expect(screen.queryByRole('button', { name: '归档' })).toBeNull()
     await waitFor(() =>
       expect((screen.getByRole('button', { name: '退出' }) as HTMLButtonElement).disabled).toBe(false),
@@ -271,7 +272,7 @@ describe('team settings', () => {
       },
     })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={() => {}} />)
+    render(<TeamManage team={team({ role: 'admin' })} onClose={() => {}} />)
     fireEvent.change(screen.getByRole('textbox', { name: '团队名称' }), { target: { value: '支付中台' } })
     const saveBtn = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement
     fireEvent.click(saveBtn)
@@ -305,7 +306,7 @@ describe('team settings', () => {
     })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
     const onClose = vi.fn()
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={onClose} />)
+    render(<TeamManage team={team({ role: 'admin' })} onClose={onClose} />)
 
     const input = screen.getByRole('textbox', { name: '团队名称' }) as HTMLInputElement
     fireEvent.change(input, { target: { value: '支付中台 A' } })
@@ -318,7 +319,7 @@ describe('team settings', () => {
     fireEvent.click(screen.getByRole('button', { name: '成员' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(screen.getByRole('textbox', { name: '团队名称' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+    fireEvent.click(screen.getByRole('button', { name: '返回消息' }))
     expect(onClose).not.toHaveBeenCalled()
     expect(screen.queryByRole('alertdialog')).toBeNull()
 
@@ -328,8 +329,8 @@ describe('team settings', () => {
     expect(input.value).toBe('支付中台 B')
     expect(saveBtn.disabled).toBe(false)
 
-    // Attempting to close now opens DiscardChangesDialog because B is still unsaved.
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+    // Attempting to leave now opens DiscardChangesDialog because B is still unsaved.
+    fireEvent.click(screen.getByRole('button', { name: '返回消息' }))
     expect(screen.getByRole('alertdialog', { name: '要放弃未保存的更改吗？' })).toBeTruthy()
   })
 
@@ -361,7 +362,7 @@ describe('team settings', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
 
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} tab="invites" onClose={() => {}} />)
+    render(<TeamManage team={team({ role: 'admin' })} tab="invites" onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '生成并复制链接' }))
     expect(await screen.findByText('http://10.0.0.5/join/ggi_failcopy')).toBeTruthy()
     expect(await screen.findByText('邀请链接已生成')).toBeTruthy()
@@ -379,16 +380,16 @@ describe('team settings', () => {
       'DELETE /teams/t1/avatar': team({ role: 'admin', avatar: null }),
     })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
-    const { rerender } = render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={() => {}} />)
+    const { rerender } = render(<TeamManage team={team({ role: 'admin' })} onClose={() => {}} />)
     expect(screen.getByRole('textbox', { name: '头像文字' })).toBeTruthy()
     mockCrop()
-    await uploadAvatar(screen.getByRole('dialog'))
+    await uploadAvatar(screen.getByRole('main'))
     expect((calls.find((c) => c.method === 'PUT')?.body as FormData | undefined)?.get('file')).toBeInstanceOf(
       Blob,
     )
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑头像' })).toBeNull())
 
-    rerender(<TeamSettingsDialog team={team({ role: 'admin', avatar: image })} onClose={() => {}} />)
+    rerender(<TeamManage team={team({ role: 'admin', avatar: image })} onClose={() => {}} />)
     expect(screen.queryByRole('textbox', { name: '头像文字' })).toBeNull()
     expect(screen.getAllByRole('img', { name: '支付组' })[0]?.querySelector('img')?.getAttribute('src')).toBe(
       image,
@@ -397,47 +398,42 @@ describe('team settings', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true))
   })
 
-  it('guards unsaved OverviewTab edits on backdrop click, tab switch, close button and Escape', async () => {
+  it('guards unsaved OverviewTab edits on tab switch and 返回消息', async () => {
     mockApi({ 'GET /teams/t1/members': members })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
 
     const onCloseClean = vi.fn()
-    const cleanView = render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={onCloseClean} />)
-    fireEvent.click(screen.getByTestId('dialog-overlay'))
+    const cleanView = render(<TeamManage team={team({ role: 'admin' })} onClose={onCloseClean} />)
+    fireEvent.click(screen.getByRole('button', { name: '返回消息' }))
     expect(onCloseClean).toHaveBeenCalledTimes(1)
     cleanView.unmount()
 
     const onClose = vi.fn()
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={onClose} />)
-    const dlg = screen.getByRole('dialog', { name: '概览 · 支付组' })
-    const nameInput = within(dlg).getByRole('textbox', { name: '团队名称' }) as HTMLInputElement
+    render(<TeamManage team={team({ role: 'admin' })} onClose={onClose} />)
+    expect(screen.getByRole('heading', { name: '概览' })).toBeTruthy()
+    const nameInput = screen.getByRole('textbox', { name: '团队名称' }) as HTMLInputElement
     fireEvent.change(nameInput, { target: { value: '未保存团队名' } })
 
-    // Backdrop click is blocked while dirty.
-    fireEvent.click(screen.getByTestId('dialog-overlay'))
-    expect(onClose).not.toHaveBeenCalled()
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-
     // Switching tabs opens DiscardChangesDialog; 继续编辑 keeps edits.
-    fireEvent.click(within(dlg).getByRole('button', { name: '成员' }))
+    fireEvent.click(screen.getByRole('button', { name: '成员' }))
     const alert1 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
     fireEvent.click(within(alert1).getByRole('button', { name: '继续编辑' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(nameInput.value).toBe('未保存团队名')
 
     // Confirming 放弃更改 switches to 成员 and clears dirty.
-    fireEvent.click(within(dlg).getByRole('button', { name: '成员' }))
+    fireEvent.click(screen.getByRole('button', { name: '成员' }))
     const alert2 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
     fireEvent.click(within(alert2).getByRole('button', { name: '放弃更改' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(screen.getByRole('dialog', { name: '成员 · 支付组' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '成员' })).toBeTruthy()
 
-    // Switching back to 概览 resets the input; editing and pressing Escape prompts before closing.
-    fireEvent.click(within(dlg).getByRole('button', { name: '概览' }))
-    const freshInput = within(dlg).getByRole('textbox', { name: '团队名称' }) as HTMLInputElement
+    // Switching back to 概览 resets the input; editing and leaving prompts first.
+    fireEvent.click(screen.getByRole('button', { name: '概览' }))
+    const freshInput = screen.getByRole('textbox', { name: '团队名称' }) as HTMLInputElement
     expect(freshInput.value).toBe('支付组')
     fireEvent.change(freshInput, { target: { value: '待放弃名称' } })
-    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '返回消息' }))
     const alert3 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
     expect(onClose).not.toHaveBeenCalled()
     fireEvent.click(within(alert3).getByRole('button', { name: '放弃更改' }))
@@ -451,23 +447,34 @@ describe('team management tabs', () => {
   it('are only for admins', () => {
     mockApi({ 'GET /teams/t1/members': members })
     signIn(null)
-    const { unmount } = render(<TeamSettingsDialog team={team()} onClose={() => {}} />)
+    const { unmount } = render(<TeamManage team={team()} onClose={() => {}} />)
     for (const name of TABS) expect(screen.queryByRole('button', { name })).toBeNull()
     unmount()
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={() => {}} />)
+    render(<TeamManage team={team({ role: 'admin' })} onClose={() => {}} />)
     for (const name of TABS) expect(screen.getByRole('button', { name })).toBeTruthy()
   })
 
   it('shows the team its own conversation stats', async () => {
     const calls = mockApi({ 'GET /teams/t1/conversation-stats?by=conversation&days=30': [] })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={() => {}} />)
+    render(<TeamManage team={team({ role: 'admin' })} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '会话统计' }))
     expect(await screen.findByText('近 30 天没有会话')).toBeTruthy()
     expect(calls.some((c) => c.path.startsWith('/teams/t1/conversation-stats/overview?days=30&tz='))).toBe(
       true,
     )
     expect(screen.queryByRole('tab', { name: '按团队' })).toBeNull()
+  })
+
+  it('shows the admin console usage analytics, scoped to the team', async () => {
+    const calls = mockApi({})
+    signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
+    render(<TeamManage team={team({ role: 'admin' })} tab="usage" onClose={() => {}} />)
+    expect(screen.getByRole('tab', { name: '运行明细' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '会话洞察' })).toBeTruthy()
+    await waitFor(() => expect(calls.some((c) => c.path.startsWith('/teams/t1/usage/overview?'))).toBe(true))
+    expect(calls.some((c) => c.path.startsWith('/teams/t1/usage/facets?'))).toBe(true)
+    expect(calls.some((c) => c.path.includes('/admin/'))).toBe(false)
   })
 
   it('overrides params with the platform value as placeholder, and can inherit again', async () => {
@@ -488,7 +495,7 @@ describe('team management tabs', () => {
       'PATCH /teams/t1': () => team({ role: 'admin' }),
     })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={() => {}} />)
+    render(<TeamManage team={team({ role: 'admin' })} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '参数' }))
     const context = (await screen.findByLabelText(
       '每轮随消息附带的群聊上下文（token 上限）',
@@ -521,7 +528,7 @@ describe('team management tabs', () => {
       'PATCH /teams/t1': () => team({ role: 'admin' }),
     })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={() => {}} />)
+    render(<TeamManage team={team({ role: 'admin' })} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '参数' }))
     const hops = await screen.findByLabelText('接力链长上限 · 群默认')
     fireEvent.change(hops, { target: { value: '45' } })
@@ -550,7 +557,7 @@ describe('team management tabs', () => {
       'PATCH /teams/t1': () => team({ role: 'admin' }),
     })
     signIn({ teams: [team({ role: 'admin' })], singleTeamMode: false, canCreateTeam: false })
-    render(<TeamSettingsDialog team={team({ role: 'admin' })} onClose={() => {}} />)
+    render(<TeamManage team={team({ role: 'admin' })} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '参数' }))
     const context = await screen.findByLabelText('每轮随消息附带的群聊上下文（token 上限）')
     fireEvent.change(context, { target: { value: '4000' } })
@@ -572,7 +579,7 @@ describe('team management tabs', () => {
     const onClose = vi.fn()
     render(
       <MemoryRouter>
-        <TeamSettingsDialog team={team({ role: 'admin' })} onClose={onClose} />
+        <TeamManage team={team({ role: 'admin' })} onClose={onClose} />
         <Where />
       </MemoryRouter>,
     )
@@ -591,13 +598,12 @@ describe('team management tabs', () => {
     expect(screen.getByTestId('where').textContent).toBe('/g/g2')
     fireEvent.click(screen.getByRole('button', { name: '查看' }))
     expect(screen.getByTestId('where').textContent).toBe('/g/g1')
-    expect(onClose).toHaveBeenCalledTimes(2)
 
     fireEvent.click(screen.getByRole('button', { name: '进群并成为管理员' }))
     const confirm = await screen.findByRole('alertdialog')
     fireEvent.click(within(confirm).getByRole('button', { name: '进群并成为管理员' }))
     await waitFor(() => expect(calls.some((c) => c.path === '/teams/t1/groups/g1/takeover')).toBe(true))
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(3))
+    expect(onClose).not.toHaveBeenCalled()
     expect(useWorkspace.getState().groups.map((g) => g.id)).toEqual(['g1'])
   })
 
@@ -613,7 +619,7 @@ describe('team management tabs', () => {
       ],
       'PATCH /teams/t1/mcp/m1': (b: unknown) => b,
     })
-    render(<TeamSettingsDialog team={team({ role: 'owner' })} onClose={() => {}} />)
+    render(<TeamManage team={team({ role: 'owner' })} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '插件与能力' }))
     fireEvent.click(screen.getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }))
     expect(await screen.findByText('wiki')).toBeTruthy()
@@ -634,10 +640,11 @@ describe('single-team mode', () => {
     expect(screen.queryByRole('button', { name: /切换团队/ })).toBeNull()
     fireEvent.click(screen.getAllByRole('button', { name: '账户菜单' })[0] as HTMLElement)
     fireEvent.click(within(screen.getByRole('menu')).getByText('团队设置'))
-    const dialog = await screen.findByRole('dialog', { name: '概览 · 支付组' })
-    expect(within(dialog).getByRole('button', { name: '插件与能力' })).toBeTruthy()
-    expect(within(dialog).getByRole('button', { name: '凭据与授权' })).toBeTruthy()
-    expect(within(dialog).queryByText('新建团队')).toBeNull()
+    const nav = await screen.findByRole('navigation', { name: '团队设置' })
+    expect(screen.getByTestId('where').textContent).toBe('/team/t1/overview')
+    expect(within(nav).getByRole('button', { name: '插件与能力' })).toBeTruthy()
+    expect(within(nav).getByRole('button', { name: '凭据与授权' })).toBeTruthy()
+    expect(screen.queryByText('新建团队')).toBeNull()
   })
 
   it('offers admins 邀请成员 in the account menu', async () => {
@@ -646,7 +653,8 @@ describe('single-team mode', () => {
     renderAt('/')
     fireEvent.click((await screen.findAllByRole('button', { name: '账户菜单' }))[0] as HTMLElement)
     fireEvent.click(within(screen.getByRole('menu')).getByText('邀请成员'))
-    expect(await screen.findByRole('dialog', { name: '邀请 · 支付组' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: '生成并复制链接' })).toBeTruthy()
+    expect(screen.getByTestId('where').textContent).toBe('/team/t1/invites')
   })
 
   it('has no 团队设置 entry outside single-team mode (the switcher has it)', async () => {

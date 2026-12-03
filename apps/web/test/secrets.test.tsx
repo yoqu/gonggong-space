@@ -20,7 +20,7 @@ import { SecretCard } from '../src/features/secrets/SecretCard'
 import { SecretLayerList } from '../src/features/secrets/SecretLayer'
 import { SecretRequestPage } from '../src/features/secrets/SecretRequestPage'
 import { SettingsDialog } from '../src/features/settings/SettingsDialog'
-import { TeamSettingsDialog } from '../src/features/teams/TeamSettingsDialog'
+import { TeamManage } from '../src/features/teams/TeamManagePage'
 import { apiError, mockApi } from './mockApi'
 
 const me: UserDto = {
@@ -113,7 +113,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('团队设置 · 密钥', () => {
   it('lists definitions with mode, bots, the value state and who filled their own, never a value', async () => {
     mockApi({ 'GET /teams/t1/members': [], 'GET /teams/t1/secrets': [secret(), personal] })
-    render(<TeamSettingsDialog team={team} tab="secrets" onClose={() => {}} />)
+    render(<TeamManage team={team} tab="secrets" onClose={() => {}} />)
     await screen.findByText('FEISHU_DEVOPS_TOKEN')
     const shared = row('FEISHU_DEVOPS_TOKEN').textContent
     expect(shared).toContain('统一值')
@@ -133,7 +133,7 @@ describe('团队设置 · 密钥', () => {
       'GET /teams/t1/secrets': [],
       'POST /teams/t1/secrets': (b: unknown) => secret(b as Partial<SecretDto>),
     })
-    render(<TeamSettingsDialog team={team} tab="secrets" onClose={() => {}} />)
+    render(<TeamManage team={team} tab="secrets" onClose={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: '新建密钥…' }))
     const dialog = await screen.findByRole('dialog', { name: '新建密钥' })
     fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: 'github-token' } })
@@ -181,7 +181,7 @@ describe('团队设置 · 密钥', () => {
       'PATCH /secrets/s1': (b: unknown) => secret(b as Partial<SecretDto>),
       'DELETE /secrets/s1': undefined,
     })
-    render(<TeamSettingsDialog team={team} tab="secrets" onClose={() => {}} />)
+    render(<TeamManage team={team} tab="secrets" onClose={() => {}} />)
     await screen.findByText('FEISHU_DEVOPS_TOKEN')
     const manage = () => {
       fireEvent.click(screen.getByRole('button', { name: '管理 FEISHU_DEVOPS_TOKEN' }))
@@ -218,7 +218,7 @@ describe('团队设置 · 密钥', () => {
 
   it('is not offered to plain members', () => {
     mockApi({ 'GET /teams/t1/members': [] })
-    render(<TeamSettingsDialog team={{ ...team, role: 'member' }} onClose={() => {}} />)
+    render(<TeamManage team={{ ...team, role: 'member' }} onClose={() => {}} />)
     expect(screen.queryByRole('button', { name: '密钥' })).toBeNull()
   })
 })

@@ -1,12 +1,10 @@
-import { type FormEvent, Suspense, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/api'
-import { storedTeam } from '../../lib/team'
 import { Alert, Badge, Dialog, Icon, MenuButton, type MenuItem, Presence, TextField } from '../../ui'
-import { TeamSettingsDialog } from './lazy'
-import { switchTeam, teamsApi, tokenOf } from './store'
+import { openTeamOf, switchTeam, teamManagePath, teamsApi, tokenOf } from './store'
 import { TeamAvatar } from './TeamAvatar'
 import './teams.css'
 
@@ -15,10 +13,11 @@ export const useMultiTeam = () => useSession((s) => !!s.tenancy && !s.tenancy.si
 
 export function TeamSwitcher({ redirectPath = '/' }: { redirectPath?: string } = {}) {
   const tenancy = useSession((s) => s.tenancy)
-  const [open, setOpen] = useState<'settings' | 'invite' | 'new' | 'join' | null>(null)
+  const [open, setOpen] = useState<'new' | 'join' | null>(null)
+  const navigate = useNavigate()
   if (!tenancy || tenancy.singleTeamMode) return null
   const { teams } = tenancy
-  const current = teams.find((x) => x.id === storedTeam()) ?? teams[0]
+  const current = openTeamOf(teams)
   if (!current) return null
   const othersUnread = teams.some((x) => x.id !== current.id && x.unread > 0)
   const items: MenuItem[] = [
@@ -43,7 +42,9 @@ export function TeamSwitcher({ redirectPath = '/' }: { redirectPath?: string } =
     if (value.startsWith('team:')) {
       const id = value.slice(5)
       if (id !== current.id) switchTeam(id, redirectPath)
-    } else setOpen(value as 'settings' | 'invite' | 'new' | 'join')
+    } else if (value === 'settings' || value === 'invite')
+      navigate(teamManagePath(current.id, value === 'invite' ? 'invites' : 'overview'))
+    else setOpen(value as 'new' | 'join')
   }
   return (
     <>
@@ -60,15 +61,7 @@ export function TeamSwitcher({ redirectPath = '/' }: { redirectPath?: string } =
         <Icon name="chevron-updown" size={12} />
       </MenuButton>
       <Presence>
-        {open === 'settings' || open === 'invite' ? (
-          <Suspense fallback={null}>
-            <TeamSettingsDialog
-              team={current}
-              tab={open === 'invite' ? 'invites' : 'overview'}
-              onClose={() => setOpen(null)}
-            />
-          </Suspense>
-        ) : open === 'new' ? (
+        {open === 'new' ? (
           <NewTeamSheet onClose={() => setOpen(null)} />
         ) : open === 'join' ? (
           <JoinTeamSheet onClose={() => setOpen(null)} />

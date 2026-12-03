@@ -29,7 +29,15 @@ import { exportUsage } from './export.js'
 import { getHeatmap } from './heatmap.js'
 import { getInsights } from './insights.js'
 import { getPricingStatus, syncPricingOrFail } from './pricing-sync.js'
-import { addDays, DAY_MS, dayIn, platformUsageScope, type ScopedFn, usageScope } from './query.js'
+import {
+  addDays,
+  DAY_MS,
+  dayIn,
+  platformUsageScope,
+  type ScopedFn,
+  teamUsageScope,
+  usageScope,
+} from './query.js'
 import { getRuns } from './runs.js'
 
 const DIMENSIONS = {
@@ -71,6 +79,7 @@ export function usageRoutes(ctx: Ctx) {
     for (const [base, scoped] of [
       ['/api/usage', usageScope],
       ['/api/admin/usage', platformUsageScope],
+      ['/api/teams/:teamId/usage', teamUsageScope],
     ] as const)
       register(app, base, scoped)
 

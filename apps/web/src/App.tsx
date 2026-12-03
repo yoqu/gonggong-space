@@ -11,6 +11,7 @@ const LoginPage = named(() => import('./features/auth/LoginPage'), 'LoginPage')
 const RegisterPage = named(() => import('./features/auth/RegisterPage'), 'RegisterPage')
 const FeishuChoosePage = named(() => import('./features/feishu/FeishuChoosePage'), 'FeishuChoosePage')
 const JoinPage = named(() => import('./features/teams/JoinPage'), 'JoinPage')
+const TeamManagePage = named(() => import('./features/teams/TeamManagePage'), 'TeamManagePage')
 const WelcomePage = named(() => import('./features/teams/WelcomePage'), 'WelcomePage')
 const SecretRequestPage = named(() => import('./features/secrets/SecretRequestPage'), 'SecretRequestPage')
 const LinkRequestPage = named(() => import('./features/machines/LinkRequestPage'), 'LinkRequestPage')
@@ -58,6 +59,7 @@ export function App() {
             <Route path="t/:spaceId" element={<ChatPage />} />
             <Route path="*" element={<ChatPage notFound />} />
           </Route>
+          <Route path="team/:teamId/:tab?" element={later(<TeamManagePage />)} />
           <Route path="admin/*" element={later(<AdminRoutes />)} />
         </Route>
       </Routes>

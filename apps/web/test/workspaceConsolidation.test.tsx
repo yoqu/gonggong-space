@@ -22,7 +22,7 @@ import { useConnectorStore } from '../src/features/connectors/store'
 import { GroupSettingsDialog } from '../src/features/groups/GroupSettingsDialog'
 import { MachinePage } from '../src/features/machines/MachinePage'
 import { usePluginStore } from '../src/features/plugins/store'
-import { TeamSettingsDialog } from '../src/features/teams/TeamSettingsDialog'
+import { TeamManage } from '../src/features/teams/TeamManagePage'
 import { realtime } from '../src/lib/realtime'
 import { Toaster } from '../src/ui'
 import { mockApi } from './mockApi'
@@ -452,7 +452,7 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
     expect(await screen.findByRole('dialog', { name: '配置密钥' })).toBeTruthy()
   })
 
-  it('consolidates TeamSettingsDialog into 插件与能力 + 凭据与授权 with collapsed developer config', async () => {
+  it('consolidates TeamManage into 插件与能力 + 凭据与授权 with collapsed developer config', async () => {
     mockApi({
       'GET /teams/t1/members': [],
       'GET /teams/t1/installs': [],
@@ -469,7 +469,7 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
     })
     render(
       <MemoryRouter>
-        <TeamSettingsDialog team={team} onClose={() => {}} />
+        <TeamManage team={team} onClose={() => {}} />
       </MemoryRouter>,
     )
     expect(screen.queryByRole('button', { name: 'MCP' })).toBeNull()

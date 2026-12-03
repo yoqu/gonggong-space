@@ -14,7 +14,7 @@ import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { useGuide } from '../src/features/onboarding/store'
 import { UserGuide } from '../src/features/onboarding/UserGuide'
-import { TeamSettingsDialog } from '../src/features/teams/TeamSettingsDialog'
+import { TeamManage } from '../src/features/teams/TeamManagePage'
 import { useToasts } from '../src/ui'
 import { apiError, mockApi } from './mockApi'
 
@@ -154,7 +154,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('TeamSettingsDialog › InvitesTab UX', () => {
+describe('TeamManage › InvitesTab UX', () => {
   it('shows a spinner while loading and an error Alert with retry on failure', async () => {
     let fail = true
     let finish = () => {}
@@ -171,7 +171,7 @@ describe('TeamSettingsDialog › InvitesTab UX', () => {
       },
     })
 
-    const { container } = render(<TeamSettingsDialog team={team()} tab="invites" onClose={() => {}} />)
+    const { container } = render(<TeamManage team={team()} tab="invites" onClose={() => {}} />)
     await waitFor(() => expect(container.ownerDocument.querySelector('.team-invites__loading')).toBeTruthy())
 
     finish()
@@ -186,10 +186,10 @@ describe('TeamSettingsDialog › InvitesTab UX', () => {
   })
 })
 
-describe('TeamSettingsDialog › OverviewTab, MembersTab & unsaved changes', () => {
+describe('TeamManage › OverviewTab, MembersTab & unsaved changes', () => {
   it('switches tab after confirming discard', async () => {
     mockApi({ 'GET /teams/t1/members': members })
-    render(<TeamSettingsDialog team={team()} onClose={() => {}} />)
+    render(<TeamManage team={team()} onClose={() => {}} />)
 
     fireEvent.change(screen.getByRole('textbox', { name: '团队名称' }), { target: { value: '支付平台' } })
     fireEvent.click(screen.getByRole('button', { name: '成员' }))
@@ -209,7 +209,7 @@ describe('TeamSettingsDialog › OverviewTab, MembersTab & unsaved changes', () 
         return team({ name: body.name })
       },
     })
-    render(<TeamSettingsDialog team={team()} onClose={() => {}} />)
+    render(<TeamManage team={team()} onClose={() => {}} />)
 
     fireEvent.change(screen.getByRole('textbox', { name: '团队名称' }), { target: { value: '支付中台' } })
     const saveBtn = screen.getByRole('button', { name: '保存' })
@@ -252,7 +252,7 @@ describe('TeamSettingsDialog › OverviewTab, MembersTab & unsaved changes', () 
       },
     })
 
-    render(<TeamSettingsDialog team={team()} tab="members" onClose={() => {}} />)
+    render(<TeamManage team={team()} tab="members" onClose={() => {}} />)
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('成员加载失败')).toBeTruthy()
 

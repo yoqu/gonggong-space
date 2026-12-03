@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { Icon, Logo, TableCardsOnNarrow, Toaster } from '../../ui'
 import '../../ui/sidebar.css'
 import { ADMIN_NAV } from './nav'
+import { useActiveNavScroll } from './useActiveNavScroll'
 import './admin.css'
 
 /** 管理后台 shell: a flush Pane sidebar with settings-style tile icons (under 768px a scrolling tab row after a fixed 返回消息) beside the page. Members manage their own bots and machines in the chat UI. */
@@ -12,26 +13,7 @@ export function AdminLayout() {
   const user = useSession((s) => s.user)
   const { pathname } = useLocation()
   const scrollRef = useRef<HTMLDivElement>(null)
-  // On phones the menu is a horizontal scroll strip beside 返回消息: center the active route pill into view after layout.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll active nav item on route changes
-  useEffect(() => {
-    const scrollActive = () => {
-      const nav = scrollRef.current
-      const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
-      if (!nav || !active) return
-      if (nav.scrollWidth > nav.clientWidth && typeof nav.scrollTo === 'function') {
-        const left = Math.max(0, active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2)
-        nav.scrollTo({ left, behavior: 'instant' })
-      } else {
-        active.scrollIntoView?.({ block: 'nearest', inline: 'center' })
-      }
-    }
-    scrollActive()
-    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(scrollActive) : 0
-    return () => {
-      if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
-    }
-  }, [pathname])
+  useActiveNavScroll(scrollRef, pathname)
   if (user?.role !== 'sysadmin') return <Navigate to="/" replace />
   return (
     <div className="admin">

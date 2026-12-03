@@ -40,7 +40,7 @@ it('keeps the English dictionary and conditionally shown UI out of the first loa
     '/SearchOverlay.tsx',
     '/SettingsDialog.tsx',
     '/GroupSettingsDialog.tsx',
-    '/TeamSettingsDialog.tsx',
+    '/TeamManagePage.tsx',
     '/UsagePage.tsx',
     '/CreationSheet.tsx',
     '/PluginLayer.tsx',

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { InstallList } from '../src/features/market/InstallList'
 import { SettingsDialog } from '../src/features/settings/SettingsDialog'
-import { TeamSettingsDialog } from '../src/features/teams/TeamSettingsDialog'
+import { TeamManage } from '../src/features/teams/TeamManagePage'
 import { apiError, mockApi } from './mockApi'
 
 const listing = (o: Partial<ListingSummary> = {}): ListingSummary => ({
@@ -397,7 +397,7 @@ describe('team settings · repos', () => {
   it('lists the team repos and opens one repo installs', async () => {
     mockApi({ 'GET /teams/t1/repos': [repo], 'GET /teams/t1/repos/r1/installs': installs })
     useSession.setState({ status: 'ready' })
-    render(<TeamSettingsDialog team={team} onClose={() => {}} />)
+    render(<TeamManage team={team} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '仓库' }))
     fireEvent.click(await screen.findByRole('button', { name: '展开 core' }))
     expect(await screen.findByText('review-pr')).toBeTruthy()
@@ -405,7 +405,7 @@ describe('team settings · repos', () => {
 
   it('lists the team pending reviews under 待审核', async () => {
     const calls = mockApi({ 'GET /market/reviews?teamId=t1': [] })
-    render(<TeamSettingsDialog team={team} onClose={() => {}} />)
+    render(<TeamManage team={team} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '待审核' }))
     expect(await screen.findByText('没有待审核的版本')).toBeTruthy()
     expect(calls.some((c) => c.path === '/market/reviews?teamId=t1')).toBe(true)
@@ -416,7 +416,7 @@ describe('team settings · repos', () => {
     const onClose = vi.fn()
     render(
       <MemoryRouter initialEntries={['/']}>
-        <TeamSettingsDialog team={team} onClose={onClose} />
+        <TeamManage team={team} onClose={onClose} />
         <Where />
       </MemoryRouter>,
     )
@@ -425,7 +425,7 @@ describe('team settings · repos', () => {
     expect(await screen.findByText('review-pr')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '打开市场' }))
     expect(screen.getByTestId('where').textContent).toBe('/market')
-    expect(onClose).toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })
 
@@ -469,7 +469,7 @@ describe('team settings · a member', () => {
       createdAt: '2026-01-01T00:00:00Z',
       unread: 0,
     }
-    render(<TeamSettingsDialog team={team} onClose={() => {}} />)
+    render(<TeamManage team={team} onClose={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: '插件与能力' }))
     expect(await screen.findByText('review-pr')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /开发者高级配置（只读）/ }))

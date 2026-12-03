@@ -44,6 +44,26 @@ export const ROLE_LABEL: Record<TeamRole, string> = {
   member: t('成员#role'),
 }
 
+export type TeamManageTab =
+  | 'overview'
+  | 'members'
+  | 'invites'
+  | 'plugins'
+  | 'mcp'
+  | 'skill'
+  | 'repos'
+  | 'reviews'
+  | 'secrets'
+  | 'params'
+  | 'groups'
+  | 'onboarding'
+  | 'conversations'
+  | 'usage'
+  | 'audit'
+
+/** 团队设置 is a page of its own: `/team/:teamId/:tab`. */
+export const teamManagePath = (teamId: string, tab: TeamManageTab = 'overview') => `/team/${teamId}/${tab}`
+
 export const inviteLink = (token: string) => `${location.origin}/join/${token}`
 
 /** The invite token in a pasted /join link, or the pasted token itself. */
@@ -57,6 +77,9 @@ function upsertTeam(team: TeamDto) {
     )
   return team
 }
+
+/** The open team: the stored pick, else the first (the server's default for requests without a team header). */
+export const openTeamOf = (teams: TeamDto[]) => teams.find((x) => x.id === storedTeam()) ?? teams[0]
 
 /** Team-scoped state lives in many stores, so switching reloads the app in the picked team. */
 export function switchTeam(id: string, path = '/') {

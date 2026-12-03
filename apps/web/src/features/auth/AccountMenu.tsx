@@ -1,5 +1,6 @@
 import type { UserDto } from '@gonggong/protocol'
 import { Suspense, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { becomeBuilder, useIsBuilder } from '../../app/builder'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
@@ -11,7 +12,7 @@ import { BindMachineDialog } from '../machines/lazy'
 import { PAUSE_CHOICES, PauseDialog, pause, resume, usePausedUntil } from '../notifications/dnd'
 import { useGuide } from '../onboarding/store'
 import { useSettings } from '../settings/store'
-import { TeamSettingsDialog } from '../teams/lazy'
+import { teamManagePath } from '../teams/store'
 import { logout } from './logout'
 import './account-menu.css'
 
@@ -35,7 +36,8 @@ export function AccountMenu({
   const user = useSession((s) => s.user)
   // Single-team mode has no team switcher, so 团队设置 lives here (plan D11).
   const soleTeam = useSession((s) => (s.tenancy?.singleTeamMode ? s.tenancy.teams[0] : undefined))
-  const [dialog, setDialog] = useState<'bind' | 'usage' | 'team' | 'invite' | 'pause' | null>(null)
+  const [dialog, setDialog] = useState<'bind' | 'usage' | 'pause' | null>(null)
+  const navigate = useNavigate()
   /** 新建 Bot on the machine just bound from 绑定新机器. */
   const [newBotOn, setNewBotOn] = useState<string | null>(null)
   const openSettings = useSettings((s) => s.open)
@@ -99,7 +101,9 @@ export function AccountMenu({
     else if (value === 'build') {
       becomeBuilder()
       setDialog('bind')
-    } else setDialog(value as 'bind' | 'usage' | 'team' | 'invite')
+    } else if ((value === 'team' || value === 'invite') && soleTeam)
+      navigate(teamManagePath(soleTeam.id, value === 'invite' ? 'invites' : 'overview'))
+    else setDialog(value as 'bind' | 'usage')
   }
 
   return (
@@ -137,14 +141,6 @@ export function AccountMenu({
           </Suspense>
         ) : dialog === 'pause' ? (
           <PauseDialog onClose={() => setDialog(null)} />
-        ) : (dialog === 'team' || dialog === 'invite') && soleTeam ? (
-          <Suspense fallback={null}>
-            <TeamSettingsDialog
-              team={soleTeam}
-              tab={dialog === 'invite' ? 'invites' : 'overview'}
-              onClose={() => setDialog(null)}
-            />
-          </Suspense>
         ) : null}
       </Presence>
       <Presence>

@@ -80,6 +80,22 @@ export async function platformUsageScope(
   )
 }
 
+/** 团队管理 · 用量: the whole team for its admins; the path's team wins over any `teamId` query. */
+export async function teamUsageScope(
+  ctx: Ctx,
+  req: FastifyRequest,
+  q: { botId?: string; teamId?: string },
+  opts: { forFacets?: boolean } = {},
+) {
+  const me = await requireUser(ctx, req)
+  const { teamId } = req.params as { teamId: string }
+  const { team } = await requireTeam(ctx, me.id, teamId, 'admin')
+  return and(
+    eq(bots.teamId, team.id),
+    !opts.forFacets && q.botId ? eq(runs.botId, idParam(q.botId, 'Bot 不存在')) : undefined,
+  )
+}
+
 /** YYYY-MM-DD of `at` in `timeZone`. */
 export const dayIn = (at: Date, timeZone: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)

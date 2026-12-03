@@ -1,6 +1,6 @@
 import type { TeamDto, TeamInviteDto, TeamMemberDto, TeamRole } from '@gonggong/protocol'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { useInRouterContext } from 'react-router'
+import { Navigate, useInRouterContext, useLocation, useNavigate, useParams } from 'react-router'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { copyText, copyWithToast } from '../../lib/clipboard'
@@ -15,7 +15,6 @@ import {
   AvatarEditor,
   Button,
   ConfirmActionDialog,
-  Dialog,
   DiscardChangesDialog,
   Disclosure,
   GroupBox,
@@ -28,11 +27,21 @@ import {
   Spinner,
   Tag,
   TextField,
+  Toaster,
+  Toolbar,
   toast,
 } from '../../ui'
 import { SkillLayerList, SkillLayerView } from '../config/SkillLayer'
 import { InstallList } from '../market/InstallList'
-import { inviteLink, ROLE_LABEL, teamsApi } from './store'
+import {
+  inviteLink,
+  openTeamOf,
+  ROLE_LABEL,
+  switchTeam,
+  type TeamManageTab,
+  teamManagePath,
+  teamsApi,
+} from './store'
 import {
   TeamAuditTab,
   TeamConversationStatsTab,
@@ -47,38 +56,57 @@ import {
   TeamUsageTab,
 } from './TeamAdminTabs'
 import { TeamAvatar, teamImage } from './TeamAvatar'
+import '../admin/admin.css'
+import { useActiveNavScroll } from '../admin/useActiveNavScroll'
 import '../groups/groups.css'
 import './teams.css'
 
-type ActiveTab =
-  | 'overview'
-  | 'members'
-  | 'invites'
-  | 'plugins'
-  | 'repos'
-  | 'reviews'
-  | 'secrets'
-  | 'params'
-  | 'groups'
-  | 'onboarding'
-  | 'conversations'
-  | 'usage'
-  | 'audit'
-
-type Tab = ActiveTab | 'mcp' | 'skill'
+type ActiveTab = Exclude<TeamManageTab, 'mcp' | 'skill'>
 
 type PendingAction = { kind: 'close' } | { kind: 'tab'; tab: ActiveTab } | { kind: 'leave'; go: () => void }
 
-const normalizeTeamTab = (x: Tab): ActiveTab => (x === 'mcp' || x === 'skill' ? 'plugins' : x)
+type Item = { value: ActiveTab; label: string; icon: IconName; color: string; body: ReactNode }
+
+const normalizeTeamTab = (x: TeamManageTab): ActiveTab => (x === 'mcp' || x === 'skill' ? 'plugins' : x)
+/** Analytics read better at full width; forms and lists keep a readable measure. */
+const WIDE: ReadonlySet<ActiveTab> = new Set(['usage', 'conversations', 'audit'])
+
+/** `/team/:teamId/:tab`: a team I belong to, opened in that team (team-scoped stores reload on switch). */
+export function TeamManagePage() {
+  const { teamId = '', tab = 'overview' } = useParams()
+  const teams = useSession((s) => s.tenancy?.teams)
+  const team = teams?.find((x) => x.id === teamId)
+  const navigate = useNavigate()
+  const location = useLocation()
+  const elsewhere = !!team && team.id !== openTeamOf(teams ?? [])?.id
+  useEffect(() => {
+    if (elsewhere) switchTeam(teamId, location.pathname)
+  }, [elsewhere, teamId, location.pathname])
+  if (!team) return <Navigate to="/" replace />
+  if (elsewhere) return null
+  return (
+    <>
+      <TeamManage
+        team={team}
+        tab={tab as TeamManageTab}
+        onTabChange={(next) => navigate(teamManagePath(team.id, next), { replace: true })}
+        onClose={() => (location.key === 'default' ? navigate('/') : navigate(-1))}
+      />
+      <Toaster />
+    </>
+  )
+}
 
 /** 团队设置 (plan §5): everyone reads the overview and members; admins edit, owners archive and transfer. */
-export function TeamSettingsDialog({
+export function TeamManage({
   team,
   tab: initial = 'overview',
+  onTabChange,
   onClose,
 }: {
   team: TeamDto
-  tab?: Tab
+  tab?: TeamManageTab
+  onTabChange?: (tab: ActiveTab) => void
   onClose: () => void
 }) {
   const [tab, setTab] = useState<ActiveTab>(() => normalizeTeamTab(initial))
@@ -86,7 +114,7 @@ export function TeamSettingsDialog({
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
-  // Reopened on another tab while still closing, the dialog is reused rather than remounted.
+  // Following the URL (back/forward, a menu opening another tab) without remounting the page.
   useEffect(() => {
     setTab(normalizeTeamTab(initial))
     setInitialAdvanced(initial === 'mcp' || initial === 'skill')
@@ -95,26 +123,25 @@ export function TeamSettingsDialog({
     setPendingAction(null)
   }, [initial])
   const admin = team.role !== 'member'
+  const go = (next: ActiveTab) => {
+    setInitialAdvanced(false)
+    setTab(next)
+    onTabChange?.(next)
+  }
   const requestClose = () => {
     if (saving) return
     if (dirty) setPendingAction({ kind: 'close' })
     else onClose()
   }
-  const requestLeave = (go: () => void) => {
+  const requestLeave = (leave: () => void) => {
     if (saving) return
-    if (dirty) setPendingAction({ kind: 'leave', go })
-    else {
-      onClose()
-      go()
-    }
+    if (dirty) setPendingAction({ kind: 'leave', go: leave })
+    else leave()
   }
   const selectTab = (next: ActiveTab) => {
     if (saving || next === tab) return
     if (dirty) setPendingAction({ kind: 'tab', tab: next })
-    else {
-      setInitialAdvanced(false)
-      setTab(next)
-    }
+    else go(next)
   }
   const confirmDiscard = () => {
     if (saving) return
@@ -123,131 +150,226 @@ export function TeamSettingsDialog({
     setDirty(false)
     if (!action) return
     if (action.kind === 'close') onClose()
-    else if (action.kind === 'leave') {
-      onClose()
-      action.go()
-    } else {
-      setInitialAdvanced(false)
-      setTab(action.tab)
-    }
+    else if (action.kind === 'leave') action.go()
+    else go(action.tab)
   }
-  const tabs: { value: ActiveTab; label: string; icon: IconName; body: ReactNode }[] = [
+  const capabilities = (
+    <TeamCapabilitiesTab
+      team={team}
+      admin={admin}
+      initialAdvanced={initialAdvanced}
+      onDirtyChange={admin ? setDirty : undefined}
+      onSavingChange={admin ? setSaving : undefined}
+      onLeave={requestLeave}
+    />
+  )
+  const sections: { head: string; items: Item[] }[] = [
     {
-      value: 'overview',
-      label: t('概览'),
-      icon: 'info',
-      body: <OverviewTab team={team} onDirtyChange={setDirty} onSavingChange={setSaving} onClose={onClose} />,
+      head: t('团队'),
+      items: [
+        {
+          value: 'overview',
+          label: t('概览'),
+          icon: 'info',
+          color: 'var(--system-blue)',
+          body: (
+            <OverviewTab team={team} onDirtyChange={setDirty} onSavingChange={setSaving} onClose={onClose} />
+          ),
+        },
+        {
+          value: 'members',
+          label: t('成员'),
+          icon: 'person-2',
+          color: 'var(--system-teal)',
+          body: <MembersTab team={team} />,
+        },
+        ...(admin
+          ? [
+              {
+                value: 'invites',
+                label: t('邀请'),
+                icon: 'link',
+                color: 'var(--system-green)',
+                body: <InvitesTab team={team} />,
+              } as const,
+            ]
+          : []),
+      ],
     },
-    { value: 'members', label: t('成员'), icon: 'person-2', body: <MembersTab team={team} /> },
     ...(admin
-      ? ([
-          { value: 'invites', label: t('邀请'), icon: 'link', body: <InvitesTab team={team} /> },
+      ? [
           {
-            value: 'groups',
-            label: t('群'),
-            icon: 'hashtag',
-            body: <TeamGroupsTab team={team} onClose={onClose} />,
+            head: t('群'),
+            items: [
+              {
+                value: 'groups',
+                label: t('群'),
+                icon: 'hashtag',
+                color: 'var(--system-green)',
+                body: <TeamGroupsTab team={team} />,
+              },
+              {
+                value: 'onboarding',
+                label: t('新手群'),
+                icon: 'person-add',
+                color: 'var(--system-mint)',
+                body: <TeamOnboardingTab team={team} onDirtyChange={setDirty} onSavingChange={setSaving} />,
+              },
+            ] as Item[],
           },
+        ]
+      : []),
+    {
+      head: t('能力'),
+      items: admin
+        ? [
+            {
+              value: 'plugins',
+              label: t('插件与能力'),
+              icon: 'apps',
+              color: 'var(--system-purple)',
+              body: capabilities,
+            },
+            {
+              value: 'repos',
+              label: t('仓库'),
+              icon: 'folder-git',
+              color: 'var(--system-indigo)',
+              body: <TeamReposTab team={team} />,
+            },
+            {
+              value: 'reviews',
+              label: t('待审核'),
+              icon: 'checklist',
+              color: 'var(--system-orange)',
+              body: <TeamReviewsTab team={team} />,
+            },
+            {
+              value: 'secrets',
+              label: t('凭据与授权'),
+              icon: 'lock',
+              color: 'var(--system-gray)',
+              body: <TeamSecretsTab team={team} />,
+            },
+            {
+              value: 'params',
+              label: t('参数#settings'),
+              icon: 'slider-horizontal',
+              color: 'var(--system-brown)',
+              body: <TeamParamsTab team={team} onDirtyChange={setDirty} onSavingChange={setSaving} />,
+            },
+          ]
+        : [
+            {
+              value: 'plugins',
+              label: t('插件与能力'),
+              icon: 'apps',
+              color: 'var(--system-purple)',
+              body: capabilities,
+            },
+            {
+              value: 'repos',
+              label: t('仓库'),
+              icon: 'folder-git',
+              color: 'var(--system-indigo)',
+              body: <TeamReposTab team={team} readOnly />,
+            },
+          ],
+    },
+    ...(admin
+      ? [
           {
-            value: 'onboarding',
-            label: t('新手群'),
-            icon: 'person-add',
-            body: <TeamOnboardingTab team={team} onDirtyChange={setDirty} onSavingChange={setSaving} />,
+            head: t('数据'),
+            items: [
+              {
+                value: 'usage',
+                label: t('用量'),
+                icon: 'chart-bar',
+                color: 'var(--system-pink)',
+                body: <TeamUsageTab team={team} />,
+              },
+              {
+                value: 'conversations',
+                label: t('会话统计'),
+                icon: 'bubble',
+                color: 'var(--system-cyan)',
+                body: <TeamConversationStatsTab team={team} />,
+              },
+              {
+                value: 'audit',
+                label: t('审计'),
+                icon: 'doc-text',
+                color: 'var(--system-red)',
+                body: <TeamAuditTab team={team} />,
+              },
+            ] as Item[],
           },
-          {
-            value: 'plugins',
-            label: t('插件与能力'),
-            icon: 'apps',
-            body: (
-              <TeamCapabilitiesTab
-                team={team}
-                admin
-                initialAdvanced={initialAdvanced}
-                onDirtyChange={setDirty}
-                onSavingChange={setSaving}
-                onLeave={requestLeave}
-              />
-            ),
-          },
-          { value: 'repos', label: t('仓库'), icon: 'folder-git', body: <TeamReposTab team={team} /> },
-          { value: 'reviews', label: t('待审核'), icon: 'checklist', body: <TeamReviewsTab team={team} /> },
-          { value: 'secrets', label: t('凭据与授权'), icon: 'lock', body: <TeamSecretsTab team={team} /> },
-          {
-            value: 'params',
-            label: t('参数#settings'),
-            icon: 'slider-horizontal',
-            body: <TeamParamsTab team={team} onDirtyChange={setDirty} onSavingChange={setSaving} />,
-          },
-          {
-            value: 'conversations',
-            label: t('会话统计'),
-            icon: 'bubble',
-            body: <TeamConversationStatsTab team={team} />,
-          },
-          { value: 'usage', label: t('用量'), icon: 'chart-bar', body: <TeamUsageTab team={team} /> },
-          { value: 'audit', label: t('审计'), icon: 'doc-text', body: <TeamAuditTab team={team} /> },
-        ] as const)
-      : ([
-          {
-            value: 'plugins',
-            label: t('插件与能力'),
-            icon: 'apps',
-            body: (
-              <TeamCapabilitiesTab
-                team={team}
-                admin={false}
-                initialAdvanced={initialAdvanced}
-                onLeave={requestLeave}
-              />
-            ),
-          },
-          {
-            value: 'repos',
-            label: t('仓库'),
-            icon: 'folder-git',
-            body: <TeamReposTab team={team} readOnly />,
-          },
-        ] as const)),
+        ]
+      : []),
   ]
-  const current = tabs.find((x) => x.value === tab) ?? tabs[0]
+  const items = sections.flatMap((s) => s.items)
+  const current = items.find((x) => x.value === tab) ?? items[0]
+  const navRef = useRef<HTMLDivElement>(null)
+  useActiveNavScroll(navRef, current?.value)
   return (
-    <>
-      <Dialog
-        open
-        width={820}
-        title={`${current?.label} · ${team.name}`}
-        closeOnBackdrop={!dirty && !saving}
-        onClose={requestClose}
-      >
-        <div className="gs-settings">
-          <nav className="gs-settings__nav">
-            <span className="gs-settings__heading">{t('团队设置')}</span>
-            {tabs.map((x) => (
-              <button
-                key={x.value}
-                type="button"
-                className={cx('gs-settings__tab', x.value === tab && 'gs-settings__tab--on')}
-                aria-current={x.value === tab ? 'page' : undefined}
-                // Opening on the editable overview should not put a field in edit mode.
-                data-autofocus={x.value === tab || undefined}
-                onClick={() => selectTab(x.value)}
-              >
-                <Icon name={x.icon} size={15} />
-                {x.label}
-              </button>
-            ))}
-          </nav>
-          <div key={tab} className="gs-settings__body">
-            {current?.body}
-          </div>
+    <div className="admin team-manage">
+      <nav className="ui-sidebar admin__nav" aria-label={t('团队设置')}>
+        <div className="admin__brand">
+          <TeamAvatar team={team} size={20} />
+          <span className="admin__product team-manage__name">{team.name}</span>
+          <span className="admin__crumb">{t('团队设置')}</span>
         </div>
-      </Dialog>
+        <div ref={navRef} className="admin__nav-scroll">
+          {sections.map((s) => (
+            <div key={s.head} className="ui-sidebar__section">
+              <div className="ui-sidebar__title">{s.head}</div>
+              {s.items.map((x) => (
+                <button
+                  key={x.value}
+                  type="button"
+                  className="ui-sidebar__item"
+                  aria-current={x.value === current?.value ? 'page' : undefined}
+                  onClick={() => selectTab(x.value)}
+                >
+                  <span className="ui-sidebar__icon ui-sidebar__icon--tile" style={{ background: x.color }}>
+                    <Icon name={x.icon} />
+                  </span>
+                  <span className="ui-sidebar__label">{x.label}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="ui-sidebar__section admin__back">
+          <button type="button" className="ui-sidebar__item" onClick={requestClose}>
+            <span
+              className="ui-sidebar__icon ui-sidebar__icon--tile"
+              style={{ background: 'var(--accent-fill)' }}
+            >
+              <Icon name="bubble" />
+            </span>
+            <span className="ui-sidebar__label">{t('返回消息')}</span>
+          </button>
+        </div>
+      </nav>
+      <main className="admin__main">
+        <Toolbar title={current?.label} subtitle={team.name} className="admin__toolbar" />
+        <div
+          key={current?.value}
+          className={cx(
+            'admin__page team-manage__page',
+            current && WIDE.has(current.value) && 'team-manage__page--wide',
+          )}
+        >
+          {current?.body}
+        </div>
+      </main>
       <DiscardChangesDialog
         open={!!pendingAction}
         onCancel={() => setPendingAction(null)}
         onDiscard={confirmDiscard}
       />
-    </>
+    </div>
   )
 }
 

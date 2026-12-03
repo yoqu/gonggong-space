@@ -35,10 +35,10 @@ test('A creates a team and invites B by link → B @s own bot there → A remove
     await switcher.click()
     await page.getByRole('menuitem', { name: '团队设置' }).click()
     await page.getByRole('button', { name: '邀请' }).click()
-    await page.getByRole('button', { name: '生成邀请链接' }).click()
-    const link = (await page.locator('.team-link__url').textContent()) ?? ''
+    await page.getByRole('button', { name: '生成并复制链接' }).click()
+    const link = (await page.locator('.team-invite-result__url').textContent()) ?? ''
     expect(link).toMatch(/\/join\/ggi_/)
-    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '返回消息' }).click()
 
     // B opens the link and joins.
     await bPage.goto(new URL(link).pathname)
@@ -87,7 +87,7 @@ test('A creates a team and invites B by link → B @s own bot there → A remove
     await page.getByRole('menuitem', { name: '移出团队' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '移出团队' }).click()
     await expect(page.getByTestId(`team-member-${bMe.id}`)).toBeHidden()
-    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '返回消息' }).click()
     const log = page.getByRole('log', { name: '消息' })
     await expect(log.getByText('访客 Claude 被移出 · 工作区保留')).toBeVisible()
     await expect(log.getByText('teamguest 被移出团队')).toBeVisible()

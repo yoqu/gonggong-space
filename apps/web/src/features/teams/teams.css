@@ -229,3 +229,29 @@
   background: var(--tint-red);
   color: var(--tint-red-text);
 }
+
+/* 团队设置 page: the admin console shell; forms and lists keep a readable measure, analytics take the full width. */
+.team-manage__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-manage__page:not(.team-manage__page--wide) {
+  max-width: calc(760px + 2 * var(--space-20));
+}
+@media (max-width: 767px) {
+  .team-manage__page .ui-group__row {
+    flex-wrap: wrap;
+    row-gap: var(--space-8);
+  }
+  .team-manage__page .ui-group__row > .ui-group__text {
+    min-width: 0;
+  }
+  .team-manage__page .ui-group__text > :first-child {
+    white-space: normal;
+  }
+  .team-manage__page .gs-value-line {
+    flex-wrap: wrap;
+  }
+}
