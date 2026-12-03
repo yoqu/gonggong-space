@@ -18,7 +18,7 @@ import { requireAdmin, requireMember } from '../groups/service.js'
 import type { Layer } from '../mcp/service.js'
 import { currentTeam, requireTeam } from '../teams/service.js'
 import { fillNewPersonal, memberNeeds } from './needs.js'
-import { fillSecretRequest, pendingSecretCards, secretRequestOf } from './requests.js'
+import { fillSecretRequest, pendingSecretCards, secretRequestOf, settleFilledCards } from './requests.js'
 import { RANK, type SecretRow, visibleSecrets } from './resolve.js'
 import {
   clearPersonal,
@@ -132,6 +132,7 @@ export function secretRoutes(ctx: Ctx) {
         body.value,
         allow === undefined ? undefined : body.allowForeignMachines,
       )
+      await settleFilledCards(ctx, me.id, teamId)
       const mine = await mySecrets(ctx, me.id, teamId, row.id)
       return mine[0]
     })

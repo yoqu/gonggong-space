@@ -14,6 +14,7 @@ import {
   groups,
   machines,
   messages,
+  personalSecrets,
   runs,
   secretRequests,
   teamMembers,
@@ -276,9 +277,49 @@ async function defineSecrets(ctx: Ctx, userId: string, req: RequestRow, posted: 
   return done
 }
 
+/**
+ * Closes the user's open `origin` cards in the team's groups whose names they have since filled elsewhere (我的密钥,
+ * a connector, another card): left open they keep the banner up. Their bots are not rerun: the turn is long over.
+ */
+export async function settleFilledCards(ctx: Ctx, userId: string, teamId: string) {
+  const open = await ctx.db
+    .select({ req: secretRequests, meta: messages.meta })
+    .from(secretRequests)
+    .innerJoin(groups, eq(groups.id, secretRequests.groupId))
+    .leftJoin(messages, eq(messages.id, secretRequests.messageId))
+    .where(
+      and(
+        eq(groups.teamId, teamId),
+        eq(secretRequests.audience, 'origin'),
+        eq(secretRequests.userId, userId),
+        isNull(secretRequests.filledAt),
+      ),
+    )
+  if (!open.length) return
+  const mine = await ctx.db
+    .select({ name: personalSecrets.name, foreign: personalSecrets.allowForeignMachines })
+    .from(personalSecrets)
+    .where(and(eq(personalSecrets.userId, userId), eq(personalSecrets.teamId, teamId)))
+  for (const { req, meta } of open) {
+    const foreign = (meta as MessageMeta | null)?.secretCard?.foreign
+    const filled = req.names.every((n) => mine.some((m) => m.name === n && (!foreign || m.foreign)))
+    if (!filled) continue
+    const [done] = await ctx.db
+      .update(secretRequests)
+      .set({ filledAt: ctx.now() })
+      .where(and(eq(secretRequests.id, req.id), isNull(secretRequests.filledAt)))
+      .returning()
+    if (!done) continue
+    if (req.messageId) await refreshCard(ctx, req.messageId)
+    await mirrorSecretCard(ctx, req.groupId, req.id)
+  }
+}
+
 /** My unfilled `origin` cards of the group, as posted (so they keep `foreign`). */
 export async function pendingSecretCards(ctx: Ctx, userId: string, groupId: string): Promise<SecretCard[]> {
   await requireMember(ctx, groupId, userId)
+  const [group] = await ctx.db.select({ teamId: groups.teamId }).from(groups).where(eq(groups.id, groupId))
+  if (group) await settleFilledCards(ctx, userId, group.teamId)
   const rows = await ctx.db
     .select({ meta: messages.meta })
     .from(secretRequests)
@@ -379,6 +420,7 @@ export async function fillSecretRequest(ctx: Ctx, userId: string, id: string, bo
     await forceNewSessions(ctx, { scope: 'group', teamId: group.teamId, groupId: req.groupId })
   const done = (req.messageId ? await refreshCard(ctx, req.messageId) : undefined) ?? card(claimed)
   await mirrorSecretCard(ctx, req.groupId, req.id)
+  if (req.audience === 'origin') await settleFilledCards(ctx, userId, group.teamId)
   await carryOn(ctx, req.runId)
   return done
 }

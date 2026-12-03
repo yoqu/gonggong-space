@@ -14,6 +14,7 @@ import { isLayerAdmin } from '../agent-tools/layers.js'
 import { requireMember } from '../groups/service.js'
 import type { Layer } from '../mcp/service.js'
 import { enabledSkills } from '../skills/service.js'
+import { settleFilledCards } from './requests.js'
 import { blocked, RANK, type SecretRow, type SecretState, visibleSecrets } from './resolve.js'
 import { createSecret, setPersonal } from './service.js'
 
@@ -231,4 +232,5 @@ export async function fillNewPersonal(ctx: Ctx, groupId: string, userId: string,
     if (!(e instanceof HttpError && e.code === 'conflict')) throw e
   })
   await setPersonal(ctx, { userId, teamId, name: body.name }, body.value, body.allowForeignMachines)
+  await settleFilledCards(ctx, userId, teamId)
 }

@@ -506,6 +506,43 @@ describe('filling a card carries the bot on', () => {
     expect(events.at(-1)!.body).toBe('已填写密钥，Claude 继续处理')
   })
 
+  it('settles my open cards once I fill their names elsewhere, without rerunning the bot', async () => {
+    const w = await world()
+    const wang = await w.as(w.wang)
+    await wang.post(w.teamUrl, { name: 'JIRA_TOKEN', mode: 'personal' })
+    await wang.post(w.teamUrl, { name: 'WIKI_TOKEN', mode: 'personal' })
+    const { run, call } = await w.runOf(w.wang)
+    await call('secret_request', { names: ['JIRA_TOKEN'] })
+    await call('secret_request', { names: ['JIRA_TOKEN', 'WIKI_TOKEN'] })
+    const pending = () => wang.get<SecretCard[]>(`/api/groups/${w.group.id}/secret-requests`)
+    expect((await pending()).body).toHaveLength(2)
+
+    const mine = (await wang.get<MySecretDto[]>('/api/me/secrets')).body
+    const jira = mine.find((m) => m.secret.name === 'JIRA_TOKEN')!
+    await wang.put(`/api/me/secrets/${jira.secret.id}`, { value: 'wang-jira-value' })
+    expect((await pending()).body.map((c) => c.names)).toEqual([['JIRA_TOKEN', 'WIKI_TOKEN']])
+    const cards = (await t.db.select().from(messages).where(eq(messages.kind, 'event'))).map(
+      (m) => (m.meta as { secretCard: SecretCard }).secretCard,
+    )
+    expect(cards.map((c) => [c.names.length, c.filled]).sort()).toEqual([
+      [1, true],
+      [2, false],
+    ])
+
+    // Filled before this fix: the card stayed open and kept the banner up.
+    await t.db.update(secretRequests).set({ filledAt: null })
+    await t.db.insert(personalSecrets).values({
+      userId: w.wang.id,
+      teamId: w.group.teamId,
+      name: 'WIKI_TOKEN',
+      value: 'sealed',
+      last4: 'aled',
+    })
+    expect((await pending()).body).toEqual([])
+    const again = await t.db.select().from(runs).where(eq(runs.triggerMessageId, run.triggerMessageId))
+    expect(again).toHaveLength(1)
+  })
+
   it('tells the bot to ask again on a card instead of sending the user to settings', async () => {
     const w = await world()
     const [wang, zhao] = await Promise.all([w.as(w.wang), w.as(w.zhao)])

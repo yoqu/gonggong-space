@@ -21,6 +21,7 @@ import { cliSpec } from '../connectors/sync.js'
 import { cliMachines, cliView, legacyStatus } from '../connectors/view.js'
 import { requireMember } from '../groups/service.js'
 import { nearest, specDescription } from '../secrets/needs.js'
+import { settleFilledCards } from '../secrets/requests.js'
 import { visibleSecrets } from '../secrets/resolve.js'
 import { clearPersonal, createSecret, setPersonal } from '../secrets/service.js'
 import { enabledSkills } from '../skills/service.js'
@@ -153,6 +154,7 @@ async function connect(
     if (!def) await defineFor(ctx, teamId, userId, spec, plugin.name)
     await setPersonal(ctx, { userId, teamId, name: spec.name }, value, true, 'secret.set', extra)
   }
+  await settleFilledCards(ctx, userId, teamId)
   return plugin.id
 }
 
