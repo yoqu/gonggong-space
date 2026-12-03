@@ -86,33 +86,6 @@ export function TeamSecretsTab({ team }: { team: TeamDto }) {
   )
 }
 
-/** 团队设置 · Skill: the team layer, over the platform one and under each group's. */
-export function TeamSkillTab({ team, onClose }: { team: TeamDto; onClose: () => void }) {
-  return (
-    <>
-      <div className="gs-note">
-        {t('对本团队所有群生效；与平台层同名时以团队层为准，群管理员可在群设置中再覆盖。')}
-      </div>
-      <SkillLayerList base={`/teams/${team.id}/skills`} tag={t('团队层')} />
-      <InstalledSection base={`/teams/${team.id}`} onLeave={onClose} />
-    </>
-  )
-}
-
-/**
- * 团队设置 · Skill for a member: the team's own skills and what it installed, read-only (changes go through 申请引入
- * in the market).
- */
-export function TeamInstallsView({ team }: { team: TeamDto }) {
-  return (
-    <>
-      <div className="gs-note">{t('对本团队所有群生效；由团队管理员维护，你可以在市场里申请引入。')}</div>
-      <SkillLayerView base={`/teams/${team.id}/skills`} />
-      <InstalledSection base={`/teams/${team.id}`} readOnly />
-    </>
-  )
-}
-
 /** 团队设置 · 仓库: the team's repos, each opening what is installed for groups working in it. */
 export function TeamReposTab({ team, readOnly = false }: { team: TeamDto; readOnly?: boolean }) {
   const { data, error, loading, reload } = useGet<RepoDto[]>(`/teams/${team.id}/repos`)
@@ -162,18 +135,6 @@ export function TeamReposTab({ team, readOnly = false }: { team: TeamDto; readOn
 /** 团队设置 · 待审核: the team's market versions waiting for an admin's review. */
 export function TeamReviewsTab({ team }: { team: TeamDto }) {
   return <MarketReviewList path={`/market/reviews?teamId=${team.id}`} />
-}
-
-/** 团队设置 · 插件: the team layer, over the platform one and under each group's; groups turn them on. */
-export function TeamPluginsTab({ team }: { team: TeamDto }) {
-  return (
-    <>
-      <div className="gs-note">
-        {t('对本团队所有群可见，群管理员在群设置中启用；与平台层同名时以团队层为准。')}
-      </div>
-      <PluginLayerList base={`/teams/${team.id}/plugins`} />
-    </>
-  )
 }
 
 const VIEW = new Map(SYSTEM_PARAM_VIEW.map((v) => [v.key, v]))

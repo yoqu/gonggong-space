@@ -235,7 +235,7 @@ describe('group settings inspector', () => {
       /^成员\s*所有成员可拉人/,
       /仓库与同步/,
       /群级参数/,
-      /^插件与能力/,
+      /^插件$/,
       /^凭据与授权/,
     ])
       expect(within(d).getByRole('button', { name }).hasAttribute('disabled')).toBe(false)
@@ -310,7 +310,7 @@ describe('group settings inspector', () => {
     expect(within(dlg).queryByRole('button', { name: '新建密钥…' })).toBeNull()
   })
 
-  it('shows plain members the MCP and Skill lists read-only inside 开发者高级配置', async () => {
+  it('shows plain members the MCP list read-only inside 开发者配置', async () => {
     const http = (name: string) => ({ transport: 'http', name, url: '', headers: {} })
     mockApi(
       routes(
@@ -334,19 +334,15 @@ describe('group settings inspector', () => {
               enabledInGroup: true,
             },
           ],
-          'GET /groups/g1/skills': [],
-          'GET /groups/g1/installs': [],
-          'GET /groups/g1/inherited-skills': [
-            { name: 'review', description: '代码评审', scope: 'platform', version: 2, enabledInGroup: false },
-          ],
+          'GET /groups/g1/plugin-list': { items: [], reviews: 0 },
         },
       ),
     )
     renderAt('/g/g1')
     const d = await openDrawer()
-    fireEvent.click(within(d).getByRole('button', { name: /^插件与能力/ }))
-    const dlg = await screen.findByRole('dialog', { name: '插件与能力 · 支付服务重构' })
-    fireEvent.click(within(dlg).getByRole('button', { name: /开发者高级配置（只读）/ }))
+    fireEvent.click(within(d).getByRole('button', { name: '插件' }))
+    const dlg = await screen.findByRole('dialog', { name: '插件 · 支付服务重构' })
+    fireEvent.click(within(dlg).getByRole('button', { name: '开发者配置（自定义 MCP）' }))
     expect(await within(dlg).findByText('jira')).toBeTruthy()
     expect(within(dlg).getAllByText('仅群管理员可修改').length).toBeGreaterThan(0)
     const row = (name: string) =>
@@ -357,12 +353,6 @@ describe('group settings inspector', () => {
     expect(within(row('wiki')).getByText('已开启')).toBeTruthy()
     expect(within(dlg).queryByRole('switch', { name: /jira|wiki/ })).toBeNull()
     expect(within(dlg).queryByRole('button', { name: /添加 MCP/ })).toBeNull()
-
-    expect((await within(dlg).findAllByText('review')).length).toBeGreaterThan(0)
-    expect(within(row('review')).getByText('平台')).toBeTruthy()
-    expect(within(row('review')).getByText('已关闭')).toBeTruthy()
-    expect(within(dlg).queryByRole('switch', { name: /review/ })).toBeNull()
-    expect(within(dlg).queryByRole('button', { name: '从已有条目引入…' })).toBeNull()
   })
 
   it('lets plain members invite people and pull in their own bots, unless only admins may invite', async () => {
@@ -647,8 +637,8 @@ describe('group settings inspector', () => {
       .getAllByRole('button')
       .filter((b) => b.classList.contains('gs-settings__tab'))
       .map((b) => b.textContent)
-    expect(tabs).toContain('插件与能力')
-    expect(within(drawer).getByRole('button', { name: /^插件与能力/ })).toBeTruthy()
+    expect(tabs).toContain('插件')
+    expect(within(drawer).getByRole('button', { name: '插件' })).toBeTruthy()
   })
 
   it('uploads a cropped group avatar from 基本信息 and shows it instead of the mosaic', async () => {
@@ -1425,6 +1415,7 @@ describe('group MCP', () => {
     const calls = mockApi(
       routes([group()], {
         'GET /groups/g1/mcp': [],
+        'GET /groups/g1/plugin-list': { items: [], reviews: 0 },
         'POST /groups/g1/mcp': (b: { config: unknown }) => ({
           id: 'm1',
           enabled: true,
@@ -1435,12 +1426,9 @@ describe('group MCP', () => {
     )
     renderAt('/g/g1')
     fireEvent.click(await within(await openDrawer()).findByRole('button', { name: /仓库与同步/ }))
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '插件与能力' }))
-    const dlg = await screen.findByRole('dialog', { name: '插件与能力 · 支付服务重构' })
-    fireEvent.click(within(dlg).getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }))
-    expect(
-      within(dlg).getAllByText('只对本群生效；与团队层、平台层同名时以群层为准。').length,
-    ).toBeGreaterThan(0)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '插件' }))
+    const dlg = await screen.findByRole('dialog', { name: '插件 · 支付服务重构' })
+    fireEvent.click(within(dlg).getByRole('button', { name: '开发者配置（自定义 MCP）' }))
     const addBtn = within(dlg).getByRole('button', { name: '添加 MCP…' }) as HTMLButtonElement
     await waitFor(() => expect(addBtn.disabled).toBe(false))
     fireEvent.click(addBtn)

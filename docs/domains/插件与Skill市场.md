@@ -1,6 +1,6 @@
 # 插件与 Skill 市场 · 现状
 
-> 范围：插件包、Skill、市场条目与引入、插件扩展点（contributes）、安全约束。只写仍有效的决定，以代码为准，更新于 2026-11-15。
+> 范围：插件包、Skill、市场条目与引入、插件扩展点（contributes）、安全约束。只写仍有效的决定，以代码为准，更新于 2026-12-03。
 
 ## 核心概念
 - 插件 = 目录 + 清单 `gonggong-plugin.json`（`PluginManifest`，`packages/protocol/src/plugins.ts`）；单包 ≤5MB、≤600 文件（`PLUGIN_MAX_BYTES/FILES`）。
@@ -17,6 +17,12 @@
 - 下发：Claude 每个插件一个本地插件目录（skill 名 `<插件>:<skill>`），团队/市场 Skill 合成 `gonggong-team` 插件；CodeBuddy 同样按插件目录加载（`--plugin-dir`）；Codex 和其余 Agent（清单 `skills.via=link`）用 `<cwd>/.agents/skills/` 软链并写 `.git/info/exclude`（`crates/gonggong/src/plugins.rs`、`skills.rs`）。名单变化重启 adapter 并接续会话，下一轮生效。
 - 内置插件 `apps/server/plugins/official/*` 启动时 `syncBuiltinPlugins` 装到平台层：不可删、平台层不可同名覆盖，团队/群层可上传同名替换；仍需群里打开才生效。
 - 只带供应商预设或只带 Agent 的插件不出现在群插件列表。
+
+## 群与团队的「插件」列表（2026-12-03 姜维川定）
+- 群设置、团队设置共用一个列表（`PluginList`），由服务端 `GET/PUT/DELETE/POST /api/{groups|teams}/:id/plugin-list` 合并插件、引入、继承 Skill 与本地 Skill（`modules/plugins/list.ts`），一名一行；界面只叫「插件」，开发者区只留自定义 MCP。
+- 团队开关 = 团队作用域的 install：开即全团队群生效（群可单关），关则不在群里出现（群自己引入过的保留）；团队本地连接器无 install 时默认开。
+- 从列表上传（`POST …/plugin-list`）首次即开启，会运行代码的插件自动固定到该版本；旧的层级上传接口不变（不自动开）。成员上架的团队条目默认关，待审核只计数。
+- 「不支持」只列 agent 不符与客户端过低（`unsupported`）；缺密钥、待授权、平台未开代码插件是行内待办，离线不显示。
 
 ## 发布与审核
 - 作者在「我的发布」上传（文件夹/ZIP/粘贴 SKILL.md）或 GitHub 导入，条目挂在所选团队（须是成员）；每次发布生成 draft，`/submit` → pending（`market/publish.ts`）。

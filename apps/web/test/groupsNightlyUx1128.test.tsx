@@ -2,7 +2,6 @@ import type {
   BotDto,
   ConversationStatsRowDto,
   GroupDto,
-  GroupPluginDto,
   GroupSchedulesDto,
   ScheduleDto,
   UserDto,
@@ -18,7 +17,6 @@ import { ConversationStatsPanel } from '../src/features/conversation-stats/Conve
 import { AddTabDialog } from '../src/features/group-tabs/AddTabDialog'
 import { GroupCredentialsPanel } from '../src/features/groups/GroupCredentialsPanel'
 import { BotsView, GroupInfo } from '../src/features/groups/GroupInfo'
-import { GroupPluginsPanel } from '../src/features/groups/GroupPluginsPanel'
 import { GroupSettingsDialog } from '../src/features/groups/GroupSettingsDialog'
 import { PluginLayerList } from '../src/features/plugins/PluginLayer'
 import { usePluginStore } from '../src/features/plugins/store'
@@ -289,95 +287,6 @@ describe('G-2 credentials panel does not claim "no credentials" before it knows'
     await screen.findByText('凭据加载失败')
     expect(screen.queryByText('本群当前插件无需额外凭据或账号授权。')).toBeNull()
     expect(screen.getByRole('button', { name: '重试' })).toBeTruthy()
-  })
-})
-
-describe('G-3 plugins panel surfaces install load errors', () => {
-  it('does not show the empty state while installs fail, and offers retry', async () => {
-    usePluginStore.setState({ lists: { g1: [] }, errors: {} })
-    let fail = true
-    const calls = mockApi({
-      'GET /groups/g1/connectors': { connectors: [] },
-      'GET /groups/g1/installs': () => (fail ? apiError(500, 'internal', '服务异常') : []),
-      'GET /groups/g1/inherited-skills': [],
-      'GET /groups/g1/secret-needs': [],
-    })
-    render(
-      <MemoryRouter>
-        <GroupPluginsPanel
-          group={group()}
-          readOnly={false}
-          onOpenCredentials={() => {}}
-          onOpenBots={() => {}}
-          onLeave={() => {}}
-        />
-      </MemoryRouter>,
-    )
-    await screen.findByText('市场插件加载失败')
-    expect(screen.queryByText('还没有可用插件')).toBeNull()
-    fail = false
-    fireEvent.click(screen.getByRole('button', { name: '重试' }))
-    await screen.findByText('还没有可用插件')
-    expect(calls.filter((c) => c.path === '/groups/g1/installs').length).toBe(2)
-  })
-})
-
-describe('R2 plugins panel: secondary lists never hold the main list', () => {
-  const plugin = {
-    id: 'p1',
-    builtin: false,
-    layer: 'group',
-    enabledInGroup: true,
-    bots: [],
-    manifest: { name: 'ppt', title: 'PPT 制作', category: 'deck', description: '做演示文稿' },
-  } as unknown as GroupPluginDto
-  const renderPanel = () =>
-    render(
-      <MemoryRouter>
-        <GroupPluginsPanel
-          group={group()}
-          readOnly={false}
-          onOpenCredentials={() => {}}
-          onOpenBots={() => {}}
-          onLeave={() => {}}
-        />
-      </MemoryRouter>,
-    )
-
-  it('shows the plugins while market installs are still loading', async () => {
-    usePluginStore.setState({ lists: { g1: [plugin] }, errors: {} })
-    const installs = held<unknown>()
-    mockApi({
-      'GET /groups/g1/connectors': { connectors: [] },
-      'GET /groups/g1/installs': () => installs.promise,
-      'GET /groups/g1/inherited-skills': [],
-      'GET /groups/g1/secret-needs': [],
-    })
-    renderPanel()
-    expect(await screen.findByText('PPT 制作')).toBeTruthy()
-    expect(screen.getAllByRole('status').length).toBeGreaterThan(0)
-    installs.release([])
-  })
-
-  it('merges a plugin failure and a market failure into one retryable alert', async () => {
-    usePluginStore.setState({ lists: {}, errors: { g1: '插件目录不可用' } })
-    let fail = true
-    const calls = mockApi({
-      'GET /groups/g1/plugins': () => (fail ? apiError(500, 'internal', '插件目录不可用') : []),
-      'GET /groups/g1/connectors': { connectors: [] },
-      'GET /groups/g1/installs': () => (fail ? apiError(500, 'internal', '服务异常') : []),
-      'GET /groups/g1/inherited-skills': [],
-      'GET /groups/g1/secret-needs': [],
-    })
-    renderPanel()
-    await screen.findByText('插件加载失败')
-    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(1))
-    expect(screen.queryByText('市场插件加载失败')).toBeNull()
-    fail = false
-    fireEvent.click(screen.getByRole('button', { name: '重试' }))
-    await screen.findByText('还没有可用插件')
-    expect(calls.filter((c) => c.path === '/groups/g1/installs').length).toBe(2)
-    expect(calls.filter((c) => c.path === '/groups/g1/plugins').length).toBe(1)
   })
 })
 

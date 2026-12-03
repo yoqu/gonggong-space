@@ -3,6 +3,7 @@ import {
   CreationReq,
   type SkillFile,
   TogglePluginReq,
+  UpdatePluginListReq,
   UploadPluginReq,
 } from '@gonggong/protocol'
 import { and, eq, exists, inArray, or, sql } from 'drizzle-orm'
@@ -36,6 +37,15 @@ import {
   designSystemDto,
   listDesignSystems,
 } from './designSystems.js'
+import {
+  deleteGroupPlugin,
+  deleteTeamPlugin,
+  groupPluginListView,
+  teamPluginList,
+  updateGroupPlugin,
+  updateTeamPlugin,
+  uploadToList,
+} from './list.js'
 import { presetSync } from './presets.js'
 import {
   deletePlugin,
@@ -94,6 +104,66 @@ function layerRoutes(ctx: Ctx, app: FastifyInstance, base: string, authorize: Au
     await deletePlugin(ctx, layer, plugin, actorId)
     await resyncConnectors(ctx)
     return reply.status(204).send()
+  })
+}
+
+/** 群设置 / 团队设置 · 插件: one list of plugins and skills, its switches and removals. */
+function listRoutes(ctx: Ctx, app: FastifyInstance) {
+  type K = { Params: { id: string; key?: string } }
+  const team = async (req: FastifyRequest<K>, read: boolean) => {
+    const me = await requireUser(ctx, req)
+    const { team, role } = await requireTeam(ctx, me.id, req.params.id, read ? 'member' : 'admin')
+    return { me, teamId: team.id, admin: role !== 'member' }
+  }
+  app.get<K>('/api/teams/:id/plugin-list', async (req) => {
+    const { teamId, admin } = await team(req, true)
+    return teamPluginList(ctx, teamId, admin)
+  })
+  app.post<K>('/api/teams/:id/plugin-list', { bodyLimit: BODY_LIMIT }, async (req) => {
+    const { me, teamId } = await team(req, false)
+    await uploadToList(
+      ctx,
+      { scope: 'team', teamId, groupId: null },
+      UploadPluginReq.parse(req.body).files,
+      me.id,
+    )
+    return teamPluginList(ctx, teamId, true)
+  })
+  app.put<K>('/api/teams/:id/plugin-list/:key', async (req) => {
+    const { me, teamId } = await team(req, false)
+    await updateTeamPlugin(ctx, teamId, req.params.key ?? '', UpdatePluginListReq.parse(req.body), me.id)
+    return teamPluginList(ctx, teamId, true)
+  })
+  app.delete<K>('/api/teams/:id/plugin-list/:key', async (req) => {
+    const { me, teamId } = await team(req, false)
+    await deleteTeamPlugin(ctx, teamId, req.params.key ?? '', me.id)
+    return teamPluginList(ctx, teamId, true)
+  })
+
+  const group = async (req: FastifyRequest<K>, read: boolean) => {
+    const me = await requireUser(ctx, req)
+    const { group, member } = await (read ? requireMember : requireAdmin)(ctx, req.params.id, me.id)
+    return { me, group, admin: member.isAdmin }
+  }
+  app.get<K>('/api/groups/:id/plugin-list', async (req) => {
+    const { me, group: g, admin } = await group(req, true)
+    return groupPluginListView(ctx, g, me.id, admin)
+  })
+  app.post<K>('/api/groups/:id/plugin-list', { bodyLimit: BODY_LIMIT }, async (req) => {
+    const { me, group: g } = await group(req, false)
+    const layer = { scope: 'group' as const, teamId: g.teamId, groupId: g.id }
+    await uploadToList(ctx, layer, UploadPluginReq.parse(req.body).files, me.id)
+    return groupPluginListView(ctx, g, me.id, true)
+  })
+  app.put<K>('/api/groups/:id/plugin-list/:key', async (req) => {
+    const { me, group: g } = await group(req, false)
+    await updateGroupPlugin(ctx, g, req.params.key ?? '', UpdatePluginListReq.parse(req.body), me.id)
+    return groupPluginListView(ctx, g, me.id, true)
+  })
+  app.delete<K>('/api/groups/:id/plugin-list/:key', async (req) => {
+    const { me, group: g } = await group(req, false)
+    await deleteGroupPlugin(ctx, g, req.params.key ?? '', me.id)
+    return groupPluginListView(ctx, g, me.id, true)
   })
 }
 
@@ -274,6 +344,7 @@ export function pluginRoutes(ctx: Ctx) {
       layerRoutes(ctx, app, base, authorize, base.startsWith('/api/groups/')),
     )
     groupRoutes(ctx, app)
+    listRoutes(ctx, app)
     fileRoutes(ctx, app)
     daemonRoutes(ctx, app)
     trustRoutes(ctx, app)

@@ -316,15 +316,21 @@ export async function groupPluginLists(db: Read, groupIds: string[]) {
         const had = top.get(i.listingId)
         if (!had || LAYER_RANK[i.layer]! > LAYER_RANK[had.layer]!) top.set(i.listingId, i)
       }
-      const applies = (p: PluginRow) =>
-        top.has(p.id) ||
-        (!p.visibility &&
+      // A team's plugin reaches its groups once the team turns it on (connectors: unless it turns them off); a group
+      // that turned one on itself keeps it.
+      const applies = (p: PluginRow, m: PluginManifest) => {
+        const i = top.get(p.id)
+        if (i) return i.layer === 'group' || i.enabled
+        return (
+          !p.visibility &&
           (p.scope === 'platform' ||
-            (p.scope === 'team' && p.teamId === g.teamId) ||
-            (p.scope === 'group' && p.groupId === g.id)))
+            (p.scope === 'team' && p.teamId === g.teamId && m.category === 'connector') ||
+            (p.scope === 'group' && p.groupId === g.id))
+        )
+      }
       const list = mergeSkills(
         rows
-          .filter((r) => applies(r.plugin) && pluginInGroups(r.version.manifest))
+          .filter((r) => applies(r.plugin, r.version.manifest) && pluginInGroups(r.version.manifest))
           .map((r) => ({ ...r, scope: r.plugin.scope, name: r.plugin.name })),
       ).map((r) => {
         const install = top.get(r.plugin.id)

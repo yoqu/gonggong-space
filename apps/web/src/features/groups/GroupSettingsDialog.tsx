@@ -114,9 +114,7 @@ export function GroupSettingsDialog({
     { value: 'bots', label: 'Bot', icon: 'bot' },
     { value: 'repo', label: t('仓库与同步'), icon: 'git-branch' },
     { value: 'params', label: dm ? t('参数#settings') : t('群级参数'), icon: 'slider-horizontal' },
-    ...(!dm || pluginsOn
-      ? [{ value: 'plugins' as const, label: t('插件与能力'), icon: 'apps' as const }]
-      : []),
+    ...(!dm || pluginsOn ? [{ value: 'plugins' as const, label: t('插件'), icon: 'apps' as const }] : []),
     { value: 'credentials', label: t('凭据与授权'), icon: 'lock' },
     ...(dm
       ? []
@@ -271,11 +269,6 @@ export function GroupSettingsDialog({
                 {x.label}
               </button>
             ))}
-            {dm ? null : (
-              <div className="gs-settings__note">
-                {t('本群所有外部连接、创作工具和快捷指令都在这里统一管理。')}
-              </div>
-            )}
           </nav>
           <div key={activeTab} className="gs-settings__body">
             {activeTab === 'basic' ? (
@@ -299,7 +292,6 @@ export function GroupSettingsDialog({
                 onDirtyChange={setTabDirty}
                 onSavingChange={setTabSaving}
                 onOpenCredentials={() => selectTab('credentials')}
-                onOpenBots={() => selectTab('bots')}
                 onLeave={requestLeave}
               />
             ) : activeTab === 'credentials' ? (

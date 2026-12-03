@@ -3,9 +3,9 @@ import type {
   GroupDto,
   GroupFeishuView,
   GroupParams,
-  GroupPluginDto,
   GroupWebhooksDto,
   McpServerDto,
+  PluginListDto,
   UserDto,
 } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -15,8 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { GroupSettingsDialog } from '../src/features/groups/GroupSettingsDialog'
-import { GroupPluginsTab } from '../src/features/plugins/PluginLayer'
-import { usePluginStore } from '../src/features/plugins/store'
+import { PluginList } from '../src/features/plugins/PluginList'
+import { loadPlugins, usePluginStore } from '../src/features/plugins/store'
 import { resetWebhooks } from '../src/features/webhooks/store'
 import { WebhooksView } from '../src/features/webhooks/WebhooksView'
 import { createGroupStore } from '../src/lib/groupStore'
@@ -63,6 +63,8 @@ const group = (o: Partial<GroupDto> = {}): GroupDto => ({
   liveRuns: [],
   ...o,
 })
+
+const emptyList: PluginListDto = { items: [], reviews: 0 }
 
 const params: GroupParams = { approvalTimeoutMin: 30, chainMaxHops: 3, offlineWaitMin: 30 }
 
@@ -262,10 +264,13 @@ describe('R3B P1-2: GroupSettingsDialog dirty-state protection', () => {
       'GET /groups/g1/params': params,
       'GET /groups/g1/mcp': [wiki],
       'GET /groups/g1/inherited-mcp': [],
+      'GET /groups/g1/plugin-list': emptyList,
+      'GET /groups/g1/connectors': { connectors: [] },
+      'GET /groups/g1/secret-needs': [],
     })
     const onClose = vi.fn()
     render(<GroupSettingsDialog group={group()} tab="mcp" onClose={onClose} />)
-    const dlg = screen.getByRole('dialog', { name: '插件与能力 · 支付服务重构' })
+    const dlg = screen.getByRole('dialog', { name: '插件 · 支付服务重构' })
     await within(dlg).findByText('wiki-search')
 
     fireEvent.click(within(dlg).getByRole('switch', { name: '启用 wiki-search' }))
@@ -274,12 +279,12 @@ describe('R3B P1-2: GroupSettingsDialog dirty-state protection', () => {
     fireEvent.click(screen.getByTestId('dialog-overlay'))
     expect(onClose).not.toHaveBeenCalled()
 
-    // Switching tabs asks to confirm; 继续编辑 stays on 插件与能力.
+    // Switching tabs asks to confirm; 继续编辑 stays on 插件.
     fireEvent.click(within(dlg).getByRole('button', { name: '基本信息' }))
     const alert1 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
     fireEvent.click(within(alert1).getByRole('button', { name: '继续编辑' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(screen.getByRole('dialog', { name: '插件与能力 · 支付服务重构' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: '插件 · 支付服务重构' })).toBeTruthy()
 
     // Closing prompts and confirming 放弃更改 closes the dialog.
     fireEvent.click(within(dlg).getByRole('button', { name: '关闭' }))
@@ -289,12 +294,15 @@ describe('R3B P1-2: GroupSettingsDialog dirty-state protection', () => {
   })
 })
 
-describe('R2: leaving 插件与能力 for the market keeps an unsaved MCP draft until confirmed', () => {
+describe('R2: leaving 插件 for the market keeps an unsaved MCP draft until confirmed', () => {
   it('asks before 从市场添加 drops the draft, then closes and navigates', async () => {
     mockApi({
       'GET /groups/g1/params': params,
       'GET /groups/g1/mcp': [wiki],
       'GET /groups/g1/inherited-mcp': [],
+      'GET /groups/g1/plugin-list': emptyList,
+      'GET /groups/g1/connectors': { connectors: [] },
+      'GET /groups/g1/secret-needs': [],
     })
     const onClose = vi.fn()
     let where = ''
@@ -308,7 +316,7 @@ describe('R2: leaving 插件与能力 for the market keeps an unsaved MCP draft 
         <Where />
       </MemoryRouter>,
     )
-    const dlg = screen.getByRole('dialog', { name: '插件与能力 · 支付服务重构' })
+    const dlg = screen.getByRole('dialog', { name: '插件 · 支付服务重构' })
     await within(dlg).findByText('wiki-search')
     fireEvent.click(within(dlg).getByRole('switch', { name: '启用 wiki-search' }))
 
@@ -397,19 +405,19 @@ describe('R3B P1-3: Error and retry states replace silent infinite spinners and 
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('GroupPluginsTab renders Spinner, error Alert + Retry, and EmptyState when empty', async () => {
-    let resolvePending: ((res: Response | GroupPluginDto[]) => void) | null = null
+  it('PluginList renders Spinner, error Alert + Retry, and EmptyState when empty', async () => {
+    let resolvePending: ((res: Response | PluginListDto) => void) | null = null
     let mode: 'pending' | 'empty' = 'pending'
     mockApi({
-      'GET /groups/g1/plugins': () =>
+      'GET /teams/t1/plugin-list': () =>
         mode === 'pending'
-          ? new Promise<Response | GroupPluginDto[]>((resolve) => {
+          ? new Promise<Response | PluginListDto>((resolve) => {
               resolvePending = resolve
             })
-          : [],
+          : emptyList,
     })
 
-    render(<GroupPluginsTab group={group()} />)
+    render(<PluginList base="/teams/t1" readOnly={false} onLeave={(go) => go()} />)
     expect(screen.getByRole('status', { name: '加载中' })).toBeTruthy()
 
     await act(async () => {
@@ -419,11 +427,10 @@ describe('R3B P1-3: Error and retry states replace silent infinite spinners and 
     expect(alert.textContent).toContain('插件加载失败')
     expect(alert.textContent).toContain('插件目录暂时不可用')
     expect(screen.queryByRole('status')).toBeNull()
-    expect(usePluginStore.getState().lists.g1).toBeUndefined()
 
     mode = 'empty'
     fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
-    expect(await screen.findByText('还没有可用插件')).toBeTruthy()
+    expect(await screen.findByText('还没有插件')).toBeTruthy()
     expect(document.querySelector('.ui-empty__art svg')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -433,10 +440,8 @@ describe('R3B P1-3: Error and retry states replace silent infinite spinners and 
       'GET /groups/g1/plugins': () => apiError(404, 'not_found', 'not found'),
     })
 
-    render(<GroupPluginsTab group={group()} />)
-    expect(await screen.findByText('还没有可用插件')).toBeTruthy()
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(usePluginStore.getState().lists.g1).toEqual([])
+    loadPlugins('g1')
+    await waitFor(() => expect(usePluginStore.getState().lists.g1).toEqual([]))
     expect(usePluginStore.getState().errors.g1).toBeNull()
   })
 })
@@ -524,17 +529,17 @@ describe('R3B P1-7: GroupSettingsDialog activeTab fallback when current tab disa
     expect(within(fallback).getByText('仅群管理员可修改')).toBeTruthy()
   })
 
-  it('falls back from 插件与能力 to 基本信息 in a DM when the plugins master switch turns off', async () => {
+  it('falls back from 插件 to 基本信息 in a DM when the plugins master switch turns off', async () => {
     mockApi({
       'GET /groups/g1/params': params,
-      'GET /groups/g1/plugins': [],
+      'GET /groups/g1/plugin-list': emptyList,
       'GET /groups/g1/connectors': { connectors: [] },
       'GET /groups/g1/secret-needs': [],
     })
 
     render(<GroupSettingsDialog group={group({ kind: 'dm' })} tab="plugins" onClose={vi.fn()} />)
-    const dlg = screen.getByRole('dialog', { name: '插件与能力 · 支付服务重构' })
-    expect(await within(dlg).findByText('还没有可用插件')).toBeTruthy()
+    const dlg = screen.getByRole('dialog', { name: '插件 · 支付服务重构' })
+    expect(await within(dlg).findByText('还没有插件')).toBeTruthy()
 
     act(() => {
       useSession.setState({ tenancy: { ...tenancy, pluginsEnabled: false } })
@@ -544,7 +549,7 @@ describe('R3B P1-7: GroupSettingsDialog activeTab fallback when current tab disa
     expect(within(fallback).getByRole('button', { name: '基本信息' }).getAttribute('aria-current')).toBe(
       'page',
     )
-    expect(within(fallback).queryByRole('button', { name: '插件与能力' })).toBeNull()
-    expect(within(fallback).queryByText('还没有可用插件')).toBeNull()
+    expect(within(fallback).queryByRole('button', { name: '插件' })).toBeNull()
+    expect(within(fallback).queryByText('还没有插件')).toBeNull()
   })
 })

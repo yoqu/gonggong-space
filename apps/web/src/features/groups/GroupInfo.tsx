@@ -507,7 +507,7 @@ function MainView({
                     ),
                   }
                 : manage(paramsLabel, params ? paramsSummary(params) : '', 'params'),
-              ...(!dm || pluginsOn ? [manage(t('插件与能力'), undefined, 'plugins')] : []),
+              ...(!dm || pluginsOn ? [manage(t('插件'), undefined, 'plugins')] : []),
               manage(t('凭据与授权'), undefined, 'credentials'),
               ...(dm
                 ? []

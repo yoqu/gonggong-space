@@ -176,7 +176,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
     fireEvent.click(screen.getByRole('button', { name: '参数' }))
     expect(await screen.findByRole('alertdialog')).toBeTruthy()
   })
-  it('L-2: 打开市场 asks before dropping an unsaved team MCP draft; 继续编辑 stays put', async () => {
+  it('L-2: 从市场添加 asks before dropping an unsaved team MCP draft; 继续编辑 stays put', async () => {
     mockApi({
       'GET /teams/t1/mcp': [
         {
@@ -185,7 +185,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
           config: { transport: 'http', name: 'wiki', url: 'https://wiki.test', headers: {} },
         },
       ],
-      'GET /teams/t1/installs': [],
+      'GET /teams/t1/plugin-list': { items: [], reviews: 0 },
       'GET /teams/t1/members': [],
     })
     const onClose = vi.fn()
@@ -198,7 +198,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
     )
     fireEvent.click(await screen.findByRole('switch', { name: '启用 wiki' }))
 
-    fireEvent.click(await screen.findByRole('button', { name: '打开市场' }))
+    fireEvent.click(await screen.findByRole('button', { name: '从市场添加' }))
     const alert1 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
     fireEvent.click(within(alert1).getByRole('button', { name: '继续编辑' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
@@ -208,7 +208,7 @@ describe('Slice C P0 UX fixes (U-09, U-12)', () => {
       (screen.getByRole('switch', { name: '启用 wiki' }) as HTMLInputElement).getAttribute('aria-checked'),
     ).toBe('false')
 
-    fireEvent.click(screen.getByRole('button', { name: '打开市场' }))
+    fireEvent.click(screen.getByRole('button', { name: '从市场添加' }))
     const alert2 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
     fireEvent.click(within(alert2).getByRole('button', { name: '放弃更改' }))
     expect(onClose).not.toHaveBeenCalled()

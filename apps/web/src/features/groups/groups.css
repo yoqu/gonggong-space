@@ -487,16 +487,6 @@
   max-width: min(360px, 100%);
 }
 
-/* Consolidated group settings: 插件与能力 + 凭据与授权 */
-.gs-settings__note {
-  margin-top: auto;
-  padding: var(--space-8);
-  border-radius: var(--radius-field);
-  background: var(--group-bg);
-  color: var(--label-secondary);
-  font-size: var(--text-subheadline-size);
-  line-height: var(--text-subheadline-line);
-}
 .gs-cap {
   display: flex;
   flex-direction: column;
@@ -598,9 +588,4 @@
   font-size: var(--text-callout-size);
   font-weight: 600;
   color: var(--label);
-}
-@media (max-width: 767px) {
-  .gs-settings__note {
-    display: none;
-  }
 }

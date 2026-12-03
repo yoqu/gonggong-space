@@ -153,12 +153,13 @@ Built-in plugins are installed automatically with the server:
 ### Turn on and enable
 
 1. A sysadmin turns on the 「插件」 (Plugins) switch in [System parameters](/en/admin/params) (off by default). When it's off, no plugin entry points are shown and no plugins are sent to machines; uploaded plugins are kept.
-2. Plugins come in three layers: platform plugins (「配置中心 → 插件」 (Configuration → Plugins) in the admin console, visible to all teams), team plugins (team settings, visible to all groups in the team), and group plugins (apply only to that group). On a name clash, the group layer takes precedence over the team layer, and the team layer over the platform layer.
-3. A group admin enables a plugin by turning on its switch under 「本群插件」 (Plugins of this group) in 「群设置 → 插件」 (Group settings → Plugins); group members can then use it from 「创作」 (Create) and the `/` suggestions. You can also 「上传文件夹…」 (Upload folder…) or 「上传 zip…」 (Upload zip…) here, which applies only to this group.
+2. Plugins come in three layers: platform plugins (「配置中心 → 插件」 (Configuration → Plugins) in the admin console, visible to all teams), team plugins, and group plugins. On a name clash, the group layer takes precedence over the team layer, and the team layer over the platform layer.
+3. 「团队设置 → 插件」 (Team settings → Plugins) lists all of the team's plugins: uploaded by the team, published by its members, or added from the market. Turning one on makes it work in every group of the team, and a group admin can turn it off for one group; plugins left off don't appear in the groups. Uploads by admins start on; listings published by members start off.
+4. 「群设置 → 插件」 (Group settings → Plugins) uses the same list: the group's own, team-wide and official plugins and Skills, each with one switch.
 
-「Bot 可用性」 (Bot availability) lists how many plugins each Bot in the group can use. Before a plugin is sent, the Bot's machine version and Agent type are checked; if they don't qualify, the plugin isn't sent and the reason is shown, such as 「不支持」 (Unsupported), 「需升级」 (Upgrade needed), or 「缺密钥」 (Missing secrets).
+「上传」 (Upload) takes a zip or SKILL.md dropped in, a folder, or a Skill written on the spot, and tells plugins from Skills by itself. A plugin some Bots can't use says 「不支持：Bot 名」 (Not supported: Bot names) below it, with 「（需升级客户端）」 (client update needed) for clients that are too old; missing credentials and pending machine owner approval show on the same row.
 
-The root of an uploaded folder or zip must contain `gonggong-plugin.json`; uploading a plugin with the same name again creates a new version. Uploads are restricted by a path allowlist, and on the machine, hooks, `.mcp.json`, commands, and agents are removed from the plugin directory.
+A plugin package needs `gonggong-plugin.json` at its root and a Skill needs `SKILL.md`; uploading the same name again creates a new version. Uploads are restricted by a path allowlist, and on the machine, hooks, `.mcp.json`, commands, and agents are removed from the plugin directory.
 
 ### Plugin code and machine owner authorization
 

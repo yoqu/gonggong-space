@@ -420,7 +420,9 @@ describe('plugin installs', () => {
     expect(await on()).toEqual(['deck', 'page'])
     await install(w.api.bob, w.paths.repo, page.id, { enabled: false })
     expect(await on()).toEqual(['deck'])
-    await w.api.eve.put(`${base}/${page.id}`, { enabled: true })
+    // Off above, the group no longer lists it: it adds it from the market itself.
+    expect((await w.api.eve.put(`${base}/${page.id}`, { enabled: true })).status).toBe(404)
+    await install(w.api.eve, w.paths.group, page.id)
     expect(await on()).toEqual(['deck', 'page'])
 
     const { machine } = await t.seed.machine(w.eve.id, { daemonVersion: '0.9.0' })

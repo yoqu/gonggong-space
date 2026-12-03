@@ -232,14 +232,14 @@ export function FolderInput({
   )
 }
 
-function SkillEditorDialog({
+export function SkillEditorDialog({
   base,
   skill,
   onClose,
   onSaved,
 }: {
   base: string
-  skill: SkillDto | null
+  skill: Pick<SkillDto, 'id' | 'name'> | null
   onClose: () => void
   onSaved: () => void
 }) {
@@ -407,14 +407,14 @@ function SkillEditorDialog({
   )
 }
 
-function SkillHistoryDialog({
+export function SkillHistoryDialog({
   base,
   skill,
   onClose,
   onChanged,
 }: {
   base: string
-  skill: SkillDto
+  skill: Pick<SkillDto, 'id' | 'name'>
   onClose: () => void
   onChanged: () => void
 }) {

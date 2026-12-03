@@ -435,7 +435,7 @@ describe('group plugins', () => {
     expect((await mia.get<MeDto>('/api/me')).body.pluginsEnabled).toBe(true)
   })
 
-  it('merges platform, team and group plugins by name, off until a group admin turns one on', async () => {
+  it('merges platform, team and group plugins by name; a team plugin reaches groups once the team turns it on', async () => {
     const w = await world()
     await switchOn(w)
     const platform = await upload(w)
@@ -457,16 +457,20 @@ describe('group plugins', () => {
     ).toEqual([
       ['deck', 'platform', '1.0.0', false],
       ['poster', 'group', '1.0.0', false],
-      ['web-prototype', 'team', '2.0.0', false],
+      ['web-prototype', 'platform', '1.0.0', false],
     ])
-    expect((await mia.put(`${base}/${team.id}`, { enabled: true })).status).toBe(403)
+    expect((await eve.put(`${base}/${team.id}`, { enabled: true })).status).toBe(404)
+    await (await w.as(w.bob)).put(`/api/teams/${w.team}/installs/${team.id}`, { enabled: true })
+    expect((await list()).find((p) => p.id === team.id)).toMatchObject({
+      layer: 'team',
+      enabledInGroup: true,
+    })
+    expect((await mia.put(`${base}/${team.id}`, { enabled: false })).status).toBe(403)
     expect((await eve.put(`${base}/${platform.id}`, { enabled: true })).status).toBe(404)
-    const on = await eve.put<GroupPluginDto>(`${base}/${team.id}`, { enabled: true })
-    expect(on.body).toMatchObject({ id: team.id, enabledInGroup: true })
-    expect((await list()).filter((p) => p.enabledInGroup).map((p) => p.id)).toEqual([team.id])
-    await eve.put(`${base}/${team.id}`, { enabled: false })
+    const off = await eve.put<GroupPluginDto>(`${base}/${team.id}`, { enabled: false })
+    expect(off.body).toMatchObject({ id: team.id, enabledInGroup: false })
     expect((await list()).some((p) => p.enabledInGroup)).toBe(false)
-    expect(await t.db.select().from(installs)).toHaveLength(1)
+    expect(await t.db.select().from(installs)).toHaveLength(2)
   })
 
   it('tells per bot why it cannot use a plugin: agent, offline, daemon, secret', async () => {

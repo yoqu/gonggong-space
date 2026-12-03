@@ -3,8 +3,9 @@ import type {
   ConnectorDto,
   GroupDto,
   GroupPluginDto,
-  InstallDto,
   MachineDto,
+  PluginListDto,
+  PluginListItem,
   PluginTrustDto,
   SecretDto,
   TeamDto,
@@ -204,6 +205,36 @@ const connectorItem = (o: Partial<ConnectorDto> = {}): ConnectorDto => ({
   ...o,
 })
 
+const listItem = (o: Partial<PluginListItem>): PluginListItem => ({
+  key: 'plugin:feishu',
+  kind: 'plugin',
+  name: 'feishu',
+  title: '飞书',
+  description: '读写飞书文档、日程与群消息',
+  listingId: 'p-feishu',
+  skillId: null,
+  icon: null,
+  category: 'connector',
+  source: 'team',
+  enabled: true,
+  canToggle: true,
+  banReason: null,
+  unsupported: [],
+  todo: null,
+  actions: [],
+  ...o,
+})
+const slidesItem = listItem({
+  key: 'plugin:slides',
+  name: 'slides',
+  title: 'PPT 演示文稿',
+  description: '按大纲生成可编辑幻灯片',
+  listingId: 'p-slides',
+  category: 'deck',
+  source: 'own',
+})
+const pluginList = (items: PluginListItem[], reviews = 0): PluginListDto => ({ items, reviews })
+
 function Where() {
   const loc = useLocation()
   return <div data-testid="where">{loc.pathname + loc.search}</div>
@@ -233,7 +264,7 @@ afterEach(() => {
 })
 
 describe('Workspace Concept Consolidation · Group & Team Settings', () => {
-  it('consolidates Group Settings into 插件与能力 + 凭据与授权 with collapsed developer config', async () => {
+  it('consolidates Group Settings into 插件 + 凭据与授权 with collapsed developer config', async () => {
     const g = group()
     const secret: SecretDto = {
       id: 's1',
@@ -253,6 +284,7 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
     mockApi({
       'GET /groups/g1/params': { approvalTimeoutMin: 30, chainMaxHops: 3, offlineWaitMin: 30 },
       'GET /groups/g1/plugins': [connectorPlugin, creationPlugin],
+      'GET /groups/g1/plugin-list': pluginList([listItem({}), slidesItem]),
       'GET /groups/g1/connectors': { connectors: [connectorItem()] },
       'GET /groups/g1/secret-needs': [
         {
@@ -273,8 +305,6 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
           action: 'fill_personal',
         },
       ],
-      'GET /groups/g1/installs': [] as InstallDto[],
-      'GET /groups/g1/inherited-skills': [],
       'GET /groups/g1/mcp': [
         {
           id: 'm1',
@@ -284,7 +314,6 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
         },
       ],
       'GET /groups/g1/inherited-mcp': [],
-      'GET /groups/g1/skills': [],
       'GET /groups/g1/secrets': [secret],
       'GET /me/secrets': [],
     })
@@ -297,22 +326,21 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
       </MemoryRouter>,
     )
 
-    const dlg = screen.getByRole('dialog', { name: '插件与能力 · 支付服务重构' })
-    // Separate MCP / Skill / 密钥 tabs are gone; unified 插件与能力 & 凭据与授权 remain.
+    const dlg = screen.getByRole('dialog', { name: '插件 · 支付服务重构' })
+    // Separate MCP / Skill / 密钥 tabs are gone; unified 插件 & 凭据与授权 remain.
     expect(within(dlg).queryByRole('button', { name: 'MCP' })).toBeNull()
     expect(within(dlg).queryByRole('button', { name: 'Skill' })).toBeNull()
     expect(within(dlg).queryByRole('button', { name: '密钥' })).toBeNull()
-    expect(within(dlg).getByRole('button', { name: '插件与能力' })).toBeTruthy()
+    expect(within(dlg).getByRole('button', { name: '插件' })).toBeTruthy()
     expect(within(dlg).getByRole('button', { name: '凭据与授权' })).toBeTruthy()
 
-    // Grouped plain-language sections render with status tags and summary.
-    expect(await within(dlg).findByRole('region', { name: '连接外部系统' })).toBeTruthy()
-    expect(within(dlg).getByRole('region', { name: '专业创作与专项能力' })).toBeTruthy()
-    expect(within(dlg).getByText('本群已启用 2 个插件 · 1 个待配置')).toBeTruthy()
+    // One list; the unconnected connector counts as pending.
+    expect(await within(dlg).findByText('已开启 2 个 · 1 个待处理')).toBeTruthy()
+    expect(within(dlg).getByText('PPT 演示文稿')).toBeTruthy()
 
     // Developer advanced section is collapsed by default; raw MCP server is hidden until expanded.
     expect(within(dlg).queryByText('custom-mcp')).toBeNull()
-    fireEvent.click(within(dlg).getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }))
+    fireEvent.click(within(dlg).getByRole('button', { name: '开发者配置（自定义 MCP）' }))
     expect(await within(dlg).findByText('custom-mcp')).toBeTruthy()
 
     // Switch to 凭据与授权: plugin credentials shown up front, raw env vars collapsed by default.
@@ -323,37 +351,33 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
     expect(await within(dlg).findByText('CUSTOM_RAW_KEY')).toBeTruthy()
 
     // 从市场添加 navigates with fromGroup context.
-    fireEvent.click(within(dlg).getByRole('button', { name: '插件与能力' }))
+    fireEvent.click(within(dlg).getByRole('button', { name: '插件' }))
     fireEvent.click(await within(dlg).findByRole('button', { name: '从市场添加' }))
     expect(screen.getByTestId('where').textContent).toBe('/market?fromGroup=g1')
   })
 
-  it('shows read-only guidance and 去市场申请 for regular group members', async () => {
+  it('shows regular group members the list without switches or upload, offering 去市场申请', async () => {
     useSession.setState({ user: memberUser })
     mockApi({
       'GET /groups/g1/params': { approvalTimeoutMin: 30, chainMaxHops: 3, offlineWaitMin: 30 },
-      'GET /groups/g1/plugins': [creationPlugin],
+      'GET /groups/g1/plugin-list': pluginList([slidesItem]),
       'GET /groups/g1/connectors': { connectors: [] },
       'GET /groups/g1/secret-needs': [],
-      'GET /groups/g1/installs': [],
-      'GET /groups/g1/inherited-skills': [],
     })
     render(
       <MemoryRouter>
         <GroupSettingsDialog group={group()} tab="plugins" onClose={() => {}} />
       </MemoryRouter>,
     )
-    const dlg = screen.getByRole('dialog', { name: '插件与能力 · 支付服务重构' })
-    expect(
-      await within(dlg).findByText(
-        '你是普通成员：可以查看本群插件和填写自己的个人凭据；启用或移除插件可去市场提交申请。',
-      ),
-    ).toBeTruthy()
+    const dlg = screen.getByRole('dialog', { name: '插件 · 支付服务重构' })
+    expect(await within(dlg).findByText('PPT 演示文稿')).toBeTruthy()
     expect(within(dlg).getByRole('button', { name: '去市场申请' })).toBeTruthy()
+    expect(within(dlg).queryByRole('button', { name: '从市场添加' })).toBeNull()
+    expect(within(dlg).queryByRole('button', { name: '上传' })).toBeNull()
     expect(within(dlg).queryByRole('switch')).toBeNull()
   })
 
-  it('shows 去连接 for CLI connectors and surfaces banned & secret-needed states on market skill installs', async () => {
+  it('shows 去连接 for CLI connectors, 去填写 for missing secrets and a disabled switch for banned rows', async () => {
     const cliConn = connectorItem({
       id: 'p-feishu',
       connected: false,
@@ -377,40 +401,24 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
         ],
       },
     })
-    const makeInstall = (
-      id: string,
-      name: string,
-      title: string,
-      status: 'listed' | 'banned',
-    ): InstallDto => ({
-      scope: 'group',
-      enabled: true,
-      pinVersionId: null,
-      resolvedVersionId: `v-${id}`,
-      resolvedRevision: 1,
-      banReason: status === 'banned' ? '已下架' : null,
-      updatedBy: null,
-      updatedAt: now,
-      listing: {
-        id,
-        type: 'skill',
-        name,
-        title,
-        description: `${title}说明`,
-        layer: 'team',
-        status,
-        versionId: `v-${id}`,
-        revision: 1,
-      },
-    })
+    const skillItem = (o: Partial<PluginListItem>) =>
+      listItem({ kind: 'skill', listingId: null, category: null, source: 'market', ...o })
     mockApi({
       'GET /groups/g1/params': { approvalTimeoutMin: 30, chainMaxHops: 3, offlineWaitMin: 30 },
       'GET /groups/g1/plugins': [connectorPlugin],
+      'GET /groups/g1/plugin-list': pluginList([
+        listItem({}),
+        skillItem({ key: 'skill:jira-helper', name: 'jira-helper', title: 'Jira 助手', todo: 'secret' }),
+        skillItem({
+          key: 'skill:bad-skill',
+          name: 'bad-skill',
+          title: '已下架技能',
+          enabled: false,
+          canToggle: false,
+          banReason: '已下架',
+        }),
+      ]),
       'GET /groups/g1/connectors': { connectors: [cliConn] },
-      'GET /groups/g1/installs': [
-        makeInstall('l-sec', 'jira-helper', 'Jira 助手', 'listed'),
-        makeInstall('l-ban', 'bad-skill', '已下架技能', 'banned'),
-      ],
       'GET /groups/g1/secret-needs': [
         {
           skill: 'jira-helper',
@@ -424,7 +432,6 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
           action: 'fill_personal',
         },
       ],
-      'GET /groups/g1/inherited-skills': [],
     })
 
     render(
@@ -433,29 +440,29 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
       </MemoryRouter>,
     )
 
-    const dlg = screen.getByRole('dialog', { name: '插件与能力 · 支付服务重构' })
-    // 1 CLI connector + 1 secret-needed skill (banned skill excluded from enabled count) = 2 enabled, 2 pending.
-    expect(await within(dlg).findByText('本群已启用 2 个插件 · 2 个待配置')).toBeTruthy()
-    const connSection = within(dlg).getByRole('region', { name: '连接外部系统' })
-    expect(within(connSection).getByRole('button', { name: '去连接' })).toBeTruthy()
-    expect(within(connSection).queryByRole('button', { name: '去填写' })).toBeNull()
-
-    const capSection = within(dlg).getByRole('region', { name: '专业创作与专项能力' })
-    const jiraRow = within(capSection).getByText('Jira 助手').closest('.cfg__item') as HTMLElement
-    expect(within(jiraRow).getByText('待填凭据')).toBeTruthy()
-    expect(within(jiraRow).getByRole('button', { name: '去填写' })).toBeTruthy()
-    const bannedRow = within(capSection).getByText('已下架技能').closest('.cfg__item') as HTMLElement
+    const dlg = screen.getByRole('dialog', { name: '插件 · 支付服务重构' })
+    // The CLI connector and the skill missing a secret are pending; the banned row is off.
+    expect(await within(dlg).findByText('已开启 2 个 · 2 个待处理')).toBeTruthy()
+    const row = (name: string) =>
+      within(dlg).getByText(name, { selector: 'strong' }).closest('.cfg__item') as HTMLElement
+    await waitFor(() => expect(within(row('飞书')).getByRole('button', { name: '去连接' })).toBeTruthy())
+    expect(within(row('飞书')).queryByRole('button', { name: '去填写' })).toBeNull()
+    const jiraRow = row('Jira 助手')
+    expect(within(jiraRow).getByText('市场')).toBeTruthy()
+    const bannedRow = row('已下架技能')
     expect(within(bannedRow).getByText('已封禁')).toBeTruthy()
-    expect(within(bannedRow).queryByText('已就绪')).toBeNull()
+    expect(
+      (within(bannedRow).getByRole('switch', { name: '开启 已下架技能' }) as HTMLButtonElement).disabled,
+    ).toBe(true)
 
     fireEvent.click(within(jiraRow).getByRole('button', { name: '去填写' }))
     expect(await screen.findByRole('dialog', { name: '配置密钥' })).toBeTruthy()
   })
 
-  it('consolidates TeamManage into 插件与能力 + 凭据与授权 with collapsed developer config', async () => {
+  it('consolidates TeamManage into 插件 + 凭据与授权 with the team MCP folded away', async () => {
     mockApi({
       'GET /teams/t1/members': [],
-      'GET /teams/t1/installs': [],
+      'GET /teams/t1/plugin-list': pluginList([]),
       'GET /teams/t1/mcp': [
         {
           id: 'tm1',
@@ -464,8 +471,6 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
           updatedAt: now,
         },
       ],
-      'GET /teams/t1/skills': [],
-      'GET /teams/t1/plugins': [],
     })
     render(
       <MemoryRouter>
@@ -475,9 +480,10 @@ describe('Workspace Concept Consolidation · Group & Team Settings', () => {
     expect(screen.queryByRole('button', { name: 'MCP' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Skill' })).toBeNull()
     expect(screen.getByRole('button', { name: '凭据与授权' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '插件与能力' }))
+    fireEvent.click(screen.getByRole('button', { name: '插件' }))
+    expect(await screen.findByText('还没有插件')).toBeTruthy()
     expect(screen.queryByText('team-mcp')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }))
+    fireEvent.click(screen.getByRole('button', { name: '开发者配置（自定义 MCP）' }))
     expect(await screen.findByText('team-mcp')).toBeTruthy()
   })
 })

@@ -42,3 +42,8 @@ export const folderSkillFiles = async (files: File[]) =>
       files.map(async (f) => [f.webkitRelativePath || f.name, await bytesOf(f)] as [string, Uint8Array]),
     ),
   )
+
+/** A lone SKILL.md (any file name) as a one-file skill. */
+export const mdSkillFiles = async (f: File): Promise<SkillFile[]> => [
+  { path: 'SKILL.md', content: await f.text(), encoding: 'utf8' },
+]

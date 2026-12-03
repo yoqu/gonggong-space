@@ -8,6 +8,7 @@ import type {
   GroupPluginDto,
   MessageDto,
   PluginDto,
+  PluginListItem,
   PluginManifest,
   SystemParams,
   TeamDto,
@@ -1067,106 +1068,73 @@ describe('插件 · 创作请求卡片', () => {
 })
 
 describe('插件 · 管理', () => {
-  it('群设置 · 插件与能力: switches per group and shows per-bot availability inside 开发者高级配置', async () => {
+  it('群设置 · 插件: lists rows with their source, icon and unsupported bots; the switch PUTs the row key', async () => {
+    const row = (o: Partial<PluginListItem>): PluginListItem => ({
+      key: 'plugin:web-prototype',
+      kind: 'plugin',
+      name: 'web-prototype',
+      title: '网页原型',
+      description: '落地页、官网、活动页',
+      listingId: 'p1',
+      skillId: null,
+      icon: null,
+      category: 'web',
+      source: 'official',
+      enabled: true,
+      canToggle: true,
+      banReason: null,
+      unsupported: [],
+      todo: null,
+      actions: [],
+      ...o,
+    })
     const calls = mockApi({
       ...chatRoutes([plugin(), poster]),
-      'PUT /groups/g1/plugins/p2': { ...poster, enabledInGroup: true },
+      'GET /groups/g1/plugin-list': {
+        items: [
+          row({ icon: 'assets/icon.svg' }),
+          row({
+            key: 'plugin:poster-kit',
+            name: 'poster-kit',
+            title: '海报与社媒图',
+            listingId: 'p2',
+            category: 'poster',
+            source: 'team',
+            enabled: false,
+            unsupported: [
+              { botId: 'b1', name: '设计助手', reason: 'daemon' },
+              { botId: 'b2', name: '温涛的 Codex', reason: 'agent' },
+            ],
+          }),
+        ],
+        reviews: 0,
+      },
+      'PUT /groups/g1/plugin-list/plugin%3Aposter-kit': undefined,
     })
     renderAt('/g/g1')
     fireEvent.click(await screen.findByRole('button', { name: '打开群设置' }))
     const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: '插件与能力' }))
-    fireEvent.click(
-      within(dialog).getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }),
+    fireEvent.click(await within(dialog).findByRole('button', { name: '插件' }))
+    const item = async (name: string) =>
+      (await within(dialog).findByText(name)).closest('.cfg__item') as HTMLElement
+    const web = await item('网页原型')
+    expect(web.textContent).toContain('官方')
+    expect(web.querySelector('img.plg-tile')?.getAttribute('src')).toBe(
+      '/api/plugins/p1/files/assets/icon.svg',
     )
-    const rows = await within(dialog).findAllByText('海报与社媒图')
-    const row = rows.at(-1)!.closest('.cfg__item') as HTMLElement
-    expect(row.textContent).toContain('poster-kit 1.2.0')
-    expect(row.textContent).toContain('团队层')
-    expect(row.textContent).toContain('支持：Claude Code')
-    expect(row.textContent).toContain('需要密钥：OPENAI_API_KEY')
-    expect(row.textContent).toContain('温涛的 Codex 不支持（仅 Claude Code）')
-    fireEvent.click(within(row).getByRole('switch', { name: '在本群启用 海报与社媒图' }))
+    const kit = await item('海报与社媒图')
+    expect(kit.textContent).toContain('团队')
+    expect(kit.querySelector('img')).toBeNull()
+    expect(kit.textContent).toContain('不支持：设计助手（需升级客户端）、温涛的 Codex')
+    expect(within(dialog).getByText('已开启 1 个')).toBeTruthy()
+    fireEvent.click(within(kit).getByRole('switch', { name: '开启 海报与社媒图' }))
     await waitFor(() =>
-      expect(calls).toContainEqual({ method: 'PUT', path: '/groups/g1/plugins/p2', body: { enabled: true } }),
-    )
-    const avail = within(dialog).getByRole('group', { name: 'Bot 可用性' })
-    expect(avail.textContent).toContain('设计助手')
-    expect(avail.textContent).toContain('可使用 1 个插件')
-    expect(avail.textContent).toContain('共工客户端版本过低，需升级到 0.4.0 才能使用插件')
-    // Once enabled, the composer offers 创作 for it too.
-    await waitFor(() => expect(screen.getByText('插件 · 2')).toBeTruthy())
-  })
-
-  it("群设置 · Bot 可用性: a connector the viewer has not connected is not the bot's problem, and a missing key points to the team", async () => {
-    const dw = plugin({
-      id: 'p3',
-      manifest: manifest({
-        name: 'dw',
-        title: '数仓',
-        category: 'connector',
-        secrets: ['DW_MANAGER_API_KEY'],
+      expect(calls).toContainEqual({
+        method: 'PUT',
+        path: '/groups/g1/plugin-list/plugin%3Aposter-kit',
+        body: { enabled: true },
       }),
-      bots: [
-        { botId: 'b1', blocker: 'secret' },
-        { botId: 'b2', blocker: 'secret' },
-      ],
-    })
-    const keyed = { ...poster, enabledInGroup: true, bots: [{ botId: 'b2', blocker: 'secret' as const }] }
-    mockApi(chatRoutes([dw, keyed]))
-    renderAt('/g/g1')
-    fireEvent.click(await screen.findByRole('button', { name: '打开群设置' }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: '插件与能力' }))
-    fireEvent.click(
-      within(dialog).getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }),
     )
-    const avail = await within(dialog).findByRole('group', { name: 'Bot 可用性' })
-    expect(avail.textContent).not.toContain('DW_MANAGER_API_KEY')
-    expect(avail.textContent).not.toContain('群设置')
-    expect(avail.textContent).toContain('缺少密钥 OPENAI_API_KEY，请在团队设置「凭据与授权」里填写')
-  })
-
-  it("群设置 · 插件与能力: a plugin's own icon replaces its category glyph", async () => {
-    const withIcon = plugin({ manifest: manifest({ icon: 'assets/icon.svg' }) })
-    mockApi(chatRoutes([withIcon, poster]))
-    renderAt('/g/g1')
-    fireEvent.click(await screen.findByRole('button', { name: '打开群设置' }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: '插件与能力' }))
-    const row = (name: string) => within(dialog).getByText(name).closest('.cfg__item') as HTMLElement
-    await within(dialog).findByText('海报与社媒图')
-    expect(row('网页原型').querySelector('img.plg-tile')?.getAttribute('src')).toBe(
-      `/api/plugins/${withIcon.id}/files/assets/icon.svg`,
-    )
-    expect(row('海报与社媒图').querySelector('img')).toBeNull()
-  })
-
-  it('群设置 hides local plugin upload inside 插件与能力 while the master switch is off', async () => {
-    setPluginsOn(false)
-    mockApi(chatRoutes([]))
-    renderAt('/g/g1')
-    fireEvent.click(await screen.findByRole('button', { name: '打开群设置' }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: '插件与能力' }))
-    expect(within(dialog).queryByRole('button', { name: '插件' })).toBeNull()
-    fireEvent.click(
-      within(dialog).getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }),
-    )
-    expect(within(dialog).queryByText('本地上传插件包（不走市场）')).toBeNull()
-    expect(within(dialog).queryByText('本群插件')).toBeNull()
-  })
-
-  it('群设置 shows local plugin upload inside 开发者高级配置 while the switch is on and no plugin exists yet', async () => {
-    mockApi(chatRoutes([]))
-    renderAt('/g/g1')
-    fireEvent.click(await screen.findByRole('button', { name: '打开群设置' }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: '插件与能力' }))
-    fireEvent.click(
-      within(dialog).getByRole('button', { name: /开发者高级配置（自定义 MCP 服务与本地上传）/ }),
-    )
-    expect(await within(dialog).findByText('本群插件')).toBeTruthy()
   })
 
   it('配置中心 · 插件: a built-in plugin is tagged and cannot be deleted', async () => {

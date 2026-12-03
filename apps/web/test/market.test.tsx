@@ -1,4 +1,11 @@
-import type { InstallableDto, InstallDto, ListingSummary, RepoDto, TeamDto } from '@gonggong/protocol'
+import type {
+  InstallableDto,
+  InstallDto,
+  ListingSummary,
+  PluginListDto,
+  RepoDto,
+  TeamDto,
+} from '@gonggong/protocol'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -411,8 +418,33 @@ describe('team settings · repos', () => {
     expect(calls.some((c) => c.path === '/market/reviews?teamId=t1')).toBe(true)
   })
 
-  it('shows the team installs under the Skill tab, with a way to the market', async () => {
-    mockApi({ 'GET /teams/t1/skills': [], 'GET /teams/t1/installs': installs })
+  it('shows the team plugin list with upload, a link to pending reviews and a way to the market', async () => {
+    mockApi({
+      'GET /teams/t1/plugin-list': {
+        items: [
+          {
+            key: 'skill:review-pr',
+            kind: 'skill',
+            name: 'review-pr',
+            title: 'review-pr',
+            description: '按团队规范审查 diff',
+            listingId: 'l1',
+            skillId: null,
+            icon: null,
+            category: null,
+            source: 'market',
+            enabled: true,
+            canToggle: true,
+            banReason: null,
+            unsupported: [],
+            todo: null,
+            actions: ['detail', 'remove'],
+          },
+        ],
+        reviews: 2,
+      } satisfies PluginListDto,
+      'GET /market/reviews?teamId=t1': [],
+    })
     const onClose = vi.fn()
     render(
       <MemoryRouter initialEntries={['/']}>
@@ -420,43 +452,47 @@ describe('team settings · repos', () => {
         <Where />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByRole('button', { name: '插件与能力' }))
-    expect(await screen.findByText('团队统一插件')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '插件' }))
     expect(await screen.findByText('review-pr')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '打开市场' }))
+    expect(screen.getByRole('switch', { name: '开启 review-pr' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '上传' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '2 个待审核 → 去处理' }))
+    expect(await screen.findByText('没有待审核的版本')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '插件' }))
+    fireEvent.click(await screen.findByRole('button', { name: '从市场添加' }))
     expect(screen.getByTestId('where').textContent).toBe('/market')
     expect(onClose).not.toHaveBeenCalled()
   })
 })
 
 describe('team settings · a member', () => {
-  it('reads the team skills, team and repo installs without changing them', async () => {
+  it('reads the team plugin list and repo installs without changing them', async () => {
     mockApi({
-      'GET /teams/t1/skills': [
-        {
-          id: 's1',
-          name: 'team-wiki',
-          description: '查团队知识库',
-          enabled: true,
-          versionId: 'sv2',
-          version: 2,
-          size: 120,
-          updatedBy: '陈晨',
-          updatedAt: new Date().toISOString(),
-        },
-        {
-          id: 's2',
-          name: 'old-deploy',
-          description: '旧部署脚本',
-          enabled: false,
-          versionId: 'sv1',
-          version: 1,
-          size: 80,
-          updatedBy: '陈晨',
-          updatedAt: new Date().toISOString(),
-        },
-      ],
-      'GET /teams/t1/installs': installs,
+      'GET /teams/t1/plugin-list': {
+        items: [
+          {
+            key: 'skill:team-wiki',
+            kind: 'skill',
+            name: 'team-wiki',
+            title: 'team-wiki',
+            description: '查团队知识库',
+            listingId: null,
+            skillId: 's1',
+            icon: null,
+            category: null,
+            source: 'own',
+            enabled: true,
+            canToggle: true,
+            banReason: null,
+            unsupported: [],
+            todo: null,
+            actions: [],
+          },
+        ],
+        reviews: 0,
+      } satisfies PluginListDto,
       'GET /teams/t1/repos': [{ id: 'r1', name: 'core', key: 'git.example.com/pay/core' }],
       'GET /teams/t1/repos/r1/installs': [install({ listing: listing({ id: 'l7', title: 'repo-only' }) })],
     })
@@ -470,18 +506,13 @@ describe('team settings · a member', () => {
       unread: 0,
     }
     render(<TeamManage team={team} onClose={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: '插件与能力' }))
-    expect(await screen.findByText('review-pr')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /开发者高级配置（只读）/ }))
+    fireEvent.click(screen.getByRole('button', { name: '插件' }))
     const wiki = (await screen.findByText('team-wiki')).closest('.cfg__item') as HTMLElement
     expect(within(wiki).getByText('查团队知识库')).toBeTruthy()
-    expect(within(wiki).getByText('v2')).toBeTruthy()
-    expect(within(wiki).getByText('已开启')).toBeTruthy()
-    const old = screen.getByText('old-deploy').closest('.cfg__item') as HTMLElement
-    expect(within(old).getByText('已关闭')).toBeTruthy()
     expect(screen.queryByRole('switch')).toBeNull()
-    expect(screen.queryByRole('button', { name: '添加 Skill…' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '从已有条目引入…' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '上传' })).toBeNull()
+    expect(screen.getByRole('button', { name: '去市场申请' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开发者配置（自定义 MCP）' })).toBeNull()
     expect(screen.queryByRole('button', { name: '待审核' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '仓库' }))

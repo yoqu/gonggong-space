@@ -31,7 +31,6 @@ import {
   Toaster,
   toast,
 } from '../../ui'
-import { SkillLayerList, SkillLayerView } from '../config/SkillLayer'
 import { InstallList } from '../market/InstallList'
 import { useFirstReveal } from './reveal'
 import {
@@ -50,7 +49,6 @@ import {
   TeamMcpTab,
   TeamOnboardingTab,
   TeamParamsTab,
-  TeamPluginsTab,
   TeamReposTab,
   TeamReviewsTab,
   TeamSecretsTab,
@@ -62,6 +60,7 @@ import '../admin/admin.css'
 import { useActiveNavScroll } from '../admin/useActiveNavScroll'
 import '../groups/groups.css'
 import './teams.css'
+import { PluginList } from '../plugins/PluginList'
 
 type ActiveTab = Exclude<TeamManageTab, 'mcp' | 'skill'>
 
@@ -163,6 +162,7 @@ export function TeamManage({
       onDirtyChange={admin ? setDirty : undefined}
       onSavingChange={admin ? setSaving : undefined}
       onLeave={requestLeave}
+      onOpenReviews={admin ? () => go('reviews') : undefined}
     />
   )
   const sections: { head: string; items: Item[] }[] = [
@@ -233,7 +233,7 @@ export function TeamManage({
         ? [
             {
               value: 'plugins',
-              label: t('插件与能力'),
+              label: t('插件'),
               icon: 'apps',
               color: 'var(--system-purple)',
               body: capabilities,
@@ -270,7 +270,7 @@ export function TeamManage({
         : [
             {
               value: 'plugins',
-              label: t('插件与能力'),
+              label: t('插件'),
               icon: 'apps',
               color: 'var(--system-purple)',
               body: capabilities,
@@ -391,7 +391,7 @@ export function TeamManage({
   )
 }
 
-/** 团队设置 · 插件与能力: unified team plugins view with collapsed developer MCP / local Skill / local upload. */
+/** 团队设置 · 插件: the one plugin list, then the team's custom MCP servers folded away. */
 function TeamCapabilitiesTab({
   team,
   admin,
@@ -399,6 +399,7 @@ function TeamCapabilitiesTab({
   onDirtyChange,
   onSavingChange,
   onLeave,
+  onOpenReviews,
 }: {
   team: TeamDto
   admin: boolean
@@ -406,53 +407,24 @@ function TeamCapabilitiesTab({
   onDirtyChange?: (dirty: boolean) => void
   onSavingChange?: (saving: boolean) => void
   onLeave: (go: () => void) => void
+  onOpenReviews?: () => void
 }) {
-  const inRouter = useInRouterContext()
   return (
-    <div className="gs-cap">
-      <div className="gs-note">
-        {admin
-          ? t('对本团队所有群生效；群管理员可在群设置中按需开关或覆盖。')
-          : t('对本团队所有群生效；由团队管理员维护，你可以在市场里申请引入。')}
-      </div>
-      <section className="gs-cap-sec" aria-label={t('团队统一插件')}>
-        <h3 className="gs-section-title">{t('团队统一插件')}</h3>
-        <InstallList
-          base={`/teams/${team.id}`}
-          readOnly={!admin}
-          onLeave={admin && inRouter ? onLeave : undefined}
-        />
-      </section>
-      <Disclosure
-        variant="group"
-        defaultOpen={initialAdvanced}
-        title={admin ? t('开发者高级配置（自定义 MCP 服务与本地上传）') : t('开发者高级配置（只读）')}
-      >
-        <div className="gs-adv">
-          {admin ? (
-            <>
-              <div className="gs-adv__block">
-                <div className="gs-adv__title">{t('自定义外部服务（MCP）')}</div>
-                <TeamMcpTab team={team} onDirtyChange={onDirtyChange} onSavingChange={onSavingChange} />
-              </div>
-              <div className="gs-adv__block">
-                <div className="gs-adv__title">{t('本地指令包（Skill）')}</div>
-                <SkillLayerList base={`/teams/${team.id}/skills`} tag={t('团队层')} />
-              </div>
-              <div className="gs-adv__block">
-                <div className="gs-adv__title">{t('本地上传插件包（不走市场）')}</div>
-                <TeamPluginsTab team={team} />
-              </div>
-            </>
-          ) : (
-            <div className="gs-adv__block">
-              <div className="gs-adv__title">{t('本地指令包（Skill）')}</div>
-              <SkillLayerView base={`/teams/${team.id}/skills`} />
-            </div>
-          )}
-        </div>
-      </Disclosure>
-    </div>
+    <>
+      <PluginList
+        base={`/teams/${team.id}`}
+        readOnly={!admin}
+        onLeave={onLeave}
+        onOpenReviews={onOpenReviews}
+      />
+      {admin ? (
+        <Disclosure variant="group" defaultOpen={initialAdvanced} title={t('开发者配置（自定义 MCP）')}>
+          <div className="gs-adv">
+            <TeamMcpTab team={team} onDirtyChange={onDirtyChange} onSavingChange={onSavingChange} />
+          </div>
+        </Disclosure>
+      ) : null}
+    </>
   )
 }
 

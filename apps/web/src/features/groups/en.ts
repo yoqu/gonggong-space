@@ -229,8 +229,6 @@ export default {
   已移除群公告: 'Group notice removed',
   插件与能力: 'Plugins & capabilities',
   凭据与授权: 'Credentials & access',
-  '本群所有外部连接、创作工具和快捷指令都在这里统一管理。':
-    'Manage external connections, creation tools and quick commands for this group here.',
   '你是普通成员：可以查看本群插件和填写自己的个人凭据；启用或移除插件可去市场提交申请。':
     'You are a regular member: you can view plugins here and fill your own personal credentials; request additions or changes in the plugin market.',
   '你是普通成员：可以填写或更新自己的个人凭据与电脑账号授权；统一凭据由管理员维护。':
@@ -297,4 +295,5 @@ export default {
     'Advanced: raw environment variables (custom secrets & reuse records)',
   凭据加载失败: 'Failed to load credentials',
   市场插件加载失败: 'Failed to load market plugins',
+  '开发者配置（自定义 MCP）': 'Developer settings (custom MCP)',
 } satisfies Record<string, string>
