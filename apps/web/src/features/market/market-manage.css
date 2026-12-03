@@ -546,3 +546,10 @@
     border-radius: 0;
   }
 }
+
+.mkt-look__icon {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}

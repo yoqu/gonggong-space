@@ -40,7 +40,7 @@ import { cliSpec } from '../connectors/sync.js'
 import { nearest } from '../secrets/needs.js'
 import { visibleSecrets } from '../secrets/resolve.js'
 import { deriveListingMeta, isPluginManifest, teamGroupsCounts } from './meta.js'
-import { ADMIN_ROLES, listingSummary, maintainedBy } from './service.js'
+import { ADMIN_ROLES, listingSummary, ownedBy } from './service.js'
 
 type Read = Pick<Db, 'select'>
 type Me = { id: string; role: string; name?: string }
@@ -316,7 +316,7 @@ const resolvedIdExpr = (db: Read) =>
   sql`case when ${and(
     eq(installs.scope, 'user'),
     isNull(installs.pinVersionId),
-    maintainedBy(db, sql`${installs.scopeId}`),
+    ownedBy(db, sql`${installs.scopeId}`),
   )} then ${plugins.versionId} else ${installs.resolvedVersionId} end`
 
 const currentIdExpr = sql`coalesce(${plugins.listedVersionId}, ${plugins.versionId})`

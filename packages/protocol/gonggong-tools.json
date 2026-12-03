@@ -1068,6 +1068,17 @@
           "type": "string",
           "maxLength": 2000,
           "description": "What changed, shown to reviewers (with submit)"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name in the market (e.g. Chinese); the skill keeps its name for calling it. null: back to the default"
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 32000,
+          "description": "Icon shown in the market: SVG markup (<svg …>, square viewBox) or an image data URL; at once, no new version. null removes it"
         }
       }
     }
@@ -1075,7 +1086,7 @@
   {
     "name": "market_mine",
     "title": "我的发布",
-    "description": "Listings the turn initiator maintains: latest version with its review state and note, listed version, visibility, status.",
+    "description": "Listings the turn initiator maintains (their own; as a team admin, all of the team's): latest version with its review state and note, listed version, visibility, status.",
     "inputSchema": {
       "type": "object",
       "properties": {}
@@ -1112,7 +1123,7 @@
   {
     "name": "market_update",
     "title": "修改市场条目",
-    "description": "Change the visibility of the initiator's listing or list / unlist it.",
+    "description": "Change a listing the initiator maintains (their own, or any of the team's as a team admin): display name, icon, visibility, list / unlist. Takes effect at once, no review.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1131,6 +1142,31 @@
           "type": "string",
           "enum": ["listed", "unlisted"],
           "description": "unlisted: hidden from the market, installs kept"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "description": "Display name in the market (e.g. Chinese); the skill keeps its name for calling it. null: back to the default"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 32000,
+              "description": "Icon shown in the market: SVG markup (<svg …>, square viewBox) or an image data URL; at once, no new version. null removes it"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["listing"]

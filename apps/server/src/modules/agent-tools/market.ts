@@ -9,6 +9,7 @@ import type {
   ReviewStatus,
   SkillFile,
 } from '@gonggong/protocol'
+import { ListingIcon } from '@gonggong/protocol'
 import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Ctx } from '../../context.js'
@@ -194,21 +195,41 @@ async function skillFiles(ctx: Ctx, run: Run, name: string) {
 
 const SUBMITTABLE = new Set<ReviewStatus>(['draft', 'rejected'])
 
+/** An icon as the market keeps it: SVG markup becomes a data URL. */
+function iconOf(icon: string | null | undefined) {
+  if (icon == null) return icon
+  const raw = icon.trim()
+  const url = /^<svg[\s>]/i.test(raw)
+    ? `data:image/svg+xml;base64,${Buffer.from(raw).toString('base64')}`
+    : raw
+  return (
+    ListingIcon.safeParse(url).data ??
+    refuse('图标需要是 SVG 代码或图片 data URL（svg、png、webp、jpeg，不超过约 32 KB）')
+  )
+}
+
+/** 「群内 Bug 记缺陷」（bug-to-defect）, or just 「name」 while it has no display name of its own. */
+const titled = (l: { name: string; title: string }) =>
+  l.title === l.name ? `「${l.name}」` : `「${l.title}」（${l.name}）`
+
 export async function marketPublish(ctx: Ctx, run: Run, a: Args<'market_publish'>): Promise<ToolOutput> {
   const me = await originator(ctx, run)
   const teamId = await teamOf(ctx, run)
   const visibility = a.visibility ?? 'team'
   const files = a.skill ? await skillFiles(ctx, run, a.skill) : a.files
+  const icon = iconOf(a.icon)
   return asTool(async () => {
     const { body } = files
       ? await publish(ctx, me, { teamId, visibility, files })
       : await importGithub(ctx, me, { teamId, visibility, url: a.github! })
     let { listing } = body
+    if (a.title !== undefined || icon !== undefined)
+      listing = await updateListing(ctx, me, listing.id, { title: a.title, icon })
     const reviewers = listing.visibility === 'team' ? '团队管理员' : '系统管理员'
     const out = [
       body.unchanged
-        ? `「${listing.name}」的内容与最新上传的 v${listing.latest.revision} 相同，没有新建版本`
-        : `已上传「${listing.name}」到市场（${VISIBILITY[listing.visibility]}）：v${listing.latest.revision} 草稿 · id ${listing.id}`,
+        ? `${titled(listing)}的内容与最新上传的 v${listing.latest.revision} 相同，没有新建版本`
+        : `已上传${titled(listing)}到市场（${VISIBILITY[listing.visibility]}）：v${listing.latest.revision} 草稿 · id ${listing.id}`,
       ...body.warnings.map((w) => `注意：${w}`),
     ]
     if (a.submit && SUBMITTABLE.has(listing.latest.reviewStatus)) {
@@ -253,9 +274,16 @@ export async function marketSubmit(ctx: Ctx, run: Run, a: Args<'market_submit'>)
 export async function marketUpdate(ctx: Ctx, run: Run, a: Args<'market_update'>): Promise<ToolOutput> {
   const me = await originator(ctx, run)
   const id = pick(a.listing, refs(await myListings(ctx.db, me)), MINE_HINT)
+  const icon = iconOf(a.icon)
   return asTool(async () => {
-    const r = await updateListing(ctx, me, id, { visibility: a.visibility, status: a.status })
-    return text([`已更新「${r.name}」：${VISIBILITY[r.visibility]} · ${statusOf(r)}`])
+    const r = await updateListing(ctx, me, id, {
+      visibility: a.visibility,
+      status: a.status,
+      title: a.title,
+      icon,
+    })
+    const iconNote = icon === undefined ? '' : icon ? ' · 已换图标' : ' · 已去掉图标'
+    return text([`已更新${titled(r)}：${VISIBILITY[r.visibility]} · ${statusOf(r)}${iconNote}`])
   })
 }
 

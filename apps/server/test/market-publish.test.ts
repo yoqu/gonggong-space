@@ -128,7 +128,7 @@ describe('publishing', () => {
     expect((await publish(w.api.ann, w.teamA, skill('wiki', 'v2'))).body.listing.latest.revision).toBe(2)
 
     expect((await publish(w.api.carol, w.teamA, skill('other'))).status).toBe(403)
-    expect((await publish(w.api.bob, w.teamA, skill('wiki'))).status).toBe(409)
+    expect((await publish(w.api.mia, w.teamA, skill('wiki'))).status).toBe(409)
     await w.api.bob.post(`/api/teams/${w.teamA}/plugins`, { files: skill('lint') })
     expect((await publish(w.api.ann, w.teamA, skill('lint'))).status).toBe(409)
     expect((await w.api.bob.post(`/api/teams/${w.teamA}/plugins`, { files: skill('wiki') })).status).toBe(409)
@@ -183,7 +183,7 @@ describe('publishing', () => {
     expect((await pre(w.api.ann, skill('wiki'))).body).toMatchObject({ kind: 'unchanged', revision: 1 })
     expect((await pre(w.api.ann, skill('keys', 'sk-abcdefghijklmnopqrstuvwx'))).body.warnings).toHaveLength(1)
 
-    const taken = await pre(w.api.bob, skill('wiki'))
+    const taken = await pre(w.api.mia, skill('wiki'))
     expect(taken.status).toBe(409)
     expect(taken.body).toMatchObject({ message: expect.stringContaining('「wiki」') })
     await w.api.bob.post(`/api/teams/${w.teamA}/plugins`, { files: skill('lint') })
@@ -440,19 +440,48 @@ describe('market', () => {
     expect(raw.rawPayload.equals(Buffer.from(png, 'base64'))).toBe(true)
   })
 
-  it('hands a listing to the team admins when its author leaves the team (D13)', async () => {
+  it('lets the team admins and owner maintain every team listing, the author keeps their own', async () => {
     const w = await world()
     const l = await approved(w.api.ann, w.api.bob, w.teamA, 'wiki')
-    expect((await w.api.bob.patch(`/api/market/${l.id}`, { status: 'unlisted' })).status).toBe(403)
-    expect(await mine(w.api.bob)).toEqual([])
+    expect((await w.api.bob.patch(`/api/market/${l.id}`, { status: 'unlisted' })).status).toBe(200)
+    expect((await w.api.own.patch(`/api/market/${l.id}`, { status: 'listed' })).status).toBe(200)
+    expect((await w.api.ann.patch(`/api/market/${l.id}`, { status: 'unlisted' })).status).toBe(200)
+    expect((await w.api.mia.patch(`/api/market/${l.id}`, { status: 'listed' })).status).toBe(403)
+    expect((await w.api.carol.patch(`/api/market/${l.id}`, { status: 'listed' })).status).toBe(403)
+    expect((await mine(w.api.bob)).map((m) => [m.name, m.status])).toEqual([['wiki', 'unlisted']])
+    expect((await mine(w.api.mia)).map((m) => m.name)).toEqual([])
+    expect((await w.api.bob.get<MarketListingDetailDto>(`/api/market/${l.id}`)).body.canEdit).toBe(true)
+    expect((await publish(w.api.bob, w.teamA, skill('wiki', 'v2'))).body.listing.latest.revision).toBe(2)
     await t.db
       .delete(teamMembers)
       .where(and(eq(teamMembers.userId, w.ann.id), eq(teamMembers.teamId, w.teamA)))
-    expect((await w.api.ann.patch(`/api/market/${l.id}`, { status: 'unlisted' })).status).toBe(403)
-    expect((await w.api.bob.patch(`/api/market/${l.id}`, { status: 'unlisted' })).status).toBe(200)
-    expect((await mine(w.api.bob)).map((m) => [m.name, m.status])).toEqual([['wiki', 'unlisted']])
-    expect((await w.api.bob.get<MarketListingDetailDto>(`/api/market/${l.id}`)).body.canEdit).toBe(true)
-    expect((await publish(w.api.bob, w.teamA, skill('wiki', 'v2'))).body.listing.latest.revision).toBe(2)
+    expect((await w.api.ann.patch(`/api/market/${l.id}`, { status: 'listed' })).status).toBe(403)
+  })
+
+  it('gives a listing a display name and icon of its own, at once and without a new version', async () => {
+    const w = await world()
+    const l = await approved(w.api.ann, w.api.bob, w.teamA, 'bug-to-defect')
+    const svg = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`
+    const res = await w.api.bob.patch<MyListingDto>(`/api/market/${l.id}`, {
+      title: ' 群内 Bug 记缺陷 ',
+      icon: svg,
+    })
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({
+      name: 'bug-to-defect',
+      title: '群内 Bug 记缺陷',
+      icon: svg,
+      revision: 1,
+    })
+    const card = (await w.api.mia.get<MarketListingDto[]>('/api/market')).body.find((m) => m.id === l.id)
+    expect(card).toMatchObject({ title: '群内 Bug 记缺陷', icon: svg })
+    const found = (await w.api.mia.get<MarketListingDto[]>(`/api/market?q=${encodeURIComponent('记缺陷')}`))
+      .body
+    expect(found.map((m) => m.id)).toEqual([l.id])
+    expect((await w.api.bob.patch(`/api/market/${l.id}`, { icon: 'javascript:alert(1)' })).status).toBe(400)
+    expect((await w.api.bob.patch(`/api/market/${l.id}`, { title: '   ' })).status).toBe(400)
+    const cleared = await w.api.bob.patch<MyListingDto>(`/api/market/${l.id}`, { title: null, icon: null })
+    expect(cleared.body).toMatchObject({ title: 'bug-to-defect', icon: null })
   })
 })
 

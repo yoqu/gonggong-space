@@ -62,7 +62,15 @@ import { fetchGithubSkill, upstreamCommit } from './github.js'
 import { listingInstalledHealth } from './installed.js'
 import { deriveListingMeta, isSystemListing, recordedReusedSecrets, teamGroupsCounts } from './meta.js'
 import { requestedIn } from './requests.js'
-import { ADMIN_ROLES, byScope, listingSummary, listVersion, maintainedBy, nameTakenIn } from './service.js'
+import {
+  ADMIN_ROLES,
+  byScope,
+  listingSummary,
+  listVersion,
+  maintainedBy,
+  nameTakenIn,
+  ownedBy,
+} from './service.js'
 
 type Read = Pick<Db, 'select'>
 type ListingRow = typeof plugins.$inferSelect
@@ -125,14 +133,14 @@ async function reviews(db: Read, me: Me, listing: ListingRow) {
   return ADMIN_ROLES.includes((await teamRole(db, me.id, listing.teamId!)) ?? '')
 }
 
-/** Who maintains the listing now (D13), for notices. */
+/** Who answers for the listing now (D13), for notices. */
 async function maintainerIds(db: Read, listingId: string) {
   const member = alias(teamMembers, 'maintainer')
   const rows = await db
     .select({ id: member.userId })
     .from(plugins)
     .innerJoin(member, eq(member.teamId, plugins.teamId))
-    .where(and(eq(plugins.id, listingId), maintainedBy(db, sql`${member.userId}`)))
+    .where(and(eq(plugins.id, listingId), ownedBy(db, sql`${member.userId}`)))
   return rows.map((r) => r.id)
 }
 
@@ -396,6 +404,7 @@ export async function marketList(
         ? or(
             ilike(plugins.name, like),
             ilike(sql`${shown.manifest}->>'title'`, like),
+            ilike(plugins.title, like),
             ilike(sql`${shown.manifest}->>'description'`, like),
           )
         : undefined,
@@ -786,7 +795,7 @@ export async function updateListing(ctx: Ctx, me: Me, id: string, req: UpdateLis
     .update(plugins)
     .set({ ...req, updatedBy: me.id, updatedAt: ctx.now() })
     .where(eq(plugins.id, listing.id))
-  await log(ctx, me, listing, 'market.update', req)
+  await log(ctx, me, listing, 'market.update', req.icon ? { ...req, icon: 'image' } : req)
   return myListing(ctx.db, me, listing.id)
 }
 
@@ -963,7 +972,7 @@ export async function setBan(ctx: Ctx, me: Me, id: string, reason: string | null
     .select({ manifest: pluginVersions.manifest })
     .from(pluginVersions)
     .where(eq(pluginVersions.id, (listing.listedVersionId ?? listing.versionId)!))
-  const title = (shown?.manifest as { title?: string } | undefined)?.title ?? listing.name
+  const title = listing.title ?? (shown?.manifest as { title?: string } | undefined)?.title ?? listing.name
   const notice = { listingId: listing.id, listingName: title, banned: !!reason, reason: reason ?? '' }
   for (const userId of await maintainerIds(ctx.db, listing.id))
     if (userId !== me.id) await notify(ctx, userId, 'listing_banned', notice, listing.teamId)

@@ -1394,6 +1394,10 @@ export const plugins = pgTable(
     authorId: uuid('author_id').references(() => users.id),
     /** 'public' | 'team' (market M2) */
     visibility: text('visibility'),
+    /** Display name set on the listing by its maintainers, over the manifest's; delivery still uses `name`. */
+    title: text('title'),
+    /** Image data URL (ListingIcon) set on the listing, over the manifest's icon file. */
+    icon: text('icon'),
     /** ListingStatus */
     status: text('status').notNull().default('listed'),
     /** Not a foreign key: versions reference the plugin, and the first one is inserted after it. The latest upload. */

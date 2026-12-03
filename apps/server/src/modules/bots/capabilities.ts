@@ -32,7 +32,7 @@ import { ownerProbe, probesOf, stateOf } from '../connectors/state.js'
 import { cliSpec } from '../connectors/sync.js'
 import { requireMember } from '../groups/service.js'
 import { deriveListingMeta } from '../market/meta.js'
-import { groupInstalls, inScope, maintainedBy } from '../market/service.js'
+import { groupInstalls, inScope, ownedBy } from '../market/service.js'
 import { botStates, groupPluginList, pluginBlocker, pluginsOn } from '../plugins/service.js'
 import { nearest } from '../secrets/needs.js'
 import { type SecretRow, visibleSecrets } from '../secrets/resolve.js'
@@ -47,7 +47,7 @@ const personalSkillInstalls = async (ctx: Ctx, groupId: string, userId: string) 
   const resolvedId = sql`case when ${and(
     eq(installs.scope, 'user'),
     isNull(installs.pinVersionId),
-    maintainedBy(ctx.db, sql`${installs.scopeId}`),
+    ownedBy(ctx.db, sql`${installs.scopeId}`),
   )} then ${plugins.versionId} else ${installs.resolvedVersionId} end`
   const member = ctx.db
     .select({ one: sql`1` })
@@ -75,7 +75,7 @@ const personalSkillInstalls = async (ctx: Ctx, groupId: string, userId: string) 
           eq(plugins.visibility, 'public'),
           and(inArray(plugins.teamId, team), exists(member)),
         ),
-        or(eq(resolvedV.reviewStatus, 'approved'), maintainedBy(ctx.db, userId)),
+        or(eq(resolvedV.reviewStatus, 'approved'), ownedBy(ctx.db, userId)),
       ),
     )
 }

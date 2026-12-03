@@ -38,6 +38,7 @@ import {
 import { FolderInput } from '../config/SkillLayer'
 import { folderSkillFiles, zipSkillFiles } from '../config/skillFiles'
 import { ListingIcon, ReviewTag } from './ListingDetail'
+import { ListingLookDialog } from './ListingLookDialog'
 import { CapabilityChips, type MarketScene, SCENES } from './meta'
 import { useRowLocks } from './rowLocks'
 import '../config/config.css'
@@ -114,6 +115,7 @@ export function MyListings({
   const upstream = useGet<UpstreamMovedDto[]>(data?.some((l) => l.ghSource) ? '/market/mine/upstream' : null)
   const [mode, setMode] = useState<'list' | 'create'>(initialMode)
   const [submitting, setSubmitting] = useState<MyListingDto | null>(null)
+  const [styling, setStyling] = useState<MyListingDto | null>(null)
   const [unlisting, setUnlisting] = useState<MyListingDto | null>(null)
   const patching = useRowLocks()
   const checking = useRowLocks()
@@ -307,6 +309,11 @@ export function MyListings({
                       {l.visibility === 'public' ? t('设为仅本团队') : t('设为公开')}
                     </Button>
                   )}
+                  {l.status === 'banned' ? null : (
+                    <Button size="small" variant="plain" onClick={() => setStyling(l)}>
+                      {t('名称和图标')}
+                    </Button>
+                  )}
                   {onOpen ? (
                     <Button size="small" onClick={() => onOpen(l)}>
                       {t('详情')}
@@ -342,7 +349,16 @@ export function MyListings({
       )}
 
       <Presence>
-        {submitting ? (
+        {styling ? (
+          <ListingLookDialog
+            listing={styling}
+            onClose={() => setStyling(null)}
+            onDone={() => {
+              setStyling(null)
+              reload()
+            }}
+          />
+        ) : submitting ? (
           <SubmitDialog
             listing={submitting}
             onClose={() => setSubmitting(null)}

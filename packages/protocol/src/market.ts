@@ -50,7 +50,10 @@ export const ListingSummary = z.object({
   /** Current version of the listing. */
   versionId: z.string(),
   revision: z.number().int(),
-  /** A plugin's `manifest.icon` in that version (GET /api/market/:id/files/raw?path=…&versionId=…). */
+  /**
+   * The listing's own icon (a data URL), else a plugin's `manifest.icon` in that version
+   * (GET /api/market/:id/files/raw?path=…&versionId=…).
+   */
   icon: z.string().nullable().optional(),
   /** A plugin's category (its shelf: shelfOf); null for skills. */
   category: PluginCategory.nullable().optional(),
@@ -303,9 +306,18 @@ export type CheckUpstreamRes = z.infer<typeof CheckUpstreamRes>
 export const UpstreamMovedDto = z.object({ listingId: z.string(), commit: z.string() })
 export type UpstreamMovedDto = z.infer<typeof UpstreamMovedDto>
 /** PATCH /api/market/:id — by its maintainer; `unlisted` stops new installs. */
+/** An icon set on a listing: a small image as a data URL (an `<img>` never runs an SVG's scripts). */
+export const ListingIcon = z
+  .string()
+  .max(48_000)
+  .regex(/^data:image\/(?:svg\+xml|png|webp|jpeg);base64,[A-Za-z0-9+/]+=*$/)
+export const ListingTitle = z.string().trim().min(1).max(40)
 export const UpdateListingReq = z.object({
   visibility: ListingVisibility.optional(),
   status: z.enum(['listed', 'unlisted']).optional(),
+  /** Display name over the manifest's; null goes back to it. */
+  title: ListingTitle.nullable().optional(),
+  icon: ListingIcon.nullable().optional(),
 })
 export type UpdateListingReq = z.infer<typeof UpdateListingReq>
 /** POST /api/market/:id/versions/:versionId/submit — draft or rejected → pending. */

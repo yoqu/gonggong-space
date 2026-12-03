@@ -581,4 +581,10 @@ export default {
   查看完整插件详情与源码文件: 'View full plugin details and source files',
   '审核备注（驳回时必填，作者会看到）': 'Review note (required to reject; shown to author)',
   通过并上架: 'Approve & list',
+  名称和图标: 'Name & icon',
+  换图标: 'Change icon',
+  上传图标: 'Upload icon',
+  用默认图标: 'Use default icon',
+  已更新名称和图标: 'Name and icon updated',
+  '图标请用 SVG、PNG、WebP 或 JPEG，不超过 32 KB': 'Use an SVG, PNG, WebP or JPEG icon up to 32 KB',
 }

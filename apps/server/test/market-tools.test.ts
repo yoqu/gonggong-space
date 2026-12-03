@@ -125,6 +125,29 @@ describe('market tools', () => {
     )
   })
 
+  it("lets a team admin rename and re-icon a member's skill, and an author name it on upload", async () => {
+    const w = await world()
+    const ann = await w.as(w.ann)
+    const own = await w.as(w.own)
+    await ann('market_publish', { files: skill('bug-to-defect', 'Log it.') })
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>'
+    expect(
+      (await own('market_update', { listing: 'bug-to-defect', title: '群内 Bug 记缺陷', icon: svg })).text,
+    ).toBe('已更新「群内 Bug 记缺陷」（bug-to-defect）：团队内可见 · 未上架 · 已换图标')
+    const [row] = await t.db.select().from(plugins).where(eq(plugins.name, 'bug-to-defect'))
+    expect(row).toMatchObject({ title: '群内 Bug 记缺陷' })
+    expect(Buffer.from(row!.icon!.split(',')[1]!, 'base64').toString()).toBe(svg)
+    expect((await own('market_update', { listing: 'bug-to-defect', icon: '<p>no</p>' })).text).toContain(
+      '图标需要是 SVG 代码或图片 data URL',
+    )
+    expect((await own('market_mine')).text).toContain('- bug-to-defect（群内 Bug 记缺陷）')
+
+    expect(
+      (await ann('market_publish', { files: skill('weekly', 'Sum up.'), title: '周报汇总' })).text,
+    ).toContain('已上传「周报汇总」（weekly）到市场')
+  })
+
   it('publishes a skill in effect here and a GitHub folder', async () => {
     const w = await world()
     const eve = await w.as(w.eve)

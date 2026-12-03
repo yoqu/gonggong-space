@@ -185,11 +185,17 @@ export function ListingIcon({
   listing?: Pick<ListingSummary, 'id' | 'versionId' | 'icon' | 'name' | 'category'> & { scene?: MarketScene }
 }) {
   const lg = size >= 48
-  if (type === 'plugin' && listing?.icon)
+  // The listing's own icon is a data URL; a plugin's comes from its package.
+  const own = listing?.icon?.startsWith('data:')
+  if (listing?.icon && (own || type === 'plugin'))
     return (
       <img
         className={`mkt-icon mkt-icon--img${lg ? ' mkt-icon--lg' : ''}`}
-        src={`/api/market/${listing.id}/files/raw?${new URLSearchParams({ path: listing.icon, versionId: listing.versionId })}`}
+        src={
+          own
+            ? listing.icon
+            : `/api/market/${listing.id}/files/raw?${new URLSearchParams({ path: listing.icon, versionId: listing.versionId })}`
+        }
         alt=""
         width={size}
         height={size}

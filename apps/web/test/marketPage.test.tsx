@@ -1115,6 +1115,36 @@ describe('我的发布与双轨发布（MyListings）', () => {
     await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ status: 'unlisted' }))
   })
 
+  it('gives a listing its own display name and icon, shown as an image', async () => {
+    const svg = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg"/>')}`
+    const calls = mockApi({
+      'GET /market': [],
+      'GET /market/installed': emptyInstalled,
+      'GET /install-requests?view=todo': [],
+      'GET /market/reviews?teamId=t1': [],
+      'GET /market/mine': [mine({ name: 'bug-to-defect', title: 'bug-to-defect', icon: null })],
+      'GET /market/mine/upstream': [],
+      'PATCH /market/l9': {},
+    })
+    renderPage('/market?tab=mine')
+    fireEvent.click(await screen.findByRole('button', { name: '名称和图标' }))
+    const dlg = await screen.findByRole('dialog', { name: '名称和图标' })
+    fireEvent.change(within(dlg).getByRole('textbox', { name: '显示名' }), {
+      target: { value: '群内 Bug 记缺陷' },
+    })
+    const file = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'icon.svg', {
+      type: 'image/svg+xml',
+    })
+    fireEvent.change(within(dlg).getByLabelText('上传图标', { selector: 'input' }), {
+      target: { files: [file] },
+    })
+    await waitFor(() => expect(dlg.querySelector('img.mkt-icon')?.getAttribute('src')).toBe(svg))
+    fireEvent.click(within(dlg).getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ title: '群内 Bug 记缺陷', icon: svg }),
+    )
+  })
+
   it('publishes via guided lightweight wizard with live store card preview & preflight, and supports GitHub track', async () => {
     const pre: PublishPreflightRes = {
       type: 'skill',

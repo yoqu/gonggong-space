@@ -272,6 +272,20 @@ export const MarketGetArgs = z.object({
     .optional(),
   path: z.string().min(1).max(255).describe("Read this file's content instead of the overview").optional(),
 })
+const listingTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(40)
+  .describe(
+    'Display name in the market (e.g. Chinese); the skill keeps its name for calling it. null: back to the default',
+  )
+const listingIcon = z
+  .string()
+  .max(32_000)
+  .describe(
+    'Icon shown in the market: SVG markup (<svg …>, square viewBox) or an image data URL; at once, no new version. null removes it',
+  )
 export const MarketPublishArgs = z
   .object({
     files: skillFiles
@@ -289,6 +303,8 @@ export const MarketPublishArgs = z
     ).optional(),
     submit: z.boolean().describe('Also submit the new draft for review; default false').optional(),
     changelog: z.string().max(2000).describe('What changed, shown to reviewers (with submit)').optional(),
+    title: listingTitle.optional(),
+    icon: listingIcon.optional(),
   })
   .refine((a) => [a.files, a.skill, a.github].filter((x) => x !== undefined).length === 1, {
     message: 'files、skill、github 必须且只能给一个',
@@ -307,9 +323,11 @@ export const MarketUpdateArgs = z
       .enum(['listed', 'unlisted'])
       .describe('unlisted: hidden from the market, installs kept')
       .optional(),
+    title: listingTitle.nullable().optional(),
+    icon: listingIcon.nullable().optional(),
   })
-  .refine((a) => a.visibility !== undefined || a.status !== undefined, {
-    message: 'visibility 与 status 至少给一个',
+  .refine((a) => [a.visibility, a.status, a.title, a.icon].some((x) => x !== undefined), {
+    message: 'visibility、status、title、icon 至少给一个',
   })
 export const MarketInstallsArgs = z.object({})
 export const MarketInstallArgs = z.object({
@@ -604,7 +622,7 @@ export const GONGGONG_TOOLS = {
   market_mine: {
     title: GONGGONG_TOOL_TITLES.market_mine,
     description:
-      'Listings the turn initiator maintains: latest version with its review state and note, listed version, visibility, status.',
+      "Listings the turn initiator maintains (their own; as a team admin, all of the team's): latest version with its review state and note, listed version, visibility, status.",
     input: MarketMineArgs,
   },
   market_submit: {
@@ -614,7 +632,8 @@ export const GONGGONG_TOOLS = {
   },
   market_update: {
     title: GONGGONG_TOOL_TITLES.market_update,
-    description: "Change the visibility of the initiator's listing or list / unlist it.",
+    description:
+      "Change a listing the initiator maintains (their own, or any of the team's as a team admin): display name, icon, visibility, list / unlist. Takes effect at once, no review.",
     input: MarketUpdateArgs,
   },
   market_installs: {

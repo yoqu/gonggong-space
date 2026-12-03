@@ -84,8 +84,11 @@ const memberOf = (db: Read, userId: SQL | string, roles?: string[]) =>
       ),
     )
 
-/** Authored listings `userId` maintains: their own while still in the team, else the team's admins' (D13). */
-export const maintainedBy = (db: Read, userId: SQL | string) =>
+/**
+ * Who answers for an authored listing (notices, following its latest upload): its author while still in the team,
+ * else the team's admins (D13).
+ */
+export const ownedBy = (db: Read, userId: SQL | string) =>
   and(
     isNotNull(plugins.visibility),
     or(
@@ -94,12 +97,16 @@ export const maintainedBy = (db: Read, userId: SQL | string) =>
     ),
   )
 
+/** Authored listings `userId` may maintain: those they own, and every one of a team they administer (2026-12-03). */
+export const maintainedBy = (db: Read, userId: SQL | string) =>
+  and(isNotNull(plugins.visibility), or(ownedBy(db, userId), exists(memberOf(db, userId, ADMIN_ROLES))))
+
 /** A personal install following a listing its user maintains takes its latest upload (self-test, plan M3). */
 const resolvedId = (db: Read) =>
   sql`case when ${and(
     eq(installs.scope, 'user'),
     isNull(installs.pinVersionId),
-    maintainedBy(db, sql`${installs.scopeId}`),
+    ownedBy(db, sql`${installs.scopeId}`),
   )} then ${plugins.versionId} else ${installs.resolvedVersionId} end`
 
 const current = alias(pluginVersions, 'current')
@@ -116,13 +123,13 @@ export const listingSummary = (listing: ListingRow, v: Version): ListingSummary 
   id: listing.id,
   type: listing.type as ListingType,
   name: listing.name,
-  title: 'title' in v.manifest ? v.manifest.title : listing.name,
+  title: listing.title ?? ('title' in v.manifest ? v.manifest.title : listing.name),
   description: v.manifest.description,
   layer: listing.scope as ListingSummary['layer'],
   status: listing.status as ListingStatus,
   versionId: v.id,
   revision: v.revision,
-  icon: ('icon' in v.manifest && v.manifest.icon) || null,
+  icon: listing.icon ?? (('icon' in v.manifest && v.manifest.icon) || null),
   category: ('category' in v.manifest && v.manifest.category) || null,
 })
 
@@ -149,7 +156,7 @@ function visibleTo(db: Read, t: Target) {
       t.groupId ? and(eq(plugins.scope, 'group'), eq(plugins.groupId, t.groupId)) : undefined,
     ),
   )
-  return t.scope === 'user' ? or(approved, maintainedBy(db, t.scopeId)) : approved
+  return t.scope === 'user' ? or(approved, ownedBy(db, t.scopeId)) : approved
 }
 
 /** A listing's current version for the lists: the listed one, else (a maintainer's draft) its latest upload. */
@@ -342,7 +349,7 @@ export async function putInstall(ctx: Ctx, t: Target, listingId: string, req: In
       ? await ctx.db
           .select({ id: plugins.id })
           .from(plugins)
-          .where(and(eq(plugins.id, listing.id), maintainedBy(ctx.db, t.scopeId)))
+          .where(and(eq(plugins.id, listing.id), ownedBy(ctx.db, t.scopeId)))
       : []
   const follow = maintained ? listing.versionId : listing.listedVersionId
   if (!follow) return fail('not_found', '条目不存在')
@@ -494,7 +501,7 @@ export async function personalInstalls(db: Read, groupId: string, userId: string
           eq(plugins.visibility, 'public'),
           and(inArray(plugins.teamId, team), exists(memberOf(db, userId))),
         ),
-        or(eq(resolved.reviewStatus, 'approved'), maintainedBy(db, userId)),
+        or(eq(resolved.reviewStatus, 'approved'), ownedBy(db, userId)),
       ),
     )
 }
