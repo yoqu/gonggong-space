@@ -788,6 +788,16 @@ fieldset.art-el {
 .art-pagedoc__gone {
   color: var(--destructive, #e5484d);
 }
+.art-pagedoc__rule-body--edit {
+  cursor: text;
+}
+.art-pagedoc__rule-edit {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
 .art-pagedoc__rule .art-rule__text {
   margin: 2px 0 0;
 }

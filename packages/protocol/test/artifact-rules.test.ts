@@ -7,6 +7,7 @@ import {
   GgArtifactManifest,
   parseRules,
   parseSharedRules,
+  replaceRule,
   ruleFileOf,
   SHARED_RULES_FILE,
   sharedRefsOf,
@@ -41,6 +42,31 @@ describe('page rules', () => {
   it('round-trips through formatRules', () => {
     const parsed = parseRules(PAGE)
     expect(parseRules(formatRules(parsed.title, parsed.rules))).toEqual(parsed)
+  })
+
+  it('replaces one rule in place, keeping the rest of the file as written', () => {
+    const md = `${PAGE}\n备注：别处的说明\n`
+    const next = replaceRule(md, 1, {
+      label: '退款金额',
+      anchor: 'amount',
+      pending: false,
+      text: '四舍五入到分\n\n 两行 ',
+    })
+    expect(next).toBe(
+      md.replace(
+        '2. **退款金额** `#amount` [待确认]：部分退款出现小数如何取整？\n   建议四舍五入到分',
+        '2. **退款金额** `#amount`：四舍五入到分\n   两行',
+      ),
+    )
+    expect(parseRules(next).rules[1]).toEqual({
+      label: '退款金额',
+      anchor: 'amount',
+      pending: false,
+      text: '四舍五入到分\n两行',
+    })
+    expect(replaceRule('5) 原文', 0, { label: null, anchor: null, pending: true, text: '新' })).toBe(
+      '5) [待确认]：新',
+    )
   })
 
   it('finds shared rule references', () => {

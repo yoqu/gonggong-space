@@ -66,21 +66,55 @@ export function parseRules(md: string): { title: string | null; rules: PageRule[
   return { title, rules }
 }
 
+function formatRule(r: PageRule, num: string) {
+  const head = [
+    num,
+    r.label ? `**${r.label}**` : '',
+    r.anchor ? `\`#${r.anchor}\`` : '',
+    r.pending ? PENDING_MARK : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const [first = '', ...more] = r.text.split('\n')
+  const sep = r.label || r.anchor || r.pending ? '：' : ' '
+  return [`${head}${sep}${first}`, ...more.map((l) => `   ${l}`)].join('\n')
+}
+
 export function formatRules(title: string | null, rules: readonly PageRule[]) {
-  const items = rules.map((r, i) => {
-    const head = [
-      `${i + 1}.`,
-      r.label ? `**${r.label}**` : '',
-      r.anchor ? `\`#${r.anchor}\`` : '',
-      r.pending ? PENDING_MARK : '',
-    ]
-      .filter(Boolean)
-      .join(' ')
-    const [first = '', ...more] = r.text.split('\n')
-    const sep = r.label || r.anchor || r.pending ? '：' : ' '
-    return [`${head}${sep}${first}`, ...more.map((l) => `   ${l}`)].join('\n')
-  })
+  const items = rules.map((r, i) => formatRule(r, `${i + 1}.`))
   return `${title ? `# ${title}\n\n` : ''}${items.join('\n')}\n`
+}
+
+/**
+ * One rule rewritten where it stands (its number as written), the rest of the file untouched: editing a rule on its
+ * own must not reformat what an agent or a member wrote around it. Blank lines would end the item, so they go.
+ */
+export function replaceRule(md: string, index: number, rule: PageRule) {
+  const lines = md.split('\n')
+  const spans: { start: number; end: number }[] = []
+  let open = false
+  let titled = false
+  for (const [i, line] of lines.entries()) {
+    if (!titled && spans.length === 0 && /^#\s+(.+)$/.test(line.replace(/\r$/, ''))) {
+      titled = true
+      continue
+    }
+    if (ITEM.test(line)) {
+      spans.push({ start: i, end: i })
+      open = true
+    } else if (open && /^\s+\S/.test(line)) (spans.at(-1) as { end: number }).end = i
+    else if (line.trim()) open = false
+  }
+  const span = spans[index]
+  if (!span) return md
+  const num = /^\d+[.)]/.exec(lines[span.start] ?? '')?.[0] ?? `${index + 1}.`
+  const text = rule.text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join('\n')
+  lines.splice(span.start, span.end - span.start + 1, formatRule({ ...rule, text }, num))
+  return lines.join('\n')
 }
 
 /** `S<n>` references to shared rules in a page rule's text, first occurrence order, unique. */

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { PageDocNode } from './pageDoc'
 import { type PageRulesProps, PageRulesSection } from './pageRules'
@@ -62,5 +63,74 @@ it('keeps the edited page rules when saving them fails', async () => {
   await waitFor(() => expect(saveMd).toHaveBeenCalledWith('1. 新规则'))
   expect(((await screen.findByRole('textbox', { name: '页面规则' })) as HTMLTextAreaElement).value).toBe(
     '1. 新规则',
+  )
+})
+
+const RULES_MD = '# 首页\n\n1. **福利 Tab** `#tab-welfare`：四块都没数据时隐藏\n2. 整页说明\n\n备注\n'
+
+function OneRule({ saveMd }: { saveMd: (md: string) => Promise<boolean> }) {
+  const [editing, edit] = useState<number | null>(null)
+  const rules = {
+    page: {
+      md: RULES_MD,
+      rules: [
+        { label: '福利 Tab', anchor: 'tab-welfare', pending: false, text: '四块都没数据时隐藏' },
+        { label: null, anchor: null, pending: false, text: '整页说明' },
+      ],
+    },
+    selected: null,
+    select: () => {},
+    editing,
+    edit,
+    adding: null,
+    add: () => {},
+    create: async () => true,
+    cancelAdd: () => {},
+    saveMd,
+    complete: () => {},
+    ai: null,
+    gone: () => false,
+    openShared: () => {},
+  } as unknown as PageRulesProps
+  return <PageRulesSection rules={rules} canEdit />
+}
+
+it('edits one rule in place on a click, saving the file with only that rule changed', async () => {
+  const saveMd = vi.fn(async () => true)
+  render(<OneRule saveMd={saveMd} />)
+  fireEvent.click(screen.getByText('四块都没数据时隐藏'))
+  const box = screen.getByRole('textbox', { name: '规则说明' }) as HTMLTextAreaElement
+  expect(box.value).toBe('四块都没数据时隐藏')
+  expect((screen.getByRole('textbox', { name: '规则挂在' }) as HTMLInputElement).value).toBe('福利 Tab')
+  fireEvent.change(box, { target: { value: '四块都没数据时隐藏，默认选中下一个 Tab' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: '待确认' }))
+  fireEvent.blur(box)
+  await waitFor(() =>
+    expect(saveMd).toHaveBeenCalledWith(
+      '# 首页\n\n1. **福利 Tab** `#tab-welfare` [待确认]：四块都没数据时隐藏，默认选中下一个 Tab\n2. 整页说明\n\n备注\n',
+    ),
+  )
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: '规则说明' })).toBeNull())
+  expect(screen.getByText('四块都没数据时隐藏，默认选中下一个 Tab')).toBeTruthy()
+})
+
+it('drops a rule edit on Esc, and keeps the typing when saving fails', async () => {
+  const saveMd = vi.fn(async () => false)
+  render(<OneRule saveMd={saveMd} />)
+  fireEvent.click(screen.getByText('整页说明'))
+  expect(screen.queryByRole('textbox', { name: '规则挂在' })).toBeNull()
+  let box = screen.getByRole('textbox', { name: '规则说明' })
+  fireEvent.change(box, { target: { value: '不要了' } })
+  fireEvent.keyDown(box, { key: 'Escape' })
+  expect(screen.queryByRole('textbox', { name: '规则说明' })).toBeNull()
+  expect(saveMd).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByText('整页说明'))
+  box = screen.getByRole('textbox', { name: '规则说明' })
+  fireEvent.change(box, { target: { value: '改了' } })
+  fireEvent.blur(box)
+  await waitFor(() => expect(saveMd).toHaveBeenCalledWith(RULES_MD.replace('2. 整页说明', '2. 改了')))
+  expect(((await screen.findByRole('textbox', { name: '规则说明' })) as HTMLTextAreaElement).value).toBe(
+    '改了',
   )
 })

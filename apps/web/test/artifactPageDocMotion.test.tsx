@@ -143,6 +143,8 @@ describe('页面规则 locating', () => {
     } as never,
     selected: null,
     select: vi.fn(),
+    editing: null,
+    edit: vi.fn(),
     adding: null,
     add: vi.fn(),
     create: vi.fn(async () => true),

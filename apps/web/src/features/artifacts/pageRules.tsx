@@ -1,5 +1,5 @@
-import { parseRules } from '@gonggong/protocol'
-import { useEffect, useRef, useState } from 'react'
+import { type PageRule, parseRules, replaceRule } from '@gonggong/protocol'
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { prefersReducedMotion } from '../../lib/motion'
@@ -13,6 +13,9 @@ export interface PageRulesProps {
   /** The rule picked (on the page's numbered marks or here), by index. */
   selected: number | null
   select: (i: number) => void
+  /** The rule being written on its own, by index; the rest of the file stays as written. */
+  editing: number | null
+  edit: Dispatch<SetStateAction<number | null>>
   adding: (RulesAdding & { screenId: string }) | null
   add: () => void
   create: (label: string, text: string, pending: boolean) => Promise<boolean>
@@ -29,13 +32,22 @@ export interface PageRulesProps {
 
 /**
  * The page's rules in its 页面文档 (the 规则 panel is gone, 蒋庆 2026-11-27): numbered as the marks on the page, so
- * each block's rule is found by its number; a click outlines its block. Their Markdown is editable as a whole.
+ * each block's rule is found by its number; a click outlines its block. A click on a rule (or its mark on the page)
+ * edits just that rule in place; their Markdown is still editable as a whole.
  */
 export function PageRulesSection({ rules, canEdit }: { rules: PageRulesProps; canEdit: boolean }) {
   const page = rules.page
-  const { editing, draft, setDraft, text, edit, done } = useSavedText(page?.md ?? '', false, rules.saveMd)
+  const { editing, draft, setDraft, text, edit, done, put } = useSavedText(
+    page?.md ?? '',
+    false,
+    rules.saveMd,
+  )
   const list = text === (page?.md ?? '') ? (page?.rules ?? []) : parseRules(text).rules
   const items = useRef<(HTMLLIElement | null)[]>([])
+  const open = (i: number) => {
+    rules.select(i)
+    if (canEdit && !editing && !rules.adding) rules.edit(i)
+  }
   useEffect(() => {
     if (rules.selected !== null)
       items.current[rules.selected]?.scrollIntoView?.({
@@ -103,14 +115,23 @@ export function PageRulesSection({ rules, canEdit }: { rules: PageRulesProps; ca
               >
                 {i + 1}
               </button>
-              <div>
-                <button type="button" className="art-pagedoc__rule-label" onClick={() => rules.select(i)}>
-                  {ruleLabel(r)}
-                </button>
-                {r.pending ? <em className="art-pagedoc__pending">{t('待确认')}</em> : null}
-                {rules.gone(i) ? <em className="art-pagedoc__gone">{t('元素已不存在')}</em> : null}
-                <RuleText text={r.text} onShared={rules.openShared} />
-              </div>
+              {canEdit && rules.editing === i ? (
+                <RuleEditor
+                  rule={r}
+                  save={(next) => put(replaceRule(text, i, next))}
+                  close={() => rules.edit((cur) => (cur === i ? null : cur))}
+                />
+              ) : (
+                // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: the label button is the keyboard path
+                <div className={cx(canEdit && 'art-pagedoc__rule-body--edit')} onClick={() => open(i)}>
+                  <button type="button" className="art-pagedoc__rule-label">
+                    {ruleLabel(r)}
+                  </button>
+                  {r.pending ? <em className="art-pagedoc__pending">{t('待确认')}</em> : null}
+                  {rules.gone(i) ? <em className="art-pagedoc__gone">{t('元素已不存在')}</em> : null}
+                  <RuleText text={r.text} onShared={rules.openShared} />
+                </div>
+              )}
             </li>
           ))}
         </ol>
@@ -158,7 +179,80 @@ export function useSavedText(md: string, startEditing: boolean, save: (text: str
     open.current = true
     setEditing(true)
   }
-  return { editing, draft, setDraft, text, edit, done }
+  /** Saves a whole new text made outside the editor (one rule edited on its own); false when it failed. */
+  const put = async (next: string) => {
+    if (next === text) return true
+    setSaved({ text: next, over: md })
+    if (await save(next)) return true
+    setSaved(null)
+    return false
+  }
+  return { editing, draft, setDraft, text, edit, done, put }
+}
+
+/** One rule written in place: its name, its text and 待确认; saved when the focus leaves it, Esc drops the change. */
+function RuleEditor({
+  rule,
+  save,
+  close,
+}: {
+  rule: PageRule
+  save: (rule: PageRule) => Promise<boolean>
+  close: () => void
+}) {
+  const [label, setLabel] = useState(rule.label ?? '')
+  const [text, setText] = useState(rule.text)
+  const [pending, setPending] = useState(rule.pending)
+  const busy = useRef(false)
+  const dropped = useRef(false)
+  const commit = async () => {
+    if (busy.current || dropped.current) return
+    const next = { ...rule, label: label.trim() || null, text: text.trim(), pending }
+    if (!next.text || (next.label === rule.label && next.text === rule.text && next.pending === rule.pending))
+      return close()
+    busy.current = true
+    const ok = await save(next)
+    busy.current = false
+    if (ok) close()
+  }
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: listens for focus leaving the rule's own fields
+    <div
+      className="art-pagedoc__rule-edit"
+      // Safari does not focus a clicked checkbox: keep the focus in the rule so 待确认 does not end the edit.
+      onMouseDown={(e) => {
+        if ((e.target as Element).closest('.ui-check')) e.preventDefault()
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void commit()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          dropped.current = true
+          close()
+        } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void commit()
+      }}
+    >
+      {rule.label !== null || rule.anchor ? (
+        <Input
+          size="sm"
+          aria-label={t('规则挂在')}
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+      ) : null}
+      <Textarea
+        aria-label={t('规则说明')}
+        value={text}
+        rows={Math.min(8, Math.max(2, text.split('\n').length + 1))}
+        // biome-ignore lint/a11y/noAutofocus: the rule was clicked to be written
+        autoFocus
+        onChange={(e) => setText(e.target.value)}
+      />
+      <Checkbox label={t('待确认')} checked={pending} onChange={setPending} />
+    </div>
+  )
 }
 
 function AddRule({ rules, n }: { rules: PageRulesProps; n: number }) {

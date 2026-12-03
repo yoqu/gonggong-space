@@ -337,6 +337,10 @@ describe('page rules on the canvas', () => {
     expect(screen.getByTestId('art-rule-mark-home-2').className).toContain('art-rule-mark--pending')
     fireEvent.click(mark)
     expect(within(doc()).getByTestId('art-pagedoc-rule-1').className).toContain('art-pagedoc__rule--on')
+    // An editor writes the rule of the clicked mark right there.
+    expect((within(doc()).getByRole('textbox', { name: '规则说明' }) as HTMLTextAreaElement).value).toBe(
+      '未登录时点击先去登录。',
+    )
     expect(screen.getByTestId('art-rule-mark-home-1').className).toContain('art-rule-mark--on')
     fireEvent.click(within(doc()).getByRole('button', { name: '第 1 条规则' }))
     expect(post.mock.calls.map(([m]) => m)).toContainEqual({

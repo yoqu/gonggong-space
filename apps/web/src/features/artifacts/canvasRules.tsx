@@ -6,7 +6,7 @@ import {
   type BridgeMode,
   SHARED_RULES_FILE,
 } from '@gonggong/protocol'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { offlineHint } from './actions'
@@ -66,6 +66,8 @@ export function useCanvasRules(o: {
   const [show, setShow] = useState(() => localStorage.getItem(MARKS_KEY) !== 'off')
   const [screenId, setScreenId] = useState<string | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
+  /** The rule written on its own in the 页面文档 (a click on it, or on its mark on the page). */
+  const [editing, setEditing] = useState<number | null>(null)
   const [sharedAt, setSharedAt] = useState<{ id: string | null; n: number }>({ id: null, n: 0 })
   const [sharedEditing, setSharedEditing] = useState(false)
   const [anchors, setAnchors] = useState<Record<string, BridgeAnchorRect[]>>({})
@@ -107,6 +109,7 @@ export function useCanvasRules(o: {
   const open = (sid: string, i?: number) => {
     if (sid !== screenId) {
       setSelected(null)
+      setEditing(null)
       setAdding(null)
     }
     setScreenId(sid)
@@ -130,6 +133,7 @@ export function useCanvasRules(o: {
   useEffect(() => {
     setAdding(null)
     setSelected(null)
+    setEditing(null)
     setAnchors({})
   }, [o.versionKey])
 
@@ -278,7 +282,10 @@ export function useCanvasRules(o: {
             data-testid={`art-rule-mark-${n.id}-${i + 1}`}
             title={r.text}
             style={at}
-            onClick={() => open(n.id, i)}
+            onClick={() => {
+              open(n.id, i)
+              if (o.canEdit && !adding) setEditing(i)
+            }}
           >
             {i + 1}
           </button>,
@@ -350,10 +357,16 @@ export function useCanvasRules(o: {
       setScreenId(sid)
       selectRule(sid, i)
     },
+    editing: screenId === sid ? editing : null,
+    edit: (i: SetStateAction<number | null>) => {
+      if (typeof i === 'number') setScreenId(sid)
+      setEditing(i)
+    },
     adding: adding?.screenId === sid ? adding : null,
     add: () => {
       setScreenId(sid)
       setSelected(null)
+      setEditing(null)
       setAdding({ screenId: sid, picked: false, target: null, scriptMade: false, rect: null })
     },
     create,
