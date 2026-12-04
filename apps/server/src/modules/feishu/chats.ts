@@ -167,8 +167,8 @@ async function pullBots(ctx: Ctx, groupId: string, main: FeishuAppRow, chatId: s
   return { added, refused }
 }
 
-/** A bot added to a bound group joins its Feishu chat; when Feishu refuses, the group is told why. */
-export async function pullBotIntoChat(ctx: Ctx, groupId: string, botId: string) {
+/** A bot added to a bound group (every bot of it without `botId`) joins its Feishu chat; refusals are told in the group. */
+export async function pullBotIntoChat(ctx: Ctx, groupId: string, botId?: string) {
   const chat = await boundChat(ctx.db, groupId)
   const main = chat && (await mainApp(ctx))
   if (!chat || !main) return

@@ -1,5 +1,5 @@
-import { type FeishuProjectChatDto, FeishuProjectChatReq } from '@gonggong/protocol'
-import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { type FeishuProjectChatDto, FeishuProjectChatReq, repoKey } from '@gonggong/protocol'
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { z } from 'zod'
 import type { Ctx } from '../../context.js'
@@ -8,6 +8,8 @@ import {
   feishuChats,
   feishuIdentities,
   groups,
+  machineRepos,
+  repos,
   teamMembers,
   teamSections,
   users,
@@ -15,7 +17,7 @@ import {
 import { audit } from '../../lib/audit.js'
 import { fail, HttpError } from '../../lib/errors.js'
 import { mainApp } from '../feishu/apps.js'
-import { botsInChat } from '../feishu/chats.js'
+import { botsInChat, pullBotIntoChat } from '../feishu/chats.js'
 import { FeishuError } from '../feishu/client.js'
 import { credsOf } from '../feishu/gateway.js'
 import { boundGroupOf, syncFromFeishu } from '../feishu/members.js'
@@ -24,7 +26,12 @@ import { createGroup } from '../groups/create.js'
 import { forgetGroupParams } from '../groups/params.js'
 import { publishGroup } from '../groups/service.js'
 import { setNotice } from '../groups/settings.js'
+import { postEvent } from '../messages/service.js'
+import { isManagedWorkspacePath } from '../repos/service.js'
 import { publishDirectory } from '../team-sections/routes.js'
+import { ABSOLUTE } from '../workspaces/cd.js'
+import { onlineMachine } from '../workspaces/provision.js'
+import { feishuProjectBotRoutes } from './feishu-project-bots.js'
 import { integrationTeam } from './tokens.js'
 
 /** Feishu failing is worth retrying, unlike a bad request. */
@@ -80,6 +87,47 @@ async function botsNamed(ctx: Ctx, teamId: string, names: string[]) {
   return rows.map((r) => r.id)
 }
 
+/** The newest directory on the machine known to hold the repo, outside 共工's managed workspaces. */
+async function localClone(ctx: Ctx, teamId: string, machineId: string, url: string) {
+  const key = repoKey(url)
+  if (!key) return null
+  const rows = await ctx.db
+    .select({ path: machineRepos.path })
+    .from(machineRepos)
+    .innerJoin(repos, eq(repos.id, machineRepos.repoId))
+    .where(and(eq(machineRepos.machineId, machineId), eq(repos.teamId, teamId), eq(repos.key, key)))
+    .orderBy(desc(machineRepos.seenAt))
+  return rows.find((r) => !isManagedWorkspacePath(r.path))?.path ?? null
+}
+
+/**
+ * Each bot's workspace in a new group, so none waits for its owner to confirm one: the directory asked for when its
+ * machine is online (its daemon still checks it, a refusal falls back to managed), else the owner's known clone of
+ * the repo, else null (a managed clone with a repo, the bot's default directory or a managed one without).
+ * `skipped`: bots whose asked-for directory could not be used.
+ */
+async function workspacesFor(ctx: Ctx, teamId: string, botIds: string[], req: Req) {
+  const rows = botIds.length
+    ? await ctx.db
+        .select({ id: bots.id, name: bots.name, machineId: bots.machineId })
+        .from(bots)
+        .where(inArray(bots.id, botIds))
+    : []
+  const chosen: Record<string, string | null> = {}
+  const skipped: { name: string; path: string }[] = []
+  for (const bot of rows) {
+    const online = onlineMachine(ctx, bot.machineId)
+    const asked = req.botWorkspaces?.[bot.name]
+    if (asked && online && ABSOLUTE.test(asked)) {
+      chosen[bot.id] = asked
+      continue
+    }
+    if (asked) skipped.push({ name: bot.name, path: asked })
+    chosen[bot.id] = (online && req.repo && (await localClone(ctx, teamId, online, req.repo.url))) || null
+  }
+  return { chosen, skipped }
+}
+
 /** The bound group of the chat; another team's group reads as a conflict. */
 async function existing(ctx: Ctx, teamId: string, chatId: string) {
   const bound = await boundGroupOf(ctx, chatId)
@@ -113,6 +161,7 @@ async function apply(ctx: Ctx, teamId: string, groupId: string, req: Req, sectio
  */
 export function feishuProjectRoutes(ctx: Ctx) {
   return async (app: FastifyInstance) => {
+    feishuProjectBotRoutes(ctx, app)
     app.post('/api/integrations/feishu-project/chats', async (req): Promise<FeishuProjectChatDto> => {
       const teamId = integrationTeam(ctx.config.feishuProjectTokens, req)
       const body = FeishuProjectChatReq.parse(req.body)
@@ -136,13 +185,21 @@ export function feishuProjectRoutes(ctx: Ctx) {
         ]),
       ]
       const name = (chat.name || workItem.name || chatId).slice(0, 60)
+      const prepared = body.autoPrepareWorkspace ? await workspacesFor(ctx, teamId, botIds, body) : null
       let groupId: string
       try {
         groupId = await createGroup(
           ctx,
           owner,
           teamId,
-          { name, kind: 'group', memberIds: [], botIds, repo: body.repo ?? null },
+          {
+            name,
+            kind: 'group',
+            memberIds: [],
+            botIds,
+            repo: body.repo ?? null,
+            ...(prepared && { workspaces: prepared.chosen }),
+          },
           async (tx, id) => {
             const [row] = await tx
               .insert(feishuChats)
@@ -151,6 +208,7 @@ export function feishuProjectRoutes(ctx: Ctx) {
               .returning()
             if (!row) fail('conflict', '该飞书群已关联其他群')
           },
+          true,
         )
       } catch (err) {
         // A concurrent call bound the chat first: answer as the retry it is.
@@ -166,6 +224,12 @@ export function feishuProjectRoutes(ctx: Ctx) {
       markBound(ctx, groupId)
       await setNotice(ctx, groupId, `需求：${workItem.name}\n${workItem.url}`, owner.id)
       await syncFromFeishu(ctx, { id: groupId, teamId }, members)
+      for (const b of prepared?.skipped ?? [])
+        await postEvent(ctx, groupId, '{bot} · 指定的工作目录 {path} 暂不可用，已自动改用其他工作区', {
+          bot: b.name,
+          path: b.path,
+        })
+      await pullBotIntoChat(ctx, groupId)
       await publishGroup(ctx, groupId)
       await audit(ctx, {
         category: 'admin',

@@ -385,6 +385,7 @@ export const en = {
   'Bot 所在电脑未响应，请确认它在线后重试':
     "The Bot's computer did not respond; make sure it is online and retry",
   'Bot 不存在或已删除': 'The Bot does not exist or was deleted',
+  '无权访问该 Bot': 'No access to this Bot',
   '仅 Bot 主人或系统管理员可查看该 Bot 的用量': "Only the Bot's owner or a system admin can see its usage",
 
   // Candidates and commands

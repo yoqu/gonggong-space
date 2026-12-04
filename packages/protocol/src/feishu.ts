@@ -162,6 +162,15 @@ export const FeishuProjectChatReq = z.object({
     .optional(),
   /** Team bots pulled into a newly created group by name, besides the ones already in the chat; unknown names are skipped. */
   botNames: z.array(z.string().trim().min(1).max(60)).max(10).optional(),
+  /**
+   * Bot name → local directory on its owner's machine to work in (null = the system's choice). A directory that is
+   * not usable falls back to the owner's existing clone of `repo`, then a managed clone (or the bot's default).
+   */
+  botWorkspaces: z
+    .record(z.string().trim().min(1).max(60), z.string().trim().max(1000).nullable())
+    .optional(),
+  /** Bots of a new group start on a workspace right away instead of waiting for their owners to confirm one. */
+  autoPrepareWorkspace: z.boolean().default(true),
   /** Group settings, applied on every call. */
   botRepliesInThread: z.boolean().optional(),
   replyStyle: ReplyStyle.optional(),
@@ -173,6 +182,28 @@ export const FeishuProjectChatReq = z.object({
 })
 export const FeishuProjectChatDto = z.object({ groupId: z.string(), created: z.boolean() })
 export type FeishuProjectChatDto = z.infer<typeof FeishuProjectChatDto>
+
+/** GET /api/integrations/feishu-project/bots: the team's bots the plugin may pull into a requirement group. */
+export const FeishuProjectBotDto = z.object({
+  id: z.string(),
+  name: z.string(),
+  online: z.boolean(),
+  defaultWorkspace: z.string().nullable(),
+  hasFeishuApp: z.boolean(),
+  /** Local directories it worked in lately, newest first. */
+  recentWorkspaces: z.array(z.string()),
+})
+export const FeishuProjectBotsDto = z.object({ bots: z.array(FeishuProjectBotDto) })
+export type FeishuProjectBotsDto = z.infer<typeof FeishuProjectBotsDto>
+
+/** GET /api/integrations/feishu-project/bots/:botName/dirs?path= — `offline` when the bot's machine is not connected. */
+export const FeishuProjectDirsDto = z.object({
+  path: z.string(),
+  parent: z.string().nullable(),
+  dirs: z.array(z.object({ name: z.string(), path: z.string() })),
+  offline: z.boolean().optional(),
+})
+export type FeishuProjectDirsDto = z.infer<typeof FeishuProjectDirsDto>
 
 /** PUT /api/groups/:id/feishu: bind the group to one of the main app's chats (one to one). */
 export const BindFeishuChatReq = z.object({ chatId: z.string().trim().min(1) })

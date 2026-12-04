@@ -62,7 +62,8 @@ export function assertBindable(ctx: Ctx, url: string, branch: string) {
 
 /**
  * 新建群 / 私聊 in `teamId` with `me` as its admin; `inTx` adds rows that must exist with the group (a bound Feishu
- * chat). Returns the group id.
+ * chat). `anyOwner`: the caller acts for the team (an integration), so it may pick workspaces of anyone's bots.
+ * Returns the group id.
  */
 export async function createGroup(
   ctx: Ctx,
@@ -70,6 +71,7 @@ export async function createGroup(
   teamId: string,
   body: z.output<typeof CreateGroupReq>,
   inTx?: (tx: Tx, groupId: string) => Promise<void>,
+  anyOwner = false,
 ) {
   const dm = body.kind === 'dm'
   const name = body.name.trim()
@@ -95,7 +97,7 @@ export async function createGroup(
   for (const [botId, path] of Object.entries(workspaces)) {
     const bot = picked.find((b) => b.id === botId)
     if (!bot) return fail('invalid', '该 Bot 不在群内')
-    if (bot.ownerId !== me.id) return fail('forbidden', '只有 Bot 主人可以选择它的工作目录')
+    if (!anyOwner && bot.ownerId !== me.id) return fail('forbidden', '只有 Bot 主人可以选择它的工作目录')
     if (path !== null && !ABSOLUTE.test(path)) return fail('invalid', '需要本机绝对路径')
   }
 

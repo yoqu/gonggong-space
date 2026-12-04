@@ -5,6 +5,8 @@ export const protocolEn = {
   '{user} 创建了私聊 · 使用 {owner} 共享的 Bot':
     '{user} started a direct chat · with a Bot shared by {owner}',
   '{bot} · 使用独立的托管工作区': '{bot} · using a managed workspace of its own',
+  '{bot} · 指定的工作目录 {path} 暂不可用，已自动改用其他工作区':
+    '{bot} · The directory {path} it was given is not available; another workspace was picked automatically',
   '{bot} · 使用托管工作区，主人可在聊天区更换':
     '{bot} · using a managed workspace; its owner can change it from the chat',
   '{bot} 默认工作区不可用：{error}，改用托管工作区':
