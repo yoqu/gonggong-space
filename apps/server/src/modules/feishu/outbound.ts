@@ -115,6 +115,7 @@ async function sendFiles(
     messageId: string
     url: string | null
     replyTo?: string
+    replyInThread?: boolean
     /** Sends as this user first. */
     as?: { userId: string; token: string } | null
     /** The first file stands for the message (it had no text): a run card replies to it. */
@@ -128,12 +129,21 @@ async function sendFiles(
       const asUser =
         o.as &&
         (await ctx.feishu.api
-          .send(from.creds, chatId, body, { userToken: o.as.token, replyTo: o.replyTo })
+          .send(from.creds, chatId, body, {
+            userToken: o.as.token,
+            replyTo: o.replyTo,
+            replyInThread: o.replyInThread,
+          })
           .catch((err) => {
             if (!(err instanceof FeishuError)) throw err
             return null
           }))
-      const sent = asUser || (await ctx.feishu.api.send(from.creds, chatId, body, { replyTo: o.replyTo }))
+      const sent =
+        asUser ||
+        (await ctx.feishu.api.send(from.creds, chatId, body, {
+          replyTo: o.replyTo,
+          replyInThread: o.replyInThread,
+        }))
       await ctx.db.insert(feishuMessageLinks).values({
         feishuMessageId: sent.messageId,
         chatId,
@@ -192,10 +202,12 @@ export async function mirrorUserMessage(ctx: Ctx, message: MessageRow, author: {
           .limit(1)
       : []
     const replyTo = root?.id
+    // Only a reply in a 共工 topic opens a Feishu topic on its root.
+    const thread = { replyTo, replyInThread: !!replyTo }
     let sent: { messageId: string } | null = null
     if (token && body.trim())
       sent = await ctx.feishu.api
-        .send(app, chat.chatId, textBody(body), { userToken: token, replyTo })
+        .send(app, chat.chatId, textBody(body), { userToken: token, ...thread })
         .catch((err) => {
           if (!(err instanceof FeishuError)) throw err
           return null
@@ -209,14 +221,14 @@ export async function mirrorUserMessage(ctx: Ctx, message: MessageRow, author: {
           app,
           chat.chatId,
           cardBody(webhookNotificationCard({ title: displayName, body: proxied, ...meta.webhookCard })),
-          { replyTo },
+          thread,
         )
         .catch((err) => {
           if (!(err instanceof FeishuError)) throw err
           return null
         })
     if (!sent && (body.trim() || !token))
-      sent = await ctx.feishu.api.send(app, chat.chatId, textBody(`${displayName}：${proxied}`), { replyTo })
+      sent = await ctx.feishu.api.send(app, chat.chatId, textBody(`${displayName}：${proxied}`), thread)
     if (sent)
       await ctx.db.insert(feishuMessageLinks).values({
         feishuMessageId: sent.messageId,
@@ -231,7 +243,7 @@ export async function mirrorUserMessage(ctx: Ctx, message: MessageRow, author: {
     await sendFiles(ctx, { appId: from.appId, creds: app }, chat.chatId, files, {
       messageId: message.id,
       url: link?.(`/g/${message.groupId}?msg=${message.id}`) ?? null,
-      replyTo,
+      ...thread,
       as: token ? { userId: author.id, token } : null,
       first: !sent,
     })
@@ -261,7 +273,7 @@ export async function mirrorBotAttachments(ctx: Ctx, message: MessageRow) {
     if (!from) return
     const app = credsOf(from)
     const files = await filesOf(ctx, message.meta as MessageMeta)
-    const opts = { replyTo: trigger.feishuMessageId }
+    const opts = { replyTo: trigger.feishuMessageId, replyInThread: true }
     if (message.body.trim()) {
       const text = from.botId === row.botId ? message.body : `${row.bot}：${message.body}`
       const sent = await ctx.feishu.api.send(app, trigger.chatId, textBody(text), opts)

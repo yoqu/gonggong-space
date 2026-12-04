@@ -175,6 +175,7 @@ describe('同步全部飞书消息', () => {
       threadRootId: null,
       meta: { quote: { kind: 'message', id: sent.body.id } },
     })
+    expect(mirrored?.replyInThread).toBeUndefined()
   })
 
   it('stores nothing when turned off', async () => {

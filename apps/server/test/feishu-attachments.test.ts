@@ -89,7 +89,10 @@ describe('共工 → 飞书 attachments', () => {
       { appId: MAIN, key: 'file_1', name: '方案.pdf', type: 'pdf', data: Buffer.from('%PDF') },
     ])
     // The run card still replies to the text; recalling the message recalls every copy.
-    expect(t.feishu.sent.find((s) => s.msgType === 'interactive')?.replyTo).toBe(out[0]?.messageId)
+    expect(t.feishu.sent.find((s) => s.msgType === 'interactive')).toMatchObject({
+      replyTo: out[0]?.messageId,
+      replyInThread: true,
+    })
     await ownerHttp.post(`/api/messages/${sent.body.id}/recall`)
     await feishuIdle(t.ctx)
     expect(t.feishu.recalls.map((r) => r.messageId).sort()).toEqual(out.map((s) => s.messageId).sort())
@@ -153,9 +156,9 @@ describe('共工 → 飞书 attachments', () => {
     const message = (await res.json()) as MessageDto
     await feishuIdle(t.ctx)
     const out = t.feishu.sent.filter((s) => s.msgType !== 'interactive' && s !== trigger)
-    expect(out.map((s) => [s.appId, s.msgType, s.content, s.replyTo])).toEqual([
-      [BOT_APP, 'text', { text: '截图如下' }, trigger?.messageId],
-      [BOT_APP, 'image', { image_key: 'img_1' }, trigger?.messageId],
+    expect(out.map((s) => [s.appId, s.msgType, s.content, s.replyTo, s.replyInThread])).toEqual([
+      [BOT_APP, 'text', { text: '截图如下' }, trigger?.messageId, true],
+      [BOT_APP, 'image', { image_key: 'img_1' }, trigger?.messageId, true],
     ])
     const links = await t.db
       .select()

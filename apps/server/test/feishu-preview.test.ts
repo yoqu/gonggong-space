@@ -83,7 +83,13 @@ describe('preview cards in Feishu', () => {
     const { group, preview, mirroredAt } = await setup()
     await publish(group.id)
     const [card] = previewCards()
-    expect(card).toMatchObject({ appId: BOT_APP, chatId: CHAT, msgType: 'interactive', replyTo: mirroredAt })
+    expect(card).toMatchObject({
+      appId: BOT_APP,
+      chatId: CHAT,
+      msgType: 'interactive',
+      replyTo: mirroredAt,
+      replyInThread: true,
+    })
     const json = JSON.stringify(card!.content)
     const url = `${BASE}/g/${group.id}?preview=${preview.id}`
     expect(json).toContain(url)

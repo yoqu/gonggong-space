@@ -434,6 +434,7 @@ async function putCard(
   }
   const sent = await ctx.feishu.api.send(credsOf(app), trigger.chatId, cardBody(card), {
     replyTo: trigger.feishuMessageId,
+    replyInThread: true,
   })
   remember(rendered, sent.messageId, json, RENDERED_MAX)
   await ctx.db.insert(feishuMessageLinks).values({
@@ -550,7 +551,7 @@ async function syncRunCard(
     credsOf(app),
     trigger.chatId,
     { msgType: 'interactive', content: JSON.stringify({ type: 'card', data: { card_id: cardId } }) },
-    { replyTo: trigger.feishuMessageId },
+    { replyTo: trigger.feishuMessageId, replyInThread: true },
   )
   await ctx.db.insert(feishuMessageLinks).values({
     feishuMessageId: sent.messageId,

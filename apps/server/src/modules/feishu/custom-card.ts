@@ -114,7 +114,7 @@ export function feishuCardRoutes(ctx: Ctx) {
         )
       const replyTo = trigger?.chatId === chat.chatId ? trigger.feishuMessageId : undefined
       const sent = await ctx.feishu.api
-        .send(creds, chat.chatId, cardBody(filled), { replyTo })
+        .send(creds, chat.chatId, cardBody(filled), { replyTo, replyInThread: true })
         .catch(refused('卡片'))
       await ctx.db.insert(feishuMessageLinks).values({
         feishuMessageId: sent.messageId,

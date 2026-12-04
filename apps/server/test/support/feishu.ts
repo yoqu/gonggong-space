@@ -26,6 +26,7 @@ export interface SentMessage {
   /** Parsed `content`. */
   content: Record<string, unknown>
   replyTo?: string
+  replyInThread?: boolean
   /** Sent as this user (token) instead of as the app. */
   userToken?: string
   /** `chatId` is a user's open_id or union_id: a DM with the app. */
@@ -408,6 +409,7 @@ export class FakeFeishu {
         msgType: body.msgType,
         content: JSON.parse(body.content),
         ...(opts.replyTo && { replyTo: opts.replyTo }),
+        ...(opts.replyTo && opts.replyInThread && { replyInThread: true }),
         ...(opts.userToken && { userToken: opts.userToken }),
         ...(opts.receiveIdType && opts.receiveIdType !== 'chat_id' && { receiveIdType: opts.receiveIdType }),
       })

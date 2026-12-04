@@ -118,6 +118,7 @@ describe('gonggong MCP feishu_send_card', () => {
       chatId: CHAT,
       msgType: 'interactive',
       replyTo: 'om_trigger',
+      replyInThread: true,
     })
     expect(sent.content).toEqual(card('img_1'))
     const [link] = await t.db

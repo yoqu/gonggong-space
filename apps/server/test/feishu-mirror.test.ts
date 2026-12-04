@@ -383,6 +383,7 @@ describe('飞书 → 共工', () => {
       chatId: CHAT,
       msgType: 'interactive',
       replyTo: messageId,
+      replyInThread: true,
     })
   })
 
@@ -413,7 +414,12 @@ describe('飞书 → 共工', () => {
     })
     await done
     await feishuIdle(t.ctx)
-    expect(lastSent()).toMatchObject({ appId: BOT_APP, msgType: 'interactive', replyTo: messageId })
+    expect(lastSent()).toMatchObject({
+      appId: BOT_APP,
+      msgType: 'interactive',
+      replyTo: messageId,
+      replyInThread: true,
+    })
   })
 
   it('an @ replying to a run card or a mirrored message quotes it', async () => {
@@ -449,8 +455,11 @@ describe('飞书 → 共工', () => {
   it('reminds an unlinked Feishu user to verify, without storing or running anything', async () => {
     const { group } = await setup()
     const stranger = t.feishu.user()
-    await t.feishu.message(BOT_APP, { chatId: CHAT, from: stranger, text: 'hi' }).done
+    const { messageId, done } = t.feishu.message(BOT_APP, { chatId: CHAT, from: stranger, text: 'hi' })
+    await done
     expect(await t.db.select().from(messages).where(eq(messages.groupId, group.id))).toEqual([])
+    expect(lastSent()).toMatchObject({ replyTo: messageId })
+    expect(lastSent()?.replyInThread).toBeUndefined()
     const card = JSON.stringify(lastSent()?.content)
     expect(card).toContain('绑定飞书账号')
     expect(card).toContain(`${BASE}/api/auth/feishu/start?next=${encodeURIComponent(`/g/${group.id}`)}`)
@@ -597,6 +606,7 @@ describe('共工 → 飞书', () => {
     expect(t.feishu.sent.find((s) => s.msgType === 'interactive')).toMatchObject({
       appId: BOT_APP,
       replyTo: mirrored?.messageId,
+      replyInThread: true,
     })
   })
 
@@ -645,7 +655,12 @@ describe('共工 → 飞书', () => {
     await feishuIdle(t.ctx)
     const [first, second] = t.feishu.sent.filter((s) => s.msgType === 'text')
     expect(first?.replyTo).toBeUndefined()
-    expect(second).toMatchObject({ content: { text: '@codex 再看看' }, replyTo: first?.messageId })
+    expect(first?.replyInThread).toBeUndefined()
+    expect(second).toMatchObject({
+      content: { text: '@codex 再看看' },
+      replyTo: first?.messageId,
+      replyInThread: true,
+    })
   })
 
   it('an author without Feishu is sent as 「名字：…」; plain messages are not mirrored', async () => {
@@ -683,7 +698,12 @@ describe('共工 → 飞书', () => {
     })
     await done
     await feishuIdle(t.ctx)
-    expect(lastSent()).toMatchObject({ appId: BOT_APP, msgType: 'interactive', replyTo: messageId })
+    expect(lastSent()).toMatchObject({
+      appId: BOT_APP,
+      msgType: 'interactive',
+      replyTo: messageId,
+      replyInThread: true,
+    })
 
     expect((await ownerHttp.del(url)).status).toBe(204)
     expect((await ownerHttp.patch(url, { syncOutbound: true })).status).toBe(400)
