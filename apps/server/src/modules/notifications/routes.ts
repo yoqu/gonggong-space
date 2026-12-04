@@ -13,8 +13,16 @@ import { fail } from '../../lib/errors.js'
 import { idParam } from '../../lib/ids.js'
 import { requireUser } from '../auth/session.js'
 import { currentTeam } from '../teams/service.js'
-import { knownNotification, notificationDto, withGroupTitles } from './notify.js'
+import {
+  badgeNotification,
+  knownNotification,
+  notificationDto,
+  publishRemoved,
+  publishResolved,
+  withGroupTitles,
+} from './notify.js'
 import { vapidKeys } from './push.js'
+import { readMentionSources } from './settle.js'
 
 const LIMIT = 100
 /** The badge stops counting here (shown as 99+), so a long-ignored inbox costs no more than a busy one. */
@@ -50,7 +58,7 @@ export function notificationRoutes(ctx: Ctx) {
       const unread = ctx.db
         .select({ id: notifications.id })
         .from(notifications)
-        .where(and(await listed(req, user.id), isNull(notifications.readAt)))
+        .where(and(await listed(req, user.id), badgeNotification))
         .limit(UNREAD_CAP)
         .as('unread')
       const [row] = await ctx.db.select({ n: count() }).from(unread)
@@ -63,26 +71,40 @@ export function notificationRoutes(ctx: Ctx) {
       const [row] = await ctx.db
         .update(notifications)
         .set({ readAt: ctx.now() })
-        .where(and(eq(notifications.id, id), eq(notifications.userId, user.id)))
-        .returning({ id: notifications.id })
-      if (!row) fail('not_found', '通知不存在')
+        .where(and(eq(notifications.id, id), eq(notifications.userId, user.id), isNull(notifications.readAt)))
+        .returning()
+      if (row) {
+        await publishResolved(ctx, user.id, [row])
+        await readMentionSources(ctx, user.id, [row])
+      } else {
+        const [known] = await ctx.db
+          .select({ id: notifications.id })
+          .from(notifications)
+          .where(and(eq(notifications.id, id), eq(notifications.userId, user.id)))
+        if (!known) fail('not_found', '通知不存在')
+      }
       return reply.status(204).send()
     })
 
     app.post('/api/notifications/read-all', async (req, reply) => {
       const user = await requireUser(ctx, req)
-      await ctx.db
+      const rows = await ctx.db
         .update(notifications)
         .set({ readAt: ctx.now() })
         .where(
           and(eq(notifications.userId, user.id), isNull(notifications.readAt), await inTeam(req, user.id)),
         )
+        .returning()
+      if (rows.length) {
+        await publishResolved(ctx, user.id, rows)
+        await readMentionSources(ctx, user.id, rows)
+      }
       return reply.status(204).send()
     })
 
     app.delete('/api/notifications/read', async (req, reply) => {
       const user = await requireUser(ctx, req)
-      await ctx.db
+      const rows = await ctx.db
         .delete(notifications)
         .where(
           and(
@@ -97,6 +119,12 @@ export function notificationRoutes(ctx: Ctx) {
             ),
           ),
         )
+        .returning({ id: notifications.id })
+      await publishRemoved(
+        ctx,
+        user.id,
+        rows.map((r) => r.id),
+      )
       return reply.status(204).send()
     })
 
@@ -107,7 +135,8 @@ export function notificationRoutes(ctx: Ctx) {
         .delete(notifications)
         .where(and(eq(notifications.id, id), eq(notifications.userId, user.id)))
         .returning({ id: notifications.id })
-      if (!row) fail('not_found', '通知不存在')
+      if (!row) return fail('not_found', '通知不存在')
+      await publishRemoved(ctx, user.id, [row.id])
       return reply.status(204).send()
     })
 

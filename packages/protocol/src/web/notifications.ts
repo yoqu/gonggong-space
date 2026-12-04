@@ -46,6 +46,22 @@ export type NotificationDto = z.infer<typeof NotificationDto>
 export const NotificationUnreadDto = z.object({ n: z.number().int() })
 export type NotificationUnreadDto = z.infer<typeof NotificationUnreadDto>
 
+/**
+ * Outcomes that need nothing from the reader: they land in 动态 but never add to its badge (toasted while online).
+ * Everything else unread counts: @ me, requests waiting on me, due reminders and alerts.
+ */
+export const QUIET_NOTIFICATION_TYPES = [
+  'chain_done',
+  'bot_shared',
+  'bot_share_decided',
+  'install_request_decided',
+  'listing_reviewed',
+  'listing_upgraded',
+  'join_decided',
+] as const satisfies readonly NotificationDto['type'][]
+export const countsInBadge = (type: NotificationDto['type']) =>
+  !(QUIET_NOTIFICATION_TYPES as readonly string[]).includes(type)
+
 /** Also sent as browser push, only to the people who can act (spec §8.11); others stay in the in-app center. */
 export const PUSHED_NOTIFICATION_TYPES: readonly NotificationDto['type'][] = [
   'reminder',

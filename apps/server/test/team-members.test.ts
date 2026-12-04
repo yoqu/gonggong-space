@@ -49,11 +49,20 @@ describe('teams', () => {
     expect(me.singleTeamMode).toBe(true)
     expect(me.canCreateTeam).toBe(false)
 
+    // A team counts its unread DMs and 动态 (@, requests, alerts); plain group chatter and outcomes are not counted.
     const groupB = await t.seed.group({ createdBy: w.carol.id, memberIds: [w.eve.id], teamId: w.teamB })
-    await t.db
-      .insert(messages)
-      .values({ groupId: groupB.id, kind: 'user', authorUserId: w.carol.id, body: '在吗' })
+    const dmB = await t.seed.group({
+      createdBy: w.carol.id,
+      memberIds: [w.eve.id],
+      teamId: w.teamB,
+      kind: 'dm',
+    })
+    await t.db.insert(messages).values([
+      { groupId: groupB.id, kind: 'user', authorUserId: w.carol.id, body: '在吗' },
+      { groupId: dmB.id, kind: 'user', authorUserId: w.carol.id, body: '在吗' },
+    ])
     await notify(t.ctx, w.eve.id, 'chain_done', { groupId: groupB.id })
+    await notify(t.ctx, w.eve.id, 'offline_expired', { groupId: groupB.id })
     const list = (await eve.get<TeamDto[]>('/api/teams')).body
     expect(list.find((x) => x.id === w.teamB)?.unread).toBe(2)
     expect(list.find((x) => x.id === w.teamA)?.unread).toBe(0)

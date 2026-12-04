@@ -1,20 +1,28 @@
 import { useEffect, useState } from 'react'
-import { NavLink } from 'react-router'
-import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { AlertDialog, Presence, ShortcutContent, toast } from '../../ui'
 import { escFree } from './unreadMark'
 
-/** 全部未读 in the sidebar: bold while any group has unread messages, never a count (plan 未读与通知). */
-export function UnreadsRow() {
-  const groups = useWorkspace((s) => s.groups.filter((g) => g.unread > 0 && g.notifyLevel !== 'off').length)
-  const detail = groups ? t('{n} 个群有未读消息', { n: groups }) : t('没有未读消息')
+/** 未读: narrows the conversation list to what has unread messages; bold while any has, never a count. */
+export function UnreadsRow({ on, any, onToggle }: { on: boolean; any: boolean; onToggle: () => void }) {
   return (
     <>
-      <NavLink to="/unreads" className="pn-shortcut" data-testid="unreads-item" title={detail}>
-        <ShortcutContent icon="tray" label={t('全部未读')} detail={detail} bold={groups > 0} />
-      </NavLink>
+      <button
+        type="button"
+        className="pn-shortcut"
+        data-testid="unreads-item"
+        aria-pressed={on}
+        // Nothing unread, nothing to narrow to; it stays reachable to say so.
+        onClick={() => (any || on) && onToggle()}
+      >
+        <ShortcutContent
+          icon="tray"
+          label={t('未读')}
+          detail={any ? t('只看有未读的会话') : t('没有未读消息')}
+          bold={any}
+        />
+      </button>
       <ReadAllShortcut />
     </>
   )

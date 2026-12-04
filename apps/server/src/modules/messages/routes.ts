@@ -8,7 +8,6 @@ import {
   SendMessageReq,
   type TimelineDto,
   TimelineQuery,
-  type UnreadsDto,
 } from '@gonggong/protocol'
 import { and, asc, eq, gt, inArray, lt, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -102,56 +101,6 @@ export function messageRoutes(ctx: Ctx) {
           !before,
         ),
       }
-    })
-
-    app.get('/api/unreads', async (req): Promise<UnreadsDto> => {
-      const me = await requireUser(ctx, req)
-      const unread = (
-        await groupDtos(ctx, me.id, eq(groups.teamId, await currentTeam(ctx, req, me.id)))
-      ).filter((g) => g.unread > 0)
-      if (!unread.length) return { groups: [] }
-      const cursors = new Map(
-        (
-          await ctx.db
-            .select({ groupId: groupMembers.groupId, seq: groupMembers.lastReadSeq })
-            .from(groupMembers)
-            .where(
-              and(
-                eq(groupMembers.userId, me.id),
-                inArray(
-                  groupMembers.groupId,
-                  unread.map((g) => g.id),
-                ),
-              ),
-            )
-        ).map((r) => [r.groupId, r.seq]),
-      )
-      const out = await Promise.all(
-        unread.map(async (group) => {
-          // Counted like `unread`: no events, not mine, main timeline only.
-          const ids = await ctx.db
-            .select({ id: messages.id })
-            .from(messages)
-            .where(
-              and(
-                eq(messages.groupId, group.id),
-                gt(messages.seq, cursors.get(group.id) ?? 0),
-                ne(messages.kind, 'event'),
-                sql`${messages.authorUserId} is distinct from ${me.id}`,
-                inMainTimeline,
-              ),
-            )
-            .orderBy(asc(messages.seq))
-            .limit(UNREADS_SHOWN + 1)
-          const shown = ids.slice(0, UNREADS_SHOWN).map((r) => r.id)
-          const list = shown.length
-            ? await loadMessages(ctx, me.id, inArray(messages.id, shown), UNREADS_SHOWN)
-            : []
-          return { group, messages: list.reverse(), more: ids.length > UNREADS_SHOWN }
-        }),
-      )
-      out.sort((a, b) => (b.group.lastAt ?? '').localeCompare(a.group.lastAt ?? ''))
-      return { groups: out.filter((x) => x.messages.length) }
     })
 
     app.post<{ Params: { id: string } }>('/api/groups/:id/messages', async (req) => {

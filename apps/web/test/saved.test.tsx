@@ -130,9 +130,9 @@ describe('稍后处理 on a message', () => {
     const at = Date.parse((put.body as { remindAt: string }).remindAt)
     expect(at - before).toBeGreaterThanOrEqual(59 * 60_000)
     expect(at - before).toBeLessThanOrEqual(61 * 60_000)
-    expect(await within(row).findByRole('img', { name: '稍后处理' })).toBeTruthy()
+    expect(await within(row).findByRole('img', { name: '稍后' })).toBeTruthy()
     expect(
-      await screen.findByText(`已加入稍后处理，${remindLabel(new Date(at).toISOString())} 提醒`),
+      await screen.findByText(`已加入稍后，${remindLabel(new Date(at).toISOString())} 提醒`),
     ).toBeTruthy()
   })
 
@@ -142,7 +142,7 @@ describe('稍后处理 on a message', () => {
     fireEvent.click(within(row).getByRole('button', { name: '更多' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '稍后处理' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '不提醒' }))
-    expect(await screen.findByText('已加入稍后处理')).toBeTruthy()
+    expect(await screen.findByText('已加入稍后')).toBeTruthy()
   })
 
   it('removes a saved message from the menu and 撤销 restores its reminder', async () => {
@@ -152,10 +152,10 @@ describe('稍后处理 on a message', () => {
       'PUT /messages/m1/save': { ok: true },
     })
     const row = (await screen.findByText('记得看发版清单')).closest('.pn-msg') as HTMLElement
-    await within(row).findByRole('img', { name: '稍后处理' })
+    await within(row).findByRole('img', { name: '稍后' })
     fireEvent.click(within(row).getByRole('button', { name: '更多' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '修改提醒' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: '移除稍后处理' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '移出稍后' }))
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'DELETE' && c.path === '/messages/m1/save')).toBe(true),
     )
@@ -174,7 +174,7 @@ describe('稍后处理 on a message', () => {
 })
 
 describe('稍后处理 page', () => {
-  it('counts due reminders in the sidebar and lists saved messages', async () => {
+  it('marks due reminders in the sidebar and lists saved messages', async () => {
     const calls = renderAt('/later', {
       'GET /saved/state': { ids: ['m1'], due: 1 },
       'GET /saved?state=open': {
@@ -184,7 +184,9 @@ describe('稍后处理 page', () => {
     })
     const row = await screen.findByTestId('later-item')
     await waitFor(() => expect(within(row).getByText('1 条提醒到期')).toBeTruthy())
-    expect(within(row).getByText('1')).toBeTruthy()
+    // A dot, not a count: the due reminder itself counts in 动态.
+    expect(row.querySelector('.pn-shortcut__dot')).toBeTruthy()
+    expect(within(row).queryByText('1')).toBeNull()
     const item = await screen.findByTestId('later-m1')
     expect(within(item).getByText('记得看发版清单')).toBeTruthy()
     expect(within(item).getByText('提醒已到期')).toBeTruthy()
@@ -352,10 +354,10 @@ describe('稍后处理 tab races and double-click guards', () => {
           resolveDone = resolve
         }),
     })
-    expect(await screen.findByText('稍后处理加载失败')).toBeTruthy()
+    expect(await screen.findByText('稍后加载失败')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('radio', { name: '已完成' }))
-    expect(screen.queryByText('稍后处理加载失败')).toBeNull()
+    expect(screen.queryByText('稍后加载失败')).toBeNull()
 
     await act(async () => {
       resolveDone({ items: [] })

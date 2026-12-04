@@ -193,7 +193,8 @@ describe('reading groups', () => {
     const [mine] = (await p.asWang.get<GroupDto[]>('/api/groups')).body
     expect(mine).toMatchObject({ unread: 100, mentionCount: 1 })
     expect((await p.asLi.get<GroupDto[]>('/api/groups')).body[0]).toMatchObject({ mentionCount: 0 })
-    expect((await unreadByTeam(t.ctx, p.wang.id)).get(g.teamId)).toBe(100)
+    // The 消息 badge counts DMs only: a group's @ is in 动态.
+    expect((await unreadByTeam(t.ctx, p.wang.id)).get(g.teamId)).toBeUndefined()
   })
 
   it('lists the group with the latest message first, an empty one by when it was created', async () => {

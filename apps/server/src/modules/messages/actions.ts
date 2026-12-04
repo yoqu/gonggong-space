@@ -7,8 +7,9 @@ import { fail } from '../../lib/errors.js'
 import { mirrorReply } from '../feishu/mirror.js'
 import { mirrorUserMessage } from '../feishu/outbound.js'
 import { activeBots } from '../groups/service.js'
+import { pushToAll } from '../notifications/message-push.js'
 import { triggerRuns } from '../runs/trigger.js'
-import { publishThread } from '../threads/service.js'
+import { followOnReply, publishThread } from '../threads/service.js'
 import { resolveQuote } from './quote.js'
 import {
   type MessageMeta,
@@ -81,6 +82,10 @@ export async function answerActions(
         threadRootId: m.threadRootId,
       })
       .returning()) as [MessageRow]
+    if (m.threadRootId) {
+      const [root] = (await tx.select().from(messages).where(eq(messages.id, m.threadRootId))) as MessageRow[]
+      if (root) await followOnReply(tx, root, sent, [])
+    }
     return { reply, sent }
   })
 
@@ -88,6 +93,7 @@ export async function answerActions(
   ctx.bus.publish(await memberIds(ctx, m.groupId), { t: 'message.edited', message: dto })
   await publishMessage(ctx, messageDto(sent, user.name))
   if (m.threadRootId) await publishThread(ctx, { id: m.threadRootId, groupId: m.groupId })
+  await pushToAll(ctx, sent, user.name)
   await audit(ctx, {
     category: 'question',
     actorUserId: user.id,

@@ -181,7 +181,7 @@ function PinMark({ message }: { message: Pick<MessageDto, 'id' | 'groupId'> }) {
 function SavedMark({ id }: { id: string }) {
   const saved = useSaved((s) => s.ids.has(id))
   return saved ? (
-    <span className="tl-pinned tl-saved" role="img" title={t('稍后处理')} aria-label={t('稍后处理')}>
+    <span className="tl-pinned tl-saved" role="img" title={t('稍后')} aria-label={t('稍后')}>
       <Icon name="bookmark" size={11} />
     </span>
   ) : null

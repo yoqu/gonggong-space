@@ -93,9 +93,11 @@ export async function sendMessagePush(
   ctx: Ctx,
   userId: string,
   groupId: string,
+  threadRootId: string | null,
   push: { title: string; body: string; url: string; tag: string },
 ) {
-  if (await pushSuppressed(ctx, userId, { payload: { groupId } })) return
+  if (await pushSuppressed(ctx, userId, { payload: { groupId, ...(threadRootId && { threadRootId }) } }))
+    return
   await deliver(ctx, userId, () => JSON.stringify(push))
 }
 

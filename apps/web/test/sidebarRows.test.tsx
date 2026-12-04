@@ -115,8 +115,8 @@ it('marks public channels with # and private groups with a lock; shortcuts share
   expect([...shortcuts.querySelectorAll('.pn-shortcut__label')].map((e) => e.textContent)).toEqual([
     '主页',
     '话题',
-    '全部未读',
-    '稍后处理',
+    '未读',
+    '稍后',
   ])
 })
 

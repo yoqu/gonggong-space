@@ -6,17 +6,23 @@ import type { WebEvent } from '@gonggong/protocol'
  */
 type Sink = (event: WebEvent, json: () => string, group?: string) => void
 
+/** What a connection shows right now: a group, and the thread open beside it if any. */
+export interface Reading {
+  groupId: string
+  threadRootId: string | null
+}
+
 /** Fan-out of realtime events to connected browser sessions, keyed by user. */
 export class Bus {
   private sinks = new Map<string, Set<Sink>>()
   private closers = new Map<Sink, () => void>()
-  private readers = new Map<Sink, () => string | null>()
+  private readers = new Map<Sink, () => Reading | null>()
 
   /**
    * `close` ends the underlying connection when the user is disconnected (account disabled); `reading` names the group
-   * the user is looking at through it right now, if any.
+   * (and thread) the user is looking at through it right now, if any.
    */
-  attach(userId: string, sink: Sink, close?: () => void, reading?: () => string | null) {
+  attach(userId: string, sink: Sink, close?: () => void, reading?: () => Reading | null) {
     const set = this.sinks.get(userId) ?? new Set()
     set.add(sink)
     this.sinks.set(userId, set)
@@ -44,7 +50,11 @@ export class Bus {
     return this.sinks.has(userId)
   }
 
-  isReading(userId: string, groupId: string) {
-    return [...(this.sinks.get(userId) ?? [])].some((sink) => this.readers.get(sink)?.() === groupId)
+  /** Looking at the group's main timeline, or with `threadRootId` at that thread of it. */
+  isReading(userId: string, groupId: string, threadRootId?: string) {
+    return [...(this.sinks.get(userId) ?? [])].some((sink) => {
+      const r = this.readers.get(sink)?.()
+      return r?.groupId === groupId && (!threadRootId || r.threadRootId === threadRootId)
+    })
   }
 }

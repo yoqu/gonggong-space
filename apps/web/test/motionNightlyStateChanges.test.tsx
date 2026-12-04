@@ -25,11 +25,9 @@ afterEach(() => {
 
 describe('nightly motion 2026-11-28: layout-free leaves', () => {
   it('a deleted notification and a folded run card never animate their height', () => {
-    const notif = read('features/notifications/notifications.css')
+    const notif = read('features/activity/activity.css')
     expect(notif).not.toContain('grid-template-rows')
-    expect(read('features/notifications/NotificationPanel.tsx')).toContain(
-      "leaving.has(n.id) && 'ui-leaving'",
-    )
+    expect(read('features/activity/ActivityList.tsx')).toContain("leaving && 'ui-leaving'")
     const tl = read('features/chat/timeline.css')
     expect(tl).not.toMatch(/run-card-(expand|collapse)/)
     expect(ruleOf(tl, '.run-card__body[data-state="open"]')).toContain('animation: var(--fade-in) ui-fade-in')

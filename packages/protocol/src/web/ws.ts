@@ -174,12 +174,14 @@ export const WebEvent = z.discriminatedUnion('t', [
   z.object({ t: z.literal('bot.updated'), bot: BotDto }),
   z.object({ t: z.literal('bot.removed'), botId: z.string() }),
   z.object({ t: z.literal('notification.new'), notification: NotificationDto }),
-  /** Some of the user's notifications were settled server-side; `unread` is their fresh unread count. */
+  /** Some of the user's notifications were read or settled, anywhere; `unread` is their fresh badge count. */
   z.object({
     t: z.literal('notification.resolved'),
     notifications: z.array(NotificationDto),
     unread: z.number().int(),
   }),
+  /** The user deleted these notifications (on any device); `unread` is their fresh badge count. */
+  z.object({ t: z.literal('notification.removed'), ids: z.array(z.string()), unread: z.number().int() }),
   z.object({ t: z.literal('group.updated'), group: GroupDto }),
   /** The receiving user is no longer a member. */
   z.object({ t: z.literal('group.removed'), groupId: z.string() }),
@@ -238,7 +240,12 @@ export type WebEvent = z.infer<typeof WebEvent>
 
 export const WebClientMsg = z.discriminatedUnion('t', [
   /** The group this connection shows (null: none), sent on every (re)open and change; scopes run.delta / run.progress. */
-  z.object({ t: z.literal('focus'), groupId: z.string().nullable() }),
+  z.object({
+    t: z.literal('focus'),
+    groupId: z.string().nullable(),
+    /** The thread open beside it: an @ in another of the group's threads still pushes. */
+    threadRootId: z.string().nullable().optional(),
+  }),
   /** Whether the page is on screen and focused; with focus it means the user is reading that group (no Feishu ping). */
   z.object({ t: z.literal('visible'), visible: z.boolean() }),
 ])

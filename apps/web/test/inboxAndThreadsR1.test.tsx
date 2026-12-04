@@ -16,7 +16,6 @@ import { useWorkspace } from '../src/app/workspace'
 import { GroupThreads } from '../src/features/chat/GroupThreads'
 import { ThreadInbox } from '../src/features/chat/ThreadInbox'
 import { ThreadView } from '../src/features/chat/ThreadView'
-import { UnreadInbox } from '../src/features/chat/UnreadInbox'
 import { escFree } from '../src/features/chat/unreadMark'
 import { JoinPreview } from '../src/features/groups/JoinPreview'
 import { useTeamSections } from '../src/features/groups/sections'
@@ -304,29 +303,6 @@ describe('GroupThreads and ThreadView Escape handling (R1-04)', () => {
 })
 
 describe('Inbox pages mobile back button (R1-05)', () => {
-  it('UnreadInbox renders .pn-chathead__back with onBack and omits it without', async () => {
-    mockApi({ 'GET /unreads': { groups: [] } })
-    const onBack = vi.fn()
-    const { rerender } = render(
-      <MemoryRouter>
-        <UnreadInbox onBack={onBack} />
-      </MemoryRouter>,
-    )
-    await screen.findByText('没有未读消息')
-    const back = screen.getByRole('button', { name: '返回' })
-    expect(back.className).toContain('pn-chathead__back')
-    expect(back.className).not.toContain('ui-btn--small')
-    fireEvent.click(back)
-    expect(onBack).toHaveBeenCalledOnce()
-
-    rerender(
-      <MemoryRouter>
-        <UnreadInbox />
-      </MemoryRouter>,
-    )
-    expect(screen.queryByRole('button', { name: '返回' })).toBeNull()
-  })
-
   it('ThreadInbox renders .pn-chathead__back with onBack and omits it without', async () => {
     mockApi({ 'GET /threads': { threads: [] } })
     const onBack = vi.fn()

@@ -142,7 +142,7 @@ function Item({
   )
 }
 
-/** 稍后处理: messages I saved, 进行中 newest first and 已完成 (plan 未读与通知). */
+/** 稍后: messages I saved, 进行中 newest first and 已完成 (plan 未读与通知). */
 export function LaterPage({ onBack }: { onBack?: () => void }) {
   const [tab, setTab] = useState<Tab>('open')
   const [list, setList] = useState<SavedMessageDto[] | null>(null)
@@ -205,16 +205,16 @@ export function LaterPage({ onBack }: { onBack?: () => void }) {
   const shown = list && tab === 'open' ? [...list.filter(isDue), ...list.filter((x) => !isDue(x))] : list
 
   return (
-    <section className="works thread-inbox" aria-label={t('稍后处理')}>
+    <section className="works thread-inbox" aria-label={t('稍后')}>
       <header className="works__head">
         {onBack ? (
           <button type="button" className="pn-chathead__back" aria-label={t('返回')} onClick={onBack}>
             <Icon name="chevron-left" size={20} weight={1.8} />
           </button>
         ) : null}
-        <h1 className="works__title">{t('稍后处理')}</h1>
+        <h1 className="works__title">{t('稍后')}</h1>
         <SegmentedControl<Tab>
-          aria-label={t('稍后处理')}
+          aria-label={t('稍后')}
           size="small"
           value={tab}
           onChange={setTab}
@@ -228,7 +228,7 @@ export function LaterPage({ onBack }: { onBack?: () => void }) {
         <div className="works__center">
           <EmptyState
             illustration={<FailedArt />}
-            title={t('稍后处理加载失败')}
+            title={t('稍后加载失败')}
             actions={
               <Button size="small" onClick={() => void load()}>
                 {t('重试')}

@@ -57,10 +57,8 @@ export const GroupDto = z.object({
   sectionId: z.string().nullable().optional(),
   /** 团队分区 it is filed under, seen by the whole team; null = none. Always sent by the server. */
   teamSectionId: z.string().nullable().optional(),
-  /** 完成: the caller marked it done up to this seq; done while `lastSeq` has not passed it. Always sent by the server. */
+  /** 移出列表: the caller moved it out up to this seq; out while `lastSeq` has not passed it. Always sent by the server. */
   doneSeq: z.number().int().nullable().optional(),
-  /** 标记 by the caller; always sent by the server. */
-  flagged: z.boolean().optional(),
   notifyLevel: NotifyLevel,
   foldRuns: z.boolean(),
   /** Bot turns live here (running, or waiting on an approval or answer); non-empty tags the conversation. */
@@ -206,9 +204,8 @@ export const GroupPrefsReq = z
     pinned: z.boolean(),
     foldRuns: z.boolean(),
     noticeHidden: z.boolean(),
-    /** 完成 up to the latest message, or back to the list. */
+    /** 移出列表 up to the latest message, or back to the list. */
     done: z.boolean(),
-    flagged: z.boolean(),
     /** One of the caller's sidebar sections, null back to the default one. */
     sectionId: z.string().uuid().nullable(),
   })

@@ -256,14 +256,14 @@ describe('personal prefs', () => {
     expect((await w.as.li.put(`/api/groups/${w.g.id}/prefs`, { pinned: 'yes' })).status).toBe(400)
   })
 
-  it('marks a group done up to its latest message and flags it, for me only', async () => {
+  it('moves a group out of the list up to its latest message, for me only', async () => {
     const w = await world()
     await t.db.insert(messages).values({ groupId: w.g.id, kind: 'user', authorUserId: w.wang.id, body: '早' })
-    const done = await w.as.li.put<GroupDto>(`/api/groups/${w.g.id}/prefs`, { done: true, flagged: true })
+    const done = await w.as.li.put<GroupDto>(`/api/groups/${w.g.id}/prefs`, { done: true })
     expect(done.body.lastSeq).toBeGreaterThan(0)
-    expect(done.body).toMatchObject({ doneSeq: done.body.lastSeq, flagged: true })
+    expect(done.body).toMatchObject({ doneSeq: done.body.lastSeq })
     const wang = (await w.as.wang.get<GroupDto>(`/api/groups/${w.g.id}`)).body
-    expect(wang).toMatchObject({ doneSeq: null, flagged: false })
+    expect(wang).toMatchObject({ doneSeq: null })
     await t.db
       .insert(messages)
       .values({ groupId: w.g.id, kind: 'user', authorUserId: w.wang.id, body: '还在吗' })

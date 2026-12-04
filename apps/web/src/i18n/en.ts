@@ -1,5 +1,6 @@
 import { protocolEn } from '@gonggong/protocol'
 import app from '../app/en'
+import activity from '../features/activity/en'
 import admin from '../features/admin/en'
 import agents from '../features/agents/en'
 import artifacts from '../features/artifacts/en'
@@ -52,6 +53,7 @@ export const en = {
   ...app,
   ...ui,
   ...lib,
+  ...activity,
   ...admin,
   ...agents,
   ...artifacts,

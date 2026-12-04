@@ -27,6 +27,7 @@ import { fullAccessForRun } from '../bots/tier.js'
 import { createGroup } from '../groups/create.js'
 import { activeBots } from '../groups/service.js'
 import { answerActions } from '../messages/actions.js'
+import { memberMentions, notifyMentions } from '../messages/mentions.js'
 import { resolveQuote } from '../messages/quote.js'
 import { eraseMessage, recallMessage } from '../messages/recall.js'
 import {
@@ -37,11 +38,13 @@ import {
   publishMessage,
 } from '../messages/service.js'
 import { decidedShareCard } from '../notifications/feishu.js'
+import { pushToAll } from '../notifications/message-push.js'
 import { answerQuestions } from '../questions/service.js'
 import { rerunFor, triggerRuns } from '../runs/trigger.js'
 import { groupRedactor } from '../secrets/resolve.js'
 import { approveJoinRequest, rejectJoinRequest } from '../team-sections/join-requests.js'
 import { askInGroup } from '../teams/onboarding.js'
+import { followOnReply, publishThread } from '../threads/service.js'
 import { ACT_FIELD, approvalCard, type CardValue, formAnswers, noticeCard, questionCard } from './cards.js'
 import { credsOf, type FeishuAppRow, type FeishuInbound, onFeishu } from './gateway.js'
 import { cardUrl } from './identity.js'
@@ -52,6 +55,45 @@ const zt = translator('zh')
 type Receive = FeishuInbound['im.message.receive_v1']
 type Mention = { key: string; name: string }
 type File = { key: string; type: 'image' | 'file'; name: string }
+
+/**
+ * The 共工 members a Feishu message @s other than its author: by their linked Feishu account, or by name as if typed
+ * here. They get the same 被 @, thread follow and push as from a message sent in 共工.
+ */
+async function threadRootRow(ctx: Ctx, rootId: string | undefined) {
+  if (!rootId) return undefined
+  const [root] = (await ctx.db.select().from(messages).where(eq(messages.id, rootId))) as MessageRow[]
+  return root
+}
+
+async function feishuUserMentions(
+  ctx: Ctx,
+  groupId: string,
+  msg: Receive['message'],
+  body: string,
+  authorId: string | undefined,
+) {
+  const linked = (
+    await Promise.all((msg.mentions ?? []).map((m) => userOfFeishu(ctx, m.id?.union_id)))
+  ).flatMap((u) => (u ? [u.id] : []))
+  const [byName, members] = await Promise.all([
+    memberMentions(ctx, groupId, body),
+    linked.length
+      ? ctx.db
+          .select({ id: groupMembers.userId })
+          .from(groupMembers)
+          .where(and(eq(groupMembers.groupId, groupId), inArray(groupMembers.userId, linked)))
+      : [],
+  ])
+  return [...new Set([...members.map((m) => m.id), ...byName])].filter((id) => id !== authorId)
+}
+
+/** After a Feishu message is stored: the thread it joined, its @ and the members who want every message hear of it. */
+async function afterFeishuMessage(ctx: Ctx, row: MessageRow, byName: string) {
+  if (row.threadRootId) await publishThread(ctx, { id: row.threadRootId, groupId: row.groupId })
+  await notifyMentions(ctx, row, byName)
+  await pushToAll(ctx, row, byName)
+}
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -388,6 +430,10 @@ async function storeChatMessage(
     )
     .limit(1)
   if (!noticed) await postEvent(ctx, groupId, SYNC_ALL_NOTICE)
+  const [root, userMentions] = await Promise.all([
+    threadRootRow(ctx, threadRootId),
+    feishuUserMentions(ctx, groupId, msg, body, author?.id),
+  ])
   const row = await ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`feishu:${msg.message_id}`}))`)
     const [link] = await tx
@@ -398,6 +444,7 @@ async function storeChatMessage(
     const id = randomUUID()
     const meta: MessageMeta = {
       mentions: [],
+      ...(userMentions.length && { userMentions }),
       feishu: name === undefined ? {} : { name },
       ...(uploads.length && { attachments: uploads.map((a) => ({ ...a, messageId: id })) }),
       ...(quote && { quote }),
@@ -406,6 +453,7 @@ async function storeChatMessage(
       .insert(messages)
       .values({ id, groupId, kind: 'user', authorUserId: author?.id ?? null, body, meta, threadRootId })
       .returning()) as [MessageRow]
+    if (root) await followOnReply(tx, root, m, userMentions)
     if (uploads.length)
       await tx
         .update(attachments)
@@ -437,6 +485,7 @@ async function storeChatMessage(
     return
   }
   await publishMessage(ctx, messageDto(row, author?.name ?? ''))
+  await afterFeishuMessage(ctx, row, author?.name ?? name ?? '')
 }
 
 /**
@@ -461,6 +510,12 @@ async function onReceive(ctx: Ctx, app: FeishuAppRow, ev: Receive) {
     : await fetchFiles(ctx, app, msg.message_id, files, { uploaderId: user.id, groupId })
   const quote = known ? undefined : await quoteOf(ctx, groupId, msg.parent_id)
   const threadRootId = await localThreadRoot(ctx, msg.chat_id, msg)
+  const [root, userMentions] = known
+    ? [undefined, []]
+    : await Promise.all([
+        threadRootRow(ctx, threadRootId),
+        feishuUserMentions(ctx, groupId, msg, body, user.id),
+      ])
   // Every @-ed bot's app delivers the same message: the first stores it, the others add their bot to it.
   const { row, created } = await ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`feishu:${msg.message_id}`}))`)
@@ -481,6 +536,7 @@ async function onReceive(ctx: Ctx, app: FeishuAppRow, ev: Receive) {
     const id = randomUUID()
     const meta: MessageMeta = {
       mentions: [botId],
+      ...(userMentions.length && { userMentions }),
       ...(uploads.length && { attachments: uploads.map((a) => ({ ...a, messageId: id })) }),
       ...(quote && { quote }),
       feishu: {},
@@ -489,6 +545,7 @@ async function onReceive(ctx: Ctx, app: FeishuAppRow, ev: Receive) {
       .insert(messages)
       .values({ id, groupId, kind: 'user', authorUserId: user.id, body, meta, threadRootId })
       .returning()) as [MessageRow]
+    if (root) await followOnReply(tx, root, m, userMentions)
     if (uploads.length)
       await tx
         .update(attachments)
@@ -519,6 +576,7 @@ async function onReceive(ctx: Ctx, app: FeishuAppRow, ev: Receive) {
   if (!row) return
   if (created) {
     await publishMessage(ctx, messageDto(row, user.name))
+    await afterFeishuMessage(ctx, row, user.name)
     await triggerRuns(ctx, row)
   } else await rerunFor(ctx, row, [botId])
 }

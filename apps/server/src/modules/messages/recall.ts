@@ -4,6 +4,7 @@ import type { Ctx } from '../../context.js'
 import { messageHides, messages, runs } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { mirrorRecall } from '../feishu/outbound.js'
+import { dropRecalledMentions } from '../notifications/notify.js'
 import { dropPin } from '../pins/service.js'
 import { publishRun } from '../runs/dto.js'
 import { runStep } from '../runs/step.js'
@@ -68,6 +69,7 @@ export async function eraseMessage(ctx: Ctx, m: MessageRow) {
   }
   await mirrorRecall(ctx, m.id, m.groupId)
   await dropPin(ctx, m.groupId, m.id)
+  await dropRecalledMentions(ctx, m.id)
   ctx.bus.publish(await memberIds(ctx, m.groupId), {
     t: 'message.recalled',
     groupId: m.groupId,

@@ -3,16 +3,22 @@ import { eq } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { users } from '../../db/schema.js'
 
-type IsReading = (userId: string, groupId: string) => boolean
+type IsReading = (userId: string, groupId: string, threadRootId?: string) => boolean
 
-/** Whether the recipient is already looking at this notification's group on a visible, focused page. */
+/**
+ * Whether the recipient is already looking at what this notification is about on a visible, focused page: its group,
+ * or for a thread reply that thread (reading the group's main timeline does not show its threads).
+ */
 export function isNotificationSuppressed(
   isReading: IsReading,
   userId: string,
   notification: Pick<NotificationDto, 'payload'>,
 ) {
-  const groupId = notification.payload.groupId
-  return typeof groupId === 'string' && isReading(userId, groupId)
+  const { groupId, threadRootId } = notification.payload
+  return (
+    typeof groupId === 'string' &&
+    isReading(userId, groupId, typeof threadRootId === 'string' ? threadRootId : undefined)
+  )
 }
 
 const minutes = (hhmm: string) => {
@@ -44,8 +50,7 @@ export async function pushSuppressed(
   userId: string,
   notification: Pick<NotificationDto, 'payload'>,
 ) {
-  if (isNotificationSuppressed((id, groupId) => ctx.bus.isReading(id, groupId), userId, notification))
-    return true
+  if (isNotificationSuppressed((...a) => ctx.bus.isReading(...a), userId, notification)) return true
   const [user] = await ctx.db.select({ prefs: users.notifyPrefs }).from(users).where(eq(users.id, userId))
   return !!user && inQuietTime(user.prefs, ctx.now())
 }

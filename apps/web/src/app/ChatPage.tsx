@@ -2,6 +2,7 @@ import type { BotDto, GroupBotStateDto, GroupDto, GroupPreviewsDto, MachineDto }
 import { Suspense, useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
+import { ActivityList } from '../features/activity/ActivityList'
 import { useLinkedArtifact } from '../features/artifacts/link'
 import { useBotDialog } from '../features/bots/dialogStore'
 import { BotPage, NewBotDialog } from '../features/bots/lazy'
@@ -9,7 +10,6 @@ import { confirmBot } from '../features/bots/model'
 import { ChatView } from '../features/chat/ChatView'
 import { ThreadInbox } from '../features/chat/ThreadInbox'
 import { useThreadLayout } from '../features/chat/threadLayout'
-import { UnreadInbox } from '../features/chat/UnreadInbox'
 import { JoinPreview } from '../features/groups/JoinPreview'
 import { loadSections, loadTeamSections, useTeamSections } from '../features/groups/sections'
 import { HomePage } from '../features/home/HomePage'
@@ -29,6 +29,7 @@ import { realtime } from '../lib/realtime'
 import { Button, DeniedArt, EmptyState, FailedArt, Mascot, PickChatArt, Presence, toast } from '../ui'
 import { AppRail, isFactoryPath, isMarketPath, isWorksPath } from './AppRail'
 import { ShellBar } from './AppShell'
+import { useActivityMode } from './activityMode'
 import { useBackLayer } from './backLayer'
 import { ChatLayout } from './ChatLayout'
 import { ConversationStrip } from './ConversationStrip'
@@ -234,7 +235,6 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const managing = isMachinesPath(pathname)
   const works = isWorksPath(pathname)
   const threads = pathname === '/threads'
-  const unreads = pathname === '/unreads'
   const later = pathname === '/later'
   const market = isMarketPath(pathname)
   const factory = isFactoryPath(pathname)
@@ -278,6 +278,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   useEffect(() => useWorkbench.getState().setGroup(benchGroup), [benchGroup])
   const benchShown = useWorkbench((s) => !!benchGroup && s.groupId === benchGroup && s.open)
   const sidebarCollapsed = useSidebarCollapse((s) => s.collapsed)
+  const activity = useActivityMode((s) => s.on)
   const inChat = !managing && !works && !market && !factory
   useSidebarShortcut(!mobile && inChat && !benchShown)
   useBackLayer('inspector', !!inspector, () => useInspector.getState().close(), mobile)
@@ -297,7 +298,6 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           market ||
           factory ||
           threads ||
-          unreads ||
           later ||
           home
             ? 'chat'
@@ -336,6 +336,8 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
               onNewBot={(machineId) => setNewBot({ machineId })}
               onConfirmBot={(id) => confirmBot(id)}
             />
+          ) : activity ? (
+            <ActivityList header={<ShellBar onNewGroup={() => setCreating(true)} />} />
           ) : (
             <Sidebar
               groups={groups}
@@ -369,8 +371,6 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           </Suspense>
         ) : threads ? (
           <ThreadInbox onBack={mobile ? () => navigate('/') : undefined} />
-        ) : unreads ? (
-          <UnreadInbox onBack={mobile ? () => navigate('/') : undefined} />
         ) : later ? (
           <LaterPage onBack={mobile ? () => navigate('/') : undefined} />
         ) : works ? (

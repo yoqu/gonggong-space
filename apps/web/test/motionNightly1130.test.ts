@@ -16,9 +16,9 @@ describe('nightly motion 2026-11-30', () => {
   })
 
   it('the notification bulk buttons fade in without changing the header height', () => {
-    const css = read('features/notifications/notifications.css')
-    expect(ruleOf(css, '.notif__head > .ui-btn')).toContain('ui-fade-in')
-    expect(ruleOf(css, '.notif__head')).toContain('min-height')
+    const css = read('features/activity/activity.css')
+    expect(ruleOf(css, '.activity__head > .ui-btn')).toContain('ui-fade-in')
+    expect(ruleOf(css, '.activity__head')).toContain('min-height')
   })
 
   it('the sandbox centre leaves its spinner and empty state their own motion', () => {

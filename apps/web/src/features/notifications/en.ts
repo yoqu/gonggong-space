@@ -12,20 +12,13 @@ export default {
   飞书通知: 'Feishu notifications',
   '需要你处理的通知同时以卡片发到飞书，由「共工」应用私聊你；正在查看的群不重复发':
     "Notifications that need you also arrive as cards in your Feishu chat with the Gonggong app, except for the group you're viewing",
-  飞书通知已开启: 'Feishu notifications are on',
-  飞书通知未开启: 'Feishu notifications are off',
-  飞书通知设置: 'Feishu notification settings',
   绑定飞书账号后可开启: 'Link your Feishu account to turn this on',
   全部标为已读: 'Mark all as read',
   清除已读: 'Clear read',
   加载失败: 'Failed to load',
   重试: 'Retry',
-  暂无通知: 'No notifications',
-  '需要你审批或回答的事项会出现在这里。': 'Things waiting for your approval or answer show up here.',
   已处理: 'Handled',
   删除通知: 'Delete notification',
-  '只推送需要你操作的事项；模式切换、电脑落后等群级事件只在群内显示。':
-    'Only things that need you are pushed; group events such as mode changes or outdated computers appear in the group only.',
   '30 分钟': '30 minutes',
   '1 小时': '1 hour',
   '2 小时': '2 hours',
@@ -42,8 +35,6 @@ export default {
   结束时间: 'End time',
   '已清除 {n} 条，保留 {m} 条待处理的请求':
     'Cleared {n}, kept {m} {m:request|requests} still waiting for you',
-  待处理的请求不会随已读清除: 'Requests still waiting for you are kept',
-  通知加载失败: "Couldn't load notifications",
   飞书通知状态加载失败: "Couldn't load Feishu notification status",
   调整权限设置: 'Access settings',
 } satisfies Record<string, string>

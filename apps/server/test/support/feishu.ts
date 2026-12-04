@@ -208,7 +208,7 @@ export class FakeFeishu {
       rootId?: string
       /** The Feishu topic it is in: set for topic replies, not for plain quote replies. */
       threadId?: string
-      mentions?: { key: string; name: string; openId: string }[]
+      mentions?: { key: string; name: string; openId: string; unionId?: string }[]
       /** 'p2p': a user's single chat with the app. */
       chatType?: 'group' | 'p2p'
     },
@@ -230,7 +230,11 @@ export class FakeFeishu {
         chat_type: o.chatType ?? 'group',
         message_type: 'text',
         content: JSON.stringify({ text: o.text }),
-        mentions: o.mentions?.map((m) => ({ key: m.key, name: m.name, id: { open_id: m.openId } })),
+        mentions: o.mentions?.map((m) => ({
+          key: m.key,
+          name: m.name,
+          id: { open_id: m.openId, union_id: m.unionId },
+        })),
       },
     })
     return { messageId, done }

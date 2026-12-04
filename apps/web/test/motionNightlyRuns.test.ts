@@ -37,7 +37,7 @@ describe('nightly motion 2026-11-26: runs, notifications, connectors', () => {
   })
 
   it('notifications: the unread dot fades and shrinks away, the hover delete fades in', () => {
-    const css = read('features/notifications/notifications.css')
+    const css = read('features/activity/activity.css')
     const dot = ruleOf(css, '.notif__item::before')
     expect(dot).toContain('opacity: 0')
     expect(dot).toContain('opacity var(--fade-out)')

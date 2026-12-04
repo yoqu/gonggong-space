@@ -7,7 +7,7 @@ import { toastError } from '../../lib/errors'
 import { realtime } from '../../lib/realtime'
 import { hm, pad } from '../../lib/time'
 
-/** My open 稍后处理 ids (the saved mark on messages) and the reminders that fired (the sidebar count). */
+/** My open 稍后 ids (the saved mark on messages) and the reminders that fired (the sidebar count). */
 export const useSaved = create<{ ids: Set<string>; due: number }>()(() => ({ ids: new Set(), due: 0 }))
 
 const REFRESH_MS = 300

@@ -45,10 +45,3 @@
     pointer-events: auto;
   }
 }
-.later-row--badge {
-  gap: var(--space-4);
-  padding-inline: var(--space-8);
-}
-.later-row--badge .pn-shortcut__icon {
-  display: none;
-}

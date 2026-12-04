@@ -40,5 +40,7 @@ export async function pushToAll(ctx: Ctx, m: MessageRow, byName: string) {
     tag: `message:${m.id}`,
   }
   for (const id of to)
-    void sendMessagePush(ctx, id, m.groupId, push).catch((e) => console.warn('web push failed:', e))
+    void sendMessagePush(ctx, id, m.groupId, inThread ? m.threadRootId : null, push).catch((e) =>
+      console.warn('web push failed:', e),
+    )
 }

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
+import { useActivityMode } from '../src/app/activityMode'
 import { InspectorPortal, useInspector } from '../src/app/inspector'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
@@ -105,6 +106,7 @@ beforeEach(() => {
   useWorkspace.setState({ groups: [], bots: [], machines: [], loaded: false, notifCount: 0 })
   useSections.setState({ sections: [] })
   useTeamSections.setState({ sections: [], canManage: false, directory: [] })
+  useActivityMode.setState({ on: false })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -114,7 +116,7 @@ describe('top bar', () => {
     const calls = mockApi({ ...routes([]), 'GET /notifications/unread': { n: 3 } })
     renderAt('/')
     const bar = screen.getByRole('navigation', { name: '应用导航' })
-    expect(await within(bar).findByRole('button', { name: '通知（3 条未读）' })).toBeTruthy()
+    expect(await within(bar).findByRole('button', { name: '动态（3 条未读）' })).toBeTruthy()
     // Counted server-side: startup does not download the notification list.
     expect(calls.some((c) => c.path === '/notifications')).toBe(false)
   })
@@ -140,7 +142,8 @@ describe('page chrome', () => {
       'GET /notifications/unread': { n: 3 },
     })
     const view = renderAt('/')
-    await waitFor(() => expect(document.title).toBe('(6) 共工空间'))
+    // The DM's 2 and 动态's 3, which already holds the group's @ of me: nothing counted twice.
+    await waitFor(() => expect(document.title).toBe('(5) 共工空间'))
     view.unmount()
     expect(document.title).toBe('共工空间')
   })
@@ -914,24 +917,42 @@ describe('not-found pages', () => {
 })
 
 describe('nav rail', () => {
-  it('totals @ of me and DM unread on 消息, toggles the notification popover and sends sysadmins to the admin console', async () => {
+  it('counts DM unread on 消息, switches the sidebar to 动态 and back, and sends sysadmins to the admin console', async () => {
     useSession.setState({ user: { ...me, role: 'sysadmin' }, status: 'ready' })
-    mockApi(
-      routes([
+    mockApi({
+      ...routes([
         group('g1', '退款', { unread: 7, mentionCount: 2 }),
         group('g2', '支付', { kind: 'dm', unread: 3 }),
-        group('g3', '静音', { unread: 9, mentionCount: 9, notifyLevel: 'off' }),
+        group('g3', '静音', { kind: 'dm', unread: 9, notifyLevel: 'off' }),
       ]),
-    )
+      'GET /notifications': [],
+      'GET /threads': { threads: [] },
+    })
     renderAt('/')
     const rail = screen.getByRole('navigation', { name: '应用导航' })
-    expect(await within(rail).findByRole('button', { name: '消息（5 条未读）' })).toBeTruthy()
-    const notif = within(rail).getByRole('button', { name: '通知' })
-    fireEvent.click(notif)
-    expect(await screen.findByRole('dialog', { name: '通知' })).toBeTruthy()
-    expect(notif.getAttribute('aria-current')).toBe('page')
+    expect(await within(rail).findByRole('button', { name: '消息（3 条未读）' })).toBeTruthy()
+    const activity = within(rail).getByRole('button', { name: '动态' })
+    fireEvent.click(activity)
+    expect(await screen.findByTestId('notification-list')).toBeTruthy()
+    expect(activity.getAttribute('aria-current')).toBe('page')
+    expect(screen.queryByTestId('group-item-g1')).toBeNull()
+    fireEvent.click(within(rail).getByRole('button', { name: /^消息/ }))
+    expect(await screen.findByTestId('group-item-g1')).toBeTruthy()
+    expect(screen.queryByTestId('notification-list')).toBeNull()
     fireEvent.click(within(rail).getByRole('button', { name: '管理后台' }))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toMatch(/^\/admin/))
+  })
+
+  it('leaves 动态 when going to another module, so coming back shows the conversation list', async () => {
+    mockApi({ ...routes([group('g1', '退款')]), 'GET /notifications': [], 'GET /threads': { threads: [] } })
+    renderAt('/')
+    const rail = screen.getByRole('navigation', { name: '应用导航' })
+    fireEvent.click(await within(rail).findByRole('button', { name: '动态' }))
+    expect(await screen.findByTestId('notification-list')).toBeTruthy()
+    fireEvent.click(within(rail).getByRole('button', { name: '市场' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toMatch(/^\/market/))
+    // Back by any way (a link, the browser): no 动态 left switched on.
+    expect(useActivityMode.getState().on).toBe(false)
   })
 
   it('keeps every entry reachable from a bottom tab bar on phones', async () => {
@@ -940,7 +961,7 @@ describe('nav rail', () => {
     renderAt('/')
     const bar = screen.getByRole('navigation', { name: '应用导航' })
     expect(bar.className).toContain('ui-rail--bar')
-    for (const name of [/^消息/, /^通知/, '账户菜单'])
+    for (const name of [/^消息/, /^动态/, '账户菜单'])
       expect(within(bar).getByRole('button', { name })).toBeTruthy()
   })
 

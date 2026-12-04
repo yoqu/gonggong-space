@@ -83,11 +83,17 @@ describe('稍后处理', () => {
 
     await s.asLi.put(`/api/messages/${a.id}/save`, { remindAt: '2026-11-08T09:00:00Z' })
     expect(await state(s.asLi)).toEqual({ ids: [a.id], due: 0 })
+    const reminders = async () =>
+      (await s.asLi.get<NotificationDto[]>('/api/notifications')).body.filter((x) => x.type === 'reminder')
+    // Rescheduled: the reminder that fired is settled with it.
+    expect((await reminders()).every((x) => x.readAt)).toBe(true)
     clock = new Date('2026-11-08T09:00:00Z')
     expect(await fireDueReminders(t.ctx)).toBe(1)
 
+    expect((await reminders()).filter((x) => !x.readAt)).toHaveLength(1)
     await s.asLi.put(`/api/messages/${a.id}/save/done`, { done: true })
     expect(await state(s.asLi)).toEqual({ ids: [], due: 0 })
+    expect((await reminders()).every((x) => x.readAt)).toBe(true)
     expect(await list(s.asLi)).toEqual([])
     expect((await list(s.asLi, 'done')).map((i) => i.message.id)).toEqual([a.id])
 

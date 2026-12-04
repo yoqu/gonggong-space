@@ -1,7 +1,14 @@
-import type { GroupFeishuView, MessageDto } from '@gonggong/protocol'
+import type { GroupFeishuView, MessageDto, NotificationDto } from '@gonggong/protocol'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { feishuIdentities, feishuMessageLinks, messages, runs, systemParams } from '../src/db/schema.js'
+import {
+  feishuIdentities,
+  feishuMessageLinks,
+  groupMembers,
+  messages,
+  runs,
+  systemParams,
+} from '../src/db/schema.js'
 import { seal } from '../src/lib/seal.js'
 import { forgetSysParams } from '../src/modules/admin/params.js'
 import { feishuIdle } from '../src/modules/feishu/mirror.js'
@@ -88,6 +95,34 @@ describe('同步全部飞书消息', () => {
       fromFeishu: true,
       mentions: [],
     })
+  })
+
+  it('@s a linked 共工 member like a message sent here: notified, and following the thread it is in', async () => {
+    const { group, ownerFs, guest } = await setup()
+    const li = await t.seed.user({ name: '李建国' })
+    await t.db.insert(groupMembers).values({ groupId: group.id, userId: li.id })
+    const liFs = await link(li.id)
+    const root = await say(MAIN, { chatId: CHAT, from: ownerFs, text: '登录页改版' })
+    await say(MAIN, {
+      chatId: CHAT,
+      from: guest,
+      text: '@_user_1 帮忙看下',
+      rootId: root,
+      threadId: 'omt_1',
+      mentions: [{ key: '@_user_1', name: '小李', openId: liFs.openId, unionId: liFs.unionId }],
+    })
+    const reply = (await stored(group.id)).at(-1)!
+    expect(reply.meta).toMatchObject({ userMentions: [li.id] })
+    const liHttp = client(t, await t.seed.cookie(li.id))
+    const [n] = (await liHttp.get<NotificationDto[]>('/api/notifications')).body
+    expect(n).toMatchObject({
+      type: 'mention',
+      payload: { messageId: reply.id, threadRootId: reply.threadRootId },
+    })
+    const state = (
+      await liHttp.get<{ state: { following: boolean } }>(`/api/messages/${reply.threadRootId}/thread`)
+    ).body.state
+    expect(state.following).toBe(true)
   })
 
   it('tells the group once, before the first synced message, that Feishu messages now come in', async () => {

@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppRail } from '../src/app/AppRail'
-import { useShellOverlay } from '../src/app/AppShell'
+import { useActivityMode } from '../src/app/activityMode'
 import { ChatLayout } from '../src/app/ChatLayout'
 import { useSidebarCollapse, useSidebarShortcut } from '../src/app/sidebarCollapse'
 import { useWorkbench, type WorkbenchTab } from '../src/app/workbench'
@@ -31,7 +31,7 @@ beforeEach(() => {
   localStorage.clear()
   setWidth(1440)
   useSidebarCollapse.setState({ collapsed: false })
-  useShellOverlay.setState({ overlay: null })
+  useActivityMode.setState({ on: false })
   useWorkbench.setState({
     groupId: null,
     open: false,
@@ -44,7 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   localStorage.clear()
   useSidebarCollapse.setState({ collapsed: false })
-  useShellOverlay.setState({ overlay: null })
+  useActivityMode.setState({ on: false })
 })
 
 describe('AppRail 消息 click toggles conversation sidebar', () => {
@@ -86,8 +86,8 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
     expect(useSidebarCollapse.getState().collapsed).toBe(false)
   })
 
-  it('only closes the notification overlay when notifications are open', () => {
-    useShellOverlay.setState({ overlay: 'notif' })
+  it('only switches back from 动态 when it is shown', () => {
+    useActivityMode.setState({ on: true })
     render(
       <MemoryRouter initialEntries={['/g/g1']}>
         <AppRail />
@@ -95,7 +95,7 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
     )
     const btn = screen.getByRole('button', { name: '消息' })
     fireEvent.click(btn)
-    expect(useShellOverlay.getState().overlay).toBeNull()
+    expect(useActivityMode.getState().on).toBe(false)
     expect(useSidebarCollapse.getState().collapsed).toBe(false)
   })
 

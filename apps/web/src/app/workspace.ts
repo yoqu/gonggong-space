@@ -1,5 +1,6 @@
 import {
   type BotDto,
+  countsInBadge,
   type GitOperationDto,
   type GitOperationsDto,
   type GroupBotStateDto,
@@ -54,7 +55,11 @@ const previewOf = (m: Pick<MessageDto, 'kind' | 'authorName' | 'body'>) => {
 function withMessage(g: GroupDto, m: MessageDto, activeGroupId: string | null): GroupDto {
   if (m.seq <= g.lastSeq) return g
   const me = useSession.getState().user?.id
-  const counts = m.kind !== 'event' && m.authorId !== me && g.id !== activeGroupId
+  // A hidden tab reads nothing (useMarkRead waits for it to show), so the open group counts too meanwhile.
+  const counts =
+    m.kind !== 'event' &&
+    m.authorId !== me &&
+    (g.id !== activeGroupId || document.visibilityState === 'hidden')
   const lastI18n = m.kind === 'event' ? m.i18n : undefined
   const mentioned = counts && !!me && !!m.userMentions?.includes(me)
   return {
@@ -72,9 +77,12 @@ function withMessage(g: GroupDto, m: MessageDto, activeGroupId: string | null): 
 export const rowCount = (g: Pick<GroupDto, 'kind' | 'unread' | 'mentionCount'>) =>
   g.kind === 'dm' ? g.unread : (g.mentionCount ?? 0)
 
-/** What adds to the totals: rows whose 通知 is off only show theirs, greyed. */
-export const alertCount = (g: Pick<GroupDto, 'kind' | 'unread' | 'mentionCount' | 'notifyLevel'>) =>
-  g.notifyLevel === 'off' ? 0 : rowCount(g)
+/**
+ * What adds to the 消息 badge: a DM's unread, unless its 通知 is off. A group's @ of me counts in 动态 instead (its
+ * notification), so the two badges never count one thing twice.
+ */
+export const alertCount = (g: Pick<GroupDto, 'kind' | 'unread' | 'notifyLevel'>) =>
+  g.kind === 'dm' && g.notifyLevel !== 'off' ? g.unread : 0
 
 export const lastText = (g: Pick<GroupDto, 'last' | 'lastI18n'>) => (g.lastI18n ? t.text(g.lastI18n) : g.last)
 
@@ -149,10 +157,10 @@ export const useWorkspace = create<WorkspaceState>()((set, get) => ({
     } else if (e.t === 'bot.removed') set((s) => ({ bots: s.bots.filter((b) => b.id !== e.botId) }))
     else if (e.t === 'notification.new') {
       if (otherTeam(e.notification.teamId)) refreshTeamsSoon()
-      else set((s) => ({ notifCount: s.notifCount + 1 }))
+      else if (countsInBadge(e.notification.type)) set((s) => ({ notifCount: s.notifCount + 1 }))
     }
     // `unread` counts every team, the badge only the open one and platform notices.
-    else if (e.t === 'notification.resolved') {
+    else if (e.t === 'notification.resolved' || e.t === 'notification.removed') {
       if ((useSession.getState().tenancy?.teams.length ?? 0) > 1)
         refreshNotifCount().catch((err: Error) => console.warn('notification count refresh failed:', err))
       else set({ notifCount: e.unread })

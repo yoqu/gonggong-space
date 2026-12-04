@@ -173,7 +173,7 @@ describe('Sidebar selection capsule', () => {
     }
   })
 
-  it('re-measures when rows above or around the open conversation appear, e.g. expanding 已完成', () => {
+  it('re-measures when rows above or around the open conversation appear, e.g. expanding 已移出', () => {
     const resized: ResizeObserverCallback[] = []
     vi.stubGlobal(
       'ResizeObserver',
@@ -201,7 +201,7 @@ describe('Sidebar selection capsule', () => {
       )
       const scroll = document.querySelector('.sidebar__scroll') as HTMLElement
       expect(scroll.style.getPropertyValue('--capsule-h')).toBe('0px')
-      fireEvent.click(screen.getByRole('button', { name: '已完成 · 1' }))
+      fireEvent.click(screen.getByRole('button', { name: '已移出 · 1' }))
       act(() => {
         for (const cb of resized) cb([], {} as ResizeObserver)
       })
@@ -235,19 +235,18 @@ describe('Sidebar selection capsule', () => {
   })
 })
 
-describe('Sidebar flag filter', () => {
-  it('drops 只看已标记 once nothing is flagged, so a new flag does not silently hide the rest', () => {
+describe('Sidebar unread filter', () => {
+  it('ends 未读 once nothing is unread, so the whole list comes back', () => {
     const view = (groups: GroupDto[]) => (
       <MemoryRouter>
         <Sidebar groups={groups} bots={[]} machines={[]} />
       </MemoryRouter>
     )
-    const { rerender } = render(view([{ ...group('g1', '前端'), flagged: true }, group('g2', '后端')]))
-    fireEvent.click(screen.getByRole('button', { name: '只看已标记' }))
+    const { rerender } = render(view([{ ...group('g1', '前端'), unread: 1 }, group('g2', '后端')]))
+    fireEvent.click(screen.getByTestId('unreads-item'))
     expect(screen.queryByTestId('group-item-g2')).toBeNull()
     rerender(view([group('g1', '前端'), group('g2', '后端')]))
-    rerender(view([group('g1', '前端'), { ...group('g2', '后端'), flagged: true }]))
-    expect(screen.getByTestId('group-item-g1')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '只看已标记' }).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByTestId('group-item-g2')).toBeTruthy()
+    expect(screen.getByTestId('unreads-item').getAttribute('aria-pressed')).toBe('false')
   })
 })

@@ -347,14 +347,14 @@ describe('话题 inbox', () => {
     ],
   }
 
-  it('lists followed threads; the sidebar counts only @s', async () => {
+  it('lists followed threads; the sidebar only turns bold, an @ counts in 动态', async () => {
     renderAt('/threads', {
       'GET /threads': inbox,
       'GET /threads/unread': { unread: 3, mentioned: 1 },
     })
     const row = await screen.findByTestId('threads-item')
     await waitFor(() => expect(within(row).getByText('3 个话题有新回复')).toBeTruthy())
-    expect(within(row).getByText('1')).toBeTruthy()
+    expect(within(row).queryByText('1')).toBeNull()
     const card = (await screen.findByText('发版前要不要冻结主干？')).closest('article') as HTMLElement
     expect(within(card).getByText('[有人@我]')).toBeTruthy()
     expect(within(card).getByText('要，周四开始')).toBeTruthy()

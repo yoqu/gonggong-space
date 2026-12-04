@@ -35,8 +35,6 @@ export interface Conversation {
   activity?: ConversationActivity
   /** Something waits on the viewer: it leads the preview, e.g.「[待审批] codex：rm -rf build」. */
   alert?: { flag: string; text: string }
-  /** 标记: a flag beside the name. */
-  flagged?: boolean
   /** A mark before the name, e.g. a channel's public / private glyph. */
   kind?: { icon: IconName; label: string }
 }
@@ -96,7 +94,6 @@ export function ConversationContent({ item: it }: { item: Conversation }) {
         <span className="pn-conv__line">
           {it.kind && <Icon name={it.kind.icon} size={12} label={it.kind.label} className="pn-conv__kind" />}
           <span className={cx('pn-conv__name', it.bold && 'pn-conv__name--bold')}>{it.name}</span>
-          {it.flagged && <Icon name="flag" size={12} label={t('已标记')} className="pn-conv__flagged" />}
           {it.tags?.map((t) => (
             <Tag key={t.label} tone={t.tone}>
               {t.label}
@@ -144,7 +141,7 @@ function ActivityTag({ activity: a }: { activity: ConversationActivity }) {
 }
 
 /**
- * A compact sidebar shortcut (话题, 全部未读, 稍后处理): icon and label on one line, a count only when something
+ * A compact sidebar shortcut (话题, 未读, 稍后): icon and label on one line, a count only when something
  * waits on the viewer, otherwise a bold label and a dot. `detail` is kept for screen readers and the tooltip.
  */
 export function ShortcutContent({

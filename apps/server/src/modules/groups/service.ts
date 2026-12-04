@@ -8,7 +8,7 @@ import {
   type Question,
   type RunStatus,
 } from '@gonggong/protocol'
-import { and, asc, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import {
   approvals,
@@ -193,13 +193,13 @@ export const mentionCount =
   and m.author_user_id is distinct from "group_members"."user_id" and m.recalled_at is null and ${MAIN}
   order by m.group_id, m.seq limit 99) u)`)}`.mapWith(Number)
 
-/** `userId`'s unread messages per team, over the live groups they are in. */
+/** `userId`'s unread DM messages per team, as the 消息 badge counts them: live DMs whose 通知 is not off. */
 export async function unreadByTeam(ctx: Ctx, userId: string) {
   const rows = await ctx.db
     .select({ teamId: groups.teamId, unread })
     .from(groups)
     .innerJoin(groupMembers, and(eq(groupMembers.groupId, groups.id), eq(groupMembers.userId, userId)))
-    .where(isNull(groups.archivedAt))
+    .where(and(isNull(groups.archivedAt), eq(groups.kind, 'dm'), ne(groupMembers.notifyLevel, 'off')))
   const byTeam = new Map<string, number>()
   for (const r of rows) byTeam.set(r.teamId, (byTeam.get(r.teamId) ?? 0) + r.unread)
   return byTeam
@@ -398,7 +398,6 @@ async function groupViews(ctx: Ctx, userIds: string[], where?: SQL) {
       sectionId: me.sectionId,
       teamSectionId: g.teamSectionId,
       doneSeq: me.doneSeq,
-      flagged: me.flagged,
       notifyLevel: me.notifyLevel,
       foldRuns: me.foldRuns,
       liveRunIds: (liveOf.get(g.id) ?? []).filter((r) => LIVE.includes(r.status)).map((r) => r.id),
@@ -434,7 +433,6 @@ export async function readerGroupDto(ctx: Ctx, userId: string, groupId: string):
     pinned: false,
     sectionId: null,
     doneSeq: null,
-    flagged: false,
     notifyLevel: 'mentions',
     foldRuns: false,
   }
@@ -470,7 +468,6 @@ async function worksSpaceDto(ctx: Ctx, groupId: string): Promise<GroupDto> {
     pinned: false,
     sectionId: null,
     doneSeq: null,
-    flagged: false,
     notifyLevel: 'mentions',
     foldRuns: false,
     liveRunIds: [],

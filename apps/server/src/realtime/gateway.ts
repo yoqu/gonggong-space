@@ -15,6 +15,7 @@ export function webGateway(ctx: Ctx) {
       let closed = false
       /** The group the client shows; undefined until it says, so a client predating focus still gets everything. */
       let focus: string | null | undefined
+      let thread: string | null = null
       let visible = false
       ws.on('close', () => {
         closed = true
@@ -31,8 +32,10 @@ export function webGateway(ctx: Ctx) {
         }
         const msg = WebClientMsg.safeParse(json)
         if (!msg.success) return
-        if (msg.data.t === 'focus') focus = msg.data.groupId
-        else visible = msg.data.visible
+        if (msg.data.t === 'focus') {
+          focus = msg.data.groupId
+          thread = msg.data.threadRootId ?? null
+        } else visible = msg.data.visible
       })
       const user = await resolveSession(ctx, req.cookies[SESSION_COOKIE])
       if (closed) return
@@ -45,7 +48,7 @@ export function webGateway(ctx: Ctx) {
           else ws.send(json())
         },
         () => ws.close(4401, 'unauthorized'),
-        () => (visible ? (focus ?? null) : null),
+        () => (visible && focus ? { groupId: focus, threadRootId: thread } : null),
       )
     })
   }

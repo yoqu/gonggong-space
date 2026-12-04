@@ -15,6 +15,7 @@ import { ChatPage } from '../src/app/ChatPage'
 import { useSession } from '../src/app/session'
 import { useSidebarCollapse } from '../src/app/sidebarCollapse'
 import { useWorkspace } from '../src/app/workspace'
+import { ActivityList } from '../src/features/activity/ActivityList'
 import { setArtifactPage } from '../src/features/artifacts/page'
 import { loadArtifact, resetArtifacts } from '../src/features/artifacts/store'
 import { ChatView } from '../src/features/chat/ChatView'
@@ -23,7 +24,6 @@ import { MessageComposer } from '../src/features/chat/MessageComposer'
 import { MessageEditor } from '../src/features/chat/MessageEditor'
 import { ThreadView } from '../src/features/chat/ThreadView'
 import { useThreadUnread } from '../src/features/chat/threadUnread'
-import { NotificationPanel } from '../src/features/notifications/NotificationPanel'
 import { ScheduleCard } from '../src/features/schedules/ScheduleCard'
 import { ScheduleTag } from '../src/features/schedules/ScheduleTag'
 import { resetSchedules } from '../src/features/schedules/store'
@@ -409,7 +409,7 @@ describe('Slice B Chat, UI, Shell & Schedules TDD', () => {
     expect(onCloseDialog).not.toHaveBeenCalled()
   })
 
-  it('U-31: NotificationPanel sets aria-modal, locks duplicate delete, and renders Alert on load failure', async () => {
+  it('U-31: ActivityList locks duplicate delete and renders Alert on load failure', async () => {
     let resolveDel!: (v: unknown) => void
     let fail = true
     const notif: NotificationDto = {
@@ -423,27 +423,24 @@ describe('Slice B Chat, UI, Shell & Schedules TDD', () => {
     }
     const calls = mockApi({
       'GET /notifications': () => (fail ? apiError(500, 'internal', 'err') : [notif]),
-      'GET /me/feishu': { identity: null },
+      'GET /threads': { threads: [] },
       'DELETE /notifications/n1': () => new Promise((r) => (resolveDel = r)),
     })
     render(
       <MemoryRouter>
-        <NotificationPanel open onClose={() => {}} />
+        <ActivityList />
       </MemoryRouter>,
     )
-    const dlg = await screen.findByRole('dialog', { name: '通知' })
-    expect(dlg.getAttribute('aria-modal')).toBe('true')
-    const alert = await within(dlg).findByRole('alert')
-    expect(within(alert).getByText('通知加载失败')).toBeTruthy()
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('动态加载失败')).toBeTruthy()
 
     fail = false
     fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
-    const delBtn = await within(dlg).findByRole('button', { name: '删除通知' })
+    const delBtn = await screen.findByRole('button', { name: '删除通知' })
     fireEvent.click(delBtn)
     fireEvent.click(delBtn)
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1)
     await act(async () => resolveDel(undefined))
-    expect(useWorkspace.getState().notifCount).toBe(1)
   })
 
   it('U-32: ChatPage shows loading on / and /t/:spaceId while fetching, and AppShell shows offline banner on desktop when sidebar is collapsed', async () => {

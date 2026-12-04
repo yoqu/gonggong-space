@@ -61,7 +61,7 @@ import { useInspector } from './inspector'
 import { useSelectionCapsule } from './selectionCapsule'
 import { useSession } from './session'
 import { useHeldOrder, useReorderGlide } from './sidebarOrder'
-import { alertCount, lastText, rowCount, useWorkspace } from './workspace'
+import { lastText, rowCount, useWorkspace } from './workspace'
 
 export const GROUP_MODE_LABEL = { partition: t('分区模式'), force: t('强制同步') }
 const CONN = {
@@ -210,7 +210,6 @@ const GroupRow = memo(function GroupRow({
     else if (v.startsWith('notify:'))
       void attempt(() => groupsApi.prefs(g.id, { notifyLevel: v.slice(7) as NotifyLevel }))
     else if (v === 'done') void attempt(() => groupsApi.prefs(g.id, { done: !isDone(g) }))
-    else if (v === 'flag') void attempt(() => groupsApi.prefs(g.id, { flagged: !g.flagged }))
     else if (v === 'read')
       void attempt(async () =>
         useWorkspace
@@ -282,8 +281,7 @@ const GroupRow = memo(function GroupRow({
           })),
         },
         { label: t('清除未读'), value: 'read', icon: 'check', disabled: !g.unread },
-        { label: isDone(g) ? t('移回列表') : t('完成'), value: 'done', icon: 'checkmark-circle' },
-        { label: g.flagged ? t('取消标记') : t('标记'), value: 'flag', icon: 'flag' },
+        { label: isDone(g) ? t('移回列表') : t('移出列表'), value: 'done', icon: 'checkmark-circle' },
         { label: dm ? t('私聊设置') : t('打开群信息'), value: 'info', icon: 'info' },
         ...(dm
           ? []
@@ -333,7 +331,6 @@ const GroupRow = memo(function GroupRow({
             bold: g.unread > 0 && g.notifyLevel !== 'off',
             mention: !!g.mentionCount,
             muted: g.notifyLevel === 'off',
-            flagged: g.flagged,
             activity,
             alert,
           }}
@@ -483,7 +480,7 @@ function SetupGuide({
   )
 }
 
-/** 完成: marked done and no message since; a new one brings it back to its list. */
+/** 移出列表: moved out and no message since; a new one brings it back to its list. */
 const isDone = (g: GroupDto) => g.doneSeq != null && g.lastSeq <= g.doneSeq
 
 type Row = GroupDto | TerminalSpaceDto
@@ -582,7 +579,7 @@ function useFolded() {
 export function ChatStrip({ group }: { group: GroupDto }) {
   const [seen] = useState(group.lastSeq)
   const others = useWorkspace((s) =>
-    s.groups.reduce((n, g) => (g.id === group.id ? n : n + alertCount(g)), 0),
+    s.groups.reduce((n, g) => (g.id === group.id || g.notifyLevel === 'off' ? n : n + rowCount(g)), 0),
   )
   const fresh = group.lastSeq - seen
   return (
@@ -633,20 +630,22 @@ export function Sidebar({
   const own = useSections((s) => s.sections)
   const team = useTeamSections()
   const me = useSession((s) => s.user?.id)
-  const [onlyFlagged, setOnlyFlagged] = useState(false)
+  const [onlyUnread, setOnlyUnread] = useState(false)
   const [showDone, setShowDone] = useState(false)
   /** 浏览频道, or a section to create (under `parent`), rename, or delete. */
   const [dialog, setDialog] = useState<SidebarDialog | null>(null)
   const [dropAt, setDropAt] = useState('')
   const newSection = useCallback(() => setDialog({ team: false }), [])
-  const anyFlagged = groups.some((g) => g.flagged)
-  // Unflagging the last one hides the filter; don't let it silently re-apply when a flag comes back.
-  if (onlyFlagged && !anyFlagged) setOnlyFlagged(false)
-  const shown = groups.filter((g) => !onlyFlagged || g.flagged)
+  const unreadNow = (g: GroupDto) => g.unread > 0 && g.notifyLevel !== 'off'
+  const anyUnread = groups.some(unreadNow)
+  // Reading the last one ends the filter: the whole list comes back.
+  if (onlyUnread && !anyUnread) setOnlyUnread(false)
+  // The open conversation stays while it is being read.
+  const shown = groups.filter((g) => !onlyUnread || unreadNow(g) || pathname === `/g/${g.id}`)
   const [hovered, setHovered] = useState(false)
   const done = shown.filter(isDone)
   const open = useHeldOrder(byPin(shown.filter((g) => !isDone(g))), hovered)
-  const terminals = useHeldOrder(byPin(onlyFlagged ? [] : spaces), hovered)
+  const terminals = useHeldOrder(byPin(onlyUnread ? [] : spaces), hovered)
   const glide = useReorderGlide(open.map((g) => g.id).join())
   const [folded, toggleFold] = useFolded()
   /** The section just unfolded: its rows ease in once. */
@@ -660,7 +659,7 @@ export function Sidebar({
   const isOpen = (r: NavRow) => pathname === pathOf(r)
   const canFile = (g: GroupDto) =>
     g.kind === 'group' && (team.canManage || !!g.members.find((m) => m.userId === me)?.isAdmin)
-  const outside = onlyFlagged ? [] : team.directory
+  const outside = onlyUnread ? [] : team.directory
   // A folded section still shows what needs reading and the conversation that is open.
   const fold = <R extends Row>(key: string, all: R[]) =>
     folded.includes(key) ? all.filter((r) => isOpen(r) || (!isSpace(r) && r.unread > 0)) : all
@@ -704,9 +703,7 @@ export function Sidebar({
   }
   // 频道 and my own sections stay as places to drop into and to browse from; 团队分区 too for team admins.
   const kept = (sec: Section): boolean =>
-    (sec.key === 'group' && !onlyFlagged) ||
-    !!sec.custom ||
-    (!!sec.team && team.canManage) ||
+    (!onlyUnread && (sec.key === 'group' || !!sec.custom || (!!sec.team && team.canManage))) ||
     keysUnder(sec).some((k) => direct(k).length || outsideIn(k).length)
   type Shown = Section & { rows: GroupDto[]; others: DirectoryGroupDto[]; fold: boolean; nested: Shown[] }
   /** What each section shows; a folded one keeps its whole subtree's unread and open rows, without the heads. */
@@ -893,24 +890,11 @@ export function Sidebar({
               onNewGroup={onNewGroup}
             />
           ) : null}
-          {anyFlagged ? (
-            <div className="sidebar__filter">
-              <Button
-                size="small"
-                variant={onlyFlagged ? 'primary' : 'plain'}
-                aria-pressed={onlyFlagged}
-                onClick={() => setOnlyFlagged(!onlyFlagged)}
-              >
-                <Icon name="flag" size={12} />
-                {t('只看已标记')}
-              </Button>
-            </div>
-          ) : null}
           {anything ? (
             <nav className="sidebar__shortcuts" aria-label={t('快捷入口')}>
               <HomeRow />
               <ThreadsRow />
-              <UnreadsRow />
+              <UnreadsRow on={onlyUnread} any={anyUnread} onToggle={() => setOnlyUnread(!onlyUnread)} />
               <LaterRow />
             </nav>
           ) : null}
@@ -933,7 +917,7 @@ export function Sidebar({
                 ) : null}
               </div>
             )}
-            {anything && !onlyFlagged ? (
+            {anything && !onlyUnread ? (
               team.canManage ? (
                 <div className="sidebar__newsection-menu">
                   <PullDownButton
@@ -970,7 +954,7 @@ export function Sidebar({
                 onClick={() => setShowDone(!showDone)}
               >
                 <Icon name="chevron-right" size={11} className="sidebar__chev" />
-                {t('已完成 · {n}', { n: done.length })}
+                {t('已移出 · {n}', { n: done.length })}
               </button>
               {showDone ? (
                 <div className="sidebar__list sidebar__reveal">{done.map((g) => row(g))}</div>

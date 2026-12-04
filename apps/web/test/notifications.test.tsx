@@ -1,16 +1,26 @@
-import type { GroupDto, NotificationDto, SearchResultDto, UserDto, WebEvent } from '@gonggong/protocol'
+import type {
+  GroupDto,
+  MessageDto,
+  NotificationDto,
+  SearchResultDto,
+  ThreadInboxItemDto,
+  UserDto,
+  WebEvent,
+} from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppRail } from '../src/app/AppRail'
 import { AppShell, ShellBar } from '../src/app/AppShell'
+import { useActivityMode } from '../src/app/activityMode'
 import { useSession } from '../src/app/session'
-import { useWorkspace } from '../src/app/workspace'
+import { alertCount, useWorkspace } from '../src/app/workspace'
+import { ActivityList } from '../src/features/activity/ActivityList'
 import { useBotDialog } from '../src/features/bots/dialogStore'
 import { SearchOverlay } from '../src/features/search/SearchOverlay'
 import { useSettings } from '../src/features/settings/store'
 import { realtime } from '../src/lib/realtime'
-import { Icon, listTime } from '../src/ui'
+import { Icon, listTime, useToasts } from '../src/ui'
 import { apiError, mockApi } from './mockApi'
 
 const me: UserDto = {
@@ -54,6 +64,11 @@ class FakeSocket {
 }
 const push = (e: WebEvent) => act(() => FakeSocket.last!.onmessage!({ data: JSON.stringify(e) }))
 
+/** The sidebar's place: 动态 once switched to it. */
+function Side() {
+  return useActivityMode((s) => s.on) ? <ActivityList /> : null
+}
+
 function Where() {
   const l = useLocation()
   return <div data-testid="where">{l.pathname + l.search}</div>
@@ -70,6 +85,7 @@ const renderShell = () =>
               <>
                 <AppRail />
                 <ShellBar />
+                <Side />
                 <Where />
               </>
             }
@@ -82,12 +98,14 @@ const renderShell = () =>
 beforeEach(() => {
   useSession.setState({ user: me, status: 'ready' })
   useWorkspace.setState({ notifCount: 2, groups: [] })
+  useActivityMode.setState({ on: false })
 })
 afterEach(() => vi.unstubAllGlobals())
 
-describe('notification center', () => {
-  it('shows the unread count on the bell and lists actionable items with the prototype copy', async () => {
+describe('动态', () => {
+  it('shows the unread count on 动态 and lists actionable items with the prototype copy', async () => {
     const calls = mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': [
         note({}),
         note({
@@ -107,32 +125,27 @@ describe('notification center', () => {
       'POST /notifications/n1/read': undefined,
     })
     renderShell()
-    const bell = screen.getByRole('button', { name: '通知（2 条未读）' })
+    const bell = screen.getByRole('button', { name: '动态（2 条未读）' })
     expect(bell.textContent).toContain('2')
     fireEvent.click(bell)
     const list = await screen.findByTestId('notification-list')
     await within(list).findByText('待审批')
-    const dialog = screen.getByRole('dialog', { name: '通知' })
-    expect(within(dialog).getByRole('img', { name: '1 条未读' })).toBeTruthy()
     expect(list.textContent).toContain('小王的 Claude 请求执行 go build ./...')
     expect(list.textContent).toContain('支付服务重构')
     expect(list.textContent).toContain('Bot 离线超时')
     expect(list.textContent).toContain('你 @小周的 Codex 的请求等待 30 分钟未上线，已失效')
-    expect(
-      screen.getByText('只推送需要你操作的事项；模式切换、电脑落后等群级事件只在群内显示。'),
-    ).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
     await waitFor(() => expect(useWorkspace.getState().notifCount).toBe(0))
     expect(calls.some((c) => c.method === 'POST' && c.path === '/notifications/read-all')).toBe(true)
     expect(bell.textContent).not.toContain('2')
-    expect(within(dialog).queryByRole('img', { name: /条未读/ })).toBeNull()
 
     fireEvent.click(within(list).getByText('小王的 Claude 请求执行 go build ./...'))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1?run=r2'))
     // 全部标为已读 already read it.
     expect(calls.some((c) => c.path === '/notifications/n1/read')).toBe(false)
-    await waitFor(() => expect(screen.queryByTestId('notification-list')).toBeNull())
+    // The list stays beside what it opened.
+    expect(screen.getByTestId('notification-list')).toBeTruthy()
   })
 
   it('decides right there an approval from a chat the owner is not in, e.g. a shared bot’s DM', async () => {
@@ -147,6 +160,7 @@ describe('notification center', () => {
     })
     useWorkspace.setState({ groups: [{ id: 'g2', members: [] } as never] })
     const calls = mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': [
         note({ payload }),
         note({ id: 'n2', payload: { ...payload, groupId: 'g2', approvalId: 'a2' } }),
@@ -154,7 +168,7 @@ describe('notification center', () => {
       'POST /runs/r2/approvals/a1': () => held,
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     await within(list).findAllByText('待审批')
     // In a chat of mine the card in the chat is where to decide.
@@ -223,7 +237,7 @@ describe('notification center', () => {
       ],
     })
     const payload = { ...note({}).payload, botId: 'b1', approvalId: 'a1', options, audience: 'others' }
-    mockApi({ 'GET /notifications': [note({ payload })], 'GET /users': [] })
+    mockApi({ 'GET /threads': { threads: [] }, 'GET /notifications': [note({ payload })], 'GET /users': [] })
     render(
       <MemoryRouter initialEntries={['/']}>
         <Routes>
@@ -234,6 +248,7 @@ describe('notification center', () => {
                 <>
                   <AppRail />
                   <ShellBar />
+                  <Side />
                   <Where />
                 </>
               }
@@ -242,7 +257,7 @@ describe('notification center', () => {
         </Routes>
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     const btn = await within(list).findByRole('button', { name: '调整权限设置' })
     fireEvent.click(btn)
@@ -254,6 +269,7 @@ describe('notification center', () => {
 
   it('lets the machine owner allow a plugin to run code right in the notification', async () => {
     const calls = mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': [
         note({
           type: 'plugin_trust',
@@ -269,7 +285,7 @@ describe('notification center', () => {
       'PUT /machines/m1/plugin-trusts/pt1': {},
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     expect(
       await within(list).findByText('插件 缺陷跟踪 1.0.0 要在 wanglei-mbp 上运行代码，请确认'),
@@ -283,13 +299,14 @@ describe('notification center', () => {
 
   it('opens a bot shared with me from its notification, reading it', async () => {
     const calls = mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': [
         note({ type: 'bot_shared', payload: { botId: 'b1', botName: '小王的 Claude', byName: '王磊' } }),
       ],
       'POST /notifications/n1/read': undefined,
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     fireEvent.click(await within(list).findByText('王磊 将 小王的 Claude 共享给你，可以和它私聊'))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/bot/b1'))
@@ -298,6 +315,7 @@ describe('notification center', () => {
 
   it('shows market notifications with their icons and opens the market tab they point to', async () => {
     mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': [
         note({
           type: 'install_request',
@@ -323,7 +341,7 @@ describe('notification center', () => {
       'POST /notifications/n3/read': undefined,
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     const request = (await within(list).findByText('陈晨 申请把 review-pr 引入到 闲聊群')).closest(
       'button',
@@ -344,6 +362,7 @@ describe('notification center', () => {
     const done = new Date().toISOString()
     const long = `rm -rf ${'x'.repeat(400)}`
     mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': [
         note({ id: 'n1', readAt: done, resolvedAt: done }),
         note({ id: 'n2', payload: { groupId: 'g1', runId: 'r3', botName: 'B', title: long } }),
@@ -352,7 +371,7 @@ describe('notification center', () => {
     vi.stubGlobal('WebSocket', FakeSocket)
     realtime.start()
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     await within(list).findByText('已处理')
     const [first, second] = [...list.querySelectorAll<HTMLElement>('.notif__item')] as [
@@ -371,11 +390,11 @@ describe('notification center', () => {
   })
 
   it('puts a new notification on top of the open list without reloading it', async () => {
-    const calls = mockApi({ 'GET /notifications': [note({ id: 'n1' })] })
+    const calls = mockApi({ 'GET /threads': { threads: [] }, 'GET /notifications': [note({ id: 'n1' })] })
     vi.stubGlobal('WebSocket', FakeSocket)
     realtime.start()
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     await within(list).findByText('待审批')
     push({
@@ -402,6 +421,7 @@ describe('notification center', () => {
       note({ id: 'n3', readAt: done, type: 'chain_done', payload: { groupId: 'g1', hops: 2 } }),
     ]
     const calls = mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': () => items,
       'DELETE /notifications/n2': () => {
         items = items.filter((n) => n.id !== 'n2')
@@ -411,7 +431,7 @@ describe('notification center', () => {
       },
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     await within(list).findByText('Bot 离线超时')
     const deletes = within(list).getAllByRole('button', { name: '删除通知' })
@@ -425,14 +445,8 @@ describe('notification center', () => {
     expect(useWorkspace.getState().notifCount).toBe(0)
     expect(screen.getByTestId('where').textContent).toBe('/')
 
-    const readRows = [...list.querySelectorAll('.notif__row')]
     fireEvent.click(screen.getByRole('button', { name: '清除已读' }))
-    // Bulk clear fades the rows out together in place.
-    await waitFor(() => {
-      expect(readRows[0]!.classList.contains('notif__row--bulk')).toBe(true)
-      expect(readRows[0]!.classList.contains('ui-leaving')).toBe(false)
-    })
-    expect(await screen.findByText('暂无通知')).toBeTruthy()
+    expect(await screen.findByText('暂无动态')).toBeTruthy()
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
       '/notifications/n2',
       '/notifications/read',
@@ -440,60 +454,36 @@ describe('notification center', () => {
   })
 
   it('leaves out the bulk actions while there is nothing to act on', async () => {
-    mockApi({ 'GET /notifications': [] })
+    mockApi({ 'GET /threads': { threads: [] }, 'GET /notifications': [] })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
-    await screen.findByText('暂无通知')
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    await screen.findByText('暂无动态')
     expect(screen.queryByRole('button', { name: '全部标为已读' })).toBeNull()
     expect(screen.queryByRole('button', { name: '清除已读' })).toBeNull()
   })
 
-  it('offers a shortcut to the 飞书通知 setting once Feishu is linked', async () => {
-    const identity = {
-      name: '王磊',
-      avatar: null,
-      email: null,
-      boundAt: '2026-10-01T00:00:00Z',
-      notify: false,
-    }
-    mockApi({ 'GET /notifications': [], 'GET /me/feishu': { identity } })
+  it('opens the notification settings from its head', async () => {
+    mockApi({ 'GET /threads': { threads: [] }, 'GET /notifications': [] })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
-    await screen.findByText('飞书通知未开启')
-    fireEvent.click(screen.getByRole('button', { name: '飞书通知设置' }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    await screen.findByText('暂无动态')
+    fireEvent.click(screen.getByRole('button', { name: '通知设置' }))
     expect(useSettings.getState().page).toBe('notifications')
     act(() => useSettings.getState().close())
   })
 
-  it('has no 飞书通知 shortcut without a linked Feishu account', async () => {
-    mockApi({ 'GET /notifications': [], 'GET /me/feishu': { identity: null } })
-    renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
-    await screen.findByText('暂无通知')
-    expect(screen.queryByRole('button', { name: '飞书通知设置' })).toBeNull()
-  })
-
-  it('closes on Escape unless an IME is composing', async () => {
-    mockApi({ 'GET /notifications': [] })
-    renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
-    const empty = (await screen.findByText('暂无通知')).closest('.ui-empty--compact')
-    expect(empty?.querySelector('.ui-empty__art svg[aria-hidden="true"]')).toBeTruthy()
-    fireEvent.keyDown(document, { key: 'Escape', isComposing: true })
-    expect(screen.getByRole('dialog', { name: '通知' })).toBeTruthy()
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '通知' })).toBeNull())
-  })
-
-  it('shows loading, then a retryable error instead of 暂无通知', async () => {
+  it('shows loading, then a retryable error instead of 暂无动态', async () => {
     let fail = true
-    mockApi({ 'GET /notifications': () => (fail ? apiError(500, 'internal') : [note({})]) })
+    mockApi({
+      'GET /threads': { threads: [] },
+      'GET /notifications': () => (fail ? apiError(500, 'internal') : [note({})]),
+    })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     const list = screen.getByTestId('notification-list')
     expect(within(list).getByRole('status')).toBeTruthy()
-    expect(await within(list).findByText('通知加载失败')).toBeTruthy()
-    expect(within(list).queryByText('暂无通知')).toBeNull()
+    expect(await within(list).findByText('动态加载失败')).toBeTruthy()
+    expect(within(list).queryByText('暂无动态')).toBeNull()
     fail = false
     fireEvent.click(within(list).getByRole('button', { name: '重试' }))
     expect(await within(list).findByText('待审批')).toBeTruthy()
@@ -503,12 +493,13 @@ describe('notification center', () => {
     const done = new Date().toISOString()
     let release = () => {}
     const calls = mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': [note({ id: 'n1' }), note({ id: 'n2', readAt: done, type: 'chain_done' })],
       'POST /notifications/read-all': () => new Promise<void>((r) => (release = r)),
       'DELETE /notifications/read': () => new Promise<void>(() => {}),
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     await screen.findByText('待审批')
     const readAll = screen.getByRole('button', { name: '全部标为已读' })
     fireEvent.click(readAll)
@@ -525,11 +516,12 @@ describe('notification center', () => {
 
   it('toasts when marking all read fails and keeps the count', async () => {
     mockApi({
+      'GET /threads': { threads: [] },
       'GET /notifications': [note({})],
       'POST /notifications/read-all': apiError(500, 'internal', '服务异常'),
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
     await screen.findByText('待审批')
     fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
     expect(await screen.findByText('服务异常')).toBeTruthy()
@@ -540,49 +532,144 @@ describe('notification center', () => {
     mockApi({})
     renderShell()
     act(() => useWorkspace.getState().applyEvent({ t: 'notification.new', notification: note({ id: 'n9' }) }))
-    expect(screen.getByRole('button', { name: /^通知/ }).textContent).toContain('3')
+    expect(screen.getByRole('button', { name: /^动态/ }).textContent).toContain('3')
+  })
+})
+
+describe('动态 list and badges', () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 11, 4, 9, min)).toISOString()
+  const message = (o: Partial<MessageDto>) =>
+    ({
+      id: 'm1',
+      seq: 1,
+      groupId: 'g1',
+      kind: 'user',
+      authorId: 'u2',
+      authorName: '李建国',
+      body: '发版前要不要冻结主干？',
+      mentions: [],
+      runId: null,
+      createdAt: at(1),
+      attachments: [],
+      quote: null,
+      ...o,
+    }) as MessageDto
+  const thread: ThreadInboxItemDto = {
+    groupId: 'g1',
+    groupName: '退款 v2 迁移',
+    root: message({}),
+    latest: [message({ id: 'm3', seq: 3, body: '要，周四开始', createdAt: at(5) })],
+    state: { rootId: 'm1', groupId: 'g1', following: true, lastReadSeq: 1, unread: 2, mentioned: true },
+  }
+  const mention = note({
+    id: 'n5',
+    type: 'mention',
+    createdAt: at(4),
+    payload: {
+      groupId: 'g1',
+      groupName: '退款 v2 迁移',
+      messageId: 'm2',
+      threadRootId: 'm1',
+      byName: '李建国',
+      text: '@王磊 看下',
+    },
   })
 
-  it('turns on browser push: asks permission, subscribes through the service worker and registers it', async () => {
-    const calls = mockApi({
-      'GET /notifications': [],
-      'GET /push/key': { publicKey: 'BAAA' },
-      'POST /push/subscriptions': undefined,
-    })
-    const requestPermission = vi.fn(async () => {
-      Object.assign(globalThis.Notification, { permission: 'granted' })
-      return 'granted'
-    })
-    vi.stubGlobal('Notification', { permission: 'default', requestPermission })
-    vi.stubGlobal('PushManager', class {})
-    const subscription = {
-      endpoint: 'https://push.test/1',
-      toJSON: () => ({ endpoint: 'https://push.test/1', keys: { p256dh: 'p', auth: 'a' } }),
-    }
-    const subscribe = vi.fn(async () => subscription)
-    const reg = { pushManager: { getSubscription: async () => null, subscribe } }
-    const register = vi.fn(async () => reg)
-    Object.defineProperty(navigator, 'serviceWorker', {
-      configurable: true,
-      value: { register, ready: Promise.resolve(reg), getRegistration: async () => reg },
+  it('folds an unread @ into its thread card, filters to @ and to what waits on me, and opens the thread', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    mockApi({
+      'GET /notifications': [
+        mention,
+        note({ id: 'n1', createdAt: at(2) }),
+        note({
+          id: 'n2',
+          type: 'chain_done',
+          createdAt: at(3),
+          readAt: at(3),
+          payload: { groupId: 'g1', hops: 2 },
+        }),
+      ],
+      'GET /threads': {
+        threads: [
+          thread,
+          {
+            ...thread,
+            root: message({ id: 'm9', body: '读过的话题' }),
+            state: { ...thread.state, rootId: 'm9', unread: 0, mentioned: false },
+          },
+        ],
+      },
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^通知/ }))
-    fireEvent.click(await screen.findByRole('button', { name: '开启浏览器通知' }))
-    await waitFor(() =>
-      expect(calls.some((c) => c.method === 'POST' && c.path === '/push/subscriptions')).toBe(true),
-    )
-    expect(register).toHaveBeenCalledWith('/sw.js')
-    expect(subscribe).toHaveBeenCalledWith({
-      userVisibleOnly: true,
-      applicationServerKey: expect.any(Uint8Array),
+    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    const list = await screen.findByTestId('notification-list')
+    const card = (await within(list).findByText('李建国：要，周四开始')).closest('button') as HTMLElement
+    expect(within(card).getByText('@我')).toBeTruthy()
+    expect(card.className).toContain('notif__item--unread')
+    // The @ shows on the card, not on a row of its own; a thread with nothing new is not listed.
+    expect(within(list).queryByText(/看下/)).toBeNull()
+    expect(within(list).queryByText('读过的话题')).toBeNull()
+    expect(list.querySelectorAll('.notif__item')).toHaveLength(3)
+
+    fireEvent.click(screen.getByRole('tab', { name: '@我' }))
+    expect(list.querySelectorAll('.notif__item')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('tab', { name: '待处理' }))
+    expect(within(list).getByText('待审批')).toBeTruthy()
+    expect(list.querySelectorAll('.notif__item')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('tab', { name: '全部' }))
+    fireEvent.click(within(list).getByText('李建国：要，周四开始'))
+    expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1')
+  })
+
+  it('leaves outcomes out of the badge but says them once, and counts what needs me', () => {
+    mockApi({})
+    vi.stubGlobal('WebSocket', FakeSocket)
+    realtime.start()
+    renderShell()
+    push({
+      t: 'notification.new',
+      notification: note({ id: 'n8', type: 'chain_done', payload: { groupId: 'g1', hops: 2 } }),
     })
-    expect(calls.find((c) => c.path === '/push/subscriptions')?.body).toEqual({
-      endpoint: 'https://push.test/1',
-      keys: { p256dh: 'p', auth: 'a' },
+    expect(useWorkspace.getState().notifCount).toBe(2)
+    expect(useToasts.getState().items.at(-1)?.title).toBe('接力链结束')
+    const apply = (e: WebEvent) => act(() => useWorkspace.getState().applyEvent(e))
+    apply({
+      t: 'notification.new',
+      notification: note({ id: 'n8', type: 'chain_done', payload: { groupId: 'g1', hops: 2 } }),
     })
-    expect(await screen.findByText('浏览器通知已开启')).toBeTruthy()
-    Reflect.deleteProperty(navigator, 'serviceWorker')
+    expect(useWorkspace.getState().notifCount).toBe(2)
+    apply({ t: 'notification.new', notification: mention })
+    expect(useWorkspace.getState().notifCount).toBe(3)
+    apply({ t: 'notification.removed', ids: ['n5'], unread: 2 })
+    expect(useWorkspace.getState().notifCount).toBe(2)
+    realtime.stop()
+  })
+
+  it('counts a DM on 消息 and a group @ only in 动态, and keeps counting the open group while the tab is hidden', () => {
+    const group = (o: Partial<GroupDto>) =>
+      ({
+        id: 'g1',
+        kind: 'group',
+        unread: 0,
+        mentionCount: 0,
+        notifyLevel: 'mentions',
+        lastSeq: 1,
+        ...o,
+      }) as GroupDto
+    expect(alertCount(group({ unread: 4, mentionCount: 2 }))).toBe(0)
+    expect(alertCount(group({ kind: 'dm', unread: 3 }))).toBe(3)
+    expect(alertCount(group({ kind: 'dm', unread: 3, notifyLevel: 'off' }))).toBe(0)
+
+    useWorkspace.setState({ groups: [group({})], activeGroupId: 'g1' })
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    useWorkspace.getState().applyEvent({ t: 'message.new', message: message({ id: 'm7', seq: 2 }) })
+    expect(useWorkspace.getState().groups[0]?.unread).toBe(1)
+    hidden.mockReturnValue('visible')
+    useWorkspace.getState().applyEvent({ t: 'message.new', message: message({ id: 'm8', seq: 3 }) })
+    expect(useWorkspace.getState().groups[0]?.unread).toBe(1)
+    hidden.mockRestore()
+    useWorkspace.setState({ activeGroupId: null })
   })
 })
 

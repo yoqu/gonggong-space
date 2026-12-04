@@ -183,11 +183,6 @@
   flex: none;
 }
 
-.pn-conv__flagged {
-  flex: none;
-  color: var(--system-orange);
-}
-
 .pn-conv__kind {
   flex: none;
   color: var(--label-secondary);
@@ -220,7 +215,15 @@
 .pn-shortcut:hover {
   background: var(--control-track);
 }
-.pn-shortcut[aria-current] {
+button.pn-shortcut {
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.pn-shortcut[aria-current],
+.pn-shortcut[aria-pressed="true"] {
   background: var(--control-track);
   color: var(--label);
 }

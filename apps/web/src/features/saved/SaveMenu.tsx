@@ -60,7 +60,7 @@ export function useSaveMenu(message: MessageDto | null) {
           icon: 'bookmark',
           submenu: [
             ...remindPresets().map((p) => ({ value: p.value, label: p.label })),
-            ...(saved ? [{ separator: true as const }, { value: 'unsave', label: t('移除稍后处理') }] : []),
+            ...(saved ? [{ separator: true as const }, { value: 'unsave', label: t('移出稍后') }] : []),
           ],
         },
       ]
@@ -70,12 +70,10 @@ export function useSaveMenu(message: MessageDto | null) {
       if (!ok) return
       toast({
         type: 'success',
-        message: at
-          ? t('已加入稍后处理，{time} 提醒', { time: remindLabel(at.toISOString()) })
-          : t('已加入稍后处理'),
+        message: at ? t('已加入稍后，{time} 提醒', { time: remindLabel(at.toISOString()) }) : t('已加入稍后'),
       })
     })
-  // As on the 稍后处理 page: 撤销 puts it back with the reminder it had.
+  // As on the 稍后 page: 撤销 puts it back with the reminder it had.
   const remove = (id: string) =>
     void savedApi.take(id).then((remindAt) => {
       if (remindAt === undefined) return

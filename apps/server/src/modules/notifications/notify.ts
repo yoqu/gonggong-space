@@ -3,8 +3,9 @@ import {
   type NotificationDto,
   NotificationType,
   PUSHED_NOTIFICATION_TYPES,
+  QUIET_NOTIFICATION_TYPES,
 } from '@gonggong/protocol'
-import { and, count, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, isNull, notInArray, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { messages, notifications } from '../../db/schema.js'
 import { groupTitles } from '../groups/title.js'
@@ -16,6 +17,13 @@ type Row = typeof notifications.$inferSelect
 
 /** Rows of retired types (the lock era's 'lock') stay stored but are neither listed nor counted. */
 export const knownNotification = inArray(notifications.type, NotificationType.options)
+
+/** What the 动态 badge counts: unread rows of known types that ask something of the reader. */
+export const badgeNotification = and(
+  knownNotification,
+  notInArray(notifications.type, [...QUIET_NOTIFICATION_TYPES]),
+  isNull(notifications.readAt),
+)
 
 export const notificationDto = (n: Row): NotificationDto => ({
   id: n.id,
@@ -116,51 +124,81 @@ export async function resolveNotifications(
   }
 }
 
+/** Marks `userId`'s unread notifications matching `where` read and tells all their connections. */
+async function readWhere(ctx: Ctx, userId: string, where: SQL | undefined) {
+  const rows = (await ctx.db
+    .update(notifications)
+    .set({ readAt: ctx.now() })
+    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt), where))
+    .returning()) as Row[]
+  if (rows.length) await publishResolved(ctx, userId, rows)
+}
+
 /** Reading a group up to `seq` also reads the @ notifications of the messages it covered. */
-export async function readMentions(ctx: Ctx, userId: string, groupId: string, seq: number) {
-  const rows = (await ctx.db
-    .update(notifications)
-    .set({ readAt: ctx.now() })
-    .where(
-      and(
-        eq(notifications.userId, userId),
-        eq(notifications.type, 'mention'),
-        isNull(notifications.readAt),
-        sql`${notifications.payload}->>'groupId' = ${groupId}`,
-        // An @ in a thread is settled by reading the thread (readThreadMentions).
-        sql`exists (select 1 from ${messages} where ${messages.id}::text = ${notifications.payload}->>'messageId' and ${messages.groupId} = ${groupId} and ${messages.seq} <= ${seq}
-          and (${messages.threadRootId} is null or ${messages.meta}->>'alsoSent' is not null))`,
-      ),
+export const readMentions = (ctx: Ctx, userId: string, groupId: string, seq: number) =>
+  readWhere(
+    ctx,
+    userId,
+    and(
+      eq(notifications.type, 'mention'),
+      sql`${notifications.payload}->>'groupId' = ${groupId}`,
+      // An @ in a thread is settled by reading the thread (readThreadMentions).
+      sql`exists (select 1 from ${messages} where ${messages.id}::text = ${notifications.payload}->>'messageId' and ${messages.groupId} = ${groupId} and ${messages.seq} <= ${seq}
+        and (${messages.threadRootId} is null or ${messages.meta}->>'alsoSent' is not null))`,
+    ),
+  )
+
+/** Marks `userId`'s 被 @ notifications for replies of the thread up to `seq` (all when omitted) read. */
+export const readThreadMentions = (ctx: Ctx, userId: string, rootId: string, seq = Number.MAX_SAFE_INTEGER) =>
+  readWhere(
+    ctx,
+    userId,
+    and(
+      eq(notifications.type, 'mention'),
+      sql`exists (select 1 from ${messages} where ${messages.id}::text = ${notifications.payload}->>'messageId' and ${messages.threadRootId} = ${rootId} and ${messages.seq} <= ${seq})`,
+    ),
+  )
+
+/** The saved message was done, removed or rescheduled: the reminder that fired for it has nothing left to say. */
+export const readReminders = (ctx: Ctx, userId: string, messageId: string) =>
+  readWhere(
+    ctx,
+    userId,
+    and(eq(notifications.type, 'reminder'), sql`${notifications.payload}->>'messageId' = ${messageId}`),
+  )
+
+/** A recalled message no longer @s anyone, and its words must not outlive it in their 动态. */
+export async function dropRecalledMentions(ctx: Ctx, messageId: string) {
+  const rows = await ctx.db
+    .delete(notifications)
+    .where(and(eq(notifications.type, 'mention'), sql`${notifications.payload}->>'messageId' = ${messageId}`))
+    .returning({ id: notifications.id, userId: notifications.userId })
+  for (const userId of new Set(rows.map((r) => r.userId)))
+    await publishRemoved(
+      ctx,
+      userId,
+      rows.filter((r) => r.userId === userId).map((r) => r.id),
     )
-    .returning()) as Row[]
-  if (rows.length) await publishResolved(ctx, userId, rows)
 }
 
-/** Marks `userId`'s 被 @ notifications for replies of the thread up to `seq` read. */
-export async function readThreadMentions(ctx: Ctx, userId: string, rootId: string, seq: number) {
-  const rows = (await ctx.db
-    .update(notifications)
-    .set({ readAt: ctx.now() })
-    .where(
-      and(
-        eq(notifications.userId, userId),
-        eq(notifications.type, 'mention'),
-        isNull(notifications.readAt),
-        sql`exists (select 1 from ${messages} where ${messages.id}::text = ${notifications.payload}->>'messageId' and ${messages.threadRootId} = ${rootId} and ${messages.seq} <= ${seq})`,
-      ),
-    )
-    .returning()) as Row[]
-  if (rows.length) await publishResolved(ctx, userId, rows)
-}
-
-async function publishResolved(ctx: Ctx, userId: string, rows: Row[]) {
-  const [unread] = await ctx.db
+/** `userId`'s 动态 badge over every team (clients of several teams re-count their own). */
+async function badge(ctx: Ctx, userId: string) {
+  const [row] = await ctx.db
     .select({ n: count() })
     .from(notifications)
-    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt), knownNotification))
+    .where(and(eq(notifications.userId, userId), badgeNotification))
+  return row?.n ?? 0
+}
+
+export async function publishResolved(ctx: Ctx, userId: string, rows: Row[]) {
   ctx.bus.publish([userId], {
     t: 'notification.resolved',
     notifications: rows.map(notificationDto),
-    unread: unread?.n ?? 0,
+    unread: await badge(ctx, userId),
   })
+}
+
+export async function publishRemoved(ctx: Ctx, userId: string, ids: string[]) {
+  if (ids.length)
+    ctx.bus.publish([userId], { t: 'notification.removed', ids, unread: await badge(ctx, userId) })
 }

@@ -90,13 +90,13 @@ describe('notification center', () => {
   it('skips notifications of retired types (the lock era)', async () => {
     const a = await login()
     const g = await someGroup(a.user.id)
-    await notify(t.ctx, a.user.id, 'chain_done', { groupId: g, hops: 2 })
+    await notify(t.ctx, a.user.id, 'offline_expired', { groupId: g })
     const [kept] = await t.db.select().from(notifications)
     await t.db
       .insert(notifications)
       .values({ userId: a.user.id, teamId: kept!.teamId, type: 'lock', payload: { groupId: g } })
     const list = (await a.api.get<NotificationDto[]>('/api/notifications')).body
-    expect(list.map((n) => n.type)).toEqual(['chain_done'])
+    expect(list.map((n) => n.type)).toEqual(['offline_expired'])
     const me = (await a.api.get<{ teams: { unread: number }[] }>('/api/me')).body
     expect(me.teams.map((x) => x.unread)).toEqual([1])
   })
@@ -168,9 +168,9 @@ describe('unread badge', () => {
     const other = await t.seed.team({ ownerId: a.user.id })
     const g = await someGroup(a.user.id)
     const otherGroup = (await t.seed.group({ createdBy: a.user.id, teamId: other.id })).id
-    await notify(t.ctx, a.user.id, 'chain_done', { groupId: g, hops: 2 })
+    await notify(t.ctx, a.user.id, 'schedule_paused', { groupId: g })
     await notify(t.ctx, a.user.id, 'offline_expired', { groupId: g })
-    await notify(t.ctx, a.user.id, 'chain_done', { groupId: otherGroup, hops: 2 })
+    await notify(t.ctx, a.user.id, 'schedule_paused', { groupId: otherGroup })
     await notify(t.ctx, a.user.id, 'bot_confirm', { botName: 'B', byName: '陈晨' })
     await notify(t.ctx, b.user.id, 'chain_done', { groupId: g, hops: 2 })
     const [kept] = await t.db.select().from(notifications).where(eq(notifications.type, 'offline_expired'))
@@ -190,13 +190,13 @@ describe('unread badge', () => {
   it('stops counting at 100, which the badge shows as 99+', async () => {
     const a = await login()
     const g = await someGroup(a.user.id)
-    await notify(t.ctx, a.user.id, 'chain_done', { groupId: g, hops: 2 })
+    await notify(t.ctx, a.user.id, 'offline_expired', { groupId: g })
     const [first] = await t.db.select().from(notifications)
     await t.db.insert(notifications).values(
       Array.from({ length: 120 }, () => ({
         userId: a.user.id,
         teamId: first!.teamId,
-        type: 'chain_done',
+        type: 'offline_expired',
         payload: { groupId: g },
       })),
     )

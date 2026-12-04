@@ -13,6 +13,7 @@ import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
+import { realtime } from '../../lib/realtime'
 import {
   Button,
   EmptyState,
@@ -93,10 +94,18 @@ export function ThreadView({
   const replies = useMemo(() => tl.messages.filter((m) => m.id !== rootId), [tl.messages, rootId])
   const lastSeq = replies.at(-1)?.seq ?? 0
 
+  // Not following, it has no unread of its own, but an @ of me in it is still settled by reading it.
+  const following = tl.threadState?.following ?? false
   useEffect(() => {
-    if (readOnly || !tl.loaded || !tl.threadState?.unread) return
+    if (readOnly || !tl.loaded || (following && !tl.threadState?.unread)) return
     api.put(`/messages/${rootId}/thread/read`, { seq: lastSeq }).catch(() => {})
-  }, [readOnly, tl.loaded, tl.threadState?.unread, rootId, lastSeq])
+  }, [readOnly, tl.loaded, following, tl.threadState?.unread, rootId, lastSeq])
+
+  useEffect(() => {
+    if (readOnly) return
+    realtime.focusThread(rootId)
+    return () => realtime.focusThread(null)
+  }, [readOnly, rootId])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: new replies and growing run cards re-pin the view
   useLayoutEffect(() => {
@@ -171,7 +180,6 @@ export function ThreadView({
   const mobile = useIsMobile()
   // In the chat's place the way out is 返回群聊, unless it came from the thread list (back leads there).
   const inChatsPlace = !mobile && (layout === 'replace' || !sideFits)
-  const following = tl.threadState?.following ?? false
   const follow = async () => {
     try {
       await api.put<ThreadStateDto>(`/messages/${rootId}/thread/follow`, { following: !following })

@@ -596,9 +596,9 @@ export const groupMembers = pgTable(
     notifyLevel: text('notify_level').$type<NotifyLevel>().notNull().default('mentions'),
     pinned: boolean('pinned').notNull().default(false),
     foldRuns: boolean('fold_runs').notNull().default(false),
-    /** 完成: the group's last seq when this member marked it done; a later message brings it back. */
+    /** 移出列表: the group's last seq when this member moved it out; a later message brings it back. */
     doneSeq: bigint('done_seq', { mode: 'number' }),
-    /** 标记 */
+    /** Retired 标记 (merged into 星标 by migration 0129): no longer read or written; dropped once no server uses it. */
     flagged: boolean('flagged').notNull().default(false),
     /** The member's own sidebar section holding the group; null = its kind's default section. */
     sectionId: uuid('section_id').references(() => sidebarSections.id, { onDelete: 'set null' }),

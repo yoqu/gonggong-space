@@ -288,8 +288,6 @@ export default {
   从这里标为未读: 'Mark unread from here',
   标为未读失败: "Couldn't mark as unread",
   '{n} 条新消息 · 跳到首条': '{n} new {n:message|messages} · Jump to first',
-  全部未读: 'All unreads',
-  '{n} 个群有未读消息': '{n} {n:group has|groups have} unread messages',
   没有未读消息: 'No unread messages',
   '全部标为已读？': 'Mark everything as read?',
   '当前团队所有群的未读消息都会标为已读。':
@@ -304,12 +302,9 @@ export default {
   '网络恢复，正在重发': 'Back online, resending',
   标为已读: 'Mark as read',
   已发送: 'Sent',
-  '所有群的消息都看完了，新消息会出现在这里。': "You're all caught up. New messages will show up here.",
   '已取消关注，新回复不会再出现在这里': "Unfollowed. New replies won't show up here",
   已取消关注话题: 'Unfollowed the thread',
   '已关注，新回复会出现在「话题」里': 'Following. New replies will show up in Threads',
-  '还有更多未读，去群里看': 'More unread in the group',
-  未读消息加载失败: 'Failed to load unread messages',
   '没有找到这条消息，它可能在话题里或已太久远':
     "Couldn't find this message. It may be in a thread or too far back",
   收起输入框: 'Hide the input',
@@ -384,4 +379,5 @@ export default {
   '先绑定飞书 ›': 'Link Feishu first ›',
   输入群名称: 'Group name',
   '更换 Bot': 'Change Bot',
+  只看有未读的会话: 'Show only conversations with unread messages',
 } satisfies Record<string, string>

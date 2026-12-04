@@ -1,4 +1,4 @@
-import type { GroupDto, MessageDto, UnreadsDto } from '@gonggong/protocol'
+import type { GroupDto, MessageDto } from '@gonggong/protocol'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { notifications } from '../src/db/schema.js'
@@ -88,36 +88,5 @@ describe('全部已读', () => {
       .from(notifications)
       .where(eq(notifications.userId, p.zhao.id))
     expect(zhaos.every((r) => r.readAt === null)).toBe(true)
-  })
-})
-
-describe('GET /api/unreads', () => {
-  it('lists groups with unread main-timeline messages, latest group first, oldest message first', async () => {
-    const p = await people()
-    const quiet = await t.seed.group({ createdBy: p.wang.id, memberIds: [p.li.id], name: '安静' })
-    const g1 = await t.seed.group({ createdBy: p.wang.id, memberIds: [p.li.id], name: '一' })
-    const g2 = await t.seed.group({ createdBy: p.wang.id, memberIds: [p.li.id], name: '二' })
-    await send(p.asLi, quiet.id, 'old')
-    await p.asWang.post(`/api/groups/${quiet.id}/read`, {})
-    const root = await send(p.asLi, g1.id, 'g1-a')
-    await send(p.asWang, g1.id, 'mine')
-    await send(p.asLi, g1.id, 'in thread', { threadRootId: root.id })
-    await send(p.asLi, g2.id, 'g2-a')
-    await send(p.asLi, g2.id, 'g2-b')
-    const res = await p.asWang.get<UnreadsDto>('/api/unreads')
-    expect(res.status).toBe(200)
-    expect(res.body.groups.map((x) => x.group.name)).toEqual(['二', '一'])
-    expect(res.body.groups.map((x) => x.messages.map((m) => m.body))).toEqual([['g2-a', 'g2-b'], ['g1-a']])
-    expect(res.body.groups.every((x) => !x.more)).toBe(true)
-  })
-
-  it('shows the first 20 and says there are more', async () => {
-    const p = await people()
-    const g = await t.seed.group({ createdBy: p.wang.id, memberIds: [p.li.id] })
-    for (let i = 0; i < 22; i++) await send(p.asLi, g.id, `m${i}`)
-    const [item] = (await p.asWang.get<UnreadsDto>('/api/unreads')).body.groups
-    expect(item?.messages.length).toBe(20)
-    expect(item?.messages[0]?.body).toBe('m0')
-    expect(item?.more).toBe(true)
   })
 })

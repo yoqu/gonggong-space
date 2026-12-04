@@ -16,10 +16,17 @@ export function createRealtime() {
   let running = false
   /** Undefined until first set: then nothing is sent and the server streams every group. */
   let focused: string | null | undefined
+  let thread: string | null = null
 
   const sendFocus = (ws: WebSocket) => {
     if (focused !== undefined)
-      ws.send(JSON.stringify({ t: 'focus', groupId: focused } satisfies WebClientMsg))
+      ws.send(
+        JSON.stringify({
+          t: 'focus',
+          groupId: focused,
+          ...(thread && { threadRootId: thread }),
+        } satisfies WebClientMsg),
+      )
   }
 
   /** On screen and focused: with the focused group, the server holds back Feishu pings about it. */
@@ -105,6 +112,12 @@ export function createRealtime() {
     /** The group on screen (null: none): the server streams run text and progress only for it. */
     focus(groupId: string | null) {
       focused = groupId
+      if (socket && status === 'open') sendFocus(socket)
+    },
+    /** The thread open beside the focused group (null: none): an @ in it is read on screen, so not pushed. */
+    focusThread(rootId: string | null) {
+      if (thread === rootId) return
+      thread = rootId
       if (socket && status === 'open') sendFocus(socket)
     },
     /**

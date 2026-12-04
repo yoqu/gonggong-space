@@ -22,11 +22,12 @@
 - `docs/domains/主页.md` — 主页（默认对话区、记忆规则、Canvas 舞台）
 - `docs/domains/产物与原型编辑器.md` — 产物与原型编辑器
 - `docs/domains/供应商与Agent设置.md` — 供应商与 Agent 设置
+- `docs/domains/同步通知.md` — 同步通知（未读、动态、稍后，两个角标，一处清处处清）
 - `docs/domains/双机构建.md` — 双机构建与测试（peer.sh、check 分流、发版 x86_64 交给对端）
 - `docs/domains/工作区与Git.md` — 工作区与 Git
 - `docs/domains/插件与Skill市场.md` — 插件与 Skill 市场
 - `docs/domains/飞书联动.md` — 飞书联动
-- 未写：审批与权限、群与团队（分区、话题、未读）、定时任务、密钥、设计系统与主题
+- 未写：审批与权限、群与团队（分区、话题）、定时任务、密钥、设计系统与主题
 
 ## docs/plan
 

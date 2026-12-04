@@ -50,7 +50,7 @@ export function App() {
             <Route path="machines" element={<ChatPage />} />
             <Route path="works" element={<ChatPage />} />
             <Route path="threads" element={<ChatPage />} />
-            <Route path="unreads" element={<ChatPage />} />
+            <Route path="unreads" element={<Navigate to="/" replace />} />
             <Route path="later" element={<ChatPage />} />
             <Route path="works/:artifactId" element={<ChatPage />} />
             <Route path="market" element={<ChatPage />} />

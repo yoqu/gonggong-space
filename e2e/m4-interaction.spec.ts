@@ -149,7 +149,7 @@ test('interrupt-and-append continues the same run; candidates list files and age
     await page.request.patch(`/api/bots/${bot.id}`, { data: { tier: 'workspace' } })
     await say(page, `@${name} 用 Bash 执行 node -e "console.log(1+1)"，然后只回复输出。`)
     await expect(page.getByTestId('run-card').last()).toContainText('等待审批', { timeout: 3 * 60_000 })
-    await page.getByRole('button', { name: '通知' }).click()
+    await page.getByRole('button', { name: /^动态/ }).click()
     await expect(page.getByTestId('notification-list')).toContainText('待审批')
   } finally {
     m.stop()

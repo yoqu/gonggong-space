@@ -103,10 +103,6 @@ export default {
   '{owner} 共享': 'Shared by {owner}',
   清除未读: 'Clear unread',
   移回列表: 'Move back to list',
-  取消标记: 'Unflag',
-  标记: 'Flag',
-  只看已标记: 'Flagged only',
-  '已完成 · {n}': 'Done · {n}',
   取消星标: 'Unstar',
   加星标: 'Star',
   '星标#section': 'Starred',
@@ -134,4 +130,6 @@ export default {
     'Chat with your Bot one-on-one, or start a group with teammates, and hand it a task.',
   '当前没有在线且已绑定工作区的 Bot，无法打开该文件':
     'No online Bot with a workspace is available to open this file',
+  移出列表: 'Move out of list',
+  '已移出 · {n}': 'Moved out · {n}',
 } satisfies Record<string, string>

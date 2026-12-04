@@ -1,7 +1,6 @@
 export default {
-  稍后处理: 'Later',
+  稍后处理: 'Save for later',
   修改提醒: 'Change reminder',
-  移除稍后处理: 'Remove from Later',
   '20 分钟后': 'In 20 minutes',
   '1 小时后': 'In 1 hour',
   '3 小时后': 'In 3 hours',
@@ -21,15 +20,16 @@ export default {
   提醒时间需晚于现在: 'Pick a time later than now',
   移回进行中: 'Move back to in progress',
   '跳到原消息#later': 'Go to message',
-  稍后处理加载失败: "Couldn't load Later",
   没有待处理的消息: 'Nothing to do later',
   还没有完成的消息: 'Nothing done yet',
   '在消息的更多菜单里点「稍后处理」，可以设置提醒。':
     'Choose "Later" in a message\'s More menu to save it with a reminder.',
   已移回进行中: 'Moved back to in progress',
   '已移除#later': 'Removed from Later',
-  已加入稍后处理: 'Added to Later',
-  '已加入稍后处理，{time} 提醒': 'Added to Later, reminder {time}',
   '消息发于 {time}': 'Sent at {time}',
   已更新提醒: 'Reminder updated',
+  稍后加载失败: "Couldn't load Later",
+  移出稍后: 'Remove from Later',
+  已加入稍后: 'Added to Later',
+  '已加入稍后，{time} 提醒': 'Added to Later, reminder {time}',
 }

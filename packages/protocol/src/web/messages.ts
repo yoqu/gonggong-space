@@ -178,15 +178,6 @@ export const EditMessageReq = z.object({ body: z.string().max(20000) })
 export const TimelineDto = z.object({ messages: z.array(MessageDto), runs: z.array(RunDto) })
 export type TimelineDto = z.infer<typeof TimelineDto>
 /**
- * GET /api/unreads → 全部未读: the caller's groups with unread messages, latest first; each with its first unread
- * main-timeline messages (oldest first, up to 20, `more` when there are others).
- */
-export const UnreadsDto = z.object({
-  groups: z.array(z.object({ group: GroupDto, messages: z.array(MessageDto), more: z.boolean() })),
-})
-export type UnreadsDto = z.infer<typeof UnreadsDto>
-
-/**
  * Threads (plan 话题). GET /api/messages/:rootId/thread?before= → ThreadDto: the root, a page of replies (oldest first)
  * and their runs. PUT …/thread/read (ThreadReadReq) and …/thread/follow (ThreadFollowReq) → ThreadStateDto.
  */

@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import { create } from 'zustand'
+import { useQuietToasts } from '../features/activity/quietToasts'
 import { BotDialogHost } from '../features/bots/BotDialogHost'
 import { syncPush } from '../features/notifications/push'
 import { SettingsHost } from '../features/settings/SettingsHost'
@@ -16,13 +17,9 @@ import { useIsMobile } from './viewport'
 import { useWorkbench } from './workbench'
 import { alertCount, useWorkspace } from './workspace'
 
-const NotificationPanel = named(
-  () => import('../features/notifications/NotificationPanel'),
-  'NotificationPanel',
-)
 const SearchOverlay = named(() => import('../features/search/SearchOverlay'), 'SearchOverlay')
 
-type Overlay = 'search' | 'notif' | null
+type Overlay = 'search' | null
 
 /** Which shell overlay is open; the controls live in the NavRail and sidebar, the overlays in AppShell. */
 export const useShellOverlay = create<{ overlay: Overlay; set: (o: Overlay) => void }>()((set) => ({
@@ -84,7 +81,7 @@ function usePushSync() {
   }, [])
 }
 
-/** Unread total (the 消息 and 通知 badges) in the tab title, so a background tab shows there is something new. */
+/** The 消息 and 动态 badges added up in the tab title (they never overlap), so a background tab shows there is something new. */
 function useTitleCount() {
   const n = useWorkspace((s) => s.groups.reduce((n, g) => n + alertCount(g), 0) + s.notifCount)
   useEffect(() => {
@@ -125,12 +122,11 @@ export function AppShell() {
   const { overlay, set } = useShellOverlay()
   const lost = useConnectionLost()
   // Loaded on the first open, then kept mounted so closing still plays its exit animation.
-  const [notifUsed, setNotifUsed] = useState(false)
-  if (overlay === 'notif' && !notifUsed) setNotifUsed(true)
   const [searchUsed, setSearchUsed] = useState(false)
   if (overlay === 'search' && !searchUsed) setSearchUsed(true)
   usePushSync()
   useTitleCount()
+  useQuietToasts()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -156,11 +152,6 @@ export function AppShell() {
       <div className="app__body">
         <Outlet />
       </div>
-      {notifUsed ? (
-        <Suspense fallback={null}>
-          <NotificationPanel open={overlay === 'notif'} onClose={close} />
-        </Suspense>
-      ) : null}
       {searchUsed ? (
         <Suspense fallback={null}>
           <SearchOverlay open={overlay === 'search'} onClose={close} />

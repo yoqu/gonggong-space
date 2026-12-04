@@ -209,6 +209,8 @@ export function threadRoutes(ctx: Ctx) {
             lastReadSeq: sql`case when ${threadFollows.following} then ${threadFollows.lastReadSeq} else excluded.last_read_seq end`,
           },
         })
+      // Leaving a thread leaves its @ of me behind too: nothing would surface them again.
+      if (!following) await readThreadMentions(ctx, me.id, root.id)
       const state = await threadState(ctx, root, me.id)
       ctx.bus.publish([me.id], { t: 'thread.state', ...state })
       return state
