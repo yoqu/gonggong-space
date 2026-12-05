@@ -22,12 +22,13 @@ if [ -n "$jobs" ]; then
   changed="${GG_CHECK_CHANGED:-}"
 else
   base="$(git merge-base HEAD "${1:-origin/main}")"
-  changed="$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)"
+  changed="$( { git -c core.quotepath=false diff --name-only "$base"; git -c core.quotepath=false ls-files --others --exclude-standard; } | sort -u)"
 fi
 
 # The Jenkins pipeline copies this package mapping to choose what a push tests: change both together.
 typecheck=true full_ts=false web=false desktop=false server=false protocol=false cargo=false tools=false vendor=false
-for f in $changed; do
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
   case "$f" in
     docs/* | *.md | e2e/* | videos/* | website/*) ;;
     vendor/open-artifact/*) vendor=true ;; # its own npm workspace: none of ours imports it
@@ -42,7 +43,7 @@ for f in $changed; do
     tools/*) cargo=true ;; # the daemon's tests drive tools/mock-agent and tools/mcp-echo
     *) all=true ;; # lockfile, root config, scripts: no telling what they reach
   esac
-done
+done <<<"$changed"
 $all && web=true desktop=true server=true protocol=true cargo=true tools=true
 
 run() { echo "▶ $*"; "$@"; }

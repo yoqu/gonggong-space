@@ -114,6 +114,12 @@ test('CLAUDE.md delegates to @AGENTS.md without duplicating instructions', () =>
   assert.match(rootClaude, /^@AGENTS\.md$/m, 'Root CLAUDE.md must import @AGENTS.md')
   assert.ok(rootClaude.split('\n').length <= 5, 'Keep root CLAUDE.md as a thin @AGENTS.md pointer')
 
+  const agentsBytes = Buffer.byteLength(readFileSync(join(ROOT, 'AGENTS.md'), 'utf8'), 'utf8')
+  assert.ok(
+    agentsBytes <= 2000,
+    `AGENTS.md grew to ${agentsBytes} bytes (limit 2000 B); convert enforceable rules into lints/tests instead of adding prose`,
+  )
+
   const dupes = []
   for (const file of walk(join(ROOT, 'videos'), (f) => f.endsWith('/CLAUDE.md'))) {
     const sibling = join(dirname(file), 'AGENTS.md')

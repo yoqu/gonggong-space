@@ -194,7 +194,7 @@ In development mode, visit `http://127.0.0.1:5173/_ui` to see the design system 
 pnpm --filter @gonggong/website dev
 ```
 
-Page sources are in `website/`; the writing guide and screenshot list are in `website/WRITING.md`. Screenshots are retaken with the scripts under `website/scripts/`.
+Page sources are in `website/`; mirror parity, links, and screenshot paths are verified automatically by `tools/repo-hygiene.test.mjs`. Screenshots are retaken with the scripts under `website/scripts/`.
 
 ## Related pages
 

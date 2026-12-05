@@ -194,7 +194,7 @@ pnpm --filter @gonggong/server db:generate
 pnpm --filter @gonggong/website dev
 ```
 
-页面源文件在 `website/`，写作规范与截图清单见 `website/WRITING.md`；截图由 `website/scripts/` 下的脚本重拍。
+页面源文件在 `website/`，中英镜像、链接与截图由 `tools/repo-hygiene.test.mjs` 自动校验；截图由 `website/scripts/` 下的脚本重拍。
 
 ## 相关页面
 

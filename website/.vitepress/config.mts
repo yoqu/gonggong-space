@@ -221,7 +221,7 @@ export default defineConfig({
   // GitHub Pages project site: https://<owner>.github.io/gonggong-space/
   base: process.env.DOCS_BASE ?? '/gonggong-space/',
   cleanUrls: true,
-  srcExclude: ['WRITING.md', 'TRANSLATING.md', 'scripts/**'],
+  srcExclude: ['scripts/**'],
   lastUpdated: true,
   // The home page borrows the web app's personas, which import the protocol package; CI installs only the website,
   // so resolve it here rather than from apps/web/node_modules.

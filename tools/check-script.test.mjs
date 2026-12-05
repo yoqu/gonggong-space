@@ -321,3 +321,24 @@ test('runs tools/repo-hygiene.test.mjs unconditionally even on doc-only edits', 
   assert.match(res.stdout, /node --test tools\/repo-hygiene\.test\.mjs/)
   assert.ok(existsSync(marker), `expected repo-hygiene.test.mjs to run:\n${res.stdout}\n${res.stderr}`)
 })
+
+test('non-ASCII markdown edits under docs/ stay doc-only instead of escalating to --all via git quotepath', () => {
+  const f = checkFixture({ role: 'heavy', slots: '2', peerExit: 0 })
+  mkdirSync(join(f.work, 'docs/domains'), { recursive: true })
+  writeFileSync(join(f.work, 'docs/domains/同步通知.md'), '# 同步通知\n')
+  git(f.work, 'add', 'docs/domains/同步通知.md')
+  git(f.work, 'commit', '-qm', 'add chinese doc')
+  git(f.work, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  writeFileSync(join(f.work, 'docs/domains/同步通知.md'), '# 同步通知\n\nupdated\n')
+  const res = f.execCheck()
+  assert.equal(res.status, 0, res.stderr + res.stdout)
+  const local = f.calls()
+  assert.ok(
+    !local.some((c) => c.startsWith('cargo ')),
+    `doc-only edit must not trigger cargo: ${local.join('; ')}`,
+  )
+  assert.ok(
+    !local.some((c) => c.includes('@gonggong/server')),
+    `doc-only edit must not trigger server: ${local.join('; ')}`,
+  )
+})
