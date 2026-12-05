@@ -107,6 +107,8 @@ export const DaemonFeature = z.enum([
   'agent_login',
   /** providers.cmd `models` action and persisted Endpoint.modelOptions for custom providers. */
   'providerModels',
+  /** Separate ACP sessions per (group, bot, thread): RunStart.threadRootId runs concurrently across threads. */
+  'threadSessions',
 ])
 export type DaemonFeature = z.infer<typeof DaemonFeature>
 

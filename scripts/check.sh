@@ -167,6 +167,31 @@ if [ -f .internal-patterns ]; then
     exit 1
   fi
 fi
+ensure_rust_toolchain() {
+  [ -f rust-toolchain.toml ] || return 0
+  local want cur dir
+  want="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n1)"
+  [ -n "$want" ] || return 0
+  cur="$(cargo --version 2>/dev/null || true)"
+  case "$cur" in *" $want "*) return 0 ;; esac
+  local candidates=()
+  if [ -n "${GG_RUSTUP_BIN+x}" ]; then
+    [ -n "$GG_RUSTUP_BIN" ] && candidates+=("$GG_RUSTUP_BIN")
+  else
+    candidates+=("$HOME/.cargo/bin" "/opt/homebrew/opt/rustup/bin" "/usr/local/opt/rustup/bin")
+  fi
+  for dir in "${candidates[@]}"; do
+    if [ -x "$dir/cargo" ]; then
+      cur="$("$dir/cargo" --version 2>/dev/null || true)"
+      case "$cur" in
+        *" $want "*) export PATH="$dir:$PATH"; return 0 ;;
+      esac
+    fi
+  done
+  echo "✗ cargo version mismatch: rust-toolchain.toml pins $want, got '${cur:-missing}' (put rustup's cargo ahead of Homebrew rust on PATH)" >&2
+  return 1
+}
+
 run_job() {
   case "$1" in
     typecheck) run pnpm typecheck ;;
@@ -182,6 +207,7 @@ run_job() {
     server) vitest_suite apps/server @gonggong/server ;;
     # Bot shells export provider config, git identity and proxies, which the daemon's tests must not see.
     cargo)
+      ensure_rust_toolchain
       serial env -u CODEX_CONFIG -u MODEL_PROVIDER -u GG_PROVIDER_KEY \
         -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
         -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy cargo test $(cargo_targets) \
@@ -217,6 +243,7 @@ if [ -n "$offload" ]; then
 fi
 
 run node scripts/check-size.mjs
+[ -f tools/repo-hygiene.test.mjs ] && run node --test tools/repo-hygiene.test.mjs
 grep -qx typecheck <<<"$offload" || run_job typecheck
 run pnpm lint
 for job in $(wanted_jobs tools vendor protocol desktop web server cargo); do

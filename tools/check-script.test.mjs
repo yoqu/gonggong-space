@@ -83,18 +83,18 @@ printf 'cargo %s\\n' "$*" >> "${log}"
   git(work, 'commit', '-qm', 'init')
   git(work, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
 
-  const execCheck = (args = [], extraEnv = {}) =>
-    run('bash', ['scripts/check.sh', ...args], {
-      cwd: work,
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        GG_PEER_ENV: peerEnv,
-        GG_CHECK_LOCK: join(root, 'check.lock'),
-        VITEST_MAX_WORKERS: '',
-        ...extraEnv,
-      },
-    })
+  const execCheck = (args = [], extraEnv = {}) => {
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      GG_PEER_ENV: peerEnv,
+      GG_CHECK_LOCK: join(root, 'check.lock'),
+      VITEST_MAX_WORKERS: '',
+      ...extraEnv,
+    }
+    delete env.NODE_TEST_CONTEXT
+    return run('bash', ['scripts/check.sh', ...args], { cwd: work, env })
+  }
 
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [])
   const peerCalls = () =>
@@ -259,4 +259,65 @@ test('other packages/protocol/* paths (daemon, fixtures, daemon-tools, common) s
       `${rel} should trigger full cargo test: ${local.join('; ')}`,
     )
   }
+})
+
+test('cargo job fails fast when cargo version does not match rust-toolchain.toml', () => {
+  const f = checkFixture({ role: 'heavy', slots: '2', peerExit: 0 })
+  writeFileSync(join(f.work, 'rust-toolchain.toml'), '[toolchain]\nchannel = "1.98.0"\n')
+  writeExecutable(
+    join(f.root, 'bin/cargo'),
+    `#!/usr/bin/env bash
+if [ "$1" = "--version" ]; then echo "cargo 1.98.1 (Homebrew)"; exit 0; fi
+printf 'cargo %s\\n' "$*" >> "${join(f.root, 'calls.log')}"
+`,
+  )
+  writeFileSync(join(f.work, 'crates/gonggong/src/lib.rs'), 'pub fn ok() -> bool { true }\n')
+  const res = f.execCheck([], {
+    HOME: join(f.root, 'empty-home'),
+    GG_RUSTUP_BIN: join(f.root, 'missing-rustup'),
+  })
+  assert.notEqual(res.status, 0, 'expected mismatched cargo version to fail')
+  assert.match(res.stderr, /rust-toolchain\.toml.*1\.98\.0/)
+})
+
+test('cargo job auto-selects rustup bin dir when PATH has wrong cargo version', () => {
+  const f = checkFixture({ role: 'heavy', slots: '2', peerExit: 0 })
+  const rustupBin = join(f.root, 'rustup-bin')
+  mkdirSync(rustupBin, { recursive: true })
+  writeFileSync(join(f.work, 'rust-toolchain.toml'), '[toolchain]\nchannel = "1.98.0"\n')
+  writeExecutable(
+    join(f.root, 'bin/cargo'),
+    `#!/usr/bin/env bash
+if [ "$1" = "--version" ]; then echo "cargo 1.98.1 (Homebrew)"; exit 0; fi
+printf 'wrong-cargo %s\\n' "$*" >> "${join(f.root, 'calls.log')}"
+`,
+  )
+  writeExecutable(
+    join(rustupBin, 'cargo'),
+    `#!/usr/bin/env bash
+if [ "$1" = "--version" ]; then echo "cargo 1.98.0 (rustup)"; exit 0; fi
+printf 'rustup-cargo %s\\n' "$*" >> "${join(f.root, 'calls.log')}"
+`,
+  )
+  writeFileSync(join(f.work, 'crates/gonggong/src/lib.rs'), 'pub fn ok() -> bool { true }\n')
+  const res = f.execCheck([], { GG_RUSTUP_BIN: rustupBin })
+  assert.equal(res.status, 0, res.stderr + res.stdout)
+  assert.ok(f.calls().some((c) => c.startsWith('rustup-cargo test')))
+})
+
+test('runs tools/repo-hygiene.test.mjs unconditionally even on doc-only edits', () => {
+  const f = checkFixture({ role: 'heavy', slots: '2', peerExit: 0 })
+  const marker = join(f.root, 'hygiene.ran')
+  writeFileSync(
+    join(f.work, 'tools/repo-hygiene.test.mjs'),
+    `import { writeFileSync } from 'node:fs'\nimport test from 'node:test'\ntest('ok', () => { writeFileSync(${JSON.stringify(marker)}, 'yes') })\n`,
+  )
+  git(f.work, 'add', 'tools/repo-hygiene.test.mjs')
+  git(f.work, 'commit', '-qm', 'add hygiene test')
+  git(f.work, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  writeFileSync(join(f.work, 'AGENTS.md'), '# test\n')
+  const res = f.execCheck()
+  assert.equal(res.status, 0, res.stderr + res.stdout)
+  assert.match(res.stdout, /node --test tools\/repo-hygiene\.test\.mjs/)
+  assert.ok(existsSync(marker), `expected repo-hygiene.test.mjs to run:\n${res.stdout}\n${res.stderr}`)
 })
