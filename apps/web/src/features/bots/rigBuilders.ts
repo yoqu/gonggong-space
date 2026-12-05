@@ -1,4 +1,6 @@
 import type { MascotAction } from '../../ui'
+import { LOOKS } from '../home/stage/looks'
+import { mittenSvg } from './ip2Svg'
 import type { Persona } from './personaModel'
 import { profileOf } from './rigHops'
 import {
@@ -56,9 +58,14 @@ export const arms = (la: number, ra: number) =>
   S('.r-la', `rotate(${la}deg)`) + S('.r-ra', `rotate(${ra}deg)`)
 export const hide = '.r-la,.r-ra{opacity:0}'
 export const bob = (amp: number, d: number, sel = '.r-root') =>
-  A(sel, `50%{transform:translateY(-${amp}px)}`, d)
+  A(sel, `50%{transform:translateY(-${amp}px)}`, d) +
+  A('.r-body', '0%,100%{transform:scale(1.02,.98)}50%{transform:scale(.985,1.02)}', d)
 export const sway = (deg: number, d: number, sel = '.r-body') =>
-  A(sel, `25%{transform:rotate(-${deg}deg)}75%{transform:rotate(${deg}deg)}`, d)
+  A(
+    sel,
+    `0%,100%{transform:rotate(0) scale(1,1)}25%{transform:rotate(-${deg}deg) scale(.99,1.015)}50%{transform:rotate(0) scale(1.02,.98)}75%{transform:rotate(${deg}deg) scale(.99,1.015)}`,
+    d,
+  )
 export const pendulum = (deg: number, d: number) =>
   '.r-root{transform-origin:20px -12px}' +
   A('.r-root', `0%,100%{transform:rotate(-${deg}deg)}50%{transform:rotate(${deg}deg)}`, d)
@@ -73,11 +80,14 @@ export const shake = (px: number, d: number, sel = '.r-root') =>
 export const hops = (h: number, d: number) =>
   A(
     '.r-root',
-    `0%,100%{transform:translateY(0)}50%{transform:translateY(-${h}px)}`,
+    `0%,100%{transform:translateY(0)}45%{transform:translateY(-${h}px)}`,
     d,
-    'cubic-bezier(.3,0,.5,1)',
-  )
-export const breathe = (d: number) => A('.r-body', '50%{transform:scale(1.03,.97)}', d)
+    'cubic-bezier(.3,0,.45,1)',
+  ) +
+  A('.r-body', '0%,100%{transform:scale(1.06,.93)}45%{transform:scale(.96,1.05)}', d) +
+  A('.r-shadow', '0%,100%{transform:scale(1.05);opacity:1}45%{transform:scale(.76);opacity:.6}', d)
+export const breathe = (d: number) =>
+  A('.r-body', '0%,100%{transform:scale(1.025,.975)}50%{transform:translateY(-.9px) scale(.985,1.025)}', d)
 export const float = (a: number, b: number, d: number) =>
   `${A('.r-root', `0%,100%{transform:translateY(-${a}px)}50%{transform:translateY(-${b}px)}`, d)}.r-shadow{transform:scale(.65);opacity:.5}`
 export const ticks = (deg: number, d: number) =>
@@ -115,8 +125,9 @@ export const rise = (sel: string, d: number, dy = -9, delay = 0) =>
     delay ? `;animation-delay:-${delay}s` : '',
   )
 
-export function zzz(c: string, z = 'Z', d = 3): RigActResult {
+export function zzz(c: string, z = 'Z', d = 3, x0 = 40): RigActResult {
   const k = uid('zz')
+  const dir = x0 < 20 ? -1 : 1
   return {
     css:
       `.zz text{animation:${k} ${d}s ease-in-out infinite}.zz text:nth-child(2){animation-delay:${d / 3}s}.zz text:nth-child(3){animation-delay:${(2 * d) / 3}s}` +
@@ -124,7 +135,7 @@ export function zzz(c: string, z = 'Z', d = 3): RigActResult {
         k,
         '0%{opacity:0;transform:translateY(3px)}30%,70%{opacity:1}100%{opacity:0;transform:translateY(-3px)}',
       ),
-    front: `<g class="zz">${lbl(z, 40, 2, c, 7)}${lbl(z, 45, -4, c, 8.5)}${lbl(z, 50, -11, c, 10)}</g>`,
+    front: `<g class="zz">${lbl(z, x0, 2, c, 7)}${lbl(z, x0 + dir * 5, -4, c, 8.5)}${lbl(z, x0 + dir * 10, -11, c, 10)}</g>`,
   }
 }
 
@@ -207,6 +218,8 @@ export function laptop(
         d,
       )
     : A('.h2', 'to{transform:translateY(-1.6px)}', d, ease, 'alternate-reverse')
+  const look = LOOKS[f.figure]
+  const armCol = look.gradient ? look.gradient[1] : look.body
   return {
     css:
       (oneHand ? `${S('.r-la', 'translate(2px,6px) rotate(-55deg)')}.r-ra{opacity:0}` : hide) +
@@ -215,14 +228,16 @@ export function laptop(
       A('.cu', '50%{opacity:0}', 0.8, 'steps(1)') +
       (peck ? A('.r-body', '0%,100%{transform:none}45%{transform:rotate(11deg) translate(1px,1px)}', d) : ''),
     held:
-      `<g class="lp"><rect x="31.8" y="14.6" width="18.4" height="14.4" rx="1.8" fill="${bg}" stroke="${bd}" stroke-width="1"/>` +
+      `<g class="lp">` +
+      (oneHand
+        ? ''
+        : `<path d="M31 27.5L35 30.8" stroke="${armCol}" stroke-width="4.4" stroke-linecap="round"/>`) +
+      `<rect x="31.8" y="14.6" width="18.4" height="14.4" rx="2.2" fill="${bg}" stroke="${bd}" stroke-width="1"/>` +
       `${opts.extraScreen || lbl(t, 41, 20.6, fg, fitSize(t) - 0.5)}` +
       `<rect class="cu" x="43.2" y="24.8" width="3" height="1.1" fill="${fg}"/>` +
       '<path d="M31.2 29.6h19.6l3.2 6H28z" fill="#eef1f6" stroke="#c9d1dd" stroke-width=".8" stroke-linejoin="round"/>' +
-      (oneHand
-        ? ''
-        : `<g class="h1"><ellipse cx="35.4" cy="31.4" rx="2.6" ry="2" fill="${f.to}" stroke="#fff" stroke-width=".9"/></g>`) +
-      `<g class="h2"><ellipse cx="45.8" cy="31.4" rx="2.6" ry="2" fill="${f.to}" stroke="#fff" stroke-width=".9"/></g></g>`,
+      (oneHand ? '' : `<g class="h1">${mittenSvg(35.2, 31.4, 2.75, -1)}</g>`) +
+      `<g class="h2">${mittenSvg(45.8, 31.4, 2.75, 1)}</g></g>`,
   }
 }
 
@@ -239,18 +254,23 @@ export function load(f: Persona, t: string, w = 28, opts: LoadOpts = {}): RigAct
   const bg = opts.bg || '#fff'
   const fg = opts.fg || f.to
   const bd = opts.bd || f.to
+  const look = LOOKS[f.figure]
+  const armCol = look.gradient ? look.gradient[1] : look.body
+  const lx = 20 - w / 2 - 0.8
+  const rx = 20 + w / 2 + 0.8
   return {
     css:
       (opts.hover ? ARMS.out : '.r-la,.r-ra{display:none}') +
       (opts.hover ? A('.ld', '50%{transform:translateY(-1.8px)}', 1.4) : ''),
     held:
       `<g class="ld" transform="translate(0 ${floatY})">` +
-      `<rect x="${20 - w / 2}" y="-13" width="${w}" height="10" rx="2.4" fill="${bg}" stroke="${bd}" stroke-width="1.1"/>` +
-      `${opts.inner || lbl(t, 20, -7.8, fg, fitSize(t) - 0.4)}` +
       (opts.hover
         ? ''
-        : `<circle cx="${20 - w / 2 - 2}" cy="-6" r="3.4" fill="${f.to}" stroke="#fff" stroke-width="1.2"/>` +
-          `<circle cx="${20 + w / 2 + 2}" cy="-6" r="3.4" fill="${f.to}" stroke="#fff" stroke-width="1.2"/>`) +
+        : `<path d="M8.5 23.5Q1 11 ${lx} -4.5" fill="none" stroke="${armCol}" stroke-width="4.6" stroke-linecap="round"/>` +
+          `<path d="M31.5 23.5Q39 11 ${rx} -4.5" fill="none" stroke="${armCol}" stroke-width="4.6" stroke-linecap="round"/>`) +
+      `<rect x="${20 - w / 2}" y="-13" width="${w}" height="10.4" rx="2.6" fill="${bg}" stroke="${bd}" stroke-width="1.1"/>` +
+      `${opts.inner || lbl(t, 20, -7.8, fg, fitSize(t) - 0.4)}` +
+      (opts.hover ? '' : mittenSvg(lx, -5.2, 3.2, -1) + mittenSvg(rx, -5.2, 3.2, 1)) +
       '</g>',
   }
 }
@@ -336,4 +356,8 @@ export const lyingDown = (deg = -80) =>
   '.r-shadow{transform:scale(1.2,1)}'
 
 export const hammockHooks = (c: string) =>
-  `<g class="hm" stroke="${c}" stroke-width="1" stroke-linecap="round" opacity=".65"><path d="M-7 -11L4 6M47 -11 36 6"/><circle cx="-7" cy="-11" r="1.4" fill="${c}"/><circle cx="47" cy="-11" r="1.4" fill="${c}"/></g>`
+  `<g class="hm" stroke="${c}" stroke-linecap="round">` +
+  `<path d="M-12 -10L0 26M52 -10L40 26" stroke-width="1.1" opacity=".55"/>` +
+  `<path d="M0 26Q20 46 40 26Q20 40 0 26Z" fill="${c}" fill-opacity=".22" stroke-width="1.3" opacity=".8"/>` +
+  `<circle cx="-12" cy="-10" r="1.5" fill="${c}" opacity=".7"/>` +
+  `<circle cx="52" cy="-10" r="1.5" fill="${c}" opacity=".7"/></g>`

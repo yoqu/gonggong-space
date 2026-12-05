@@ -134,6 +134,15 @@ describe('bot characters', () => {
     expect(svgOf('agent-claude', 'hop')).toContain('.r-spin{animation:')
     expect(svgOf('role-steps', 'error')).not.toBe(svgOf('role-steps', 'idle'))
     expect(svgOf('role-sentry', 'sleep')).toContain('ellipse')
+    // No dead 1.0 rig selectors leak into IP 2.0 scenes, and type/carry render IP 2.0 white mittens.
+    for (const k of ['agent-claude', 'agent-codex', 'agent-pi', 'role-sentry', 'role-hammock'] as const) {
+      for (const a of MASCOT_SCENES) {
+        const s = svgOf(k, a)
+        expect(s, `${k}:${a}`).not.toMatch(/\.spark\b|\.cur\b|\.dot\b/)
+      }
+      expect(svgOf(k, 'type'), `${k}:type`).toContain('fill="#fff"')
+      expect(svgOf(k, 'carry'), `${k}:carry`).toContain('fill="#fff"')
+    }
   })
 })
 

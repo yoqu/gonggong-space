@@ -644,19 +644,25 @@ void main() {
     metallic = 0.0;
     roughness = 0.70;
   } else if (uMatType == 18) {
-    // Pop Mart / Teenage Engineering Soft-Touch Satin Vinyl
+    // IP 2.0 Matte Soft-Gummy Vinyl: zero greasy plastic glare, velvety wrap diffuse, crisp dark-shell rim
     float stipple = hash21(floor(vLocalPos.xy * 180.0 + vLocalPos.z * 115.0)) - 0.5;
-    metallic = 0.03;
-    // Soft-touch PVC: satin micro-texture, faint mold-line low-freq variation, slight subsurface wrap
+    metallic = 0.01;
+    // Soft-touch matte gumdrop: micro-grain + subtle molding softness + generous subsurface wrap
     float pvc = vnoise(vLocalPos.xy * 14.0 + vLocalPos.z * 9.0);
-    roughness = clamp(0.42 + stipple * 0.06 + (pvc - 0.5) * 0.08, 0.32, 0.55);
+    roughness = clamp(0.52 + stipple * 0.05 + (pvc - 0.5) * 0.06, 0.44, 0.62);
     albedo *= 0.97 + pvc * 0.05;
-    wrapDiffuse = 0.18;
-    subsurface = 1.0;
-    // Factory satin coat over the paint, and the faint orange peel of a rotocast part.
-    clearcoat = 0.12;
+    wrapDiffuse = 0.24;
+    subsurface = 1.05;
+    // Velvety Charlie sheen replaces harsh glossy clearcoat glare on matte figurines
+    clearcoat = 0.025;
+    clothSheen = 0.28;
     vec3 peel = vec3(vnoise(vLocalPos.xy * 520.0), vnoise(vLocalPos.yz * 520.0 + 3.1), vnoise(vLocalPos.zx * 520.0 + 7.7)) - 0.5;
-    N = normalize(N + peel * 0.03);
+    N = normalize(N + peel * 0.022);
+    // Subtle grazing edge lift for dark shells so dark-bodied roles stay readable day and night
+    float shellLuma = dot(albedo, vec3(0.299, 0.587, 0.114));
+    float darkShell = 1.0 - smoothstep(0.03, 0.20, shellLuma);
+    float fresRim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    emissive += mix(vec3(0.10, 0.13, 0.18), vec3(0.16, 0.22, 0.34), uNight) * darkShell * fresRim * 0.42;
   } else if (uMatType == 19) {
     // High-Gloss Clearcoat Porcelain Glaze (Dual-Lobe Specular + Crisp Studio Softbox Reflection)
     metallic = 0.02;

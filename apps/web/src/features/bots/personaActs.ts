@@ -44,20 +44,19 @@ import { ARMS, bubble, ink, lbl } from './rigPrimitives'
 
 export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
   hammock: {
-    idle: (f, T) => M(pendulum(5, 3 * T), ARMS.behind, { held: hammockHooks(f.from), face: 'closed' }),
+    idle: (f, T) => M(pendulum(5, 3 * T), ARMS.behind, { back: hammockHooks(f.from), face: 'closed' }),
     wave: (_f, T) =>
       M(
         pendulum(3, 3 * T),
-        arms(-42, 42),
-        armKeys(
-          'ra',
-          '0%,30%{transform:rotate(42deg)}55%,70%{transform:rotate(-70deg)}100%{transform:rotate(42deg)}',
-          3 * T,
-        ),
+        arms(-42, -64),
+        armKeys('ra', '0%,100%{transform:rotate(-56deg)}50%{transform:rotate(-76deg)}', 1.4 * T),
         { face: 'happy' },
       ),
     think: (f, T, opts) =>
-      M(tilt(-4, 4 * T), arms(-42, -58), bub(f, W(f, 'think', opts)), { face: 'closed', own: true }),
+      M(tilt(-4, 4 * T), arms(-42, -58), bub(f, W(f, 'think', opts)), '.ip2-w-thought{opacity:.2}', {
+        face: 'closed',
+        own: true,
+      }),
     ask: (f, T, opts) => M(tilt(10, 3 * T, '35%,80%'), arms(-42, -48), bub(f, W(f, 'ask', opts))),
     raise: (f, T, opts) => M(raiseSign(f, W(f, 'raise', opts), 1.2 * T), breathe(3 * T), { face: 'happy' }),
     wait: (f, T) =>
@@ -73,7 +72,7 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
           `;animation-delay:-${0.9 * T}s`,
         ),
         {
-          held: hammockHooks(f.from),
+          back: hammockHooks(f.from),
           front: `<circle class="fx-o" cx="44" cy="14" r="1.8" fill="none" stroke="${f.from}" stroke-width=".9"/>`,
           css: rise('.fx-o', 2.4 * T, -10),
           face: 'closed',
@@ -96,15 +95,9 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
         { face: 'x' },
       ),
     sleep: (f, T) =>
-      M(
-        pendulum(4, 4 * T),
-        ARMS.behind,
-        {
-          held: `${hammockHooks(f.from)}<rect x="13" y="18" width="14" height="5" rx="2.5" fill="#fff" opacity=".4"/>`,
-        },
-        zzz(f.to),
-        { face: 'closed' },
-      ),
+      M(pendulum(4, 4 * T), ARMS.behind, { back: hammockHooks(f.from) }, zzz(f.to, 'Z', 3.4, 2), {
+        face: 'closed',
+      }),
   },
   braces: {
     idle: (_f, T) =>
@@ -114,15 +107,11 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
       ),
     wave: (_f, T) =>
       M(
-        arms(-42, 42),
-        armKeys(
-          'ra',
-          '0%,60%{transform:rotate(42deg)}66%{transform:rotate(-65deg)}72%{transform:rotate(-80deg)}80%,100%{transform:rotate(42deg)}',
-          1.6 * T,
-          'linear',
-        ),
+        arms(-42, -66),
+        armKeys('ra', '0%,100%{transform:rotate(-58deg)}50%{transform:rotate(-80deg)}', 0.9 * T, 'linear'),
       ),
-    think: (f, _T, opts) => M(ARMS.cross, bub(f, W(f, 'think', opts))),
+    think: (f, _T, opts) =>
+      M(ARMS.cross, '.ip2-w-braces{transform:scaleX(.92)}', bub(f, W(f, 'think', opts))),
     ask: (f, _T, opts) => M(ARMS.cross, S('.r-lean', 'rotate(7deg)'), bub(f, W(f, 'ask', opts))),
     raise: (f, _T, opts) =>
       M(
@@ -136,14 +125,26 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
         footTap('lf', 0.24),
         steam(1.2),
       ),
-    type: (f, _T, opts) => M(laptop(f, W(f, 'type', opts), 0.09, 'linear'), steam(1.1)),
+    type: (f, _T, opts) =>
+      M(
+        laptop(f, W(f, 'type', opts), 0.09, 'linear'),
+        '.ip2-w-braces{animation-duration:.45s!important}',
+        steam(1.1),
+      ),
     carry: (f, T, opts) => carry(f, T, W(f, 'carry', opts), 26),
     run: (f, T) => run(f, T * 0.8),
     done: (f) => M(HOPS.curt(f), { face: 'open' }),
     error: (f, _T, opts) =>
-      M(arms(50, -50), shake(2, 0.5), steam(0.6), bang(W(f, 'error', opts), '#ff453a', 0.6), { face: 'x' }),
+      M(
+        arms(50, -50),
+        shake(2, 0.5),
+        '.ip2-w-braces{animation-duration:.3s!important}',
+        steam(0.6),
+        bang(W(f, 'error', opts), '#ff453a', 0.6),
+        { face: 'x' },
+      ),
     sleep: (f) =>
-      M(lyingDown(-14), S('.r-body', 'translateY(6px) scale(1.08,.76)'), arms(-25, 25), zzz(ink(f), 'Z', 4)),
+      M(lyingDown(-14), S('.r-body', 'translateY(3px) scale(1.05,.9)'), arms(-25, 25), zzz(ink(f), 'Z', 4)),
   },
   focus: {
     idle: (f) =>
@@ -510,20 +511,9 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
     sleep: (f) => M(ARMS.hug, hourglass(f.to, 99), breathe(4), zzz(f.to), { face: 'closed' }),
   },
   sentry: {
-    idle: () =>
-      M(arms(-42, 42), sway(5, 3), {
-        held: '<circle class="an" cx="20" cy="-3" r="1.6" fill="#ff453a"/>',
-        css: A('.an', '50%{opacity:.2}', 1, 'steps(1)'),
-      }),
+    idle: () => M(arms(-42, 42), sway(5, 3), '.ip2-w-beacon{animation-duration:1.1s!important}'),
     wave: () =>
-      M(
-        arms(-42, 42),
-        armKeys(
-          'ra',
-          '0%,20%{transform:rotate(42deg)}35%,80%{transform:rotate(-68deg)}100%{transform:rotate(42deg)}',
-          2,
-        ),
-      ),
+      M(arms(-42, -68), armKeys('ra', '0%,100%{transform:rotate(-66deg)}50%{transform:rotate(-76deg)}', 1.4)),
     think: (f) =>
       M(arms(-42, 42), {
         front: `<g>${bubble(f.to, '')}<circle cx="42.25" cy="-7.6" r="4" fill="none" stroke="${f.to}" stroke-width=".6"/><path class="sw2" d="M42.25 -7.6l0 -4" stroke="${f.to}" stroke-width="1.2"/></g>`,
@@ -538,11 +528,7 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
           held: `<g class="sg"><path d="M39 2v14" stroke="${ink(f)}" stroke-width="1.4"/><path d="M39 -14l6.8 2.6v4.4c0 3.8-2.9 6.2-6.8 7.5-3.9-1.3-6.8-3.7-6.8-7.5v-4.4z" fill="#fff" stroke="${f.to}" stroke-width="1.1"/><path d="M39 -10.8v4.6M39 -4.2v.2" stroke="#ff9f0a" stroke-width="1.5" stroke-linecap="round"/></g>`,
         },
       ),
-    wait: () =>
-      M(arms(-45, 45), {
-        held: '<circle class="an" cx="20" cy="-3" r="1.6" fill="#ff453a"/>',
-        css: A('.an', '50%{opacity:.2}', 2, 'steps(1)'),
-      }),
+    wait: () => M(arms(-45, 45), '.ip2-w-beacon{animation-duration:2s!important}'),
     type: (f, _T, opts) =>
       M(
         laptop(f, W(f, 'type', opts), 0.22, 'ease-in-out', {
@@ -555,23 +541,29 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
     run: (f, T) => run(f, T),
     done: (f) => M(HOPS.salute(f), { face: 'happy' }),
     error: () =>
-      M(shake(1.2, 0.5), arms(36, -36), {
-        held: '<g class="sr"><rect x="16" y="-8" width="8" height="6" rx="3" fill="#ff453a"/><path d="M20 -5l-14-6M20 -5l14-6" stroke="#ff453a" stroke-width="2" opacity=".5"/></g>',
-        css: `.sr path{transform-origin:20px -5px}${A('.sr path', 'to{transform:rotate(360deg)}', 0.6, 'linear')}`,
+      M(shake(1.2, 0.5), arms(36, -36), '.ip2-w-beacon{animation-duration:.35s!important}', {
+        back: '<g class="sr"><path d="M20 1.2l-13-5M20 1.2l13-5" stroke="#ff453a" stroke-width="2" stroke-linecap="round" opacity=".55"/></g>',
+        css: `.sr{transform-origin:20px 1.2px}${A('.sr', 'to{transform:rotate(360deg)}', 0.7, 'linear')}`,
         face: 'x',
       }),
     sleep: (f) => M(arms(-45, 45), breathe(4), zzz(ink(f), 'z'), { face: 'wink' }),
   },
   spring: {
     idle: (f) =>
-      M(hops(2, 0.6), arms(24, -24), {
-        back: `<path d="M15 50l10-1.5-10-1.5 10-1.5-10-1.5" stroke="${f.from}" stroke-width="1.2" fill="none"/>`,
-      }),
+      M(
+        hops(2.2, 0.65),
+        arms(24, -24),
+        `.ip2-w-coil{transform-box:fill-box;transform-origin:center}${A('.ip2-w-coil', '0%,100%{transform:scaleY(.84)}45%{transform:scaleY(1.16)}', 0.65)}`,
+        {
+          back: `<path d="M15 47l10-1.1-10-1.1 10-1.1" stroke="${f.from}" stroke-width="1.2" fill="none" stroke-linecap="round" opacity=".7"/>`,
+        },
+      ),
     wave: () =>
       M(
-        A('.r-root', '0%,100%{transform:none}20%{transform:translateY(-6px)}40%{transform:none}', 1.4),
-        swing('ra', -35, -75, 0.25),
+        A('.r-root', '0%,100%{transform:none}25%{transform:translateY(-6px)}50%{transform:none}', 1.3),
+        swing('ra', -52, -78, 0.3),
         S('.r-la', 'rotate(24deg)'),
+        { face: 'happy' },
       ),
     think: (f, _T, opts) => M(hops(1, 1.2), arms(24, -56), bub(f, W(f, 'think', opts))),
     ask: (f, _T, opts) => M(hops(1.6, 0.8), tilt(-8, 1.6), arms(24, -46), bub(f, W(f, 'ask', opts))),
@@ -585,7 +577,7 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
       M(
         A(
           '.r-body',
-          '0%,10%{transform:none}25%,55%{transform:scale(1.32,.46)}70%{transform:scale(.9,1.15)}85%,100%{transform:none}',
+          '0%,10%{transform:none}25%,55%{transform:scale(1.28,.54)}70%{transform:scale(.92,1.14)}85%,100%{transform:none}',
           2,
         ),
         arms(48, -48),
@@ -605,8 +597,20 @@ export const PERSONA_SPEC: Record<string, Record<MascotAction, ActFn>> = {
       ),
   },
   compass: {
-    idle: () => M(sway(4, 2.4), arms(-42, 42)),
-    wave: () => M(sway(2, 2.4), arms(-42, 42), swing('ra', -42, -74, 0.5)),
+    idle: () =>
+      M(
+        sway(4, 2.4),
+        arms(-42, 42),
+        `.ip2-w-needle{transform-box:fill-box;transform-origin:center}${A('.ip2-w-needle', '0%,50%,100%{transform:rotate(0)}25%{transform:rotate(4deg)}75%{transform:rotate(-4deg)}', 2.4)}`,
+      ),
+    wave: () =>
+      M(
+        sway(3, 2.4),
+        arms(-42, -64),
+        swing('ra', -52, -76, 0.5),
+        `.ip2-w-needle{transform-box:fill-box;transform-origin:center}${A('.ip2-w-needle', '0%,50%,100%{transform:rotate(0)}25%{transform:rotate(3deg)}75%{transform:rotate(-3deg)}', 2.4)}`,
+        { face: 'happy' },
+      ),
     think: (f, _T, opts) =>
       M(arms(-42, -56), bub(f, W(f, 'think', opts)), {
         css: `${A('.fx-c', '0%{transform:rotate(-30deg)}60%,100%{transform:rotate(0)}', 2)}.fx-c{transform-box:fill-box;transform-origin:center}`,

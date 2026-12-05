@@ -8,13 +8,16 @@
 }
 .ui-mascot__fig {
   transform-origin: 60px 108px;
-  transition: transform 0.3s ease;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ui-mascot__bob {
+  transform-origin: 60px 102px;
 }
 .ui-mascot__la,
 .ui-mascot__ra,
 .ui-mascot__lf,
 .ui-mascot__rf {
-  transition: transform 0.25s ease;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .ui-mascot__shadow {
   fill: color-mix(in srgb, var(--label) 10%, transparent);
@@ -106,12 +109,21 @@
 .ui-mascot[data-action="idle"] .ui-mascot__bob {
   animation: ui-mascot-breathe 2.4s ease-in-out infinite;
 }
+.ui-mascot[data-action="idle"] .ui-mascot__shadow {
+  animation: ui-mascot-sh-breathe 2.4s ease-in-out infinite;
+}
 
+.ui-mascot[data-action="wave"] .ui-mascot__fig {
+  animation: ui-mascot-wave-lean 1s ease-in-out infinite;
+}
 .ui-mascot[data-action="wave"] .ui-mascot__bob {
-  animation: ui-mascot-breathe 1.6s ease-in-out infinite;
+  animation: ui-mascot-breathe 1.5s ease-in-out infinite;
 }
 .ui-mascot[data-action="wave"] .ui-mascot__ra {
   animation: ui-mascot-hi 0.5s ease-in-out infinite alternate;
+}
+.ui-mascot[data-action="wave"] .ui-mascot__dot {
+  animation: ui-mascot-float 1.2s ease-in-out -0.25s infinite;
 }
 
 .ui-mascot[data-action="think"] .ui-mascot__fig {
@@ -424,23 +436,58 @@
   }
 }
 @keyframes ui-mascot-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
   50% {
-    transform: translateY(-2px);
+    transform: translateY(-2.8px) scale(1.04);
   }
 }
 @keyframes ui-mascot-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.025, 0.975);
+  }
   50% {
-    transform: translateY(1.6px);
+    transform: translateY(-1.8px) scale(0.985, 1.028);
+  }
+}
+@keyframes ui-mascot-sh-breathe {
+  0%,
+  100% {
+    transform: scale(1.03);
+  }
+  50% {
+    transform: scale(0.94);
+    opacity: 0.82;
+  }
+}
+@keyframes ui-mascot-wave-lean {
+  0%,
+  100% {
+    transform: rotate(-3deg);
+  }
+  50% {
+    transform: rotate(3.5deg);
   }
 }
 @keyframes ui-mascot-hop {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.05, 0.94);
+  }
   50% {
-    transform: translateY(-1.75px);
+    transform: translateY(-2.8px) scale(0.96, 1.05);
   }
 }
 @keyframes ui-mascot-heavy {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.01, 0.99);
+  }
   50% {
-    transform: translateY(2.5px);
+    transform: translateY(2.6px) scale(1.07, 0.92);
   }
 }
 @keyframes ui-mascot-swing {
@@ -541,15 +588,23 @@
 }
 @keyframes ui-mascot-jump {
   0%,
-  72%,
   100% {
-    transform: translateY(0);
+    transform: translateY(0) scale(1, 1);
   }
   12% {
-    transform: translateY(2px);
+    transform: translateY(1.8px) scale(1.12, 0.86);
   }
-  42% {
-    transform: translateY(-18px);
+  28% {
+    transform: translateY(-11px) scale(0.92, 1.1);
+  }
+  44% {
+    transform: translateY(-19px) scale(0.97, 1.04);
+  }
+  68% {
+    transform: translateY(1.2px) scale(1.1, 0.89);
+  }
+  80% {
+    transform: translateY(-0.8px) scale(0.98, 1.02);
   }
 }
 @keyframes ui-mascot-shrink {

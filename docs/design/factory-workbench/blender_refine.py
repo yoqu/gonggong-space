@@ -76,14 +76,14 @@ def agent_body_hex(from_hex, to_hex):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# IP 2.0 Gumdrop Geometry Math (exact match to figure.ts bezier silhouette)
+# IP 2.0 Gumdrop Geometry Math (exact 1.03x chubby match to 2D figure.ts silhouette)
 # ─────────────────────────────────────────────────────────────────────────────
 
-BODY_W = 0.78  # Horizontal diameter (X)
-BODY_H = 0.875  # Body height (Y)
-BODY_D = 0.62  # Front-to-back depth (Z)
-BASE_Y = 0.088  # Gumdrop bottom sits cleanly over the white oval feet (Y = 0..0.13)
-TOP_Y = BASE_Y + BODY_H  # 0.963
+BODY_W = 0.81  # Horizontal diameter (X)
+BODY_H = 0.835  # Body height (Y) — matches 2D 1.02x chubby gumdrop ratio
+BODY_D = 0.66  # Front-to-back depth (Z) — plush collectible depth
+BASE_Y = 0.098  # Gumdrop bottom sits cleanly over plump white oval feet (Y = 0..0.145)
+TOP_Y = BASE_Y + BODY_H  # 0.933
 DEPTH_RATIO = BODY_D / BODY_W
 
 
@@ -826,9 +826,9 @@ class FigurineBuilder:
     def add_gumdrop_body(self, body_rgb, gradient_hex=None):
         """
         Exact IP 2.0 matte gumdrop body lathed from figure.ts bezier silhouette.
-        Supports seamless multi-band vertical gradient (used by CodeBuddy).
+        Supports seamless 13-band vertical gradient (used by CodeBuddy).
         """
-        segs = 32
+        segs = 40
         prof = GUMDROP_PROFILE
         mesh = bpy.data.meshes.new(self._next_name("gumdrop"))
         bm = bmesh.new()
@@ -854,10 +854,9 @@ class FigurineBuilder:
         if gradient_hex is not None:
             c_top = hex_rgb(gradient_hex[0])
             c_bot = hex_rgb(gradient_hex[1])
-            n_bands = 9
+            n_bands = 13
             band_mats = []
             for b_idx in range(n_bands):
-                # In figure.ts: gradient stop 0.3 (top) -> 1.0 (bottom), y_norm=1 at top, 0 at bottom
                 f_down = b_idx / float(n_bands - 1)
                 c = mix_rgb(c_top, c_bot, f_down)
                 band_mats.append(self.mats.get("Vinyl", f"{self.key}_grad_{b_idx}", c))
@@ -865,7 +864,6 @@ class FigurineBuilder:
                 mesh.materials.append(m)
 
             def mat_idx_for_yn(yn):
-                # y_norm=1 is top (0.0 down), y_norm=0 is bottom (1.0 down); stop starts at 0.30 down (yn=0.70)
                 down = 1.0 - yn
                 t = max(0.0, min(1.0, (down - 0.25) / 0.75))
                 return min(n_bands - 1, int(round(t * (n_bands - 1))))
@@ -911,45 +909,45 @@ class FigurineBuilder:
         return obj
 
     def add_ip2_feet(self):
-        """Two plump matte white oval rounded feet flush at Y = 0, overlapping into gumdrop base."""
+        """Two plump pillowed matte white oval feet flush at Y = 0, overlapping cleanly into gumdrop base."""
         m_white = self.mats.get("Vinyl", "white_foot", COL_WHITE)
-        foot_x = 0.165
-        foot_y = 0.062
-        foot_z = 0.048
-        self.set_pivot("Leg_L", -foot_x, 0.14, 0.02)
-        self.set_pivot("Leg_R", foot_x, 0.14, 0.02)
+        foot_x = 0.172
+        foot_y = 0.068
+        foot_z = 0.056
+        self.set_pivot("Leg_L", -foot_x, 0.148, 0.02)
+        self.set_pivot("Leg_R", foot_x, 0.148, 0.02)
         for grp, sign in (("Leg_L", -1), ("Leg_R", 1)):
             fx = sign * foot_x
-            # Smooth squashed oval foot
-            self.sphere(grp, (fx, foot_y, foot_z), (0.235, 0.124, 0.275), m_white, subdivisions=2, subsurf=1)
-            # Subtle white ankle bridge tucked cleanly into gumdrop bottom so walking/swinging never gaps
-            self.cyl(grp, (fx, 0.105, 0.02), 0.115, 0.095, 0.115, m_white, segs=14, bevel=0.008)
+            # Fuller rounded oval foot matching 2D IP 2.0 proportions
+            self.sphere(grp, (fx, foot_y, foot_z), (0.268, 0.138, 0.305), m_white, subdivisions=2, subsurf=1)
+            # Smooth white ankle bridge tucked cleanly into gumdrop bottom so walking/swinging never gaps
+            self.cyl(grp, (fx, 0.115, 0.022), 0.125, 0.105, 0.125, m_white, segs=16, bevel=0.008)
 
     def add_ip2_arms(self, arm_rgb):
-        """Stubby matte body-colored arms + plump white mitten gloves with thumbs."""
+        """Natural gently-angled matte body-colored stubby arms + plump pillowed white mittens with seamless thumbs."""
         m_arm = self.mats.get("Vinyl", f"{self.key}_arm", arm_rgb)
         m_glove = self.mats.get("Vinyl", "white_glove", COL_WHITE)
-        sh_y = BASE_Y + 0.44 * BODY_H  # ~0.466
-        sh_x = 0.345
-        self.set_pivot("Arm_L", -sh_x, sh_y, 0.01)
-        self.set_pivot("Arm_R", sh_x, sh_y, 0.01)
+        sh_y = BASE_Y + 0.45 * BODY_H
+        sh_x = 0.355
+        self.set_pivot("Arm_L", -sh_x, sh_y, 0.02)
+        self.set_pivot("Arm_R", sh_x, sh_y, 0.02)
         for grp, sign in (("Arm_L", -1), ("Arm_R", 1)):
-            # Stubby curved arm tube embedded solidly inside body flank out to wrist
+            # Natural downward-forward stubby arm curve (eliminates stiff sideways T-pose)
             pts = [
-                (sign * 0.27, sh_y + 0.01, 0.00, 0.066),
-                (sign * 0.37, sh_y - 0.03, 0.015, 0.065),
-                (sign * 0.45, sh_y - 0.11, 0.045, 0.062),
-                (sign * 0.48, sh_y - 0.15, 0.060, 0.056),
+                (sign * 0.28, sh_y + 0.015, 0.005, 0.072),
+                (sign * 0.38, sh_y - 0.035, 0.028, 0.070),
+                (sign * 0.445, sh_y - 0.115, 0.062, 0.066),
+                (sign * 0.468, sh_y - 0.155, 0.082, 0.060),
             ]
-            self.curve_tube(grp, pts, m_arm, bevel_res=3, res_u=5)
-            # Plump white mitten glove
-            gx, gy, gz = sign * 0.495, sh_y - 0.185, 0.072
-            self.sphere(grp, (gx, gy, gz), (0.165, 0.165, 0.152), m_glove, subdivisions=2, subsurf=0)
-            # Cute inner-top-front thumb nub
+            self.curve_tube(grp, pts, m_arm, bevel_res=3, res_u=6)
+            # Plump pillowed white mitten glove
+            gx, gy, gz = sign * 0.478, sh_y - 0.192, 0.098
+            self.sphere(grp, (gx, gy, gz), (0.192, 0.190, 0.178), m_glove, subdivisions=2, subsurf=1)
+            # Snug inner-top-front thumb nub blended smoothly into mitten palm
             self.sphere(
                 grp,
-                (gx - sign * 0.062, gy + 0.038, gz + 0.038),
-                (0.074, 0.078, 0.072),
+                (gx - sign * 0.066, gy + 0.044, gz + 0.044),
+                (0.088, 0.092, 0.084),
                 m_glove,
                 subdivisions=2,
                 subsurf=0,
@@ -1057,73 +1055,84 @@ class FigurineBuilder:
 
         ey = BASE_Y + 0.72 * BODY_H
         ex = 0.148 * BODY_W
-        eye_d = 0.088 * BODY_W  # ~0.068m crisp readable dot eyes
+        eye_w = 0.092 * BODY_W  # Cute vertically-oval expressive eyes matching Round 1 2D
+        eye_h = 0.105 * BODY_W
+        m_catch = self.mats.get("Vinyl", "eye_catchlight", COL_WHITE)
 
         # Cheeks (alpha-premixed matte vinyl blush)
         if look.get("cheeks"):
-            blush_rgb = mix_rgb(body_rgb, COL_BLUSH_TINT, 0.55)
+            blush_rgb = mix_rgb(body_rgb, COL_BLUSH_TINT, 0.56)
             m_blush = self.mats.get("Vinyl", f"{self.key}_blush", blush_rgb)
-            chy = BASE_Y + 0.655 * BODY_H
-            chx = 0.255 * BODY_W
+            chy = BASE_Y + 0.65 * BODY_H
+            chx = 0.258 * BODY_W
             for s in (-1, 1):
                 z_s = gumdrop_front_z(s * chx, chy) + z_lift
-                # Slight yaw following gumdrop curvature
                 yaw = -s * 0.42
                 self.sphere(
                     "Body",
                     (s * chx, chy, z_s + 0.002),
-                    (0.095 * BODY_W, 0.062 * BODY_W, 0.022),
+                    (0.108 * BODY_W, 0.070 * BODY_W, 0.024),
                     m_blush,
                     rot=(0.0, yaw, 0.0),
                     subdivisions=2,
                 )
 
-        # Dot eyes seated slightly into front surface
+        # Vertically-oval expressive eyes with subtle matte catch-dot on dark ink eyes
         for s in (-1, 1):
             z_s = gumdrop_front_z(s * ex, ey) + z_lift
             yaw = -s * 0.22
             self.sphere(
                 "Body",
-                (s * ex, ey, z_s + 0.004),
-                (eye_d, eye_d * 1.04, 0.036),
+                (s * ex, ey, z_s + 0.005),
+                (eye_w, eye_h, 0.042),
                 m_ink,
                 rot=(0.0, yaw, 0.0),
                 subdivisions=2,
             )
+            if not is_light_ink:
+                cx_dot = s * ex - eye_w * 0.20
+                cy_dot = ey + eye_h * 0.22
+                self.sphere(
+                    "Body",
+                    (cx_dot, cy_dot, z_s + 0.021),
+                    (eye_w * 0.28, eye_w * 0.28, 0.018),
+                    m_catch,
+                    rot=(0.0, yaw, 0.0),
+                    subdivisions=1,
+                )
 
         # Brows (stern or worry)
         brow = look.get("brow")
         if brow:
             k = 1.0 if brow == "stern" else -1.0
-            r = 0.044 * BODY_W
+            r = 0.046 * BODY_W
             for s in (-1, 1):
-                x0 = s * (ex + r * 1.45)
-                y0 = ey + r * (1.85 + 0.45 * k)
-                x1 = s * (ex - r * 0.75)
-                y1 = ey + r * (1.85 - 0.45 * k)
+                x0 = s * (ex + r * 1.48)
+                y0 = ey + r * (1.88 + 0.44 * k)
+                x1 = s * (ex - r * 0.72)
+                y1 = ey + r * (1.88 - 0.44 * k)
                 xm, ym = (x0 + x1) * 0.5, (y0 + y1) * 0.5
                 pts = [
-                    (x0, y0, gumdrop_front_z(x0, y0) + z_lift + 0.006, 0.0115),
-                    (xm, ym, gumdrop_front_z(xm, ym) + z_lift + 0.008, 0.0115),
-                    (x1, y1, gumdrop_front_z(x1, y1) + z_lift + 0.006, 0.0115),
+                    (x0, y0, gumdrop_front_z(x0, y0) + z_lift + 0.007, 0.013),
+                    (xm, ym, gumdrop_front_z(xm, ym) + z_lift + 0.009, 0.013),
+                    (x1, y1, gumdrop_front_z(x1, y1) + z_lift + 0.007, 0.013),
                 ]
                 self.curve_tube("Body", pts, m_ink, bevel_res=2, res_u=4)
 
         # Mouth
-        my = BASE_Y + 0.635 * BODY_H
+        my = BASE_Y + 0.63 * BODY_H
         mouth = look.get("mouth")
         if mouth == "beak":
             m_beak = self.mats.get("Vinyl", "goose_beak", hex_rgb("#f5a524"))
             z_s = gumdrop_front_z(0.0, my) + z_lift
-            # Cute triangular 3D beak protruding slightly forward
             mesh = bpy.data.meshes.new(self._next_name("beak"))
             bm = bmesh.new()
-            hw = 0.068 * BODY_W
-            hh = 0.038 * BODY_W
-            v_l = bm.verts.new(pt(-hw, my + hh * 0.8, z_s - 0.010))
-            v_r = bm.verts.new(pt(hw, my + hh * 0.8, z_s - 0.010))
-            v_b = bm.verts.new(pt(0.0, my - hh * 1.1, z_s - 0.006))
-            v_tip = bm.verts.new(pt(0.0, my - hh * 0.1, z_s + 0.052))
+            hw = 0.072 * BODY_W
+            hh = 0.042 * BODY_W
+            v_l = bm.verts.new(pt(-hw, my + hh * 0.85, z_s - 0.010))
+            v_r = bm.verts.new(pt(hw, my + hh * 0.85, z_s - 0.010))
+            v_b = bm.verts.new(pt(0.0, my - hh * 1.15, z_s - 0.006))
+            v_tip = bm.verts.new(pt(0.0, my - hh * 0.1, z_s + 0.058))
             bm.faces.new((v_l, v_r, v_tip))
             bm.faces.new((v_r, v_b, v_tip))
             bm.faces.new((v_b, v_l, v_tip))
@@ -1134,26 +1143,26 @@ class FigurineBuilder:
             obj = bpy.data.objects.new(mesh.name, mesh)
             self._register("Body", obj, m_beak, smooth=True)
             bev = obj.modifiers.new(name="Bevel", type="BEVEL")
-            bev.width = 0.008
+            bev.width = 0.009
             bev.segments = 2
         elif mouth == "wavy":
             pts = []
             for i in range(9):
-                u = (i / 8.0) * 2.0 - 1.0  # -1..1
-                mx = u * 0.072 * BODY_W
-                my_i = my + math.sin(u * math.pi) * 0.016 * BODY_W
+                u = (i / 8.0) * 2.0 - 1.0
+                mx = u * 0.074 * BODY_W
+                my_i = my + math.sin(u * math.pi) * 0.017 * BODY_W
                 zs = gumdrop_front_z(mx, my_i) + z_lift
-                pts.append((mx, my_i, zs + 0.006, 0.0105))
+                pts.append((mx, my_i, zs + 0.007, 0.0125))
             self.curve_tube("Body", pts, m_ink, bevel_res=2, res_u=5)
         else:
-            # Gentle IP 2.0 smile arc embedded cleanly into surface or visor plate
+            # Crisp readable IP 2.0 smile arc embedded cleanly into surface or visor plate
             pts = []
             for i in range(7):
                 u = (i / 6.0) * 2.0 - 1.0
-                mx = u * 0.056 * BODY_W
-                my_i = my + (u * u - 0.5) * 0.028 * BODY_W
+                mx = u * 0.060 * BODY_W
+                my_i = my + (u * u - 0.5) * 0.032 * BODY_W
                 zs = gumdrop_front_z(mx, my_i) + z_lift
-                pts.append((mx, my_i, zs + 0.002, 0.0115))
+                pts.append((mx, my_i, zs + 0.004, 0.014))
             self.curve_tube("Body", pts, m_ink, bevel_res=2, res_u=5)
 
     def add_chest_mark(self, paths, y_norm=0.33, size_ratio=0.35):
@@ -1195,10 +1204,22 @@ class FigurineBuilder:
         W, H = BODY_W, BODY_H
 
         if wear_key == "tuft":
-            m = self.mats.get("Vinyl", "claude_tuft", hex_rgb("#f7a23b"))
+            m = self.mats.get("Vinyl", "claude_tuft", hex_rgb("#f59a32"))
+            m_hi = self.mats.get("Vinyl", "claude_tuft_hi", hex_rgb("#ffbe62"))
             self.set_pivot("Accessory", 0.0, TOP_Y, 0.0)
-            for ox, oy, r in ((-0.095, 0.96, 0.072), (0.0, 1.03, 0.084), (0.095, 0.96, 0.072)):
-                self.sphere("Accessory", (ox * W, BASE_Y + oy * H, 0.01), (r * 2 * W, r * 2.1 * W, r * 1.9 * W), m, subdivisions=2)
+            # Three sculpted teardrop flame-curls rooted cleanly into crown
+            for ox, oy, tip_x, tip_y, r0 in (
+                (-0.075, 0.94, -0.145, 1.07, 0.048),
+                (0.0, 0.96, 0.0, 1.15, 0.058),
+                (0.075, 0.94, 0.145, 1.07, 0.048),
+            ):
+                pts = [
+                    (ox * W, BASE_Y + oy * H, 0.01, r0),
+                    ((ox + tip_x) * 0.5 * W, BASE_Y + (oy + tip_y) * 0.5 * H, 0.015, r0 * 0.78),
+                    (tip_x * W, BASE_Y + tip_y * H, 0.01, r0 * 0.24),
+                ]
+                self.curve_tube("Accessory", pts, m, bevel_res=3, res_u=5)
+            self.sphere("Accessory", (0.0, BASE_Y + 1.035 * H, 0.036), (0.085 * W, 0.095 * W, 0.052 * W), m_hi, subdivisions=2)
 
         elif wear_key == "earPods":
             m_out = self.mats.get("Vinyl", "codex_pod", hex_rgb("#cbc2ff"))
@@ -1216,12 +1237,12 @@ class FigurineBuilder:
             self.allow_float(self.sphere("Accessory", (cx, cy, cz), (0.098 * W, 0.098 * W, 0.098 * W), m, subdivisions=2))
 
         elif wear_key == "sparkles":
-            m = self.mats.get("Vinyl", "gemini_star", hex_rgb("#79a7ff"))
-            cx, cy, cz = 0.45 * W, BASE_Y + 1.03 * H, 0.05
+            m = self.mats.get("Emissive", "gemini_star", hex_rgb("#4f8aff"), emissive_srgb=hex_rgb("#8cb8ff"), emission_strength=0.95)
+            cx, cy, cz = 0.44 * W, BASE_Y + 1.03 * H, 0.05
             self.set_pivot("Accessory", cx, cy, cz)
-            self.allow_float(self.star4("Accessory", (cx, cy, cz), 0.25 * W, 0.25 * W, 0.065 * W, m, rot=(0, -0.18, 0)))
+            self.allow_float(self.star4("Accessory", (cx, cy, cz), 0.29 * W, 0.29 * W, 0.078 * W, m, rot=(0, -0.18, 0)))
             self.allow_float(
-                self.star4("Accessory", (0.58 * W, BASE_Y + 0.87 * H, 0.07), 0.138 * W, 0.138 * W, 0.042 * W, m, rot=(0, -0.18, 0))
+                self.star4("Accessory", (0.58 * W, BASE_Y + 0.87 * H, 0.07), 0.17 * W, 0.17 * W, 0.050 * W, m, rot=(0, -0.18, 0))
             )
 
         elif wear_key == "hood":
@@ -1320,44 +1341,58 @@ class FigurineBuilder:
         elif wear_key == "cube":
             m_w = self.mats.get("Vinyl", "pi_cube", COL_WHITE)
             m_eye = self.mats.get("Obsidian", "dark_eye", COL_INK)
-            cx, cy, cz = 0.54 * W, BASE_Y + 0.87 * H, 0.06
+            cx, cy, cz = 0.53 * W, BASE_Y + 0.87 * H, 0.06
             self.set_pivot("Accessory", cx, cy, cz)
-            sz = 0.19 * W
-            self.allow_float(self.box("Accessory", (cx, cy, cz), (sz, sz, sz), m_w, rot=(0.08, -0.22, -0.06), bevel=0.026, bevel_segs=3))
+            sz = 0.215 * W
+            self.allow_float(self.box("Accessory", (cx, cy, cz), (sz, sz, sz), m_w, rot=(0.08, -0.22, -0.06), bevel=0.032, bevel_segs=3))
             for s in (-1, 1):
                 self.allow_float(
                     self.sphere(
                         "Accessory",
-                        (cx + s * 0.032 * W, cy + 0.005, cz + sz * 0.48),
-                        (0.024 * W, 0.024 * W, 0.016 * W),
+                        (cx + s * 0.040 * W, cy + 0.014, cz + sz * 0.50),
+                        (0.036 * W, 0.038 * W, 0.022 * W),
                         m_eye,
                         subdivisions=1,
                     )
                 )
+            # Crisp curved smile on Pi's companion cube matching Round 1 2D
+            smile_pts = [
+                (cx - 0.032 * W, cy - 0.018, cz + sz * 0.50, 0.0095),
+                (cx, cy - 0.032, cz + sz * 0.52, 0.0095),
+                (cx + 0.032 * W, cy - 0.018, cz + sz * 0.50, 0.0095),
+            ]
+            self.allow_float(self.curve_tube("Accessory", smile_pts, m_eye, bevel_res=2, res_u=4))
 
         elif wear_key == "wave":
-            m_w = self.mats.get("Vinyl", "ds_wave", hex_rgb("#86c8ff"))
+            m_w = self.mats.get("Vinyl", "ds_wave", hex_rgb("#7fc3ff"))
+            m_foam = self.mats.get("Vinyl", "ds_foam", hex_rgb("#d5eeff"))
+            m_bub = self.mats.get("Emissive", "ds_bubble", hex_rgb("#7fc8ff"), emissive_srgb=hex_rgb("#bce4ff"), emission_strength=0.45)
             self.set_pivot("Accessory", 0.0, TOP_Y, 0.0)
-            # Sweeping curled wave crest along the crown
             pts = [
-                (-0.32 * W, BASE_Y + 0.90 * H, 0.02, 0.026),
-                (-0.14 * W, BASE_Y + 1.01 * H, 0.02, 0.052),
-                (0.08 * W, BASE_Y + 1.05 * H, 0.02, 0.062),
-                (0.26 * W, BASE_Y + 1.01 * H, 0.02, 0.048),
+                (-0.31 * W, BASE_Y + 0.90 * H, 0.02, 0.028),
+                (-0.13 * W, BASE_Y + 1.02 * H, 0.02, 0.056),
+                (0.09 * W, BASE_Y + 1.06 * H, 0.02, 0.064),
+                (0.27 * W, BASE_Y + 1.01 * H, 0.02, 0.048),
                 (0.35 * W, BASE_Y + 0.94 * H, 0.02, 0.024),
                 (0.22 * W, BASE_Y + 0.92 * H, 0.02, 0.018),
             ]
             self.curve_tube("Accessory", pts, m_w, bevel_res=3, res_u=6)
-            # Two floating water bubbles upper-right
-            self.allow_float(self.sphere("Accessory", (0.44 * W, BASE_Y + 1.05 * H, 0.04), (0.068 * W, 0.068 * W, 0.068 * W), m_w, subdivisions=2))
-            self.allow_float(self.sphere("Accessory", (0.54 * W, BASE_Y + 1.15 * H, 0.04), (0.092 * W, 0.092 * W, 0.092 * W), m_w, subdivisions=2))
+            foam_pts = [
+                (-0.18 * W, BASE_Y + 0.96 * H, 0.065, 0.016),
+                (0.02 * W, BASE_Y + 1.04 * H, 0.072, 0.022),
+                (0.20 * W, BASE_Y + 0.99 * H, 0.062, 0.015),
+            ]
+            self.curve_tube("Accessory", foam_pts, m_foam, bevel_res=2, res_u=5)
+            # Two crisp luminous sea-foam bubbles upper-right
+            self.allow_float(self.sphere("Accessory", (0.42 * W, BASE_Y + 1.04 * H, 0.04), (0.085 * W, 0.085 * W, 0.085 * W), m_bub, subdivisions=2))
+            self.allow_float(self.sphere("Accessory", (0.52 * W, BASE_Y + 1.15 * H, 0.04), (0.114 * W, 0.114 * W, 0.114 * W), m_bub, subdivisions=2))
 
         elif wear_key == "halo":
-            m = self.mats.get("Vinyl", "ag_halo", hex_rgb("#b9a8ff"))
+            m = self.mats.get("Emissive", "ag_halo", hex_rgb("#b9a8ff"), emissive_srgb=hex_rgb("#d6ccff"), emission_strength=0.72)
             cy = BASE_Y + 1.13 * H
             self.set_pivot("Accessory", 0.0, cy, 0.0)
             self.allow_float(
-                self.torus("Accessory", (0.0, cy, 0.0), 0.25 * W, 0.030 * W, m, rot=(0.06, 0.0, -0.22), maj_segs=28, min_segs=10)
+                self.torus("Accessory", (0.0, cy, 0.0), 0.26 * W, 0.032 * W, m, rot=(0.06, 0.0, -0.22), maj_segs=32, min_segs=12)
             )
 
         elif wear_key == "led":
@@ -1367,39 +1402,41 @@ class FigurineBuilder:
             self.sphere("Body", (lx, ly, zs + 0.002), (0.056 * W, 0.056 * W, 0.032 * W), m, subdivisions=2)
 
         elif wear_key == "crown":
-            m = self.mats.get("Vinyl", "qwen_crown", hex_rgb("#9cc8ff"))
-            base_y = BASE_Y + 0.955 * H
+            m = self.mats.get("Vinyl", "qwen_crown", hex_rgb("#95c4ff"))
+            m_pearl = self.mats.get("Vinyl", "qwen_pearl", hex_rgb("#dcebff"))
+            base_y = BASE_Y + 0.945 * H
             self.set_pivot("Accessory", 0.0, base_y + 0.05, 0.0)
-            # Smooth circular band seated cleanly into crown dome
-            self.torus("Accessory", (0.0, base_y, 0.0), 0.185 * W, 0.036 * W, m, maj_segs=24, min_segs=10)
-            # 5 sculpted crown spikes around the ring (front center tallest!)
+            # Plump circular band seated solidly into crown dome
+            self.torus("Accessory", (0.0, base_y, 0.0), 0.195 * W, 0.046 * W, m, maj_segs=28, min_segs=12)
+            # Chunky rounded 5-point royal crown peaks with pearl tips matching Round 1 2D
             peaks = [
-                (0.0, 0.19 * H, 0.088 * W),
-                (0.72, 0.145 * H, 0.072 * W),
-                (-0.72, 0.145 * H, 0.072 * W),
-                (2.15, 0.13 * H, 0.068 * W),
-                (-2.15, 0.13 * H, 0.068 * W),
+                (0.0, 0.175 * H, 0.125 * W),
+                (0.88, 0.140 * H, 0.105 * W),
+                (-0.88, 0.140 * H, 0.105 * W),
+                (2.25, 0.130 * H, 0.098 * W),
+                (-2.25, 0.130 * H, 0.098 * W),
             ]
             for ang, ph, bw in peaks:
-                px = math.sin(ang) * 0.185 * W
-                pz = math.cos(ang) * 0.185 * W
-                self.cone("Accessory", (px, base_y + ph * 0.5, pz), bw, ph, 0.018 * W, m, segs=12)
-                self.sphere("Accessory", (px, base_y + ph, pz), (0.028 * W, 0.028 * W, 0.028 * W), m, subdivisions=1)
+                px = math.sin(ang) * 0.19 * W
+                pz = math.cos(ang) * 0.19 * W
+                self.cone("Accessory", (px, base_y + ph * 0.48, pz), bw, ph, 0.038 * W, m, segs=14)
+                self.sphere("Accessory", (px, base_y + ph * 0.98, pz), (0.054 * W, 0.054 * W, 0.054 * W), m_pearl, subdivisions=2)
 
         elif wear_key == "moon":
-            m = self.mats.get("Vinyl", "kimi_moon", hex_rgb("#ffc93c"))
-            cx, cy, cz = 0.36 * W, BASE_Y + 1.03 * H, 0.04
+            m = self.mats.get("Emissive", "kimi_moon", hex_rgb("#ffc93c"), emissive_srgb=hex_rgb("#ffd66b"), emission_strength=0.45)
+            m_st = self.mats.get("Emissive", "kimi_star", hex_rgb("#ffe89e"), emission_strength=0.75)
+            cx, cy, cz = 0.35 * W, BASE_Y + 1.03 * H, 0.04
             self.set_pivot("Accessory", cx, cy, cz)
-            # Sculpted plump crescent moon from tapered curved tube
-            r = 0.105 * W
+            r = 0.11 * W
             pts = []
-            steps = 11
+            steps = 13
             for i in range(steps):
                 t = i / float(steps - 1)
-                ang = math.radians(55 + t * 230)  # wraps around left-bottom-right, opening upper-right
-                rad = 0.034 * W * math.sin(t * math.pi) ** 0.72 + 0.006 * W
+                ang = math.radians(55 + t * 230)
+                rad = 0.038 * W * math.sin(t * math.pi) ** 0.7 + 0.007 * W
                 pts.append((cx + math.cos(ang) * r, cy + math.sin(ang) * r, cz, rad))
-            self.allow_float(self.curve_tube("Accessory", pts, m, bevel_res=3, res_u=5))
+            self.allow_float(self.curve_tube("Accessory", pts, m, bevel_res=3, res_u=6))
+            self.allow_float(self.star4("Accessory", (cx + 0.08 * W, cy + 0.06 * W, cz + 0.02), 0.085 * W, 0.085 * W, 0.03 * W, m_st))
 
         elif wear_key == "feathers":
             m = self.mats.get("Vinyl", "goose_feather", COL_WHITE)
@@ -1415,55 +1452,56 @@ class FigurineBuilder:
                 )
 
         elif wear_key == "goggles":
-            m_frame = self.mats.get("Vinyl", "cop_goggle", hex_rgb("#4ea8e0"))
-            m_lens = self.mats.get("Vinyl", "cop_lens", hex_rgb("#c9ecff"))
-            # Strap wrapping around forehead at y_norm = 0.88
-            self._add_neck_band(0.87, 0.022, hex_rgb("#4ea8e0"), "cop_goggle")
+            m_frame = self.mats.get("Aluminum", "cop_goggle", hex_rgb("#5fb6eb"))
+            m_lens = self.mats.get("Crystal", "cop_lens", hex_rgb("#b9e6ff"), alpha=0.82)
+            self._add_neck_band(0.87, 0.024, hex_rgb("#3c95cc"), "cop_strap")
             gy = BASE_Y + 0.905 * H
             for s in (-1, 1):
-                gx = s * 0.135 * W
+                gx = s * 0.142 * W
                 zs = gumdrop_front_z(gx, gy)
                 yaw = -s * 0.28
-                rot = (math.pi * 0.5 - 0.32, yaw, 0.0)
-                self.torus("Body", (gx, gy, zs + 0.015), 0.082 * W, 0.020 * W, m_frame, rot=rot, maj_segs=20, min_segs=8)
-                self.cyl("Body", (gx, gy, zs + 0.010), 0.155 * W, 0.026 * W, 0.155 * W, m_lens, rot=rot, segs=18)
+                rot = (math.pi * 0.5 - 0.30, yaw, 0.0)
+                self.torus("Body", (gx, gy, zs + 0.018), 0.092 * W, 0.022 * W, m_frame, rot=rot, maj_segs=24, min_segs=10)
+                self.cyl("Body", (gx, gy, zs + 0.014), 0.172 * W, 0.028 * W, 0.172 * W, m_lens, rot=rot, segs=20)
 
         elif wear_key == "scarf":
-            self._add_neck_band(0.50, 0.044, hex_rgb("#7cc8f2"), "cop_scarf")
-            m_tail = self.mats.get("Vinyl", "cop_scarf_tail", hex_rgb("#6cbcec"))
+            self._add_neck_band(0.50, 0.048, hex_rgb("#7cc8f2"), "cop_scarf")
+            m_tail = self.mats.get("Vinyl", "cop_scarf_tail", hex_rgb("#5eb2e6"))
             cy = BASE_Y + 0.49 * H
             rx, rz = gumdrop_radii(0.50)
+            # Sculpted side scarf knot
+            self.pill("Body", (rx * 0.65, cy, rz * 0.72), (0.11 * W, 0.13 * W, 0.09 * W), m_tail, subsurf=1)
             pts = [
-                (rx * 0.85, cy, rz * 0.40, 0.036),
-                (rx + 0.08, cy - 0.03, rz * 0.30, 0.032),
-                (rx + 0.17, cy - 0.08, rz * 0.15, 0.022),
+                (rx * 0.85, cy, rz * 0.42, 0.040),
+                (rx + 0.08, cy - 0.03, rz * 0.30, 0.036),
+                (rx + 0.18, cy - 0.08, rz * 0.14, 0.024),
             ]
             self.curve_tube("Body", pts, m_tail, bevel_res=3, res_u=5)
 
         elif wear_key == "orb":
-            m = self.mats.get("Emissive", "gong_orb", hex_rgb("#ff9f1c"), emissive_srgb=hex_rgb("#ffb224"), emission_strength=1.15)
+            # Crisp warm glowing amber orb (no milky crystal shell muting #FFB224)
+            m_core = self.mats.get("Emissive", "gong_orb", hex_rgb("#ffb224"), emissive_srgb=hex_rgb("#ffb224"), emission_strength=1.2)
             cy = BASE_Y + 1.15 * H
             self.set_pivot("Accessory", 0.0, cy, 0.0)
-            self.allow_float(self.sphere("Accessory", (0.0, cy, 0.0), (0.175 * W, 0.175 * W, 0.175 * W), m, subdivisions=2))
+            self.allow_float(self.sphere("Accessory", (0.0, cy, 0.0), (0.195 * W, 0.195 * W, 0.195 * W), m_core, subdivisions=2))
 
         elif wear_key == "cloudScarf":
-            self._add_neck_band(0.50, 0.044, hex_rgb("#c3c9ff"), "ham_scarf")
-            m_tail = self.mats.get("Vinyl", "ham_scarf_tail", hex_rgb("#b4bcff"))
+            self._add_neck_band(0.50, 0.046, hex_rgb("#b5beff"), "ham_scarf")
+            m_tail = self.mats.get("Vinyl", "ham_scarf_tail", hex_rgb("#9fa9ff"))
             m_cloud = self.mats.get("Vinyl", "ham_cloud", COL_WHITE)
             cy = BASE_Y + 0.49 * H
             rx, rz = gumdrop_radii(0.50)
             pts = [
-                (-rx * 0.85, cy, rz * 0.40, 0.036),
-                (-(rx + 0.08), cy - 0.03, rz * 0.30, 0.032),
-                (-(rx + 0.17), cy - 0.08, rz * 0.15, 0.022),
+                (-rx * 0.85, cy, rz * 0.40, 0.038),
+                (-(rx + 0.08), cy - 0.03, rz * 0.30, 0.034),
+                (-(rx + 0.17), cy - 0.08, rz * 0.15, 0.024),
             ]
             self.curve_tube("Body", pts, m_tail, bevel_res=3, res_u=5)
-            # Three little white cloud puffs along front of scarf
             for ox in (-0.23, 0.02, 0.25):
                 px = ox * W
-                zs = gumdrop_front_z(px, cy) + 0.046
-                for dx, dy, dr in ((-0.028, -0.004, 0.036), (0.0, 0.010, 0.046), (0.028, -0.004, 0.036)):
-                    self.sphere("Body", (px + dx, cy + dy, zs), (dr, dr, dr * 0.75), m_cloud, subdivisions=1)
+                zs = gumdrop_front_z(px, cy) + 0.048
+                for dx, dy, dr in ((-0.030, -0.004, 0.040), (0.0, 0.012, 0.052), (0.030, -0.004, 0.040)):
+                    self.sphere("Body", (px + dx, cy + dy, zs), (dr, dr, dr * 0.78), m_cloud, subdivisions=1)
 
         elif wear_key == "thought":
             m_w = self.mats.get("Vinyl", "ham_thought", COL_WHITE)
@@ -1479,24 +1517,24 @@ class FigurineBuilder:
 
         elif wear_key == "braces":
             m_w = self.mats.get("Vinyl", "braces_white", COL_WHITE)
-            m_bg = self.mats.get("Vinyl", "braces_edge", hex_rgb("#5b6678"))
-            self.set_pivot("Accessory", 0.0, BASE_Y + 0.76 * H, 0.0)
+            m_bg = self.mats.get("Vinyl", "braces_edge", hex_rgb("#4d5768"))
+            self.set_pivot("Accessory", 0.0, BASE_Y + 0.75 * H, 0.0)
             for s in (-1, 1):
-                bx = s * 0.51 * W
-                inw = -s * 0.078 * W  # points inward toward head for top/bottom tips
-                outw = s * 0.068 * W  # points outward for sharp middle cusp of { and }
+                bx = s * 0.495 * W
+                inw = -s * 0.076 * W
+                outw = s * 0.068 * W
                 pts_f = [
-                    (bx + inw, BASE_Y + 0.935 * H, 0.03, 0.022),
-                    (bx + inw * 0.25, BASE_Y + 0.92 * H, 0.03, 0.022),
-                    (bx, BASE_Y + 0.87 * H, 0.03, 0.022),
-                    (bx, BASE_Y + 0.805 * H, 0.03, 0.022),
-                    (bx + outw * 0.65, BASE_Y + 0.772 * H, 0.03, 0.022),
-                    (bx + outw, BASE_Y + 0.76 * H, 0.03, 0.022),
-                    (bx + outw * 0.65, BASE_Y + 0.748 * H, 0.03, 0.022),
-                    (bx, BASE_Y + 0.715 * H, 0.03, 0.022),
-                    (bx, BASE_Y + 0.65 * H, 0.03, 0.022),
-                    (bx + inw * 0.25, BASE_Y + 0.60 * H, 0.03, 0.022),
-                    (bx + inw, BASE_Y + 0.585 * H, 0.03, 0.022),
+                    (bx + inw, BASE_Y + 0.925 * H, 0.03, 0.025),
+                    (bx + inw * 0.25, BASE_Y + 0.91 * H, 0.03, 0.025),
+                    (bx, BASE_Y + 0.86 * H, 0.03, 0.025),
+                    (bx, BASE_Y + 0.795 * H, 0.03, 0.025),
+                    (bx + outw * 0.65, BASE_Y + 0.762 * H, 0.03, 0.025),
+                    (bx + outw, BASE_Y + 0.75 * H, 0.03, 0.025),
+                    (bx + outw * 0.65, BASE_Y + 0.738 * H, 0.03, 0.025),
+                    (bx, BASE_Y + 0.705 * H, 0.03, 0.025),
+                    (bx, BASE_Y + 0.64 * H, 0.03, 0.025),
+                    (bx + inw * 0.25, BASE_Y + 0.59 * H, 0.03, 0.025),
+                    (bx + inw, BASE_Y + 0.575 * H, 0.03, 0.025),
                 ]
                 pts_b = [(x, y, z - 0.012, r * 1.32) for (x, y, z, r) in pts_f]
                 self.allow_float(self.curve_tube("Accessory", pts_f, m_w, bevel_res=3, res_u=4, poly=True))
@@ -1585,19 +1623,33 @@ class FigurineBuilder:
             self.sphere("Accessory", (fx, fy, fz + 0.022), (0.058 * W, 0.058 * W, 0.042 * W), m_core, subdivisions=2)
 
         elif wear_key == "collar":
+            # Sculpted Peter Pan scalloped neckline collar hugging beneath the chin + pastel rose bow (matches Round 1 2D!)
             m_w = self.mats.get("Vinyl", "blank_collar", COL_WHITE)
-            cy = BASE_Y + 0.44 * H
+            m_bow = self.mats.get("Vinyl", "blank_bow", hex_rgb("#ec75a6"))
+            self._add_neck_band(0.50, 0.020, COL_WHITE, "blank_collar_band")
+            cy = BASE_Y + 0.48 * H
             for s in (-1, 1):
-                cx = s * 0.105 * W
-                zs = gumdrop_front_z(cx, cy)
-                self.sphere(
-                    "Body",
-                    (cx, cy, zs + 0.006),
-                    (0.21 * W, 0.09 * W, 0.055 * W),
-                    m_w,
-                    rot=(0.15, -s * 0.25, -s * 0.22),
-                    subdivisions=2,
-                )
+                # Curved scalloped lapel conformed smoothly across upper chest
+                loop = []
+                for i in range(14):
+                    t = i / 13.0
+                    # Top inner neckline from center outward, then rounded lower lapel curve back to center
+                    if i < 7:
+                        u = i / 6.0
+                        lx = s * (0.01 + u * 0.31) * W
+                        ly = cy + (0.025 - u * 0.010) * H
+                    else:
+                        u = (i - 7) / 6.0
+                        lx = s * (0.32 - u * 0.31) * W
+                        ly = cy - (0.025 + math.sin(u * math.pi) * 0.068) * H
+                    loop.append((lx, ly))
+                self._curved_patch_from_loop("Body", s * 0.16 * W, cy - 0.03 * H, loop, m_w, z_embed=0.012, z_proud=0.022)
+            # Crisp rose ribbon bow at neckline center
+            z_knot = gumdrop_front_z(0.0, cy + 0.005 * H) + 0.025
+            m_bow = self.mats.get("Vinyl", "blank_bow", hex_rgb("#ec75a6"))
+            self.sphere("Body", (0.0, cy + 0.005 * H, z_knot), (0.072 * W, 0.068 * W, 0.050 * W), m_bow, subdivisions=2)
+            for s in (-1, 1):
+                self.sphere("Body", (s * 0.068 * W, cy - 0.002 * H, z_knot - 0.005), (0.078 * W, 0.056 * W, 0.036 * W), m_bow, rot=(0, 0, -s * 0.24), subdivisions=2)
 
         elif wear_key == "clipboard":
             m_board = self.mats.get("Vinyl", "no_board", hex_rgb("#ffd27a"))
@@ -1622,11 +1674,11 @@ class FigurineBuilder:
             gy = BASE_Y + 0.72 * H
             for s in (-1, 1):
                 gx = s * 0.16 * W
-                zs = gumdrop_front_z(gx, gy) + 0.022
+                zs = gumdrop_front_z(gx, gy) + 0.024
                 yaw = -s * 0.22
-                self.torus("Body", (gx, gy, zs), 0.105 * W, 0.017 * W, m_cyan, rot=(math.pi * 0.5, yaw, 0.0), maj_segs=24, min_segs=8)
-                self.torus("Body", (gx, gy, zs - 0.007), 0.105 * W, 0.020 * W, m_rim, rot=(math.pi * 0.5, yaw, 0.0), maj_segs=24, min_segs=8)
-                # Temple arm going cleanly into side of head
+                rot = (math.pi * 0.5, yaw, 0.0)
+                self.torus("Body", (gx, gy, zs), 0.106 * W, 0.017 * W, m_cyan, rot=rot, maj_segs=26, min_segs=8)
+                self.torus("Body", (gx, gy, zs - 0.007), 0.106 * W, 0.020 * W, m_rim, rot=rot, maj_segs=26, min_segs=8)
                 rx, _ = gumdrop_radii(0.72)
                 pts = [
                     (s * 0.255 * W, gy, zs - 0.008, 0.013),
@@ -1634,9 +1686,8 @@ class FigurineBuilder:
                     (s * (rx - 0.02), gy, -0.02, 0.013),
                 ]
                 self.curve_tube("Body", pts, m_rim, bevel_res=2, res_u=4)
-            # Nose bridge joining both lens frames solidly (embedded into both torus inner rims)
-            z_end = gumdrop_front_z(0.16 * W, gy) + 0.018
-            zb = gumdrop_front_z(0.0, gy) + 0.024
+            z_end = gumdrop_front_z(0.16 * W, gy) + 0.020
+            zb = gumdrop_front_z(0.0, gy) + 0.026
             self.curve_tube(
                 "Body",
                 [(-0.072 * W, gy + 0.002, z_end, 0.016), (0.0, gy + 0.022, zb, 0.016), (0.072 * W, gy + 0.002, z_end, 0.016)],
@@ -1664,19 +1715,17 @@ class FigurineBuilder:
                 self.sphere("Accessory", (bx, y_bar, 0.0), (0.088 * W, 0.098 * W, 0.088 * W), m_w if i % 2 else m_c, subdivisions=2)
 
         elif wear_key == "hourglass":
-            m_glass = self.mats.get("Vinyl", "inv_glass", hex_rgb("#e9fff8"))
+            m_glass = self.mats.get("Crystal", "inv_glass", hex_rgb("#e6fff7"), alpha=0.58)
             m_sand = self.mats.get("Vinyl", "inv_sand", hex_rgb("#2bb673"))
-            m_cap = self.mats.get("Brass", "inv_cap", hex_rgb("#ffc24a"))
+            m_cap = self.mats.get("Brass", "inv_cap", hex_rgb("#f7b93e"))
             cx, cy = 0.22 * W, BASE_Y + 0.44 * H
             zs = gumdrop_front_z(cx, cy) + 0.026
-            a, b = 0.072 * W, 0.105 * W
-            # Two glass cones meeting at waist + green sand cone + brass caps
-            self.cone("Body", (cx, cy + b * 0.5, zs), 0.018 * W, b, a * 2.0, m_glass, segs=16)
-            self.cone("Body", (cx, cy - b * 0.5, zs), a * 2.0, b, 0.018 * W, m_glass, segs=16)
-            self.cone("Body", (cx, cy - b * 0.65, zs + 0.008), a * 1.55, b * 0.65, 0.012 * W, m_sand, segs=14)
+            a, b = 0.074 * W, 0.108 * W
+            self.cone("Body", (cx, cy + b * 0.5, zs), 0.018 * W, b, a * 2.0, m_glass, segs=18)
+            self.cone("Body", (cx, cy - b * 0.5, zs), a * 2.0, b, 0.018 * W, m_glass, segs=18)
+            self.cone("Body", (cx, cy - b * 0.65, zs + 0.004), a * 1.48, b * 0.64, 0.012 * W, m_sand, segs=14)
             for dy in (-b, b):
-                self.cyl("Body", (cx, cy + dy, zs), a * 2.45, 0.030 * W, a * 1.8, m_cap, segs=16)
-            # Back anchor bridge embedding hourglass solidly into chest
+                self.cyl("Body", (cx, cy + dy, zs), a * 2.48, 0.032 * W, a * 1.85, m_cap, segs=18)
             self.cyl("Body", (cx, cy, zs - 0.028), 0.06 * W, b * 1.7, 0.07 * W, m_cap, segs=12)
 
         elif wear_key == "helmet":
@@ -1749,20 +1798,18 @@ class FigurineBuilder:
         elif wear_key == "compass":
             m_gold = self.mats.get("Brass", "cp_gold", COL_BRASS)
             m_dial = self.mats.get("Vinyl", "cp_dial", COL_WHITE)
-            m_n = self.mats.get("Vinyl", "cp_north", hex_rgb("#ff4d4d"))
-            m_s = self.mats.get("Vinyl", "cp_south", COL_ALUMINUM)
-            cy = BASE_Y + 1.12 * H
+            m_n = self.mats.get("Vinyl", "cp_north", hex_rgb("#ef4444"))
+            m_s = self.mats.get("Vinyl", "cp_south", hex_rgb("#3b82f6"))
+            cy = BASE_Y + 1.11 * H
             self.set_pivot("Accessory", 0.0, cy, 0.0)
-            r = 0.115 * W
-            # Pedestal rooted solidly into crown
-            self.cone("Accessory", (0.0, BASE_Y + 1.00 * H, 0.0), 0.11 * W, 0.12 * H, 0.045 * W, m_gold, segs=12)
-            # Compass disc + brass bezel
-            self.torus("Accessory", (0.0, cy, 0.0), r, 0.022 * W, m_gold, rot=(math.pi * 0.5, 0, 0), maj_segs=24, min_segs=8)
-            self.cyl("Accessory", (0.0, cy, 0.0), r * 1.9, 0.034 * W, r * 1.9, m_dial, rot=(math.pi * 0.5, 0, 0), segs=22)
-            # Red North & silver South needle on front face
-            self.cone("Accessory", (0.0, cy + r * 0.34, 0.024 * W), 0.038 * W, r * 0.68, 0.004, m_n, segs=8)
-            self.cone("Accessory", (0.0, cy - r * 0.34, 0.024 * W), 0.038 * W, r * 0.68, 0.004, m_s, rot=(math.pi, 0, 0), segs=8)
-            self.sphere("Accessory", (0.0, cy, 0.028 * W), (0.032 * W, 0.032 * W, 0.026 * W), m_gold, subdivisions=1)
+            r = 0.118 * W
+            self.cone("Accessory", (0.0, BASE_Y + 0.99 * H, 0.0), 0.105 * W, 0.12 * H, 0.044 * W, m_gold, segs=14)
+            self.torus("Accessory", (0.0, cy, 0.0), r, 0.024 * W, m_gold, rot=(math.pi * 0.5, 0, 0), maj_segs=26, min_segs=10)
+            self.cyl("Accessory", (0.0, cy, 0.0), r * 1.9, 0.032 * W, r * 1.9, m_dial, rot=(math.pi * 0.5, 0, 0), segs=24)
+            # Bold red-north / blue-south diamond compass needle sitting razor-sharp on the white dial
+            self.cone("Accessory", (0.0, cy + r * 0.36, 0.026 * W), 0.052 * W, r * 0.72, 0.004, m_n, segs=8)
+            self.cone("Accessory", (0.0, cy - r * 0.36, 0.026 * W), 0.052 * W, r * 0.72, 0.004, m_s, rot=(math.pi, 0, 0), segs=8)
+            self.sphere("Accessory", (0.0, cy, 0.032 * W), (0.038 * W, 0.038 * W, 0.028 * W), m_gold, subdivisions=1)
 
         elif wear_key == "heart":
             m_w = self.mats.get("Vinyl", "loop_heart_w", COL_WHITE)
@@ -2142,9 +2189,11 @@ CHARACTERS = [
 
 def build_character(b: FigurineBuilder, spec: dict):
     body_rgb = hex_rgb(spec["body"])
-    b.add_gumdrop_body(body_rgb, gradient_hex=spec.get("gradient"))
+    grad = spec.get("gradient")
+    arm_rgb = hex_rgb(grad[1]) if grad else body_rgb
+    b.add_gumdrop_body(body_rgb, gradient_hex=grad)
     b.add_ip2_feet()
-    b.add_ip2_arms(body_rgb)
+    b.add_ip2_arms(arm_rgb)
     b.add_ip2_face(spec, body_rgb)
     chest = MARK.get(spec["key"], [])
     if chest:

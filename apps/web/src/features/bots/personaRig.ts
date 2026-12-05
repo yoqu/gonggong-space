@@ -22,11 +22,7 @@ export function rigScene(ip: Persona, act: MascotAction | MascotMove, opts: RigO
     r = specFn ? specFn(ip, T, opts) : { css: ARMS[profile.arms] + IDLES[profile.idle](T) }
   }
   const faceKey = r.face || (act === 'hop' ? 'happy' : 'open')
-  const own = r.noOwn
-    ? ''
-    : act === 'idle' || act === 'walk' || act === 'wait' || act === 'think' || r.own
-      ? RIG_WEAR_MOTION_CSS.replaceAll('var(--t)', String(T))
-      : ''
+  const own = r.noOwn ? '' : RIG_WEAR_MOTION_CSS.replaceAll('var(--t)', String(T))
   const animRule = opts.still
     ? '*{animation:none!important}'
     : '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'

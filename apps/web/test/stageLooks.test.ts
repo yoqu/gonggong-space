@@ -1,7 +1,14 @@
 import { AGENT_KINDS, AGENT_META } from '@gonggong/protocol'
 import { describe, expect, it } from 'vitest'
 import { ROLES } from '../src/features/bots/avatars'
-import { chestPaths, FIGURE_KINDS, figureOfFace, LOOKS, perchHands } from '../src/features/home/stage/looks'
+import {
+  chestPaths,
+  FIGURE_KINDS,
+  figureOfFace,
+  LOOKS,
+  perchHands,
+  stageIdleMotion,
+} from '../src/features/home/stage/looks'
 
 const PERSONAS = FIGURE_KINDS.filter((k) => k !== 'gong' && !(AGENT_KINDS as string[]).includes(k))
 
@@ -68,5 +75,24 @@ describe('stage looks (IP 2.0)', () => {
 
   it('leans 灰度 over the composer', () => {
     expect(LOOKS.compass.perch.tilt).toBeLessThan(0)
+  })
+
+  it('gives all 25 figures coherent motion temperament with calm reduced-motion fallback', () => {
+    const idleTypes = new Set<string>()
+    for (const k of FIGURE_KINDS) {
+      const { temperament } = LOOKS[k]
+      idleTypes.add(temperament.idle)
+      expect(temperament.tempo, k).toBeGreaterThanOrEqual(0.75)
+      expect(temperament.tempo, k).toBeLessThanOrEqual(1.5)
+      expect(temperament.elasticity, k).toBeGreaterThanOrEqual(0.5)
+      expect(temperament.elasticity, k).toBeLessThanOrEqual(1.5)
+      expect(temperament.restHands, k).toHaveLength(4)
+      const rest = stageIdleMotion(k, null, 0)
+      expect(rest.bob, k).toBe(0)
+      expect(rest.squash, k).toBe(1)
+      expect(rest.arm, k).toBe(0)
+    }
+    expect(idleTypes.size).toBeGreaterThanOrEqual(6)
+    expect(stageIdleMotion('gong', 600, 0).bob).not.toBe(0)
   })
 })

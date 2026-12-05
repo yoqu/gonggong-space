@@ -23,10 +23,10 @@
     "claude": {
       "key": "claude",
       "file": "claude.glb",
-      "bytes": 150844,
-      "triangles": 5972,
-      "vertices": 3432,
-      "height": 1.0537,
+      "bytes": 190236,
+      "triangles": 7892,
+      "vertices": 4458,
+      "height": 1.0553,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -38,56 +38,56 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 3532,
-          "vertices": 2146,
+          "triangles": 4056,
+          "vertices": 2412,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
         "Accessory": {
-          "triangles": 240,
-          "vertices": 126,
+          "triangles": 668,
+          "vertices": 402,
           "pivot": [
             0.0,
-            0.9587,
+            0.9292,
             0.0
           ]
         }
@@ -99,12 +99,14 @@
         "Mat_Vinyl_claude_blush",
         "Mat_Vinyl_claude_body",
         "Mat_Vinyl_claude_tuft",
+        "Mat_Vinyl_claude_tuft_hi",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 20,
-        "connectedParts": 20,
+        "totalParts": 23,
+        "connectedParts": 23,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -113,10 +115,10 @@
     "codex": {
       "key": "codex",
       "file": "codex.glb",
-      "bytes": 144476,
-      "triangles": 6140,
-      "vertices": 3308,
-      "height": 1.0056,
+      "bytes": 173352,
+      "triangles": 7680,
+      "vertices": 4086,
+      "height": 0.9772,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -128,47 +130,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 3860,
-          "vertices": 2106,
+          "triangles": 4432,
+          "vertices": 2400,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -176,8 +178,8 @@
           "triangles": 80,
           "vertices": 42,
           "pivot": [
-            0.273,
-            0.9674,
+            0.2835,
+            0.9375,
             0.05
           ]
         }
@@ -190,12 +192,13 @@
         "Mat_Vinyl_codex_body",
         "Mat_Vinyl_codex_pod",
         "Mat_Vinyl_codex_pod_in",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 20,
-        "connectedParts": 19,
+        "totalParts": 22,
+        "connectedParts": 21,
         "allowedFloatingCount": 1,
         "defectCount": 0
       },
@@ -204,10 +207,10 @@
     "gemini": {
       "key": "gemini",
       "file": "gemini.glb",
-      "bytes": 114740,
-      "triangles": 5012,
-      "vertices": 2702,
-      "height": 1.0824,
+      "bytes": 138184,
+      "triangles": 6420,
+      "vertices": 3410,
+      "height": 1.0717,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -219,47 +222,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2780,
-          "vertices": 1522,
+          "triangles": 3220,
+          "vertices": 1746,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -267,24 +270,25 @@
           "triangles": 32,
           "vertices": 20,
           "pivot": [
-            0.351,
-            0.9849,
+            0.3564,
+            0.9542,
             0.05
           ]
         }
       },
       "materials": [
+        "Mat_Emissive_gemini_star",
         "Mat_Obsidian_dark_eye",
         "Mat_Vinyl_chest_mark",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_gemini_arm",
         "Mat_Vinyl_gemini_body",
-        "Mat_Vinyl_gemini_star",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 17,
-        "connectedParts": 15,
+        "totalParts": 19,
+        "connectedParts": 17,
         "allowedFloatingCount": 2,
         "defectCount": 0
       },
@@ -293,10 +297,10 @@
     "codebuddy": {
       "key": "codebuddy",
       "file": "codebuddy.glb",
-      "bytes": 187328,
-      "triangles": 8088,
-      "vertices": 4401,
-      "height": 0.9871,
+      "bytes": 217728,
+      "triangles": 9496,
+      "vertices": 5109,
+      "height": 0.9563,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -308,47 +312,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 5844,
-          "vertices": 3217,
+          "triangles": 6284,
+          "vertices": 3441,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -357,7 +361,7 @@
           "vertices": 24,
           "pivot": [
             0.0,
-            0.5212,
+            0.5117,
             0.0
           ]
         }
@@ -373,6 +377,9 @@
         "Mat_Vinyl_codebuddy_body",
         "Mat_Vinyl_codebuddy_grad_0",
         "Mat_Vinyl_codebuddy_grad_1",
+        "Mat_Vinyl_codebuddy_grad_10",
+        "Mat_Vinyl_codebuddy_grad_11",
+        "Mat_Vinyl_codebuddy_grad_12",
         "Mat_Vinyl_codebuddy_grad_2",
         "Mat_Vinyl_codebuddy_grad_3",
         "Mat_Vinyl_codebuddy_grad_4",
@@ -380,12 +387,14 @@
         "Mat_Vinyl_codebuddy_grad_6",
         "Mat_Vinyl_codebuddy_grad_7",
         "Mat_Vinyl_codebuddy_grad_8",
+        "Mat_Vinyl_codebuddy_grad_9",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 23,
-        "connectedParts": 23,
+        "totalParts": 25,
+        "connectedParts": 25,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -394,10 +403,10 @@
     "pi": {
       "key": "pi",
       "file": "pi.glb",
-      "bytes": 113680,
-      "triangles": 5356,
-      "vertices": 2870,
-      "height": 0.9587,
+      "bytes": 139900,
+      "triangles": 6864,
+      "vertices": 3646,
+      "height": 0.9292,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -409,56 +418,56 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2928,
-          "vertices": 1590,
+          "triangles": 3344,
+          "vertices": 1802,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
         "Accessory": {
-          "triangles": 228,
-          "vertices": 120,
+          "triangles": 352,
+          "vertices": 200,
           "pivot": [
-            0.4212,
-            0.8449,
+            0.4293,
+            0.8206,
             0.06
           ]
         }
@@ -466,6 +475,7 @@
       "materials": [
         "Mat_Obsidian_dark_eye",
         "Mat_Vinyl_chest_mark",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_pi_arm",
         "Mat_Vinyl_pi_body",
         "Mat_Vinyl_pi_cube",
@@ -474,9 +484,9 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 20,
-        "connectedParts": 17,
-        "allowedFloatingCount": 3,
+        "totalParts": 23,
+        "connectedParts": 19,
+        "allowedFloatingCount": 4,
         "defectCount": 0
       },
       "category": "agent"
@@ -484,10 +494,10 @@
     "deepseek": {
       "key": "deepseek",
       "file": "deepseek.glb",
-      "bytes": 138876,
-      "triangles": 5948,
-      "vertices": 3274,
-      "height": 1.1258,
+      "bytes": 168300,
+      "triangles": 7540,
+      "vertices": 4088,
+      "height": 1.1006,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -499,72 +509,75 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2992,
-          "vertices": 1710,
+          "triangles": 3460,
+          "vertices": 1944,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
         "Accessory": {
-          "triangles": 756,
-          "vertices": 404,
+          "triangles": 912,
+          "vertices": 500,
           "pivot": [
             0.0,
-            0.9587,
+            0.9292,
             0.0
           ]
         }
       },
       "materials": [
+        "Mat_Emissive_ds_bubble",
         "Mat_Obsidian_dark_eye",
         "Mat_Vinyl_chest_mark",
         "Mat_Vinyl_deepseek_arm",
         "Mat_Vinyl_deepseek_body",
+        "Mat_Vinyl_ds_foam",
         "Mat_Vinyl_ds_wave",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 18,
-        "connectedParts": 16,
+        "totalParts": 21,
+        "connectedParts": 19,
         "allowedFloatingCount": 2,
         "defectCount": 0
       },
@@ -573,10 +586,10 @@
     "antigravity": {
       "key": "antigravity",
       "file": "antigravity.glb",
-      "bytes": 112452,
-      "triangles": 5324,
-      "vertices": 2840,
-      "height": 1.1398,
+      "bytes": 141924,
+      "triangles": 6980,
+      "vertices": 3676,
+      "height": 1.1105,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -588,72 +601,73 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2564,
-          "vertices": 1400,
+          "triangles": 3044,
+          "vertices": 1648,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
         "Accessory": {
-          "triangles": 560,
-          "vertices": 280,
+          "triangles": 768,
+          "vertices": 384,
           "pivot": [
             0.0,
-            1.0724,
+            1.0377,
             0.0
           ]
         }
       },
       "materials": [
+        "Mat_Emissive_ag_halo",
         "Mat_Obsidian_dark_eye",
-        "Mat_Vinyl_ag_halo",
         "Mat_Vinyl_antigravity_arm",
         "Mat_Vinyl_antigravity_body",
         "Mat_Vinyl_chest_mark",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 16,
-        "connectedParts": 15,
+        "totalParts": 18,
+        "connectedParts": 17,
         "allowedFloatingCount": 1,
         "defectCount": 0
       },
@@ -662,10 +676,10 @@
     "opencode": {
       "key": "opencode",
       "file": "opencode.glb",
-      "bytes": 112508,
-      "triangles": 5276,
-      "vertices": 2832,
-      "height": 0.9587,
+      "bytes": 134028,
+      "triangles": 6616,
+      "vertices": 3502,
+      "height": 0.9292,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -677,47 +691,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 3032,
-          "vertices": 1648,
+          "triangles": 3404,
+          "vertices": 1834,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -726,7 +740,7 @@
           "vertices": 24,
           "pivot": [
             0.0,
-            0.5212,
+            0.5117,
             0.0
           ]
         }
@@ -752,10 +766,10 @@
     "qwen": {
       "key": "qwen",
       "file": "qwen.glb",
-      "bytes": 146656,
-      "triangles": 6152,
-      "vertices": 3432,
-      "height": 1.0965,
+      "bytes": 181260,
+      "triangles": 8092,
+      "vertices": 4406,
+      "height": 1.0483,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -767,56 +781,56 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 3152,
-          "vertices": 1852,
+          "triangles": 3592,
+          "vertices": 2076,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
         "Accessory": {
-          "triangles": 800,
-          "vertices": 420,
+          "triangles": 1332,
+          "vertices": 686,
           "pivot": [
             0.0,
-            0.9693,
+            0.9333,
             0.0
           ]
         }
@@ -824,15 +838,17 @@
       "materials": [
         "Mat_Obsidian_dark_eye",
         "Mat_Vinyl_chest_mark",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_qwen_arm",
         "Mat_Vinyl_qwen_body",
         "Mat_Vinyl_qwen_crown",
+        "Mat_Vinyl_qwen_pearl",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 26,
-        "connectedParts": 26,
+        "totalParts": 28,
+        "connectedParts": 28,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -841,10 +857,10 @@
     "kimi": {
       "key": "kimi",
       "file": "kimi.glb",
-      "bytes": 119236,
-      "triangles": 5728,
-      "vertices": 3082,
-      "height": 1.0837,
+      "bytes": 150148,
+      "triangles": 7552,
+      "vertices": 3996,
+      "height": 1.0649,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -856,73 +872,74 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2532,
-          "vertices": 1402,
+          "triangles": 2932,
+          "vertices": 1602,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
         "Accessory": {
-          "triangles": 996,
-          "vertices": 520,
+          "triangles": 1452,
+          "vertices": 750,
           "pivot": [
-            0.2808,
-            0.9849,
+            0.2835,
+            0.9542,
             0.04
           ]
         }
       },
       "materials": [
+        "Mat_Emissive_kimi_moon",
+        "Mat_Emissive_kimi_star",
         "Mat_Vinyl_chest_mark",
         "Mat_Vinyl_kimi_arm",
         "Mat_Vinyl_kimi_body",
-        "Mat_Vinyl_kimi_moon",
         "Mat_Vinyl_light_eye",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 17,
+        "totalParts": 18,
         "connectedParts": 16,
-        "allowedFloatingCount": 1,
+        "allowedFloatingCount": 2,
         "defectCount": 0
       },
       "category": "agent"
@@ -930,10 +947,10 @@
     "goose": {
       "key": "goose",
       "file": "goose.glb",
-      "bytes": 133096,
-      "triangles": 5244,
-      "vertices": 2984,
-      "height": 1.0707,
+      "bytes": 163600,
+      "triangles": 6776,
+      "vertices": 3762,
+      "height": 1.0418,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -945,47 +962,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2804,
-          "vertices": 1698,
+          "triangles": 3368,
+          "vertices": 1992,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -994,7 +1011,7 @@
           "vertices": 126,
           "pivot": [
             0.0,
-            0.9587,
+            0.9292,
             0.0
           ]
         }
@@ -1020,10 +1037,10 @@
     "copilot": {
       "key": "copilot",
       "file": "copilot.glb",
-      "bytes": 235696,
-      "triangles": 10612,
-      "vertices": 5796,
-      "height": 0.9587,
+      "bytes": 257068,
+      "triangles": 12540,
+      "vertices": 6762,
+      "height": 0.9381,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1035,47 +1052,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 8368,
-          "vertices": 4612,
+          "triangles": 9328,
+          "vertices": 5094,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1084,17 +1101,18 @@
           "vertices": 24,
           "pivot": [
             0.0,
-            0.5212,
+            0.5117,
             0.0
           ]
         }
       },
       "materials": [
+        "Mat_Aluminum_cop_goggle",
+        "Mat_Crystal_cop_lens",
         "Mat_Vinyl_chest_mark",
-        "Mat_Vinyl_cop_goggle",
-        "Mat_Vinyl_cop_lens",
         "Mat_Vinyl_cop_scarf",
         "Mat_Vinyl_cop_scarf_tail",
+        "Mat_Vinyl_cop_strap",
         "Mat_Vinyl_copilot_arm",
         "Mat_Vinyl_copilot_body",
         "Mat_Vinyl_light_eye",
@@ -1102,8 +1120,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 23,
-        "connectedParts": 23,
+        "totalParts": 24,
+        "connectedParts": 24,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -1112,10 +1130,10 @@
     "role-gong": {
       "key": "role-gong",
       "file": "role-gong.glb",
-      "bytes": 109952,
-      "triangles": 5132,
-      "vertices": 2824,
-      "height": 1.1582,
+      "bytes": 134740,
+      "triangles": 6540,
+      "vertices": 3532,
+      "height": 1.1334,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1127,47 +1145,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2852,
-          "vertices": 1622,
+          "triangles": 3292,
+          "vertices": 1846,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1176,7 +1194,7 @@
           "vertices": 42,
           "pivot": [
             0.0,
-            1.0899,
+            1.0544,
             0.0
           ]
         }
@@ -1185,6 +1203,7 @@
         "Mat_Emissive_gong_orb",
         "Mat_Obsidian_dark_eye",
         "Mat_Vinyl_chest_mark",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_role-gong_arm",
         "Mat_Vinyl_role-gong_blush",
         "Mat_Vinyl_role-gong_body",
@@ -1192,8 +1211,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 20,
-        "connectedParts": 19,
+        "totalParts": 22,
+        "connectedParts": 21,
         "allowedFloatingCount": 1,
         "defectCount": 0
       },
@@ -1202,10 +1221,10 @@
     "role-hammock": {
       "key": "role-hammock",
       "file": "role-hammock.glb",
-      "bytes": 143068,
-      "triangles": 7392,
-      "vertices": 3844,
-      "height": 1.1676,
+      "bytes": 167944,
+      "triangles": 8800,
+      "vertices": 4552,
+      "height": 1.1359,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1217,47 +1236,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 4692,
-          "vertices": 2414,
+          "triangles": 5132,
+          "vertices": 2638,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1265,14 +1284,15 @@
           "triangles": 500,
           "vertices": 270,
           "pivot": [
-            0.3588,
-            1.0812,
+            0.3726,
+            1.0461,
             0.04
           ]
         }
       },
       "materials": [
         "Mat_Obsidian_dark_eye",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_ham_cloud",
         "Mat_Vinyl_ham_scarf",
         "Mat_Vinyl_ham_scarf_tail",
@@ -1285,8 +1305,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 37,
-        "connectedParts": 27,
+        "totalParts": 39,
+        "connectedParts": 29,
         "allowedFloatingCount": 10,
         "defectCount": 0
       },
@@ -1295,10 +1315,10 @@
     "role-braces": {
       "key": "role-braces",
       "file": "role-braces.glb",
-      "bytes": 108852,
-      "triangles": 5548,
-      "vertices": 2982,
-      "height": 0.9587,
+      "bytes": 132644,
+      "triangles": 6956,
+      "vertices": 3690,
+      "height": 0.9292,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1310,47 +1330,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2484,
-          "vertices": 1302,
+          "triangles": 2924,
+          "vertices": 1526,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1359,7 +1379,7 @@
           "vertices": 520,
           "pivot": [
             0.0,
-            0.7487,
+            0.7204,
             0.0
           ]
         }
@@ -1368,14 +1388,15 @@
         "Mat_Obsidian_dark_eye",
         "Mat_Vinyl_braces_edge",
         "Mat_Vinyl_braces_white",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_role-braces_arm",
         "Mat_Vinyl_role-braces_body",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 20,
-        "connectedParts": 20,
+        "totalParts": 22,
+        "connectedParts": 22,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -1384,10 +1405,10 @@
     "role-focus": {
       "key": "role-focus",
       "file": "role-focus.glb",
-      "bytes": 131488,
-      "triangles": 6724,
-      "vertices": 3502,
-      "height": 1.0447,
+      "bytes": 155220,
+      "triangles": 8124,
+      "vertices": 4206,
+      "height": 1.0126,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1399,47 +1420,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 4480,
-          "vertices": 2318,
+          "triangles": 4912,
+          "vertices": 2538,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1448,7 +1469,7 @@
           "vertices": 24,
           "pivot": [
             0.0,
-            0.5212,
+            0.5117,
             0.0
           ]
         }
@@ -1475,10 +1496,10 @@
     "role-steps": {
       "key": "role-steps",
       "file": "role-steps.glb",
-      "bytes": 92872,
-      "triangles": 4816,
-      "vertices": 2500,
-      "height": 1.1441,
+      "bytes": 116664,
+      "triangles": 6224,
+      "vertices": 3208,
+      "height": 1.1125,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1490,47 +1511,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2236,
-          "vertices": 1142,
+          "triangles": 2676,
+          "vertices": 1366,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1539,13 +1560,14 @@
           "vertices": 198,
           "pivot": [
             0.0,
-            0.9587,
+            0.9292,
             0.0
           ]
         }
       },
       "materials": [
         "Mat_Obsidian_dark_eye",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_role-steps_arm",
         "Mat_Vinyl_role-steps_body",
         "Mat_Vinyl_steps_leaf",
@@ -1554,8 +1576,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 18,
-        "connectedParts": 18,
+        "totalParts": 20,
+        "connectedParts": 20,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -1564,10 +1586,10 @@
     "role-blank": {
       "key": "role-blank",
       "file": "role-blank.glb",
-      "bytes": 104388,
-      "triangles": 5416,
-      "vertices": 2818,
-      "height": 1.0034,
+      "bytes": 174348,
+      "triangles": 9160,
+      "vertices": 4700,
+      "height": 0.9797,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1579,47 +1601,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2576,
-          "vertices": 1322,
+          "triangles": 5352,
+          "vertices": 2720,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1627,19 +1649,22 @@
           "triangles": 640,
           "vertices": 336,
           "pivot": [
-            -0.1716,
-            0.9106,
-            0.037
+            -0.1782,
+            0.8833,
+            0.0378
           ]
         }
       },
       "materials": [
         "Mat_Obsidian_dark_eye",
+        "Mat_Vinyl_blank_bow",
         "Mat_Vinyl_blank_collar",
+        "Mat_Vinyl_blank_collar_band",
         "Mat_Vinyl_blank_core",
         "Mat_Vinyl_blank_leaf",
         "Mat_Vinyl_blank_mole",
         "Mat_Vinyl_blank_petal",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_role-blank_arm",
         "Mat_Vinyl_role-blank_blush",
         "Mat_Vinyl_role-blank_body",
@@ -1647,8 +1672,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 27,
-        "connectedParts": 27,
+        "totalParts": 33,
+        "connectedParts": 33,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -1657,10 +1682,10 @@
     "role-no": {
       "key": "role-no",
       "file": "role-no.glb",
-      "bytes": 112028,
-      "triangles": 5656,
-      "vertices": 2992,
-      "height": 0.9587,
+      "bytes": 135828,
+      "triangles": 7064,
+      "vertices": 3700,
+      "height": 0.9292,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1672,47 +1697,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 3412,
-          "vertices": 1808,
+          "triangles": 3852,
+          "vertices": 2032,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1721,13 +1746,14 @@
           "vertices": 24,
           "pivot": [
             0.0,
-            0.5212,
+            0.5117,
             0.0
           ]
         }
       },
       "materials": [
         "Mat_Obsidian_dark_eye",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_no_board",
         "Mat_Vinyl_no_check",
         "Mat_Vinyl_no_clip",
@@ -1738,8 +1764,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 22,
-        "connectedParts": 22,
+        "totalParts": 24,
+        "connectedParts": 24,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -1748,10 +1774,10 @@
     "role-abacus": {
       "key": "role-abacus",
       "file": "role-abacus.glb",
-      "bytes": 132388,
-      "triangles": 6820,
-      "vertices": 3580,
-      "height": 1.0756,
+      "bytes": 159584,
+      "triangles": 8356,
+      "vertices": 4352,
+      "height": 1.044,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1763,47 +1789,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 4144,
-          "vertices": 2150,
+          "triangles": 4712,
+          "vertices": 2438,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1812,7 +1838,7 @@
           "vertices": 270,
           "pivot": [
             0.0,
-            0.9987,
+            0.9692,
             0.0
           ]
         }
@@ -1824,14 +1850,15 @@
         "Mat_Vinyl_ab_glasses",
         "Mat_Vinyl_ab_glasses_dark",
         "Mat_Vinyl_ab_wood",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_role-abacus_arm",
         "Mat_Vinyl_role-abacus_body",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 27,
-        "connectedParts": 27,
+        "totalParts": 29,
+        "connectedParts": 29,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -1840,10 +1867,10 @@
     "role-invert": {
       "key": "role-invert",
       "file": "role-invert.glb",
-      "bytes": 108936,
-      "triangles": 5576,
-      "vertices": 2922,
-      "height": 0.9587,
+      "bytes": 133860,
+      "triangles": 7048,
+      "vertices": 3662,
+      "height": 0.9292,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1855,47 +1882,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 3332,
-          "vertices": 1738,
+          "triangles": 3836,
+          "vertices": 1994,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1904,15 +1931,16 @@
           "vertices": 24,
           "pivot": [
             0.0,
-            0.5212,
+            0.5117,
             0.0
           ]
         }
       },
       "materials": [
         "Mat_Brass_inv_cap",
+        "Mat_Crystal_inv_glass",
         "Mat_Obsidian_dark_eye",
-        "Mat_Vinyl_inv_glass",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_inv_sand",
         "Mat_Vinyl_role-invert_arm",
         "Mat_Vinyl_role-invert_body",
@@ -1920,8 +1948,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 23,
-        "connectedParts": 23,
+        "totalParts": 25,
+        "connectedParts": 25,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -1930,10 +1958,10 @@
     "role-sentry": {
       "key": "role-sentry",
       "file": "role-sentry.glb",
-      "bytes": 144348,
-      "triangles": 7436,
-      "vertices": 3840,
-      "height": 1.161,
+      "bytes": 167268,
+      "triangles": 8796,
+      "vertices": 4524,
+      "height": 1.1261,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -1945,47 +1973,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 4992,
-          "vertices": 2554,
+          "triangles": 5384,
+          "vertices": 2754,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -1994,7 +2022,7 @@
           "vertices": 126,
           "pivot": [
             0.0,
-            0.9587,
+            0.9292,
             0.0
           ]
         }
@@ -2003,6 +2031,7 @@
         "Mat_Aluminum_sen_rod",
         "Mat_Emissive_sen_beacon",
         "Mat_Obsidian_dark_eye",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_role-sentry_arm",
         "Mat_Vinyl_role-sentry_body",
         "Mat_Vinyl_role-sentry_plate",
@@ -2013,8 +2042,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 23,
-        "connectedParts": 23,
+        "totalParts": 25,
+        "connectedParts": 25,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -2023,10 +2052,10 @@
     "role-spring": {
       "key": "role-spring",
       "file": "role-spring.glb",
-      "bytes": 155640,
-      "triangles": 8224,
-      "vertices": 4202,
-      "height": 0.9587,
+      "bytes": 179432,
+      "triangles": 9632,
+      "vertices": 4910,
+      "height": 0.9292,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -2038,47 +2067,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 5980,
-          "vertices": 3018,
+          "triangles": 6420,
+          "vertices": 3242,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -2087,13 +2116,14 @@
           "vertices": 24,
           "pivot": [
             0.0,
-            0.5212,
+            0.5117,
             0.0
           ]
         }
       },
       "materials": [
         "Mat_Obsidian_dark_eye",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_role-spring_arm",
         "Mat_Vinyl_role-spring_body",
         "Mat_Vinyl_sp_bandage",
@@ -2103,8 +2133,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 20,
-        "connectedParts": 20,
+        "totalParts": 22,
+        "connectedParts": 22,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -2113,10 +2143,10 @@
     "role-compass": {
       "key": "role-compass",
       "file": "role-compass.glb",
-      "bytes": 101232,
-      "triangles": 5200,
-      "vertices": 2694,
-      "height": 1.1705,
+      "bytes": 128024,
+      "triangles": 6776,
+      "vertices": 3486,
+      "height": 1.1352,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -2128,56 +2158,56 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 2236,
-          "vertices": 1142,
+          "triangles": 2676,
+          "vertices": 1366,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
         "Accessory": {
-          "triangles": 764,
-          "vertices": 392,
+          "triangles": 932,
+          "vertices": 476,
           "pivot": [
             0.0,
-            1.0637,
+            1.021,
             0.0
           ]
         }
@@ -2188,14 +2218,15 @@
         "Mat_Vinyl_cp_dial",
         "Mat_Vinyl_cp_north",
         "Mat_Vinyl_cp_south",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_role-compass_arm",
         "Mat_Vinyl_role-compass_body",
         "Mat_Vinyl_white_foot",
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 20,
-        "connectedParts": 20,
+        "totalParts": 22,
+        "connectedParts": 22,
         "allowedFloatingCount": 0,
         "defectCount": 0
       },
@@ -2204,10 +2235,10 @@
     "role-loop": {
       "key": "role-loop",
       "file": "role-loop.glb",
-      "bytes": 115176,
-      "triangles": 5820,
-      "vertices": 3140,
-      "height": 1.0276,
+      "bytes": 140060,
+      "triangles": 7228,
+      "vertices": 3848,
+      "height": 1.0008,
       "minY": 0.0,
       "nodes": [
         "Body",
@@ -2219,47 +2250,47 @@
       ],
       "nodeDetails": {
         "Body": {
-          "triangles": 3436,
-          "vertices": 1788,
+          "triangles": 3876,
+          "vertices": 2012,
           "pivot": [
             0.0,
-            0.3899,
+            0.3864,
             0.0
           ]
         },
         "Arm_L": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            -0.345,
-            0.4687,
-            0.01
+            -0.355,
+            0.4699,
+            0.02
           ]
         },
         "Arm_R": {
-          "triangles": 456,
-          "vertices": 254,
+          "triangles": 916,
+          "vertices": 484,
           "pivot": [
-            0.345,
-            0.4687,
-            0.01
+            0.355,
+            0.4699,
+            0.02
           ]
         },
         "Leg_L": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            -0.165,
-            0.1357,
+            -0.172,
+            0.1442,
             0.02
           ]
         },
         "Leg_R": {
-          "triangles": 644,
-          "vertices": 326,
+          "triangles": 668,
+          "vertices": 338,
           "pivot": [
-            0.165,
-            0.1357,
+            0.172,
+            0.1442,
             0.02
           ]
         },
@@ -2267,8 +2298,8 @@
           "triangles": 184,
           "vertices": 192,
           "pivot": [
-            0.2574,
-            0.9587,
+            0.2673,
+            0.9292,
             0.05
           ]
         }
@@ -2276,6 +2307,7 @@
       "materials": [
         "Mat_Obsidian_dark_eye",
         "Mat_Vinyl_badge_white",
+        "Mat_Vinyl_eye_catchlight",
         "Mat_Vinyl_loop_cycle",
         "Mat_Vinyl_loop_heart_r",
         "Mat_Vinyl_loop_heart_w",
@@ -2286,8 +2318,8 @@
         "Mat_Vinyl_white_glove"
       ],
       "connectivity": {
-        "totalParts": 23,
-        "connectedParts": 21,
+        "totalParts": 25,
+        "connectedParts": 23,
         "allowedFloatingCount": 2,
         "defectCount": 0
       },

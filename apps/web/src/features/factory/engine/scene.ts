@@ -369,6 +369,7 @@ function drawWorkshop(renderer: DrawSink, ws: PlacedWorkshop, v: FrameView, lod:
     desk.figures.forEach((p, j) => {
       const f = p.figure
       drawFigure(renderer, v.model(f.figurine), {
+        figurine: f.figurine,
         x: p.x,
         baseY: 0.04,
         z: p.z,
@@ -413,6 +414,7 @@ export function drawCampus(renderer: DrawSink, layout: CampusLayout, camera: Spr
     const baseY =
       s.seat === 'bench' ? 0.285 : s.seat === 'recharge' ? 0.072 : s.seat === 'chat' ? 0.058 : 0.044
     drawFigure(renderer, v.model(s.bot.figurine), {
+      figurine: s.bot.figurine,
       x,
       baseY,
       z,

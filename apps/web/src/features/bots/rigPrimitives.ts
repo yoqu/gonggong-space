@@ -398,7 +398,7 @@ export const GAITS = {
         ) +
         an('.r-la', 'gal', '0%,100%{transform:rotate(-38deg)}50%{transform:rotate(22deg)}', 0.7 * T) +
         an('.r-ra', 'gar', '0%,100%{transform:rotate(-22deg)}50%{transform:rotate(38deg)}', 0.7 * T) +
-        '.spark{animation-duration:2.4s!important}' +
+        '.ip2-w-tuft{animation-duration:1.4s!important}' +
         riseCss('.fx-sp', 1.4 * T, -6),
       back: `<g class="fx-sp">${star(-6, 30, 2.4, f.from)}</g>`,
     }

@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { type CSSProperties, type ReactNode, useId } from 'react'
 import { cx } from '../lib/cx'
 import './mascot.css'
 
@@ -67,7 +67,10 @@ function Face() {
     <>
       <g className="ui-mascot__eyes ui-mascot__eyes--open" fill={INK}>
         {EYES.map((x) => (
-          <circle key={x} className="ui-mascot__eye" cx={x} cy="55.5" r="2.7" />
+          <g key={x}>
+            <circle className="ui-mascot__eye" cx={x} cy="55.5" r="2.9" />
+            <circle cx={x - 0.85} cy="54.5" r="0.82" fill="rgba(255,255,255,.78)" />
+          </g>
         ))}
       </g>
       <g fill="none" stroke={INK} strokeWidth="2.1" strokeLinecap="round">
@@ -88,8 +91,8 @@ function Face() {
         </g>
         <path
           className="ui-mascot__mouth ui-mascot__mouth--smile"
-          d="M56.8 61.2q3.2 2.4 6.4 0"
-          strokeWidth="1.8"
+          d="M56.6 61.1q3.4 2.7 6.8 0"
+          strokeWidth="1.9"
         />
         <path
           className="ui-mascot__mouth ui-mascot__mouth--wobble"
@@ -99,11 +102,13 @@ function Face() {
       </g>
       <path
         className="ui-mascot__mouth ui-mascot__mouth--open"
-        d="M56.4 60.4h7.2a3.6 3.6 0 0 1-7.2 0Z"
+        d="M56.2 60.4h7.6a3.8 3.8 0 0 1-7.6 0Z"
         fill={INK}
       />
-      <ellipse cx="43.8" cy="59.6" rx="3.6" ry="2.4" fill="rgba(255,128,150,.55)" />
-      <ellipse cx="76.2" cy="59.6" rx="3.6" ry="2.4" fill="rgba(255,128,150,.55)" />
+      <ellipse cx="44" cy="59.8" rx="4.4" ry="2.9" fill="rgba(255,122,148,.24)" />
+      <ellipse cx="44" cy="59.8" rx="2.9" ry="1.9" fill="rgba(255,122,148,.42)" />
+      <ellipse cx="76" cy="59.8" rx="4.4" ry="2.9" fill="rgba(255,122,148,.24)" />
+      <ellipse cx="76" cy="59.8" rx="2.9" ry="1.9" fill="rgba(255,122,148,.42)" />
     </>
   )
 }
@@ -320,6 +325,7 @@ export function Mascot({
   label?: string
   className?: string
 }) {
+  const uid = useId()
   if (costume)
     return (
       <img
@@ -337,6 +343,9 @@ export function Mascot({
     )
   const full = crop !== 'head'
   const compact = size < 48
+  const clipId = `${uid}-mc`
+  const glowId = `${uid}-mg`
+  const shadeId = `${uid}-ms`
   return (
     <svg
       className={cx(
@@ -354,7 +363,21 @@ export function Mascot({
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      {full ? <ellipse className="ui-mascot__shadow" cx="60" cy="108.5" rx="26" ry="3" /> : null}
+      <defs>
+        <clipPath id={clipId}>
+          <path d={GUMDROP_D} />
+        </clipPath>
+        <radialGradient id={glowId} cx="36%" cy="28%" r="60%">
+          <stop offset="0" stopColor="#ffffff" stopOpacity=".2" />
+          <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={shadeId} cx="82%" cy="76%" r="72%">
+          <stop offset="0" stopColor="#10203a" stopOpacity=".16" />
+          <stop offset=".6" stopColor="#10203a" stopOpacity=".05" />
+          <stop offset="1" stopColor="#10203a" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      {full ? <ellipse className="ui-mascot__shadow" cx="60" cy="108.5" rx="26" ry="3.2" /> : null}
       <g className="ui-mascot__fig">
         <g className="ui-mascot__bob" fill="var(--brand-blue)">
           <Limb part="la" ox={36} oy={72} rest={72}>
@@ -362,28 +385,36 @@ export function Mascot({
               d="M36 72L21 77"
               fill="none"
               stroke="var(--brand-blue)"
-              strokeWidth="10"
+              strokeWidth="10.2"
               strokeLinecap="round"
             />
-            <circle cx="24.5" cy="74.2" r="2.8" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
-            <circle cx="19.5" cy="77.2" r="6.4" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+            <circle cx="24" cy="74.3" r="3" fill="#fff" stroke={EDGE} strokeWidth="2.2" />
+            <circle cx="19.5" cy="77.2" r="6.7" fill="#fff" stroke={EDGE} strokeWidth="2.2" />
+            <circle cx="24" cy="74.3" r="3" fill="#fff" />
+            <circle cx="19.5" cy="77.2" r="6.7" fill="#fff" />
+            <ellipse cx="19.5" cy="79.8" rx="4.2" ry="1.8" fill="rgba(16,32,58,.07)" />
           </Limb>
           <Limb part="ra" ox={84} oy={72} rest={-72}>
             <path
               d="M84 72L99 77"
               fill="none"
               stroke="var(--brand-blue)"
-              strokeWidth="10"
+              strokeWidth="10.2"
               strokeLinecap="round"
             />
-            <circle cx="95.5" cy="74.2" r="2.8" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
-            <circle cx="100.5" cy="77.2" r="6.4" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+            <circle cx="96" cy="74.3" r="3" fill="#fff" stroke={EDGE} strokeWidth="2.2" />
+            <circle cx="100.5" cy="77.2" r="6.7" fill="#fff" stroke={EDGE} strokeWidth="2.2" />
+            <circle cx="96" cy="74.3" r="3" fill="#fff" />
+            <circle cx="100.5" cy="77.2" r="6.7" fill="#fff" />
+            <ellipse cx="100.5" cy="79.8" rx="4.2" ry="1.8" fill="rgba(16,32,58,.07)" />
           </Limb>
-          <path d={GUMDROP_D} fill="var(--brand-blue)" stroke="rgba(16,32,58,.1)" strokeWidth="1.2" />
-          <path
-            d="M66 39C82.4 41.2 91 63.4 90 91.3Q90 100 84 100H68C76 86 78 58 66 39Z"
-            fill="rgba(16,32,58,.1)"
-          />
+          <path d={GUMDROP_D} fill="var(--brand-blue)" />
+          <g clipPath={`url(#${clipId})`}>
+            <rect x="26" y="34" width="68" height="70" fill={`url(#${glowId})`} />
+            <rect x="26" y="34" width="68" height="70" fill={`url(#${shadeId})`} />
+            <ellipse cx="60" cy="101.2" rx="28" ry="4.6" fill="rgba(16,32,58,.1)" />
+          </g>
+          <path d={GUMDROP_D} fill="none" stroke="rgba(16,32,58,.11)" strokeWidth="1.2" />
           <g transform="translate(48.6 67.5) scale(.95)" fill="#fff" fillRule="evenodd">
             {GONG_MARK.map((d) => (
               <path key={d} d={d} />
@@ -391,14 +422,18 @@ export function Mascot({
           </g>
           <Face />
           <Limb part="lf" ox={48} oy={96} rest={8}>
-            <ellipse cx="48" cy="101.5" rx="10.2" ry="5.1" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+            <ellipse cx="48" cy="101.6" rx="10.5" ry="5.3" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+            <ellipse cx="48" cy="103.5" rx="7.6" ry="1.8" fill="rgba(16,32,58,.08)" />
           </Limb>
           <Limb part="rf" ox={72} oy={96} rest={-8}>
-            <ellipse cx="72" cy="101.5" rx="10.2" ry="5.1" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+            <ellipse cx="72" cy="101.6" rx="10.5" ry="5.3" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+            <ellipse cx="72" cy="103.5" rx="7.6" ry="1.8" fill="rgba(16,32,58,.08)" />
           </Limb>
           <g className="ui-mascot__dot">
-            <circle cx="60" cy="24" r="8" fill="rgba(255,178,36,.24)" />
-            <circle className="ui-mascot__lamp" cx="60" cy="24" r="4.8" fill="var(--brand-amber)" />
+            <circle cx="60" cy="24" r="9.6" fill="rgba(255,178,36,.16)" />
+            <circle cx="60" cy="24" r="7.2" fill="rgba(255,178,36,.28)" />
+            <circle className="ui-mascot__lamp" cx="60" cy="24" r="4.9" fill="var(--brand-amber)" />
+            <circle cx="58.5" cy="22.5" r="1.6" fill="#ffe49c" opacity=".82" />
           </g>
         </g>
       </g>

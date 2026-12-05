@@ -1,6 +1,7 @@
+import { type FigureKind, LOOKS, type Temperament } from '../../home/stage/looks'
 import type { FigureStatus } from '../model'
 import { airAt } from './decorPlants'
-import { FIGURE_SLOTS, type GlbModel, type Slot } from './glbLoader'
+import { FIGURE_SLOTS, type FigurineKey, type GlbModel, type Slot } from './glbLoader'
 import type { LoungeAction } from './layout'
 import {
   type Mat4,
@@ -18,6 +19,18 @@ import {
 import { type DrawSink, MAT } from './renderer'
 
 const IDENTITY = mat4Identity()
+const DEFAULT_TEMPERAMENT: Temperament = {
+  idle: 'breathe',
+  tempo: 1,
+  elasticity: 1,
+  restHands: [-0.66, 0.36, 0.66, 0.36],
+}
+
+function temperamentOf(figurine?: FigurineKey): Temperament {
+  if (!figurine) return DEFAULT_TEMPERAMENT
+  const kind = figurine.replace(/^role-/, '') as FigureKind
+  return LOOKS[kind]?.temperament ?? DEFAULT_TEMPERAMENT
+}
 
 /** Animated figurines: GLB parts posed per slot (Body / Arm_L / Arm_R / Leg_L / Leg_R / Accessory) plus status props. */
 
@@ -60,6 +73,8 @@ export function actionOf(status: FigureStatus, ctxPercent: number | null): Figur
 }
 
 export interface FigureDraw {
+  /** Which IP 2.0 figurine is drawn — drives temperament-matched cadence, squash-and-stretch and headpiece follow-through. */
+  figurine?: FigurineKey
   x: number
   baseY: number
   z: number
@@ -80,6 +95,7 @@ export interface FigureDraw {
 
 interface Pose {
   bobY: number
+  scaleY: number
   jitterX: number
   jitterZ: number
   torsoPitch: number
@@ -93,12 +109,42 @@ interface Pose {
   legRX: number
   accBob: number
   accSpin: number
+  accPitch: number
+  accRoll: number
   sittingOffset: number
 }
 
-function computePose(action: FigureAction, t: number): Pose {
+function applyCharacterAccent(p: Pose, t: number, rate: number, el: number, figurine?: FigurineKey) {
+  if (!figurine) return
+  if (figurine === 'role-compass') {
+    // True-north compass dial counter-rotates against body sway, matching 2D.
+    p.accRoll -= p.torsoRoll * 0.85
+  } else if (figurine === 'role-loop') {
+    p.accSpin += t * 0.85 * rate
+  } else if (figurine === 'role-sentry') {
+    p.accSpin += Math.sin(t * 2.1 * rate) * 0.32
+  } else if (figurine === 'role-spring') {
+    p.accBob += Math.sin(t * 5.2 * rate - 0.5) * 0.016 * el
+  } else if (figurine === 'role-invert') {
+    p.accRoll += Math.sin(t * 1.45 * rate) * 0.08
+  } else if (
+    figurine === 'antigravity' ||
+    figurine === 'role-gong' ||
+    figurine === 'gemini' ||
+    figurine === 'pi'
+  ) {
+    p.accBob += Math.sin(t * 2.4 * rate - 0.75) * 0.02
+    p.accSpin += Math.sin(t * 1.1 * rate) * 0.18
+  }
+}
+
+function computePose(action: FigureAction, t: number, temp: Temperament, figurine?: FigurineKey): Pose {
+  const rate = 1 / Math.max(0.7, Math.min(1.45, temp.tempo))
+  const el = Math.max(0.5, Math.min(1.45, temp.elasticity))
+  const restTilt = (temp.restTilt ?? 0) * 0.55
   const p: Pose = {
     bobY: 0,
+    scaleY: 1,
     jitterX: 0,
     jitterZ: 0,
     torsoPitch: 0,
@@ -112,30 +158,40 @@ function computePose(action: FigureAction, t: number): Pose {
     legRX: 0,
     accBob: 0,
     accSpin: 0,
+    accPitch: 0,
+    accRoll: 0,
     sittingOffset: 0,
   }
   switch (action) {
     case 'typing': {
-      p.bobY = Math.sin(t * 7.5) * 0.012
-      p.torsoPitch = 0.08
-      p.armLX = -0.72 + Math.sin(t * 18.0) * 0.22
-      p.armRX = -0.72 + Math.cos(t * 18.0) * 0.22
+      const b = Math.sin(t * 7.5 * rate)
+      p.bobY = b * 0.012
+      p.scaleY = 1 - b * 0.018 * el
+      p.torsoPitch = 0.085
+      p.torsoRoll = restTilt * 0.35 + Math.sin(t * 3.75 * rate) * 0.025
+      p.armLX = -0.74 + Math.sin(t * 18.0 * rate) * 0.22
+      p.armRX = -0.74 + Math.cos(t * 18.0 * rate) * 0.22
+      p.accPitch = Math.sin(t * 7.5 * rate - 0.65) * 0.045
       break
     }
     case 'thinking': {
-      p.bobY = Math.sin(t * 2.1) * 0.018
-      p.torsoRoll = Math.sin(t * 1.1) * 0.07
-      p.torsoYaw = Math.sin(t * 0.85) * 0.14
-      p.armRX = -1.25 + Math.sin(t * 1.8) * 0.06
+      const b = Math.sin(t * 2.1 * rate)
+      p.bobY = b * 0.018
+      p.scaleY = 1 + b * 0.02 * el
+      p.torsoRoll = restTilt * 0.5 + Math.sin(t * 1.1 * rate) * 0.075
+      p.torsoYaw = Math.sin(t * 0.85 * rate) * 0.14
+      p.armRX = -1.25 + Math.sin(t * 1.8 * rate) * 0.06
       p.armRZ = -0.22
-      p.armLX = -0.32 + Math.sin(t * 1.3) * 0.05
-      p.accBob = Math.sin(t * 2.5) * 0.025
+      p.armLX = -0.32 + Math.sin(t * 1.3 * rate) * 0.05
+      p.accBob = Math.sin(t * 2.5 * rate - 0.5) * 0.026
+      p.accRoll = Math.sin(t * 1.1 * rate - 0.55) * 0.06
       break
     }
     case 'reading': {
-      p.bobY = Math.sin(t * 2.4) * 0.01
-      p.torsoPitch = 0.06
-      p.torsoYaw = Math.sin(t * 2.2) * 0.12
+      p.bobY = Math.sin(t * 2.4 * rate) * 0.01
+      p.scaleY = 1 + Math.sin(t * 2.4 * rate) * 0.014 * el
+      p.torsoPitch = 0.065
+      p.torsoYaw = Math.sin(t * 2.2 * rate) * 0.12
       p.armLX = -0.88
       p.armLZ = 0.16
       p.armRX = -0.88
@@ -143,39 +199,50 @@ function computePose(action: FigureAction, t: number): Pose {
       break
     }
     case 'subagent_swarm': {
-      p.bobY = Math.sin(t * 5.2) * 0.015
+      const b = Math.sin(t * 5.2 * rate)
+      p.bobY = b * 0.016
+      p.scaleY = 1 + b * 0.022 * el
       p.torsoPitch = 0.04
-      p.armLX = -0.82 + Math.sin(t * 14.0) * 0.18
-      p.armRX = -1.05 + Math.cos(t * 9.0) * 0.2
-      p.accSpin = t * 1.2
+      p.armLX = -0.82 + Math.sin(t * 14.0 * rate) * 0.18
+      p.armRX = -1.05 + Math.cos(t * 9.0 * rate) * 0.2
+      p.accSpin = t * 1.2 * rate
       break
     }
     case 'approval_raise': {
-      p.bobY = Math.sin(t * 3.8) * 0.022
-      p.torsoRoll = -0.05
-      p.armRX = -2.25 + Math.sin(t * 5.5) * 0.14
+      const b = Math.sin(t * 3.8 * rate)
+      p.bobY = b * 0.022
+      p.scaleY = 1 + b * 0.028 * el
+      p.torsoRoll = -0.06
+      p.armRX = -2.25 + Math.sin(t * 5.5 * rate) * 0.15
       p.armRZ = 0.14
       p.armLX = -0.18
+      p.accRoll = -0.05 + Math.sin(t * 3.8 * rate - 0.6) * 0.04
       break
     }
     case 'question_ask': {
-      p.bobY = Math.sin(t * 3.0) * 0.018
-      p.torsoRoll = 0.14 + Math.sin(t * 2.0) * 0.04
-      p.armRX = -1.42 + Math.sin(t * 3.5) * 0.16
+      const b = Math.sin(t * 3.0 * rate)
+      p.bobY = b * 0.018
+      p.scaleY = 1 + b * 0.022 * el
+      p.torsoRoll = 0.14 + Math.sin(t * 2.0 * rate) * 0.045
+      p.armRX = -1.42 + Math.sin(t * 3.5 * rate) * 0.16
       p.armRZ = 0.24
       p.armLX = -0.28
+      p.accRoll = 0.08 + Math.sin(t * 2.0 * rate - 0.5) * 0.05
       break
     }
     case 'auth_expired': {
-      p.bobY = -0.03 + Math.sin(t * 1.8) * 0.008
+      const b = Math.sin(t * 1.8 * rate)
+      p.bobY = -0.03 + b * 0.008
+      p.scaleY = 0.965 + b * 0.014 * el
       p.torsoPitch = 0.2
       p.armLX = 0.15
       p.armRX = 0.15
       break
     }
     case 'context_compact': {
-      const comp = 0.5 + 0.5 * Math.sin(t * 3.4)
-      p.bobY = -0.02 * comp
+      const comp = 0.5 + 0.5 * Math.sin(t * 3.4 * rate)
+      p.bobY = -0.022 * comp
+      p.scaleY = 1 - comp * 0.065 * el
       p.armLX = -0.95
       p.armLZ = 0.24 + comp * 0.16
       p.armRX = -0.95
@@ -183,7 +250,9 @@ function computePose(action: FigureAction, t: number): Pose {
       break
     }
     case 'workspace_confirm': {
-      p.bobY = Math.sin(t * 2.6) * 0.012
+      const b = Math.sin(t * 2.6 * rate)
+      p.bobY = b * 0.012
+      p.scaleY = 1 + b * 0.016 * el
       p.torsoPitch = 0.04
       p.armLX = -0.92
       p.armLZ = 0.18
@@ -194,7 +263,8 @@ function computePose(action: FigureAction, t: number): Pose {
     case 'error_spark': {
       p.jitterX = Math.sin(t * 48.0) * 0.02
       p.jitterZ = Math.cos(t * 53.0) * 0.02
-      p.torsoRoll = Math.sin(t * 24.0) * 0.08
+      p.torsoRoll = Math.sin(t * 24.0) * 0.085
+      p.scaleY = 1 - Math.abs(Math.sin(t * 24.0)) * 0.045 * el
       p.armLX = -1.25 + Math.sin(t * 16.0) * 0.24
       p.armLZ = -0.38
       p.armRX = -1.25 + Math.cos(t * 16.0) * 0.24
@@ -202,63 +272,84 @@ function computePose(action: FigureAction, t: number): Pose {
       break
     }
     case 'celebrate_done': {
-      p.bobY = Math.abs(Math.sin(t * 6.8)) * 0.14
-      p.torsoRoll = Math.sin(t * 6.8) * 0.08
-      p.armLX = -2.35 + Math.sin(t * 10.0) * 0.18
+      const ph = Math.sin(t * 6.8 * rate)
+      const air = Math.max(0, ph)
+      p.bobY = air * 0.15 * Math.min(1.2, 0.86 + 0.22 * el)
+      p.scaleY = ph >= 0 ? 1 + air * 0.062 * el : 1 + ph * 0.056 * el
+      p.torsoRoll = Math.sin(t * 3.4 * rate) * 0.085
+      p.armLX = -2.35 + Math.sin(t * 10.0 * rate) * 0.18
       p.armLZ = -0.2
-      p.armRX = -2.35 - Math.sin(t * 10.0) * 0.18
+      p.armRX = -2.35 - Math.sin(t * 10.0 * rate) * 0.18
       p.armRZ = 0.2
-      p.accBob = Math.abs(Math.sin(t * 6.8)) * 0.04
+      p.accBob = Math.max(0, Math.sin(t * 6.8 * rate - 0.55)) * 0.048
+      p.accPitch = -air * 0.08
       break
     }
     case 'walk_to_work': {
-      const s = Math.sin(t * 10.5)
-      p.bobY = Math.abs(s) * 0.042
+      const s = Math.sin(t * 10.5 * rate)
+      p.bobY = Math.abs(s) * 0.044
+      p.scaleY = 1 + (Math.abs(s) - 0.5) * 0.042 * el
       p.torsoPitch = 0.12
+      p.torsoRoll = s * 0.055
       p.legLX = s * 0.46
       p.legRX = -s * 0.46
       p.armLX = -s * 0.42
       p.armRX = s * 0.42
+      p.accPitch = -0.05 + Math.cos(t * 10.5 * rate) * 0.045
       break
     }
     case 'sip_coffee': {
-      const sipCycle = Math.max(0, Math.sin(t * 1.35))
-      p.bobY = Math.sin(t * 2.0) * 0.012
+      const sipCycle = Math.max(0, Math.sin(t * 1.35 * rate))
+      const b = Math.sin(t * 2.0 * rate)
+      p.bobY = b * 0.012
+      p.scaleY = 1 + b * 0.016 * el
       p.torsoPitch = -sipCycle * 0.08
+      p.torsoRoll = restTilt * 0.4
       p.armRX = -0.62 - sipCycle * 0.56
       p.armRZ = -0.16
-      p.armLX = -0.12 + Math.sin(t * 1.6) * 0.05
+      p.armLX = -0.12 + Math.sin(t * 1.6 * rate) * 0.05
       break
     }
     case 'chat_wave': {
-      p.bobY = Math.sin(t * 3.2) * 0.016
-      p.torsoPitch = Math.sin(t * 2.8) * 0.07
-      p.armRX = -2.05 + Math.sin(t * 6.2) * 0.24
-      p.armRZ = 0.22 + Math.sin(t * 6.2) * 0.14
-      p.armLX = -0.22 + Math.sin(t * 2.5) * 0.08
+      const w = Math.sin(t * 6.2 * rate)
+      p.bobY = Math.sin(t * 3.2 * rate) * 0.018
+      p.scaleY = 1 + Math.sin(t * 3.2 * rate) * 0.024 * el
+      p.torsoPitch = Math.sin(t * 2.8 * rate) * 0.06
+      p.torsoRoll = -0.075 - w * 0.032
+      p.armRX = -2.05 + w * 0.24
+      p.armRZ = 0.22 + w * 0.14
+      p.armLX = -0.22 + Math.sin(t * 2.5 * rate) * 0.08
+      p.accRoll = -0.04 - Math.sin(t * 6.2 * rate - 0.6) * 0.045
       break
     }
     case 'bench_swing': {
       p.sittingOffset = 0.0
-      p.bobY = Math.sin(t * 2.4) * 0.008
-      const sw = Math.sin(t * 4.2) * 0.34
+      const b = Math.sin(t * 2.4 * rate)
+      p.bobY = b * 0.009
+      p.scaleY = 1 + b * 0.016 * el
+      p.torsoRoll = restTilt * 0.5
+      const sw = Math.sin(t * 4.2 * rate) * 0.34
       p.legLX = -0.82 + sw
       p.legRX = -0.82 - sw
-      p.armLX = -0.26 + Math.sin(t * 2.1) * 0.06
-      p.armRX = -0.26 - Math.sin(t * 2.1) * 0.06
+      p.armLX = -0.26 + Math.sin(t * 2.1 * rate) * 0.06
+      p.armRX = -0.26 - Math.sin(t * 2.1 * rate) * 0.06
       break
     }
     case 'recharge_nap': {
-      p.bobY = -0.018 + Math.sin(t * 1.4) * 0.014
-      p.torsoPitch = 0.1 + Math.sin(t * 1.4) * 0.03
+      const b = Math.sin(t * 1.4 * rate)
+      p.bobY = -0.018 + b * 0.014
+      p.scaleY = 0.975 + b * 0.032 * el
+      p.torsoPitch = 0.1 + b * 0.03
       p.armLX = 0.08
       p.armRX = 0.08
       break
     }
     case 'stroll_lounge': {
-      const s = Math.sin(t * 4.8)
-      p.bobY = Math.abs(s) * 0.022
+      const s = Math.sin(t * 4.8 * rate)
+      p.bobY = Math.abs(s) * 0.024
+      p.scaleY = 1 + (Math.abs(s) - 0.5) * 0.03 * el
       p.torsoPitch = 0.04
+      p.torsoRoll = restTilt * 0.35 + s * 0.04
       p.legLX = s * 0.28
       p.legRX = -s * 0.28
       p.armLX = -s * 0.24
@@ -266,14 +357,95 @@ function computePose(action: FigureAction, t: number): Pose {
       break
     }
     default: {
-      p.bobY = Math.sin(t * 2.2) * 0.014
-      p.armLX = Math.sin(t * 2.2) * 0.06
-      p.armRX = -Math.sin(t * 2.2) * 0.06
-      p.accBob = Math.sin(t * 2.2 + 0.6) * 0.01
+      // Temperament-driven idle rhythm matching 2D avatars and homepage stage
+      switch (temp.idle) {
+        case 'float': {
+          const fl = Math.sin(t * 2.1 * rate)
+          p.bobY = 0.022 + fl * 0.024
+          p.scaleY = 1 + Math.sin(t * 2.1 * rate - 0.5) * 0.018 * el
+          p.torsoRoll = restTilt + Math.sin(t * 1.4 * rate) * 0.048
+          p.armLX = -0.14 + fl * 0.08
+          p.armRX = -0.14 - fl * 0.08
+          p.accBob = Math.sin(t * 2.1 * rate - 0.7) * 0.024
+          break
+        }
+        case 'bounce': {
+          const b = Math.sin(t * 3.8 * rate)
+          p.bobY = Math.max(0, b) * 0.044 * el
+          p.scaleY = 1 + (b > 0 ? 0.042 : -0.036) * Math.abs(b) * el
+          p.torsoRoll = restTilt + Math.sin(t * 1.9 * rate) * 0.045
+          p.armLX = -0.12 + b * 0.14
+          p.armRX = -0.12 - b * 0.14
+          p.accBob = Math.max(0, Math.sin(t * 3.8 * rate - 0.55)) * 0.026
+          p.accPitch = -Math.max(0, b) * 0.05
+          break
+        }
+        case 'sway': {
+          const sw = Math.sin(t * 2.1 * rate)
+          p.torsoRoll = restTilt + sw * 0.085
+          p.bobY = (1 - Math.abs(sw)) * 0.016
+          p.scaleY = 1 + Math.cos(t * 4.2 * rate) * 0.018 * el
+          p.armLX = sw * 0.1
+          p.armRX = -sw * 0.1
+          p.accRoll = Math.sin(t * 2.1 * rate - 0.6) * 0.06
+          break
+        }
+        case 'tick': {
+          const s = Math.sin(t * 3.2 * rate)
+          const snap = Math.sign(s) * Math.abs(s) ** 0.55
+          p.torsoYaw = snap * 0.075
+          p.bobY = Math.sin(t * 6.4 * rate) * 0.008
+          p.scaleY = 1 + Math.sin(t * 6.4 * rate) * 0.012 * el
+          p.armLX = -0.08 + snap * 0.05
+          p.armRX = -0.08 - snap * 0.05
+          break
+        }
+        case 'scan': {
+          p.torsoYaw = Math.sin(t * 1.7 * rate) * 0.16
+          p.torsoPitch = -0.02 + Math.sin(t * 3.4 * rate) * 0.025
+          p.bobY = Math.sin(t * 2.4 * rate) * 0.01
+          p.scaleY = 1 + Math.sin(t * 2.4 * rate) * 0.012 * el
+          p.armLX = -0.08
+          p.armRX = -0.08
+          break
+        }
+        case 'nod': {
+          const n = Math.sin(t * 2.8 * rate)
+          p.torsoPitch = 0.02 + Math.max(0, n) * 0.065
+          p.torsoRoll = restTilt
+          p.bobY = n * 0.014
+          p.scaleY = 1 - Math.max(0, n) * 0.02 * el
+          p.armLX = -0.1 + n * 0.06
+          p.armRX = -0.1 - n * 0.06
+          p.accPitch = Math.max(0, Math.sin(t * 2.8 * rate - 0.5)) * 0.05
+          break
+        }
+        default: {
+          const b = Math.sin(t * 2.2 * rate)
+          p.bobY = b * 0.015
+          p.scaleY = 1 + b * 0.024 * el
+          p.torsoRoll = restTilt
+          p.armLX = b * 0.06
+          p.armRX = -b * 0.06
+          p.accBob = Math.sin(t * 2.2 * rate - 0.6) * 0.012
+          break
+        }
+      }
       break
     }
   }
+  applyCharacterAccent(p, t, rate, el, figurine)
   return p
+}
+
+function pivotScaleY(pivot: Vec3, scaleY: number): Mat4 {
+  const sy = Math.max(0.92, Math.min(1.08, scaleY))
+  if (Math.abs(sy - 1) < 0.0005) return IDENTITY
+  const sxz = 1 / Math.sqrt(sy)
+  return mat4Mul(
+    mat4Translate(pivot[0], pivot[1], pivot[2]),
+    mat4Mul(mat4Scale(sxz, sy, sxz), mat4Translate(-pivot[0], -pivot[1], -pivot[2])),
+  )
 }
 
 function pivotRot(pivot: Vec3, rx: number, ry: number, rz: number, tx = 0, ty = 0, tz = 0): Mat4 {
@@ -286,10 +458,11 @@ function pivotRot(pivot: Vec3, rx: number, ry: number, rz: number, tx = 0, ty = 
 
 const effortRings = (ctxPercent: number) => (ctxPercent > 60 ? 3 : 2)
 
-function drawGround(renderer: DrawSink, o: FigureDraw) {
+function drawGround(renderer: DrawSink, o: FigureDraw, lift = 0) {
   const { x, z, baseY, scale, ringColor, mine, hovered, time, action } = o
   const sofa = !!ringColor && (action === 'bench_swing' || (baseY > 0.13 && baseY < 0.34))
-  const sh = (sofa ? 0.78 : 1.12) * scale
+  const liftScale = 1 / Math.sqrt(1 + Math.max(0, lift) * 2.2)
+  const sh = (sofa ? 0.78 : 1.12) * scale * liftScale
   const shY = sofa ? Math.max(baseY + 0.011, 0.303) : baseY + 0.011
   renderer.add(
     'plane',
@@ -297,7 +470,7 @@ function drawGround(renderer: DrawSink, o: FigureDraw) {
     [0, 0, 0],
     MAT.SHADOW_BLOB,
     [0, 0, 0],
-    sofa ? 0.26 : 0.34,
+    (sofa ? 0.26 : 0.34) * liftScale,
     0,
     false,
   )
@@ -355,15 +528,16 @@ function drawPlaceholder(renderer: DrawSink, o: FigureDraw) {
 }
 
 export function drawFigure(renderer: DrawSink, model: GlbModel | null, o: FigureDraw) {
-  drawGround(renderer, o)
   if (!model) {
+    drawGround(renderer, o)
     drawPlaceholder(renderer, o)
     return
   }
-  const { x, baseY, z, ry, scale, action, subagents, ctxPercent, time, lod } = o
+  const { x, baseY, z, ry, scale, action, subagents, ctxPercent, time, lod, figurine } = o
   const t = time + o.phase
   const ceramicCol: Vec3 = [0.94, 0.93, 0.9]
-  const p = computePose(action, t)
+  const p = computePose(action, t, temperamentOf(figurine), figurine)
+  drawGround(renderer, o, p.bobY)
 
   const groundLift = -model.bounds.minY
   const root = mat4Mul(
@@ -371,7 +545,10 @@ export function drawFigure(renderer: DrawSink, model: GlbModel | null, o: Figure
     mat4Mul(mat4RotateY(ry), mat4Scale(scale, scale, scale)),
   )
   const pivots = model.slotPivots
-  const bodyAnim = pivotRot(pivots.Body ?? [0, 0.42, 0], p.torsoPitch, p.torsoYaw, p.torsoRoll, 0, p.bobY, 0)
+  const bodyAnim = mat4Mul(
+    pivotRot(pivots.Body ?? [0, 0.42, 0], p.torsoPitch, p.torsoYaw, p.torsoRoll, 0, p.bobY, 0),
+    pivotScaleY([0, 0.14, 0], p.scaleY),
+  )
   const armRPivot = pivots.Arm_R ?? [0.36, 0.56, 0]
   const bothLegs = !!(pivots.Leg_L && pivots.Leg_R)
   const slotMatrices: Record<Slot, Mat4> = {
@@ -393,7 +570,10 @@ export function drawFigure(renderer: DrawSink, model: GlbModel | null, o: Figure
     Leg_R: mat4Mul(root, pivotRot(pivots.Leg_R ?? [0.14, 0.26, 0], p.legRX, 0, 0, 0, p.bobY * 0.25, 0)),
     Accessory: mat4Mul(
       root,
-      mat4Mul(bodyAnim, pivotRot(pivots.Accessory ?? [0, 0.92, 0], 0, p.accSpin, 0, 0, p.accBob, 0)),
+      mat4Mul(
+        bodyAnim,
+        pivotRot(pivots.Accessory ?? [0, 0.92, 0], p.accPitch, p.accSpin, p.accRoll, 0, p.accBob, 0),
+      ),
     ),
   }
   const row = renderer.figureRow(FIGURE_SLOTS.map((slot) => slotMatrices[slot]))

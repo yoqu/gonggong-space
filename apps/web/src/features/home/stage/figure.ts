@@ -47,31 +47,67 @@ function body(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.closePath()
 }
 
-const shades = new WeakMap<CanvasRenderingContext2D, Map<number, CanvasGradient>>()
-/** A soft shade toward the right flank, cached per size (sizes are rounded to the pixel). */
-function shade(ctx: CanvasRenderingContext2D, w: number, h: number) {
+const shades = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasGradient>>()
+/** Cached matte volume gradients (crown skylight + flank shade) per canvas and rounded size. */
+function matteShades(ctx: CanvasRenderingContext2D, w: number, h: number, dark: boolean) {
   let byCtx = shades.get(ctx)
   if (!byCtx) {
     byCtx = new Map()
     shades.set(ctx, byCtx)
   }
-  const key = Math.round(w)
-  let g = byCtx.get(key)
-  if (!g) {
-    g = ctx.createLinearGradient(-0.1 * w, -0.6 * h, 0.55 * w, -0.2 * h)
-    g.addColorStop(0, 'rgba(16,32,58,0)')
-    g.addColorStop(1, 'rgba(16,32,58,.12)')
-    byCtx.set(key, g)
+  const key = `${Math.round(w)}:${dark ? 1 : 0}`
+  let flank = byCtx.get(`f:${key}`)
+  if (!flank) {
+    flank = ctx.createLinearGradient(-0.36 * w, -0.72 * h, 0.52 * w, -0.05 * h)
+    flank.addColorStop(0, 'rgba(16,32,58,0)')
+    flank.addColorStop(0.58, 'rgba(16,32,58,.05)')
+    flank.addColorStop(1, 'rgba(16,32,58,.15)')
+    byCtx.set(`f:${key}`, flank)
   }
-  return g
+  let crown = byCtx.get(`c:${key}`)
+  if (!crown) {
+    crown = ctx.createRadialGradient(-0.18 * w, -0.78 * h, 0, -0.18 * w, -0.78 * h, 0.68 * w)
+    crown.addColorStop(0, dark ? 'rgba(210,226,255,.16)' : 'rgba(255,255,255,.2)')
+    crown.addColorStop(1, 'rgba(255,255,255,0)')
+    byCtx.set(`c:${key}`, crown)
+  }
+  return { flank, crown }
 }
 
+function isDarkHex(hex: string) {
+  const h = hex.replace('#', '')
+  if (h.length !== 6) return false
+  return (
+    0.299 * Number.parseInt(h.slice(0, 2), 16) +
+      0.587 * Number.parseInt(h.slice(2, 4), 16) +
+      0.114 * Number.parseInt(h.slice(4, 6), 16) <
+    88
+  )
+}
+
+/** Seamless pillowed white mitten glove (stroke both contours first, then fill cleanly with zero seam). */
 function glove(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, side: number) {
+  const tx = x - side * r * 0.66
+  const ty = y - r * 0.42
+  const tr = r * 0.45
+  ctx.lineWidth = Math.max(1.0, r * 0.32)
+  ctx.beginPath()
+  ctx.arc(tx, ty, tr, 0, Math.PI * 2)
+  ctx.stroke()
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
-  ctx.arc(x - side * r * 0.72, y - r * 0.45, r * 0.42, 0, Math.PI * 2)
-  ctx.fill()
   ctx.stroke()
+  ctx.fillStyle = WHITE
+  ctx.beginPath()
+  ctx.arc(tx, ty, tr, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = 'rgba(16,32,58,.07)'
+  ctx.beginPath()
+  ctx.ellipse(x, y + r * 0.38, r * 0.64, r * 0.28, 0, 0, Math.PI * 2)
+  ctx.fill()
 }
 
 export interface FigurePose {
@@ -103,6 +139,8 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   const h = w * 1.02
   const look = LOOKS[p.kind]
   const fill = p.offline ? OFFLINE_BODY : look.body
+  const armFill = p.offline ? OFFLINE_BODY : look.gradient ? look.gradient[1] : look.body
+  const dark = !p.offline && isDarkHex(look.body)
   const [lx, ly, rx, ry] = p.hands
 
   const hands = [
@@ -110,13 +148,13 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
     [rx, ry, 1],
   ] as const
   // Arms: body-coloured stubs from the shoulders to the gloves, behind the body.
-  ctx.strokeStyle = fill
+  ctx.strokeStyle = armFill
   ctx.lineCap = 'round'
   ctx.lineWidth = w * 0.17
   for (const [hx, hy, side] of hands) {
     if (inFront(hx, hy)) continue
     ctx.beginPath()
-    ctx.moveTo(side * 0.38 * w, -0.46 * h)
+    ctx.moveTo(side * 0.37 * w, -0.46 * h)
     ctx.lineTo(hx * w, hy * w)
     ctx.stroke()
   }
@@ -125,21 +163,30 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   body(ctx, w, h)
   ctx.fillStyle = look.gradient && !p.offline ? gradient(ctx, h, look.gradient) : fill
   ctx.fill()
-  ctx.strokeStyle = p.rim
-  ctx.lineWidth = 1
-  ctx.stroke()
-  // Soft volume: a shade on the right flank and a highlight on the crown, kept inside the outline.
+  // Soft 3-layer matte volume inside the silhouette: diffused crown skylight, right-flank shade, base AO.
   ctx.save()
   ctx.clip()
-  ctx.fillStyle = shade(ctx, w, h)
+  const { flank, crown } = matteShades(ctx, w, h, dark)
+  ctx.fillStyle = crown
   ctx.fillRect(-w, -h * 1.1, w * 2, h * 1.2)
+  ctx.fillStyle = flank
+  ctx.fillRect(-w, -h * 1.1, w * 2, h * 1.2)
+  ctx.fillStyle = 'rgba(16,32,58,.09)'
+  ctx.beginPath()
+  ctx.ellipse(0, 0.02 * h, 0.48 * w, 0.08 * h, 0, 0, Math.PI * 2)
+  ctx.fill()
   ctx.restore()
+  body(ctx, w, h)
+  ctx.strokeStyle = dark ? 'rgba(255,255,255,.22)' : p.rim
+  ctx.lineWidth = 1
+  ctx.stroke()
 
   drawWear(ctx, look.wear, 'over', w, h, p.time, p.tilt)
   // The agent's mark on the chest.
-  const m = (0.38 * w) / 24
+  const m = (0.37 * w) / 24
+  const markY = p.kind === 'codebuddy' ? -0.3 * h : p.kind === 'copilot' ? -0.28 * h : -0.34 * h
   ctx.save()
-  ctx.translate(-12 * m, -0.34 * h - 12 * m)
+  ctx.translate(-12 * m, markY - 12 * m)
   ctx.scale(m, m)
   ctx.fillStyle = WHITE
   for (const path of markOf(p.kind)) ctx.fill(path, 'evenodd')
@@ -158,29 +205,33 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
     ctx.strokeStyle = 'rgba(16,32,58,.18)'
     ctx.stroke()
     ctx.lineWidth = w * 0.14
-    ctx.strokeStyle = fill
+    ctx.strokeStyle = armFill
     ctx.stroke()
   }
 
-  // Feet in front of the body's base, as in the concept art.
-  ctx.fillStyle = WHITE
-  ctx.strokeStyle = 'rgba(16,32,58,.1)'
+  // Pillowed feet in front of the body's base, with subtle underside contact shading.
+  ctx.strokeStyle = 'rgba(16,32,58,.13)'
   ctx.lineWidth = Math.max(0.6, w * 0.015)
   for (const [fx, fy] of [
     [-0.2, p.step],
     [0.2, -p.step],
   ] as const) {
+    const cx = fx * w
+    const cy = w * (0.025 + fy)
+    ctx.fillStyle = WHITE
     ctx.beginPath()
-    ctx.ellipse(fx * w, w * (0.02 + fy), w * 0.17, w * 0.085, 0, 0, Math.PI * 2)
+    ctx.ellipse(cx, cy, w * 0.175, w * 0.088, 0, 0, Math.PI * 2)
     ctx.fill()
     ctx.stroke()
+    ctx.fillStyle = 'rgba(16,32,58,.08)'
+    ctx.beginPath()
+    ctx.ellipse(cx, cy + w * 0.03, w * 0.125, w * 0.03, 0, 0, Math.PI * 2)
+    ctx.fill()
   }
 
-  ctx.fillStyle = WHITE
-  ctx.strokeStyle = 'rgba(16,32,58,.12)'
-  ctx.lineWidth = Math.max(0.6, w * 0.015)
-  glove(ctx, lx * w, ly * w, w * 0.11, -1)
-  glove(ctx, rx * w, ry * w, w * 0.11, 1)
+  ctx.strokeStyle = 'rgba(16,32,58,.14)'
+  glove(ctx, lx * w, ly * w, w * 0.112, -1)
+  glove(ctx, rx * w, ry * w, w * 0.112, 1)
 }
 
 function drawFace(
@@ -193,30 +244,46 @@ function drawFace(
   who: Look,
 ) {
   if (who.plate) {
+    const plateGlow = isDarkHex(who.plate.fill) ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.32)'
     ctx.beginPath()
-    ctx.roundRect(-0.33 * w, -0.86 * h, 0.66 * w, 0.3 * h, 0.13 * w)
+    ctx.roundRect(-0.335 * w, -0.865 * h, 0.67 * w, 0.305 * h, 0.135 * w)
     ctx.fillStyle = who.plate.fill
     ctx.fill()
+    ctx.strokeStyle = 'rgba(16,32,58,.15)'
+    ctx.lineWidth = Math.max(0.5, w * 0.016)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(-0.18 * w, -0.835 * h)
+    ctx.lineTo(0.18 * w, -0.835 * h)
+    ctx.strokeStyle = plateGlow
+    ctx.lineCap = 'round'
+    ctx.stroke()
   }
   // The whole face turns a little toward what it looks at; the eyes travel further than the mouth.
   ctx.save()
   ctx.translate(look[0] * 0.04 * w, look[1] * 0.035 * h)
   const ey = -0.72 * h
   const ex = 0.15 * w
-  const r = 0.042 * w
+  const r = 0.044 * w
+  const ry = 0.05 * w
   const ink = who.plate?.ink ?? who.ink ?? INK
+  const darkInk = ink === INK
   if (who.cheeks && face !== 'sleep') {
-    ctx.fillStyle = 'rgba(255,128,150,.55)'
     for (const s of [-1, 1]) {
+      ctx.fillStyle = 'rgba(255,122,148,.24)'
       ctx.beginPath()
-      ctx.ellipse(s * 0.27 * w, -0.66 * h, 0.06 * w, 0.04 * w, 0, 0, Math.PI * 2)
+      ctx.ellipse(s * 0.265 * w, -0.65 * h, 0.072 * w, 0.048 * w, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = 'rgba(255,122,148,.42)'
+      ctx.beginPath()
+      ctx.ellipse(s * 0.265 * w, -0.65 * h, 0.048 * w, 0.032 * w, 0, 0, Math.PI * 2)
       ctx.fill()
     }
   }
   ctx.fillStyle = ink
   ctx.strokeStyle = ink
   ctx.lineCap = 'round'
-  ctx.lineWidth = Math.max(1, w * 0.03)
+  ctx.lineWidth = Math.max(1, w * 0.032)
   const arcEyes = (down: boolean) => {
     for (const s of [-1, 1]) {
       ctx.beginPath()
@@ -229,10 +296,19 @@ function drawFace(
   else if (face === 'happy') arcEyes(false)
   else
     for (const s of [-1, 1]) {
+      const openK = Math.max(0.12, 1 - blink)
+      ctx.fillStyle = ink
       ctx.beginPath()
-      ctx.ellipse(s * ex, ey, r, r * Math.max(0.12, 1 - blink), 0, 0, Math.PI * 2)
+      ctx.ellipse(s * ex, ey, r, ry * openK, 0, 0, Math.PI * 2)
       ctx.fill()
+      if (darkInk && openK > 0.55) {
+        ctx.fillStyle = 'rgba(255,255,255,.78)'
+        ctx.beginPath()
+        ctx.arc(s * ex - r * 0.28, ey - ry * 0.32, r * 0.27, 0, Math.PI * 2)
+        ctx.fill()
+      }
     }
+  ctx.fillStyle = ink
   const brow = face === 'focus' ? 'stern' : who.brow
   if (brow)
     for (const s of [-1, 1]) {

@@ -2,7 +2,7 @@ import { LOGO_PATHS } from '../../../ui/brand'
 import { approach, descend, drawSummon, retreat, type Summon } from './entrance'
 import { drawFaded } from './fade'
 import { drawFigure, drawGhostFigure, type Face, type FigureKind, type FigurePose } from './figure'
-import { LOOKS, perchHands } from './looks'
+import { LOOKS, perchHands, stageIdleMotion } from './looks'
 import { type Spring, snap, spring, step, TUNE } from './spring'
 
 export type ActorState = 'online' | 'running' | 'offline'
@@ -86,8 +86,7 @@ const GRAVITY = 2600
 const IDLE_MS = 5000
 const DT_MAX = 0.05
 const BLINK_MS = 140
-const HAND_REST: Record<Exclude<Pose, 'lean'>, [number, number, number, number]> = {
-  rest: [-0.7, -0.32, 0.7, -0.32],
+const HAND_REST: Record<Exclude<Pose, 'lean' | 'rest'>, [number, number, number, number]> = {
   wave: [-0.7, -0.32, 0.66, -0.86],
   carry: [-0.52, -1.16, 0.52, -1.16],
   dash: [-0.72, -0.58, 0.68, -0.28],
@@ -432,24 +431,31 @@ export class StageEngine {
   private aim(a: Actor, t: number | null) {
     if (a.perched && (a.pose === 'rest' || a.pose === 'sleep') && a.jy === 0) a.pose = 'lean'
     if (!a.perched && a.pose === 'lean') a.pose = a.spec.state === 'offline' ? 'sleep' : 'rest'
+    const look = LOOKS[a.spec.kind]
+    const idleT = a.pose === 'rest' && a.spec.state === 'online' ? t : null
+    const idle = stageIdleMotion(a.spec.kind, idleT, a.phase)
     const [lx, ly, rx, ry] =
-      a.pose === 'lean' ? perchHands(a.spec.kind, t === null ? null : t / 1000 + a.phase) : HAND_REST[a.pose]
+      a.pose === 'lean'
+        ? perchHands(a.spec.kind, t === null ? null : t / 1000 + a.phase)
+        : a.pose === 'rest'
+          ? look.temperament.restHands
+          : HAND_REST[a.pose]
     const wave = t !== null && a.pose === 'wave' ? Math.sin(t / 95) * 0.11 : 0
     const work = t !== null && a.spec.state === 'running' ? Math.sin(t / 120 + a.phase) * 0.05 : 0
     a.hx[0].to = lx
-    a.hy[0].to = ly + work
+    a.hy[0].to = ly + work + idle.arm
     a.hx[1].to = rx + wave
-    a.hy[1].to = ry - work
+    a.hy[1].to = ry - work - idle.arm
     a.tilt.to =
       a.pose === 'dash'
         ? 0.28
         : a.pose === 'lean'
-          ? (LOOKS[a.spec.kind].perch.tilt ?? 0)
+          ? (look.perch.tilt ?? 0)
           : a.spec.state === 'running'
             ? 0.07
             : a.spec.state === 'offline'
               ? 0.05
-              : 0
+              : idle.tilt
   }
 
   private setPose(a: Actor, pose: Pose, ms: number) {
@@ -842,16 +848,17 @@ export class StageEngine {
     const ctx = this.ctx
     const size = a.size.x
     const off = a.spec.state === 'offline'
-    const tempo = a.spec.state === 'running' ? 0.55 : 2.8
-    const bob = this.o.reduced || off ? 0 : Math.sin((t / 1000) * ((Math.PI * 2) / tempo) + a.phase) * 1.6
+    const run = a.spec.state === 'running'
+    const { bob, squash } = stageIdleMotion(a.spec.kind, this.o.reduced || off ? null : t, a.phase, run)
+    const breathSq = a.jy > 0 ? 1 : squash
     const ground = a.y.x
     const feet = ground - 1
     // Perched: the lower third tucked behind the shelf's edge, gloves resting on it.
-    const bodyBottom = a.perched ? ground + size * 0.34 - a.jy + bob * 0.5 : feet - size * 0.1 - a.jy + bob
+    const bodyBottom = a.perched ? ground + size * 0.34 - a.jy + bob * 0.45 : feet - size * 0.1 - a.jy + bob
     const cy = bodyBottom - size * 0.51
     const alpha = Math.max(0, Math.min(1, a.alpha.x))
-    const sq = a.squash.x
-    const sx = 1 + (1 - sq) * 0.7
+    const sq = a.squash.x * breathSq
+    const sx = 1 + (1 - sq) * 0.72
 
     // Ground shadow, shrinking and fading with the hop.
     const lift = a.perched ? 1 : Math.min(1, a.jy / 70)

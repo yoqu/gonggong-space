@@ -45,16 +45,14 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
     idle: (f) => M(breathe(2.4), arms(-42, 42), sparkle(f.from, 2.4)),
     wave: (f) =>
       M(
-        arms(-42, 42),
-        armKeys(
-          'ra',
-          '0%,100%{transform:rotate(42deg)}40%{transform:rotate(-76deg)}60%{transform:rotate(-56deg)}',
-          2,
-        ),
+        arms(-42, -68),
+        armKeys('ra', '0%,100%{transform:rotate(-62deg)}50%{transform:rotate(-80deg)}', 0.9),
+        sway(3, 1.8),
         sparkle(f.from),
+        { face: 'happy' },
       ),
     think: (f, _T, opts) =>
-      M(arms(-42, -56), bub(f, W(f, 'think', opts)), '.spark{animation-duration:30s!important}', {
+      M(arms(-42, -56), bub(f, W(f, 'think', opts)), '.ip2-w-tuft{animation-duration:4.5s!important}', {
         own: true,
       }),
     ask: (f, _T, opts) => M(tilt(8, 2.4), arms(-42, -46), bub(f, W(f, 'ask', opts))),
@@ -64,7 +62,7 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
     type: (f, _T, opts) =>
       M(
         laptop(f, W(f, 'type', opts), 0.22, 'ease-in-out', { screenBg: '#fff5ef', screenFg: f.to }),
-        '.spark{animation-duration:3s!important}',
+        '.ip2-w-tuft{animation-duration:.8s!important}',
         { own: true },
       ),
     carry: (f, T, opts) => carry(f, T, W(f, 'carry', opts), 26),
@@ -73,24 +71,20 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
     error: (f, _T, opts) =>
       M(
         arms(28, -28),
-        A('.r-body', '50%{transform:translateY(1px) scale(1,.97)}', 1.2),
-        A('.spark', '0%,100%{opacity:1}50%{opacity:.3}', 0.4, 'steps(1)'),
+        A('.r-body', '50%{transform:translateY(1px) scale(1.03,.96)}', 1.2),
+        A('.ip2-w-tuft', '0%,100%{opacity:1}50%{opacity:.45}', 0.4, 'steps(1)'),
         bang(W(f, 'error', opts), '#ff453a', 1.4),
         { own: true, face: 'x' },
       ),
-    sleep: (f) => M(arms(-44, 44), breathe(4), '.spark{opacity:.45}', zzz(f.to), { face: 'closed' }),
+    sleep: (f) => M(arms(-44, 44), breathe(4), '.ip2-w-tuft{opacity:.65}', zzz(f.to), { face: 'closed' }),
   },
   'agent-codex': {
     idle: () => M(ticks(1, 1.2), arms(-42, 42)),
     wave: () =>
       M(
-        arms(-42, 42),
-        armKeys(
-          'ra',
-          '0%{transform:rotate(42deg)}25%{transform:rotate(-56deg)}50%{transform:rotate(-78deg)}75%{transform:rotate(-56deg)}100%{transform:rotate(42deg)}',
-          1.6,
-          'steps(1)',
-        ),
+        arms(-42, -66),
+        armKeys('ra', '0%,100%{transform:rotate(-60deg)}50%{transform:rotate(-80deg)}', 0.8, 'steps(1)'),
+        { face: 'happy' },
       ),
     think: (f) =>
       M(arms(-42, 42), {
@@ -140,7 +134,7 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
         { face: 'x' },
       ),
     sleep: (f) =>
-      M(arms(-44, 44), { css: '.cur{animation-duration:3s!important}' }, zzz(f.to, 'z'), {
+      M(arms(-44, 44), { css: '.ip2-w-dot{animation-duration:3.4s!important}' }, zzz(f.to, 'z'), {
         face: 'closed',
         own: true,
       }),
@@ -204,7 +198,7 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
   },
   'agent-codebuddy': {
     idle: () => M(sway(5, 1.6), arms(-38, 38)),
-    wave: () => M(sway(8, 0.8), arms(-38, 38), swing('ra', -38, -76, 0.4)),
+    wave: () => M(sway(6, 0.9), arms(-38, -68), swing('ra', -56, -78, 0.45), { face: 'happy' }),
     think: (f, _T, opts) =>
       M(A('.r-body', '50%{transform:rotate(-8deg)}', 3), arms(-38, -56), bub(f, W(f, 'think', opts)), {
         own: true,
@@ -242,26 +236,26 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
   },
   'agent-pi': {
     idle: () => M(arms(-42, 42), bob(0.6, 1.2)),
-    wave: () => M(arms(-42, 42), swing('ra', -42, -76, 0.3), hops(1.6, 0.6)),
+    wave: () => M(arms(-42, -68), swing('ra', -56, -78, 0.35), hops(1.6, 0.6), { face: 'happy' }),
     think: (f, _T, opts) =>
       M(arms(-42, -56), bub(f, W(f, 'think', opts)), {
-        css: `.dot{transform-origin:22px 10px}${A('.dot', 'to{transform:rotate(360deg)}', 1.6, 'linear', '!important')}`,
+        css: `.ip2-w-cube{transform-box:fill-box;transform-origin:center}${A('.ip2-w-cube', 'to{transform:rotate(360deg)}', 1.8, 'linear', '!important')}`,
       }),
     ask: () =>
       M(arms(-42, 42), {
         front: `<g class="qm"><rect x="26" y="-14" width="12" height="12" rx="1.6" fill="#fff" stroke="#475569" stroke-width="1"/>${lbl('?', 32, -8, '#262b36', 8.5)}</g>`,
-        css: `.dot{opacity:0}${pop('.qm', 1.6, 0, 90)}`,
+        css: `.ip2-w-cube{opacity:.25}${pop('.qm', 1.6, 0, 90)}`,
       }),
     raise: (f, _T, opts) =>
       M(
         raiseSign(f, opts.compact ? 'π?' : W(f, 'raise', opts), 0.6, { bd: '#525e73', pole: ink(f) }),
         hops(1, 0.5),
       ),
-    wait: () => M(arms(-42, 42), hops(1.4, 0.5), '.dot{animation-duration:.5s!important}'),
+    wait: () => M(arms(-42, 42), hops(1.4, 0.5), '.ip2-w-cube{animation-duration:.55s!important}'),
     type: (f) =>
       M(
         laptop(f, 'π', 0.18, 'ease-in-out', { screenBd: '#525e73' }),
-        '.dot{animation-duration:.4s!important}',
+        '.ip2-w-cube{animation-duration:.45s!important}',
         { own: true },
       ),
     carry: (f, T) => carry(f, T, '3.14', 24, { bd: '#525e73' }),
@@ -272,8 +266,8 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
         arms(-42, 42),
         {
           css: A(
-            '.dot',
-            '0%,20%{transform:none}50%{transform:translate(8px,30px)}100%{transform:translate(24px,30px) rotate(360deg)}',
+            '.ip2-w-cube',
+            '0%,20%{transform:none}50%{transform:translate(4px,16px) rotate(120deg)}100%{transform:translate(8px,24px) rotate(360deg)}',
             1.6,
             'cubic-bezier(.5,0,1,.5)',
             '!important',
@@ -283,9 +277,12 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
         { face: 'x' },
       ),
     sleep: (f) =>
-      M(arms(-44, 44), '.dot{animation:none!important;transform:translate(14px,26px)}', zzz(ink(f), 'z'), {
-        face: 'closed',
-      }),
+      M(
+        arms(-44, 44),
+        '.ip2-w-cube{animation:none!important;transform:translate(-2px,14px) rotate(-14deg)}',
+        zzz(ink(f), 'z'),
+        { face: 'closed' },
+      ),
   },
   'agent-deepseek': {
     idle: (f) =>
@@ -422,13 +419,9 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
     idle: () => M(ticks(0.8, 1.4), arms(-42, 42)),
     wave: () =>
       M(
-        arms(-42, 42),
-        armKeys(
-          'ra',
-          '0%{transform:rotate(42deg)}33%{transform:rotate(-35deg)}66%{transform:rotate(-78deg)}100%{transform:rotate(42deg)}',
-          1.2,
-          'steps(1)',
-        ),
+        arms(-42, -66),
+        armKeys('ra', '0%,100%{transform:rotate(-58deg)}50%{transform:rotate(-78deg)}', 0.9, 'steps(1)'),
+        { face: 'happy' },
       ),
     think: (f) => M(arms(-42, 42), bub(f, '...'), A('.fx-c', '0%{opacity:.3}50%{opacity:1}', 1, 'steps(2)')),
     ask: (f, _T, opts) =>
@@ -474,11 +467,7 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
     sleep: (f) =>
       M(
         arms(-42, 42),
-        '.r-body{opacity:.42}',
-        {
-          held: '<circle class="sl" cx="32" cy="8" r="2" fill="#30d158"/>',
-          css: A('.sl', '0%,100%{opacity:.2}50%{opacity:1}', 2.4),
-        },
+        '.r-body{opacity:.82}.ip2-w-led{animation-duration:2.8s!important}',
         zzz(ink(f), 'z', 4),
         { face: 'closed' },
       ),
@@ -581,13 +570,9 @@ export const AGENT_SPEC: Record<string, Record<string, ActFn>> = {
         { face: 'x' },
       ),
     sleep: (f) =>
-      M(
-        lyingDown(-80),
-        ARMS.cool,
-        { back: '<path d="M50 -2a7 7 0 1 1-7-8 5.4 5.4 0 0 0 7 8z" fill="#ffd84a"/>' },
-        zzz(ink(f)),
-        { face: 'closed' },
-      ),
+      M(lyingDown(-80), ARMS.cool, '.ip2-w-moon{animation-duration:3.6s!important}', zzz(ink(f)), {
+        face: 'closed',
+      }),
   },
   'agent-goose': {
     idle: () => M(look(3), arms(-32, 32)),
