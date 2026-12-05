@@ -20,6 +20,11 @@ fn cmd(action: ProvidersAction) -> ProvidersCmd {
         agent_settings: None,
         link: None,
         set_default: None,
+        protocol: None,
+        base_url: None,
+        api_key: None,
+        proxy: None,
+        api_key_field: None,
     }
 }
 
@@ -651,7 +656,8 @@ fn features_include_cc_switch_only_when_present() {
             "protocolProviders",
             "threadSessions",
             "connectors",
-            "agent_login"
+            "agent_login",
+            "providerModels"
         ]
     );
     std::fs::create_dir(home.path().join(".cc-switch")).unwrap();
@@ -701,6 +707,7 @@ fn features_include_cc_switch_only_when_present() {
             "threadSessions",
             "connectors",
             "agent_login",
+            "providerModels",
             "ccSwitch"
         ]
     );
@@ -784,4 +791,39 @@ async fn diag_answers_with_every_check() {
 fn clips_on_char_boundaries() {
     assert_eq!(clip("安装完成", 4), "安");
     assert_eq!(clip("ok", 10), "ok");
+}
+
+#[test]
+fn saves_and_serves_custom_endpoint_model_options() {
+    let home = tempfile::tempdir().unwrap();
+    let save_cmd = |provider: ProviderInput| {
+        let mut c = cmd(ProvidersAction::Save);
+        c.provider = Some(provider);
+        providers_op(home.path(), home.path(), c, &[]).unwrap()
+    };
+    let created = save_cmd(ProviderInput {
+        name: Some("CustomGW".into()),
+        api_key: Some(KEY.into()),
+        ..input(Openai, |e| {
+            e.base_url = Some("https://gw.example/v1".into());
+            e.model = Some("gpt-5".into());
+            e.model_options = Some(vec![" gpt-5 ".into(), "gpt-5-mini".into(), "gpt-5".into(), "".into()]);
+        })
+    });
+    let id = created.id.unwrap();
+    assert_eq!(created.view.unwrap().providers[0].endpoints[0].model_options, vec!["gpt-5", "gpt-5-mini"]);
+
+    let mut cat = cmd(ProvidersAction::Catalog);
+    cat.id = Some(id.clone());
+    cat.agent = Some(AgentKind::Codex);
+    let catalog = providers_op(home.path(), home.path(), cat, &[]).unwrap().catalog.unwrap();
+    let values: Vec<_> = catalog.models.into_iter().map(|m| m.choice.value).collect();
+    assert_eq!(values, vec!["gpt-5", "gpt-5-mini"]);
+
+    // Absent model_options keeps stored options; empty clears them.
+    let kept = save_cmd(edit(&id));
+    assert_eq!(kept.view.unwrap().providers[0].endpoints[0].model_options, vec!["gpt-5", "gpt-5-mini"]);
+
+    let cleared = save_cmd(ProviderInput { id: Some(id), ..input(Openai, |e| e.model_options = Some(vec![])) });
+    assert!(cleared.view.unwrap().providers[0].endpoints[0].model_options.is_empty());
 }

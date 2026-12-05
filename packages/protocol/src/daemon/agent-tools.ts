@@ -105,6 +105,8 @@ export const DaemonFeature = z.enum([
   'connectors',
   /** agent.login.*: daemon-driven interactive ACP agent login (methods, OAuth URL, progress, result). */
   'agent_login',
+  /** providers.cmd `models` action and persisted Endpoint.modelOptions for custom providers. */
+  'providerModels',
 ])
 export type DaemonFeature = z.infer<typeof DaemonFeature>
 
@@ -260,6 +262,8 @@ export const EndpointInput = z.object({
   effort: z.string().max(32).optional(),
   configDir: z.string().trim().min(1).max(4096).optional(),
   executablePath: z.string().trim().max(4096).optional(),
+  /** Fetched model options stored on the endpoint; absent = unchanged, [] = cleared. */
+  modelOptions: z.array(z.string().trim().min(1).max(128)).max(500).optional(),
 })
 export type EndpointInput = z.infer<typeof EndpointInput>
 /**

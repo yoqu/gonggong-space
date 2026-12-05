@@ -122,6 +122,7 @@ pub enum ProvidersAction {
     BotCatalog,
     Official,
     AgentSettings,
+    Models,
 }
 
 /// One protocol of a provider being saved; absent fields keep what is there (or the preset's value).
@@ -148,6 +149,9 @@ pub struct EndpointInput {
     pub config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable_path: Option<String>,
+    /// Fetched model options stored on the endpoint; absent = unchanged, empty = cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_options: Option<Vec<String>>,
 }
 
 impl EndpointInput {
@@ -163,6 +167,7 @@ impl EndpointInput {
             effort: None,
             config_dir: None,
             executable_path: None,
+            model_options: None,
         }
     }
 }
@@ -217,6 +222,17 @@ pub struct ProvidersCmd {
     pub link: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_default: Option<bool>,
+    /// For `models`: the endpoint to query (with optional `id` to reuse the saved key/proxy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<ApiProtocol>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_field: Option<String>,
 }
 
 /// The official login's extras; absent fields keep what is stored.
@@ -244,6 +260,8 @@ pub struct ProvidersResult {
     pub presets: Option<Vec<Preset>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog: Option<AgentCatalog>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
 }

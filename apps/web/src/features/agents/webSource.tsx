@@ -8,6 +8,7 @@ import type {
   MachineAgentsDto,
   MachineDto,
   OfficialProviderReq,
+  ProviderModelsDto,
   ProviderPreset,
   ProviderSavedDto,
   ProviderStoreView,
@@ -125,6 +126,9 @@ export function machineSource(machine: MachineDto, openBot?: (id: string) => voi
     saveAgentSettings: (body: AgentSettingsReq) =>
       api.put<ProviderStoreView>(`/machines/${id}/agent-settings`, body),
     importLink: (link) => api.post<ProviderSavedDto>(`${providers}/import-link`, { link, setDefault: false }),
+    fetchModels: machine.features.includes('providerModels')
+      ? (body) => api.post<ProviderModelsDto>(`${providers}/models`, body).then((r) => r.models)
+      : undefined,
     ccSwitch: machine.features.includes('ccSwitch')
       ? {
           preview: () => api.get<CcSwitchPreviewDto>(`/machines/${id}/ccswitch`).then((r) => r.candidates),

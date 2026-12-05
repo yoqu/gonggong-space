@@ -85,6 +85,7 @@ export function desktopSource(features: string[]): AgentsSource {
     saveAgentSettings: ({ agent, ...agentSettings }) =>
       view({ action: 'agentSettings', agent, agentSettings }),
     importLink: (link) => saved({ action: 'importLink', link, setDefault: false }),
+    fetchModels: (body) => wrap(ipc.providers({ action: 'models', ...body })).then((r) => r.models ?? []),
     ccSwitch: features.includes('ccSwitch')
       ? {
           preview: () => wrap(ipc.ccSwitchPreview()),

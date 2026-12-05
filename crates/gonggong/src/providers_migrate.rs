@@ -248,6 +248,7 @@ fn endpoint(p: &LegacyProvider, protocol: ApiProtocol) -> Endpoint {
         effort: p.effort.clone(),
         config_dir: p.config_dir.clone(),
         executable_path: p.executable_path.clone(),
+        model_options: vec![],
     }
 }
 

@@ -300,6 +300,8 @@ export const ProvidersResult = z.object({
   view: AnyStoreView.optional(),
   presets: z.array(z.union([ProviderPreset, LegacyProviderPreset])).optional(),
   catalog: AgentCatalog.optional(),
+  /** Model ids fetched from a provider endpoint (`action: 'models'`). */
+  models: z.array(z.string()).optional(),
   /** The provider saved or imported. */
   id: z.string().optional(),
 })

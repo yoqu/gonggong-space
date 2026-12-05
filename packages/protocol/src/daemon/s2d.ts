@@ -3,6 +3,7 @@ import { AgentSettings } from '../agent-settings.js'
 import { AgentKind, Answer, Attachment, Tier } from '../common.js'
 import { SyncAction, SyncAvailable, SyncInit, SyncResult } from '../sync.js'
 import { AgentLoginCmd } from './agent-login.js'
+import { ApiProtocol } from './agent-state.js'
 import {
   Mirror,
   OfficialInput,
@@ -374,6 +375,7 @@ export const ProvidersCmd = z.object({
     'botCatalog',
     'official',
     'agentSettings',
+    'models',
   ]),
   agent: AgentKind.optional(),
   botId: z.string().optional(),
@@ -389,6 +391,12 @@ export const ProvidersCmd = z.object({
   agentSettings: AgentSettings.optional(),
   link: z.string().optional(),
   setDefault: z.boolean().optional(),
+  /** For `models`: the endpoint to query (with optional `id` to reuse the saved key/proxy). */
+  protocol: ApiProtocol.optional(),
+  baseUrl: z.url({ protocol: /^https?$/ }).optional(),
+  apiKey: z.string().trim().min(1).max(4096).optional(),
+  proxy: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]).optional(),
+  apiKeyField: z.enum(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY']).optional(),
 })
 export type ProvidersCmd = z.infer<typeof ProvidersCmd>
 /** Preview this machine's CC Switch providers (keys masked). */

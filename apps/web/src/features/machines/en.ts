@@ -559,4 +559,10 @@ export default {
   '待授权 {n}': '{n} pending',
   '含本机程序的插件首次在这台电脑运行时需你确认，插件出新版本后会重新请你确认。':
     'Plugins with local programs ask for your confirmation the first time they run on this computer, and again after each version update.',
+  拉取模型: 'Fetch models',
+  '请先填写 Base URL': 'Enter a Base URL first',
+  'Base URL 必须以 http:// 或 https:// 开头': 'Base URL must start with http:// or https://',
+  '未查询到可用模型，请手动输入': 'No models found; type one manually',
+  '已拉取 {n} 个模型，可从列表选择或直接输入':
+    'Fetched {n} {n:model|models}; choose from the list or type one',
 } satisfies Record<string, string>

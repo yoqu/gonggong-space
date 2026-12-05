@@ -1,0 +1,10 @@
+{
+  "t": "providers.cmd",
+  "requestId": "rq-models-1",
+  "action": "models",
+  "id": "custom-1a2b",
+  "protocol": "openai",
+  "baseUrl": "https://api.example.com/v1",
+  "apiKey": "sk-test-0123456789abcd",
+  "proxy": "http://127.0.0.1:7890"
+}

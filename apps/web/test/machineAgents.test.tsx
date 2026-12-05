@@ -1481,7 +1481,7 @@ describe('供应商 · 高级设置', () => {
     )
     expect(form.textContent).toContain('ANTHROPIC_SMALL_FAST_MODEL 已废弃')
     fireEvent.click(within(form).getByRole('button', { name: '改用 Haiku 映射' }))
-    expect((within(form).getByRole('textbox', { name: 'haiku 模型' }) as HTMLInputElement).value).toBe(
+    expect((within(form).getByRole('combobox', { name: 'haiku 模型' }) as HTMLInputElement).value).toBe(
       'kimi-k2',
     )
     expect(form.textContent).not.toContain('已废弃')

@@ -6,6 +6,7 @@ import type {
   AgentState,
   CcSwitchCandidate,
   CcSwitchImportedDto,
+  FetchProviderModelsReq,
   MachineAgentsDto,
   OfficialProviderReq,
   ProviderPreset,
@@ -76,6 +77,8 @@ export interface AgentsSource {
   saveAgentSettings(body: AgentSettingsReq): Promise<ProviderStoreView>
   /** A `ccswitch://` provider link, parsed by the machine. */
   importLink(link: string): Promise<ProviderSavedDto>
+  /** Fetches the available model IDs from a provider endpoint; absent on older clients without `providerModels`. */
+  fetchModels?(body: FetchProviderModelsReq): Promise<string[]>
   /** CC Switch on the machine; absent when it has none. */
   ccSwitch?: {
     preview(): Promise<CcSwitchCandidate[]>

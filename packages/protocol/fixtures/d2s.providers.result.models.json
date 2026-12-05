@@ -1,0 +1,7 @@
+{
+  "t": "providers.result",
+  "requestId": "rq-models-1",
+  "ok": true,
+  "error": null,
+  "models": ["gpt-5", "gpt-5-mini", "claude-sonnet-4-6"]
+}

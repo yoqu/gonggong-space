@@ -5,16 +5,16 @@ use crate::config::{Config, Mirror, Settings};
 use crate::local::LocalSettings;
 use crate::protocol::{
     AgentCatalog, AgentState, Choice, DaemonToServer, DiagCheck, EndpointInput, FEATURE_AGENT_LOGIN,
-    FEATURE_AGENT_SETTINGS, FEATURE_AGENT_STATE, FEATURE_ANTIGRAVITY, FEATURE_APPROVAL_GATES, FEATURE_ARTIFACT_ACTIVITY,
-    FEATURE_ARTIFACT_SNAPSHOT, FEATURE_ARTIFACTS, FEATURE_BUILTIN_REVIEW, FEATURE_CC_SWITCH, FEATURE_CLAUDE_ARGS,
-    FEATURE_CLAUDE_DEFAULT_DIR, FEATURE_CLAUDE_PROFILE, FEATURE_CODEBUDDY, FEATURE_CONNECTORS, FEATURE_CONTAINER,
-    FEATURE_COPILOT, FEATURE_DEEPSEEK, FEATURE_DIAG, FEATURE_GEMINI, FEATURE_GIT_ACCESS, FEATURE_GIT_OPS,
-    FEATURE_GIT_OPS2, FEATURE_GIT_OPS3, FEATURE_GIT_OPS4, FEATURE_GIT_REPOS, FEATURE_GOOSE, FEATURE_KIMI,
-    FEATURE_MACHINE_ADMIN, FEATURE_NO_AUTO_UPGRADE, FEATURE_OPENCODE, FEATURE_PI, FEATURE_PLUGIN_MCP, FEATURE_PLUGINS,
-    FEATURE_PRESET_SYNC, FEATURE_PROTOCOL_PROVIDERS, FEATURE_PROVIDER_ARGS, FEATURE_PROVIDERS, FEATURE_QWEN,
-    FEATURE_REPROBE, FEATURE_SESSION_FORK, FEATURE_SITE_HOST, FEATURE_STORAGE_ADMIN, FEATURE_SYNC,
-    FEATURE_THREAD_SESSIONS, FEATURE_TOOLS, GitAccessCmd, ModelChoice, ModelMap, ProviderInput, ProviderStateItem,
-    ProvidersAction, ProvidersCmd, ProvidersResult, ToolsAction, ToolsCmd, ToolsSettings,
+    FEATURE_AGENT_SETTINGS, FEATURE_AGENT_STATE, FEATURE_ANTIGRAVITY, FEATURE_APPROVAL_GATES,
+    FEATURE_ARTIFACT_ACTIVITY, FEATURE_ARTIFACT_SNAPSHOT, FEATURE_ARTIFACTS, FEATURE_BUILTIN_REVIEW, FEATURE_CC_SWITCH,
+    FEATURE_CLAUDE_ARGS, FEATURE_CLAUDE_DEFAULT_DIR, FEATURE_CLAUDE_PROFILE, FEATURE_CODEBUDDY, FEATURE_CONNECTORS,
+    FEATURE_CONTAINER, FEATURE_COPILOT, FEATURE_DEEPSEEK, FEATURE_DIAG, FEATURE_GEMINI, FEATURE_GIT_ACCESS,
+    FEATURE_GIT_OPS, FEATURE_GIT_OPS2, FEATURE_GIT_OPS3, FEATURE_GIT_OPS4, FEATURE_GIT_REPOS, FEATURE_GOOSE,
+    FEATURE_KIMI, FEATURE_MACHINE_ADMIN, FEATURE_NO_AUTO_UPGRADE, FEATURE_OPENCODE, FEATURE_PI, FEATURE_PLUGIN_MCP,
+    FEATURE_PLUGINS, FEATURE_PRESET_SYNC, FEATURE_PROTOCOL_PROVIDERS, FEATURE_PROVIDER_ARGS, FEATURE_PROVIDER_MODELS,
+    FEATURE_PROVIDERS, FEATURE_QWEN, FEATURE_REPROBE, FEATURE_SESSION_FORK, FEATURE_SITE_HOST, FEATURE_STORAGE_ADMIN,
+    FEATURE_SYNC, FEATURE_THREAD_SESSIONS, FEATURE_TOOLS, GitAccessCmd, ModelChoice, ModelMap, ProviderInput,
+    ProviderStateItem, ProvidersAction, ProvidersCmd, ProvidersResult, ToolsAction, ToolsCmd, ToolsSettings,
 };
 use crate::providers::{self, API_KEY, AUTH_TOKEN, Endpoint, INHERIT, Provider, Store};
 use crate::service::Outbox;
@@ -110,6 +110,7 @@ impl Manage {
             FEATURE_THREAD_SESSIONS.to_string(),
             FEATURE_CONNECTORS.to_string(),
             FEATURE_AGENT_LOGIN.to_string(),
+            FEATURE_PROVIDER_MODELS.to_string(),
         ];
         if self.0.cc_switch().is_dir() {
             features.push(FEATURE_CC_SWITCH.into());
@@ -230,6 +231,36 @@ impl Manage {
 
     pub fn providers(&self, cmd: ProvidersCmd, out: &Outbox) {
         let (this, out) = (self.clone(), out.clone());
+        if cmd.action == ProvidersAction::Models {
+            tokio::spawn(async move {
+                let request_id = cmd.request_id.clone();
+                let res = async {
+                    let protocol = cmd.protocol.context(t!("缺少协议"))?;
+                    let base_url = cmd.base_url.context(t!("缺少 Base URL"))?;
+                    let models = providers::fetch_models(
+                        &this.0.home,
+                        providers::FetchModelsInput {
+                            id: cmd.id,
+                            protocol,
+                            base_url,
+                            api_key: cmd.api_key,
+                            proxy: cmd.proxy,
+                            api_key_field: cmd.api_key_field,
+                        },
+                    )
+                    .await?;
+                    Ok::<_, anyhow::Error>(ProvidersResult { models: Some(models), ..answer(request_id.clone()) })
+                }
+                .await
+                .unwrap_or_else(|e| ProvidersResult {
+                    ok: false,
+                    error: Some(format!("{e:#}")),
+                    ..answer(request_id)
+                });
+                out.send(DaemonToServer::ProvidersResult(res));
+            });
+            return;
+        }
         tokio::task::spawn_blocking(move || {
             let changes = matches!(
                 cmd.action,
@@ -338,7 +369,16 @@ async fn tools_op(home: &Path, cmd: &ToolsCmd, progress: tools::Progress<'_>) ->
 }
 
 fn answer(request_id: String) -> ProvidersResult {
-    ProvidersResult { request_id, ok: true, error: None, view: None, presets: None, catalog: None, id: None }
+    ProvidersResult {
+        request_id,
+        ok: true,
+        error: None,
+        view: None,
+        presets: None,
+        catalog: None,
+        models: None,
+        id: None,
+    }
 }
 
 fn ccswitch_result(
@@ -492,6 +532,7 @@ fn providers_change(home: &Path, cmd: ProvidersCmd, agents: &[AgentState]) -> Re
             })?;
             (r.id, r.view) = (Some(id), Some(view));
         }
+        ProvidersAction::Models => unreachable!("handled asynchronously in Manage::providers"),
     }
     Ok(r)
 }
@@ -584,6 +625,9 @@ fn apply_endpoint(e: &mut Endpoint, input: EndpointInput) {
     if let Some(effort) = input.effort {
         e.effort = text(effort);
     }
+    if let Some(options) = input.model_options {
+        e.model_options = providers::normalize_model_options(options);
+    }
 }
 
 fn arg_lines(args: Vec<String>) -> Vec<String> {
@@ -621,10 +665,14 @@ fn profile_endpoint_catalog(home: &Path, id: &str, e: &Endpoint, agents: &[Agent
 /// The models a third-party endpoint declares (its model, the haiku/sonnet/opus mapping, its preset's options).
 fn catalog(p: &Provider, e: &Endpoint) -> AgentCatalog {
     let models = e.models.clone().unwrap_or_default();
-    let preset = p.preset_endpoint(e.protocol);
+    let options = if !e.model_options.is_empty() {
+        e.model_options.clone()
+    } else {
+        p.preset_endpoint(e.protocol).map_or(vec![], |pr| pr.model_options)
+    };
     let mut names: Vec<String> = vec![];
     let declared = [e.model.clone(), models.haiku, models.sonnet, models.opus].into_iter().flatten();
-    for name in declared.chain(preset.into_iter().flat_map(|pr| pr.model_options)) {
+    for name in declared.chain(options) {
         if !names.contains(&name) {
             names.push(name);
         }

@@ -515,6 +515,8 @@ export const en = {
     "Upgrade this computer's Gonggong client to use command-line arguments",
   '请先升级这台电脑的共工客户端，才能使用 Claude 配置目录':
     "Upgrade this computer's Gonggong client to use a local Claude configuration directory",
+  '请先升级这台电脑的共工客户端，才能拉取模型列表':
+    "Upgrade this computer's Gonggong client to fetch the model list",
   电脑离线: 'Computer offline',
   '电脑未响应，请稍后重试': 'The computer is not responding; try again later',
   已是最新版本: 'Already up to date',

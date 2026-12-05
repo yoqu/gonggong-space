@@ -590,3 +590,90 @@ describe('A-2 MachinePage overflow unbind & AdminMachinePage retry + spinner', (
     expect(await screen.findByText('电脑不存在或已解绑')).toBeTruthy()
   })
 })
+
+describe('ProviderEditor fetch models for custom providers', () => {
+  it('fetches model list for a new custom provider, populates combobox and saves modelOptions', async () => {
+    const fetchModels = vi.fn(async () => ['claude-opus-4-6', 'claude-sonnet-4-6'])
+    const saveProvider = vi.fn(async () => ({ id: 'custom-1', view: VIEW }))
+    const onSaved = vi.fn()
+    const source = fakeSource({
+      features: ['tools', 'providers', 'protocolProviders', 'providerModels'],
+      fetchModels,
+      saveProvider,
+    })
+
+    render(<ProviderEditor source={source} editing={null} onClose={() => {}} onSaved={onSaved} />)
+    fireEvent.click(await screen.findByRole('button', { name: /自定义/ }))
+
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '自建中转' } })
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'sk-custom-123' } })
+    fireEvent.change(screen.getByLabelText('Anthropic 兼容 Base URL'), {
+      target: { value: 'https://gw.example.com/anthropic' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '拉取模型' }))
+    await waitFor(() => expect(screen.getByText('已拉取 2 个模型，可从列表选择或直接输入')).toBeTruthy())
+    expect(fetchModels).toHaveBeenCalledWith({
+      protocol: 'anthropic',
+      baseUrl: 'https://gw.example.com/anthropic',
+      apiKey: 'sk-custom-123',
+      proxy: '',
+    })
+
+    const modelInput = screen.getByLabelText('Anthropic 兼容 模型')
+    fireEvent.keyDown(modelInput, { key: 'ArrowDown' })
+    const opt = await screen.findByRole('option', { name: 'claude-sonnet-4-6' })
+    fireEvent.mouseDown(opt)
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(saveProvider).toHaveBeenCalledTimes(1))
+    expect(saveProvider).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({
+        name: '自建中转',
+        apiKey: 'sk-custom-123',
+        endpoints: [
+          expect.objectContaining({
+            protocol: 'anthropic',
+            baseUrl: 'https://gw.example.com/anthropic',
+            model: 'claude-sonnet-4-6',
+            modelOptions: ['claude-opus-4-6', 'claude-sonnet-4-6'],
+          }),
+        ],
+      }),
+    )
+  })
+
+  it('reuses saved key via provider id when editing and surfaces fetch errors inline', async () => {
+    const fetchModels = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('认证失败（HTTP 401），请检查 API Key'))
+      .mockResolvedValueOnce(['qwen-3'])
+    const source = fakeSource({
+      features: ['tools', 'providers', 'protocolProviders', 'providerModels'],
+      fetchModels,
+    })
+
+    render(<ProviderEditor source={source} editing={kimi} onClose={() => {}} onSaved={() => {}} />)
+    const fetchBtn = await screen.findByRole('button', { name: '拉取模型' })
+
+    fireEvent.click(fetchBtn)
+    expect(await screen.findByText('认证失败（HTTP 401），请检查 API Key')).toBeTruthy()
+    expect(fetchModels).toHaveBeenCalledWith({
+      id: 'p1',
+      protocol: 'anthropic',
+      baseUrl: 'https://x.example.com',
+      proxy: '',
+    })
+
+    fireEvent.click(fetchBtn)
+    expect(await screen.findByText('已拉取 1 个模型，可从列表选择或直接输入')).toBeTruthy()
+  })
+
+  it('hides 拉取模型 button when client lacks providerModels support', async () => {
+    const source = fakeSource({ fetchModels: undefined })
+    render(<ProviderEditor source={source} editing={kimi} onClose={() => {}} onSaved={() => {}} />)
+    await screen.findByLabelText('Anthropic 兼容 模型')
+    expect(screen.queryByRole('button', { name: '拉取模型' })).toBeNull()
+  })
+})

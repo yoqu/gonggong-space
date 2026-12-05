@@ -144,6 +144,11 @@ mod tests {
             agent_settings: None,
             link: None,
             set_default: None,
+            protocol: None,
+            base_url: None,
+            api_key: None,
+            proxy: None,
+            api_key_field: None,
         }
     }
 

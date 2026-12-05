@@ -249,6 +249,7 @@ export type ProvidersCmd = Omit<
 export interface ProvidersAnswer {
   view?: ProviderStoreView
   presets?: ProviderPreset[]
+  models?: string[]
   id?: string
 }
 

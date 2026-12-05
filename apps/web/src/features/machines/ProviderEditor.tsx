@@ -17,7 +17,7 @@ import {
   type ProviderView,
   type SaveProviderReq,
 } from '@gonggong/protocol'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/api'
 import {
@@ -85,6 +85,14 @@ interface EndpointFields extends EnvFields {
   model: string
   models: Record<(typeof TIERS)[number], string>
   args: string
+  /** Non-null after fetching models (or resetting to preset); sent on save to persist custom options. */
+  fetchedModels: string[] | null
+}
+
+type FetchState = {
+  loading: boolean
+  error?: string
+  count?: number
 }
 
 type EndpointLike = Pick<PresetEndpoint, 'protocol' | 'baseUrl' | 'model' | 'models' | 'env'> & {
@@ -98,6 +106,7 @@ const endpointFields = (e: EndpointLike): EndpointFields => ({
   models: { haiku: e.models?.haiku ?? '', sonnet: e.models?.sonnet ?? '', opus: e.models?.opus ?? '' },
   ...envFields(e.protocol, e.env),
   args: e.args?.join('\n') ?? '',
+  fetchedModels: null,
 })
 
 const blank = (protocol: ApiProtocol): EndpointLike => ({
@@ -218,6 +227,16 @@ export function ProviderEditor({
   const [browsing, setBrowsing] = useState(false)
   const [suggested, setSuggested] = useState<string[]>([])
   const [defaultDir, setDefaultDir] = useState<DefaultDir | null>(null)
+  const [fetchState, setFetchState] = useState<Partial<Record<ApiProtocol, FetchState>>>({})
+  const fetchSeq = useRef<Partial<Record<ApiProtocol, number>>>({})
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   const dirty = preset !== undefined && JSON.stringify({ f, setDefault }) !== baseline
   const guard = useDiscardGuard(dirty, onClose)
@@ -275,14 +294,19 @@ export function ProviderEditor({
     setF(next)
     setSetDefault([])
     setBaseline(JSON.stringify({ f: next, setDefault: [] }))
+    setFetchState({})
     setError(null)
   }
   const set = (patch: Partial<Fields>) => setF((x) => ({ ...x, ...patch }))
-  const setEndpoint = (protocol: ApiProtocol, patch: Partial<EndpointFields>) =>
+  const setEndpoint = (protocol: ApiProtocol, patch: Partial<EndpointFields>) => {
     setF((x) => ({
       ...x,
       endpoints: x.endpoints.map((e) => (e.protocol === protocol ? { ...e, ...patch } : e)),
     }))
+    if (patch.baseUrl !== undefined) {
+      setFetchState((s) => (s[protocol]?.error ? { ...s, [protocol]: { loading: false } } : s))
+    }
+  }
   const toggle = (protocol: ApiProtocol, on: boolean) =>
     setF((x) => ({
       ...x,
@@ -300,6 +324,49 @@ export function ProviderEditor({
     }))
   const presetEndpoint = (protocol: ApiProtocol) => preset?.endpoints.find((e) => e.protocol === protocol)
   const editingEndpoint = (protocol: ApiProtocol) => editing?.endpoints.find((e) => e.protocol === protocol)
+  const endpointOptions = (e: EndpointFields) =>
+    e.fetchedModels?.length
+      ? e.fetchedModels
+      : (presetEndpoint(e.protocol)?.modelOptions ?? editingEndpoint(e.protocol)?.modelOptions ?? [])
+
+  const fetchEndpointModels = async (e: EndpointFields) => {
+    if (!source.fetchModels) return
+    const baseUrl = e.baseUrl.trim()
+    if (!baseUrl) {
+      setFetchState((s) => ({ ...s, [e.protocol]: { loading: false, error: t('请先填写 Base URL') } }))
+      return
+    }
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      setFetchState((s) => ({
+        ...s,
+        [e.protocol]: { loading: false, error: t('Base URL 必须以 http:// 或 https:// 开头') },
+      }))
+      return
+    }
+    const seq = (fetchSeq.current[e.protocol] ?? 0) + 1
+    fetchSeq.current[e.protocol] = seq
+    setFetchState((s) => ({ ...s, [e.protocol]: { loading: true } }))
+    const apiKeyField =
+      editingEndpoint(e.protocol)?.apiKeyField ?? presetEndpoint(e.protocol)?.apiKeyField ?? undefined
+    const validField =
+      apiKeyField === 'ANTHROPIC_AUTH_TOKEN' || apiKeyField === 'ANTHROPIC_API_KEY' ? apiKeyField : undefined
+    try {
+      const models = await source.fetchModels({
+        ...(editing && { id: editing.id }),
+        protocol: e.protocol,
+        baseUrl,
+        ...(f.apiKey.trim() && { apiKey: f.apiKey.trim() }),
+        proxy: f.proxy.trim(),
+        ...(validField && { apiKeyField: validField }),
+      })
+      if (!mounted.current || fetchSeq.current[e.protocol] !== seq) return
+      if (models.length > 0) setEndpoint(e.protocol, { fetchedModels: models })
+      setFetchState((s) => ({ ...s, [e.protocol]: { loading: false, count: models.length } }))
+    } catch (err) {
+      if (!mounted.current || fetchSeq.current[e.protocol] !== seq) return
+      setFetchState((s) => ({ ...s, [e.protocol]: { loading: false, error: errorText(err) } }))
+    }
+  }
   const active = localProfile
     ? f.endpoints.filter((e) => e.protocol === 'anthropic')
     : f.endpoints.filter((e) => f.on.includes(e.protocol))
@@ -340,6 +407,7 @@ export function ProviderEditor({
       model: e.model.trim(),
       env,
       ...(anthropic && { models, args: argLines(e.args) }),
+      ...(e.fetchedModels !== null && { modelOptions: e.fetchedModels }),
     }
   }
 
@@ -409,16 +477,17 @@ export function ProviderEditor({
             <Button
               variant="plain"
               disabled={saving}
-              onClick={() =>
+              onClick={() => {
+                setFetchState({})
                 setF((x) => ({
                   ...x,
                   name: preset.name,
                   endpoints: x.endpoints.map((e) => {
                     const p = presetEndpoint(e.protocol)
-                    return p ? { ...endpointFields(p), args: e.args } : e
+                    return p ? { ...endpointFields(p), args: e.args, fetchedModels: [] } : e
                   }),
                 }))
-              }
+              }}
             >
               {t('恢复为预设值')}
             </Button>
@@ -520,11 +589,10 @@ export function ProviderEditor({
                   key={e.protocol}
                   endpoint={e}
                   fromPreset={!!presetEndpoint(e.protocol)}
-                  options={
-                    presetEndpoint(e.protocol)?.modelOptions ??
-                    editingEndpoint(e.protocol)?.modelOptions ??
-                    []
-                  }
+                  options={endpointOptions(e)}
+                  fetchState={fetchState[e.protocol]}
+                  disabled={saving}
+                  onFetch={source.fetchModels ? () => void fetchEndpointModels(e) : undefined}
                   onChange={(patch) => setEndpoint(e.protocol, patch)}
                 />
               ))}
@@ -565,6 +633,7 @@ export function ProviderEditor({
                   hideArgs={isDefaultProfile && e.protocol === 'anthropic'}
                   showTitle={!localProfile && active.length > 1}
                   preset={presetEndpoint(e.protocol)}
+                  options={endpointOptions(e)}
                   onChange={(patch) => setEndpoint(e.protocol, patch)}
                 />
               ))}
@@ -675,15 +744,30 @@ function EndpointRows({
   endpoint: e,
   fromPreset,
   options,
+  fetchState,
+  disabled,
+  onFetch,
   onChange,
 }: {
   endpoint: EndpointFields
   /** The preset fills the URL: shown in 高级 instead. */
   fromPreset: boolean
   options: string[]
+  fetchState?: FetchState
+  disabled?: boolean
+  onFetch?: () => void
   onChange: (patch: Partial<EndpointFields>) => void
 }) {
   const label = PROTOCOL_LABEL[e.protocol]
+  const hint = fetchState?.error ? (
+    <span className="mx-danger">{fetchState.error}</span>
+  ) : fetchState?.count === 0 ? (
+    <span className="mx-warn">{t('未查询到可用模型，请手动输入')}</span>
+  ) : fetchState?.count ? (
+    t('已拉取 {n} 个模型，可从列表选择或直接输入', { n: fetchState.count })
+  ) : (
+    t('可从列表选择，也可直接输入')
+  )
   return (
     <section className="ag-endpoint" aria-label={t('{protocol} 端点', { protocol: label })}>
       <Divider label={t('{protocol} 端点', { protocol: label })} />
@@ -697,15 +781,27 @@ function EndpointRows({
           />
         </FormRow>
       )}
-      <FormRow label={t('模型')} hint={t('可从列表选择，也可直接输入')}>
-        <ComboBox
-          aria-label={t('{protocol} 模型', { protocol: label })}
-          options={options}
-          value={e.model}
-          placeholder={t('默认')}
-          onInput={(model) => onChange({ model })}
-          onChange={(model) => onChange({ model })}
-        />
+      <FormRow label={t('模型')} hint={hint}>
+        <span className="mx-inline mx-field-row">
+          <ComboBox
+            aria-label={t('{protocol} 模型', { protocol: label })}
+            options={options}
+            value={e.model}
+            placeholder={t('默认')}
+            onInput={(model) => onChange({ model })}
+            onChange={(model) => onChange({ model })}
+          />
+          {onFetch ? (
+            <Button
+              size="small"
+              disabled={disabled || fetchState?.loading}
+              loading={fetchState?.loading}
+              onClick={onFetch}
+            >
+              {t('拉取模型')}
+            </Button>
+          ) : null}
+        </span>
       </FormRow>
     </section>
   )
@@ -718,6 +814,7 @@ function EndpointAdvancedRows({
   hideArgs = false,
   showTitle,
   preset,
+  options,
   onChange,
 }: {
   endpoint: EndpointFields
@@ -725,6 +822,7 @@ function EndpointAdvancedRows({
   hideArgs?: boolean
   showTitle: boolean
   preset: PresetEndpoint | undefined
+  options: string[]
   onChange: (patch: Partial<EndpointFields>) => void
 }) {
   const label = PROTOCOL_LABEL[e.protocol]
@@ -759,10 +857,12 @@ function EndpointAdvancedRows({
               key={tier}
               label={t('{tier} 模型', { tier: `${tier[0]?.toUpperCase()}${tier.slice(1)}` })}
             >
-              <TextField
+              <ComboBox
                 aria-label={t('{tier} 模型', { tier })}
+                options={options}
                 value={e.models[tier]}
-                onChange={(ev) => onChange({ models: { ...e.models, [tier]: ev.target.value } })}
+                onInput={(val) => onChange({ models: { ...e.models, [tier]: val } })}
+                onChange={(val) => onChange({ models: { ...e.models, [tier]: val } })}
               />
             </FormRow>
           ))

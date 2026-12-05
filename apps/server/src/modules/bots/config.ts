@@ -68,10 +68,15 @@ export async function pickCatalog(ctx: Ctx, bot: Bot & { id?: string }): Promise
 }
 
 /** A providers command relayed live to the machine, which alone stores them. */
-export async function providersCmd(ctx: Ctx, machineId: string, body: Omit<ProvidersCmd, 't' | 'requestId'>) {
+export async function providersCmd(
+  ctx: Ctx,
+  machineId: string,
+  body: Omit<ProvidersCmd, 't' | 'requestId'>,
+  timeoutMs = 15_000,
+) {
   requireFeature(ctx, machineId, 'providers')
   const msg = { t: 'providers.cmd', requestId: randomUUID(), ...body } as const
-  return relay(ctx, machineId, msg, 'providers.result', 15_000)
+  return relay(ctx, machineId, msg, 'providers.result', timeoutMs)
 }
 
 /** What a new bot on `machineId` may pick with provider `choice` (official, inherit or a provider id). */

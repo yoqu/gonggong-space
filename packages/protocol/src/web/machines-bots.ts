@@ -4,6 +4,7 @@ import { AgentKind, Approval, BotAccess, DiffRepo, Tier, TriggerScope } from '..
 import {
   AgentCatalog,
   AgentState,
+  ApiProtocol,
   CcSwitchCandidate,
   DiffScope,
   DirEntry,
@@ -81,6 +82,7 @@ export const UpdateMachineReq = z.object({ name: z.string().trim().max(64) })
  *   PUT    /api/machines/:id/providers/official OfficialProviderReq → ProviderStoreView
  *   PUT    /api/machines/:id/agent-settings   AgentSettingsReq → ProviderStoreView (machine owner)
  *   POST   /api/machines/:id/providers/import-link ImportLinkReq → ProviderSavedDto
+ *   POST   /api/machines/:id/providers/models FetchProviderModelsReq → ProviderModelsDto
  *   GET    /api/machines/:id/ccswitch                       → CcSwitchPreviewDto
  *   POST   /api/machines/:id/ccswitch/apply   CcSwitchApplyReq → CcSwitchImportedDto
  *   PUT    /api/bots/:id/provider             BotProviderReq  → ProviderStoreView (bot owner who owns its machine)
@@ -143,6 +145,18 @@ export const SaveProviderReq = ProviderInput.omit({ id: true }).extend({
 export type SaveProviderReq = z.input<typeof SaveProviderReq>
 export const ProviderSavedDto = z.object({ id: z.string(), view: ProviderStoreView })
 export type ProviderSavedDto = z.infer<typeof ProviderSavedDto>
+/** POST /api/machines/:id/providers/models — live model list fetched by the machine's daemon. */
+export const FetchProviderModelsReq = z.object({
+  id: z.string().optional(),
+  protocol: ApiProtocol,
+  baseUrl: z.url({ protocol: /^https?$/ }),
+  apiKey: z.string().trim().min(1).max(4096).optional(),
+  proxy: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]).optional(),
+  apiKeyField: z.enum(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY']).optional(),
+})
+export type FetchProviderModelsReq = z.input<typeof FetchProviderModelsReq>
+export const ProviderModelsDto = z.object({ models: z.array(z.string()) })
+export type ProviderModelsDto = z.infer<typeof ProviderModelsDto>
 /** `choice`: a provider id `agent` can use or `official`; `model` absent or null = the endpoint's model. */
 export const UseProviderReq = z.object({
   agent: AgentKind,

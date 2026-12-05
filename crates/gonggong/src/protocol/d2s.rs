@@ -118,6 +118,9 @@ pub const FEATURE_CONNECTORS: &str = "connectors";
 /// agent.login.*: daemon-driven interactive ACP agent login (methods, OAuth URL, progress, result).
 pub const FEATURE_AGENT_LOGIN: &str = "agent_login";
 
+/// providers.cmd `models` action and persisted Endpoint.model_options for custom providers.
+pub const FEATURE_PROVIDER_MODELS: &str = "providerModels";
+
 pub const FEATURE_GIT_OPS: &str = "gitOps";
 
 /// git.diff, git.refresh and commit `paths`: without it a server must not send paths, or everything gets committed.

@@ -11,6 +11,7 @@ import {
   CcSwitchApplyReq,
   type CcSwitchImportedDto,
   type CcSwitchPreviewDto,
+  FetchProviderModelsReq,
   fitEffort,
   ImportLinkReq,
   INHERIT_PROVIDER,
@@ -20,6 +21,7 @@ import {
   normalizeStoreView,
   OfficialProviderReq,
   type ProviderInput,
+  type ProviderModelsDto,
   type ProviderPreset,
   type ProviderSavedDto,
   type ProviderStoreView,
@@ -43,6 +45,8 @@ import { ownMachine, quietErrors, relay, requireFeature } from '../machines/rela
 import { providerStateRoutes } from './state.js'
 
 const TIMEOUT_MS = 15_000
+/** The daemon gives a model-list HTTP request 15 s. */
+const MODELS_TIMEOUT_MS = 20_000
 /** The daemon gives a probe 90 s. */
 const REPROBE_TIMEOUT_MS = 100_000
 
@@ -238,6 +242,18 @@ export function providerRoutes(ctx: Ctx) {
         const res = saved(await providersCmd(ctx, m.id, { action: 'importLink', link, setDefault }))
         await trail(me.id, 'machine.providers.import', { machineId: m.id })
         return res
+      },
+    )
+
+    app.post<{ Params: Params }>(
+      '/api/machines/:id/providers/models',
+      async (req): Promise<ProviderModelsDto> => {
+        const me = await requireUser(ctx, req)
+        const m = await owned(req, me.id)
+        requireFeature(ctx, m.id, 'providerModels', '请先升级这台电脑的共工客户端，才能拉取模型列表')
+        const body = FetchProviderModelsReq.parse(req.body)
+        const res = await providersCmd(ctx, m.id, { action: 'models', ...body }, MODELS_TIMEOUT_MS)
+        return { models: res.models ?? [] }
       },
     )
 

@@ -8,6 +8,7 @@ import {
   type MachineAgentsDto,
   type MachineDto,
   PROTOCOL_VERSION,
+  type ProviderModelsDto,
   type ProviderSavedDto,
   type ProviderStoreView,
   type ToolOpDto,
@@ -813,5 +814,48 @@ describe('agent tools and providers relayed to the machine', () => {
         5000,
       ),
     ).toBeUndefined()
+  })
+
+  it('relays provider model list fetching without logging keys and guards older daemons', async () => {
+    const w = await world()
+    const dOld = await daemon(w.a.token, w.a.machine.id, NEW)
+    const blocked = await w.asWang.post(`/api/machines/${w.a.machine.id}/providers/models`, {
+      protocol: 'openai',
+      baseUrl: 'https://gw.example/v1',
+      apiKey: KEY,
+    })
+    expect(blocked.status).toBe(409)
+    await dOld.close()
+
+    const d = await daemon(w.a.token, w.a.machine.id, [...NEW, 'providerModels'])
+    const req = w.asWang.post<ProviderModelsDto>(`/api/machines/${w.a.machine.id}/providers/models`, {
+      id: 'custom-1',
+      protocol: 'openai',
+      baseUrl: 'https://gw.example/v1',
+      apiKey: KEY,
+      proxy: 'http://127.0.0.1:7890',
+    })
+    const cmd = await d.next()
+    expect(cmd).toMatchObject({
+      t: 'providers.cmd',
+      action: 'models',
+      id: 'custom-1',
+      protocol: 'openai',
+      baseUrl: 'https://gw.example/v1',
+      apiKey: KEY,
+      proxy: 'http://127.0.0.1:7890',
+    })
+    d.send({
+      t: 'providers.result',
+      requestId: cmd.requestId,
+      ok: true,
+      error: null,
+      models: ['gpt-5', 'gpt-5-mini'],
+    })
+    const res = await req
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ models: ['gpt-5', 'gpt-5-mini'] })
+    expect(log).not.toContain(KEY)
+    await d.close()
   })
 })

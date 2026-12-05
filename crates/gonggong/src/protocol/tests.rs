@@ -11,6 +11,21 @@ fn local_profile_fixture_round_trips() {
 }
 
 #[test]
+fn provider_models_fixtures_round_trip() {
+    let ask_raw: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../packages/protocol/fixtures/s2d.providers.cmd.models.json"))
+            .unwrap();
+    let ask: ServerToDaemon = serde_json::from_value(ask_raw.clone()).unwrap();
+    assert_eq!(serde_json::to_value(ask).unwrap(), ask_raw);
+
+    let res_raw: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../packages/protocol/fixtures/d2s.providers.result.models.json"))
+            .unwrap();
+    let res: DaemonToServer = serde_json::from_value(res_raw.clone()).unwrap();
+    assert_eq!(serde_json::to_value(res).unwrap(), res_raw);
+}
+
+#[test]
 fn files_find_fixtures_parse() {
     let ask: ServerToDaemon =
         serde_json::from_str(include_str!("../../../../packages/protocol/fixtures/s2d.files.find.json")).unwrap();
