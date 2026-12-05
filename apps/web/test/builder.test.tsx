@@ -70,14 +70,15 @@ afterEach(() => {
 })
 
 describe('使用者 / 搭建者', () => {
-  it('shows a member owning nothing 消息, 市场 and 动态 (not 电脑与 Bot), and the 主页 guide', async () => {
+  it('shows a member owning nothing 消息 and 市场 on the rail (not 电脑与 Bot), with 动态 in the sidebar', async () => {
     mockApi(routes())
     renderAt('/')
     const guide = await within(screen.getByRole('main')).findByRole('region', { name: '接入 Agent' })
     expect(within(rail()).getByRole('button', { name: '市场' })).toBeTruthy()
     expect(within(rail()).queryByRole('button', { name: '电脑与 Bot' })).toBeNull()
     expect(within(rail()).getByRole('button', { name: /^消息/ })).toBeTruthy()
-    expect(within(rail()).getByRole('button', { name: /^动态/ })).toBeTruthy()
+    expect(within(rail()).queryByRole('button', { name: /^动态/ })).toBeNull()
+    expect(screen.getByRole('tab', { name: /^动态/ })).toBeTruthy()
 
     fireEvent.click(within(guide).getByRole('button', { name: '其他方式' }))
     expect(await screen.findByRole('dialog', { name: '绑定新电脑' })).toBeTruthy()

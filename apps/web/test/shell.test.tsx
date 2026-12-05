@@ -111,12 +111,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('top bar', () => {
-  it('shows the unread notification count in the bottom tab bar on mobile', async () => {
+  it('shows the total unread count on 消息 in the bottom tab bar on mobile', async () => {
     setWidth(700)
     const calls = mockApi({ ...routes([]), 'GET /notifications/unread': { n: 3 } })
     renderAt('/')
     const bar = screen.getByRole('navigation', { name: '应用导航' })
-    expect(await within(bar).findByRole('button', { name: '动态（3 条未读）' })).toBeTruthy()
+    expect(await within(bar).findByRole('button', { name: '消息（3 条未读）' })).toBeTruthy()
     // Counted server-side: startup does not download the notification list.
     expect(calls.some((c) => c.path === '/notifications')).toBe(false)
   })
@@ -917,7 +917,7 @@ describe('not-found pages', () => {
 })
 
 describe('nav rail', () => {
-  it('counts DM unread on 消息, switches the sidebar to 动态 and back, and sends sysadmins to the admin console', async () => {
+  it('counts DM unread + 动态 on 消息, switches the sidebar between 会话 and 动态, and sends sysadmins to the admin console', async () => {
     useSession.setState({ user: { ...me, role: 'sysadmin' }, status: 'ready' })
     mockApi({
       ...routes([
@@ -925,18 +925,20 @@ describe('nav rail', () => {
         group('g2', '支付', { kind: 'dm', unread: 3 }),
         group('g3', '静音', { kind: 'dm', unread: 9, notifyLevel: 'off' }),
       ]),
+      'GET /notifications/unread': { n: 2 },
       'GET /notifications': [],
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
     })
     renderAt('/')
     const rail = screen.getByRole('navigation', { name: '应用导航' })
-    expect(await within(rail).findByRole('button', { name: '消息（3 条未读）' })).toBeTruthy()
-    const activity = within(rail).getByRole('button', { name: '动态' })
-    fireEvent.click(activity)
+    expect(await within(rail).findByRole('button', { name: '消息（5 条未读）' })).toBeTruthy()
+    expect(within(rail).queryByRole('button', { name: /^动态/ })).toBeNull()
+    const activityTab = screen.getByRole('tab', { name: /^动态/ })
+    fireEvent.click(activityTab)
     expect(await screen.findByTestId('notification-list')).toBeTruthy()
-    expect(activity.getAttribute('aria-current')).toBe('page')
+    expect(activityTab.getAttribute('aria-selected')).toBe('true')
     expect(screen.queryByTestId('group-item-g1')).toBeNull()
-    fireEvent.click(within(rail).getByRole('button', { name: /^消息/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^会话/ }))
     expect(await screen.findByTestId('group-item-g1')).toBeTruthy()
     expect(screen.queryByTestId('notification-list')).toBeNull()
     fireEvent.click(within(rail).getByRole('button', { name: '管理后台' }))
@@ -944,10 +946,14 @@ describe('nav rail', () => {
   })
 
   it('leaves 动态 when going to another module, so coming back shows the conversation list', async () => {
-    mockApi({ ...routes([group('g1', '退款')]), 'GET /notifications': [], 'GET /threads': { threads: [] } })
+    mockApi({
+      ...routes([group('g1', '退款')]),
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
+    })
     renderAt('/')
     const rail = screen.getByRole('navigation', { name: '应用导航' })
-    fireEvent.click(await within(rail).findByRole('button', { name: '动态' }))
+    fireEvent.click(await screen.findByRole('tab', { name: /^动态/ }))
     expect(await screen.findByTestId('notification-list')).toBeTruthy()
     fireEvent.click(within(rail).getByRole('button', { name: '市场' }))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toMatch(/^\/market/))
@@ -961,8 +967,10 @@ describe('nav rail', () => {
     renderAt('/')
     const bar = screen.getByRole('navigation', { name: '应用导航' })
     expect(bar.className).toContain('ui-rail--bar')
-    for (const name of [/^消息/, /^动态/, '账户菜单'])
+    for (const name of [/^消息/, '市场', '账户菜单'])
       expect(within(bar).getByRole('button', { name })).toBeTruthy()
+    expect(within(bar).queryByRole('button', { name: /^动态/ })).toBeNull()
+    expect(screen.getByRole('tab', { name: /^动态/ })).toBeTruthy()
   })
 
   it('stays on the phone layout when overflowing content widens window.innerWidth (Android Chrome zooms out)', async () => {

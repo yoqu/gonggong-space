@@ -91,7 +91,7 @@ describe('motion and touch CSS contract', () => {
       ),
     )
     expect(delayed).toEqual([])
-    expect(read('features/saved/later.css')).not.toContain('--t-fast')
+    expect(read('features/activity/activity.css')).not.toContain('--t-fast')
     expect(read('features/auth/auth.css')).not.toContain('scale(0.98)')
     expect(read('styles/base.css')).toMatch(
       /prefers-reduced-motion: reduce\) \{\s*:root \{[^}]*--shake: 1ms linear;/,
@@ -256,19 +256,15 @@ describe('motion and touch CSS contract', () => {
     expect(dock).toMatch(/@media \(pointer: coarse\) \{\s*\.task-dock__main \{\s*height: 36px;/)
   })
 
-  it('round 6: inbox cards rise in and leave aside, unread and thread-color bars, touch-sized deletes', () => {
+  it('round 6: activity rows rise in and leave aside, thread-color bars, touch-sized deletes', () => {
     const motion = read('ui/motion.css')
     expect(ruleOf(motion, '.ui-leaving')).toContain('ui-leave var(--fade-out) forwards')
-    const inbox = read('features/chat/thread-inbox.css')
-    expect(ruleOf(inbox, '.thread-inbox__card:not(.ui-leaving)')).toContain('ui-enter var(--spring-smooth)')
-    expect(ruleOf(inbox, '.thread-inbox__card[data-unread]::before')).toContain('background: var(--accent)')
-    expect(inbox).toMatch(/@media \(hover: hover\) \{\s*\.thread-inbox__card:hover/)
     const rail = read('features/chat/group-threads.css')
     expect(rail).toMatch(/@media \(hover: hover\) \{\s*\.group-threads__row:hover/)
     expect(ruleOf(rail, '.group-threads__row::before')).toContain('background: var(--thread-hue)')
     const notif = read('features/activity/activity.css')
     expect(ruleOf(notif, '.notif__row[data-new]:not(.ui-leaving)')).toContain('ui-enter var(--spring-snappy)')
-    expect(notif).toMatch(/@media \(pointer: coarse\) \{\s*\.notif__delete \{\s*min-width: 32px;/)
+    expect(notif).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.notif__delete,[\s\S]*?min-width: 32px;/)
   })
   it('round 7: settings sections fade in calmly, phone tabs scroll in one row, armed danger rows turn red', () => {
     const gs = read('features/groups/groups.css')

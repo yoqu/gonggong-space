@@ -64,9 +64,14 @@ class FakeSocket {
 }
 const push = (e: WebEvent) => act(() => FakeSocket.last!.onmessage!({ data: JSON.stringify(e) }))
 
-/** The sidebar's place: 动态 once switched to it. */
+/** Persistent ShellBar with 会话 / 动态 switcher; ActivityList mounts below it once switched. */
 function Side() {
-  return useActivityMode((s) => s.on) ? <ActivityList /> : null
+  return (
+    <div className="sidebar">
+      <ShellBar showModeTabs />
+      {useActivityMode((s) => s.on) ? <ActivityList embedded /> : null}
+    </div>
+  )
 }
 
 function Where() {
@@ -84,7 +89,6 @@ const renderShell = () =>
             element={
               <>
                 <AppRail />
-                <ShellBar />
                 <Side />
                 <Where />
               </>
@@ -98,14 +102,14 @@ const renderShell = () =>
 beforeEach(() => {
   useSession.setState({ user: me, status: 'ready' })
   useWorkspace.setState({ notifCount: 2, groups: [] })
-  useActivityMode.setState({ on: false })
+  useActivityMode.setState({ on: false, tab: 'all' })
 })
 afterEach(() => vi.unstubAllGlobals())
 
 describe('动态', () => {
-  it('shows the unread count on 动态 and lists actionable items with the prototype copy', async () => {
+  it('shows the unread count on 动态 tab and lists actionable items with the prototype copy', async () => {
     const calls = mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': [
         note({}),
         note({
@@ -125,9 +129,9 @@ describe('动态', () => {
       'POST /notifications/n1/read': undefined,
     })
     renderShell()
-    const bell = screen.getByRole('button', { name: '动态（2 条未读）' })
-    expect(bell.textContent).toContain('2')
-    fireEvent.click(bell)
+    const tab = screen.getByRole('tab', { name: /^动态/ })
+    expect(tab.textContent).toContain('2')
+    fireEvent.click(tab)
     const list = await screen.findByTestId('notification-list')
     await within(list).findByText('待审批')
     expect(list.textContent).toContain('小王的 Claude 请求执行 go build ./...')
@@ -138,7 +142,7 @@ describe('动态', () => {
     fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
     await waitFor(() => expect(useWorkspace.getState().notifCount).toBe(0))
     expect(calls.some((c) => c.method === 'POST' && c.path === '/notifications/read-all')).toBe(true)
-    expect(bell.textContent).not.toContain('2')
+    expect(screen.getByRole('tab', { name: /^动态/ }).textContent).not.toContain('2')
 
     fireEvent.click(within(list).getByText('小王的 Claude 请求执行 go build ./...'))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1?run=r2'))
@@ -160,7 +164,7 @@ describe('动态', () => {
     })
     useWorkspace.setState({ groups: [{ id: 'g2', members: [] } as never] })
     const calls = mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': [
         note({ payload }),
         note({ id: 'n2', payload: { ...payload, groupId: 'g2', approvalId: 'a2' } }),
@@ -168,7 +172,7 @@ describe('动态', () => {
       'POST /runs/r2/approvals/a1': () => held,
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     await within(list).findAllByText('待审批')
     // In a chat of mine the card in the chat is where to decide.
@@ -237,27 +241,13 @@ describe('动态', () => {
       ],
     })
     const payload = { ...note({}).payload, botId: 'b1', approvalId: 'a1', options, audience: 'others' }
-    mockApi({ 'GET /threads': { threads: [] }, 'GET /notifications': [note({ payload })], 'GET /users': [] })
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <Routes>
-          <Route element={<AppShell />}>
-            <Route
-              path="*"
-              element={
-                <>
-                  <AppRail />
-                  <ShellBar />
-                  <Side />
-                  <Where />
-                </>
-              }
-            />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    )
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    mockApi({
+      'GET /threads?unread=true&limit=50': { threads: [] },
+      'GET /notifications': [note({ payload })],
+      'GET /users': [],
+    })
+    renderShell()
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     const btn = await within(list).findByRole('button', { name: '调整权限设置' })
     fireEvent.click(btn)
@@ -269,7 +259,7 @@ describe('动态', () => {
 
   it('lets the machine owner allow a plugin to run code right in the notification', async () => {
     const calls = mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': [
         note({
           type: 'plugin_trust',
@@ -285,7 +275,7 @@ describe('动态', () => {
       'PUT /machines/m1/plugin-trusts/pt1': {},
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     expect(
       await within(list).findByText('插件 缺陷跟踪 1.0.0 要在 wanglei-mbp 上运行代码，请确认'),
@@ -299,14 +289,14 @@ describe('动态', () => {
 
   it('opens a bot shared with me from its notification, reading it', async () => {
     const calls = mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': [
         note({ type: 'bot_shared', payload: { botId: 'b1', botName: '小王的 Claude', byName: '王磊' } }),
       ],
       'POST /notifications/n1/read': undefined,
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     fireEvent.click(await within(list).findByText('王磊 将 小王的 Claude 共享给你，可以和它私聊'))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/bot/b1'))
@@ -315,7 +305,7 @@ describe('动态', () => {
 
   it('shows market notifications with their icons and opens the market tab they point to', async () => {
     mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': [
         note({
           type: 'install_request',
@@ -341,7 +331,7 @@ describe('动态', () => {
       'POST /notifications/n3/read': undefined,
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     const request = (await within(list).findByText('陈晨 申请把 review-pr 引入到 闲聊群')).closest(
       'button',
@@ -358,11 +348,11 @@ describe('动态', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/market?tab=requests'))
   })
 
-  it('shows handled items as 已处理, follows live resolutions and clamps long text', async () => {
+  it('pins unresolved requests above handled items, follows live resolutions and clamps long text', async () => {
     const done = new Date().toISOString()
     const long = `rm -rf ${'x'.repeat(400)}`
     mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': [
         note({ id: 'n1', readAt: done, resolvedAt: done }),
         note({ id: 'n2', payload: { groupId: 'g1', runId: 'r3', botName: 'B', title: long } }),
@@ -371,38 +361,49 @@ describe('动态', () => {
     vi.stubGlobal('WebSocket', FakeSocket)
     realtime.start()
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     await within(list).findByText('已处理')
     const [first, second] = [...list.querySelectorAll<HTMLElement>('.notif__item')] as [
       HTMLElement,
       HTMLElement,
     ]
-    expect(first.className).toContain('notif__item--resolved')
-    expect(within(first).getByText('已处理')).toBeTruthy()
-    expect(within(second).queryByText('已处理')).toBeNull()
-    expect(within(second).getByText(`B 请求执行 ${long}`).getAttribute('title')).toBe(`B 请求执行 ${long}`)
+    // Unresolved approval pins ahead of resolved ones.
+    expect(within(first).queryByText('已处理')).toBeNull()
+    expect(within(first).getByText(`B 请求执行 ${long}`).getAttribute('title')).toBe(`B 请求执行 ${long}`)
+    expect(second.className).toContain('notif__item--resolved')
+    expect(within(second).getByText('已处理')).toBeTruthy()
 
     const resolved = { ...note({ id: 'n2' }), readAt: done, resolvedAt: done }
     push({ t: 'notification.resolved', notifications: [resolved], unread: 0 })
-    await waitFor(() => expect(within(second).getByText('已处理')).toBeTruthy())
+    await waitFor(() => expect(within(list).getAllByText('已处理')).toHaveLength(2))
     realtime.stop()
   })
 
   it('puts a new notification on top of the open list without reloading it', async () => {
-    const calls = mockApi({ 'GET /threads': { threads: [] }, 'GET /notifications': [note({ id: 'n1' })] })
+    const calls = mockApi({
+      'GET /threads?unread=true&limit=50': { threads: [] },
+      'GET /notifications': [
+        note({ id: 'n1', type: 'offline_expired', payload: { groupId: 'g1', botName: 'A' } }),
+      ],
+    })
     vi.stubGlobal('WebSocket', FakeSocket)
     realtime.start()
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
-    await within(list).findByText('待审批')
+    await within(list).findByText('Bot 离线超时')
     push({
       t: 'notification.new',
-      notification: note({ id: 'n9', type: 'offline_expired', payload: { groupId: 'g1', botName: 'B' } }),
+      notification: note({
+        id: 'n9',
+        type: 'chain_done',
+        payload: { groupId: 'g1', hops: 2 },
+        createdAt: new Date(Date.now() + 1000).toISOString(),
+      }),
     })
     await waitFor(() => expect(list.querySelectorAll('.notif__item')).toHaveLength(2))
-    expect(within(list.querySelector('.notif__item') as HTMLElement).getByText('Bot 离线超时')).toBeTruthy()
+    expect(within(list.querySelector('.notif__item') as HTMLElement).getByText('接力链结束')).toBeTruthy()
     // Only the pushed one drops in; the loaded list stays still.
     expect([...list.querySelectorAll('.notif__row')].map((r) => r.hasAttribute('data-new'))).toEqual([
       true,
@@ -421,7 +422,7 @@ describe('动态', () => {
       note({ id: 'n3', readAt: done, type: 'chain_done', payload: { groupId: 'g1', hops: 2 } }),
     ]
     const calls = mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': () => items,
       'DELETE /notifications/n2': () => {
         items = items.filter((n) => n.id !== 'n2')
@@ -431,16 +432,16 @@ describe('动态', () => {
       },
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     await within(list).findByText('Bot 离线超时')
     const deletes = within(list).getAllByRole('button', { name: '删除通知' })
     expect(deletes).toHaveLength(3)
 
-    const row = deletes[1]!.closest('.notif__row') as HTMLElement
-    fireEvent.click(deletes[1]!)
+    const targetRow = (await within(list).findByText('Bot 离线超时')).closest('.notif__row') as HTMLElement
+    fireEvent.click(within(targetRow).getByRole('button', { name: '删除通知' }))
     // Single-row removal slides out on transform/opacity only (.ui-leaving), never animating its height.
-    await waitFor(() => expect(row.classList.contains('ui-leaving')).toBe(true))
+    await waitFor(() => expect(targetRow.classList.contains('ui-leaving')).toBe(true))
     await waitFor(() => expect(within(list).queryByText('Bot 离线超时')).toBeNull())
     expect(useWorkspace.getState().notifCount).toBe(0)
     expect(screen.getByTestId('where').textContent).toBe('/')
@@ -454,18 +455,18 @@ describe('动态', () => {
   })
 
   it('leaves out the bulk actions while there is nothing to act on', async () => {
-    mockApi({ 'GET /threads': { threads: [] }, 'GET /notifications': [] })
+    mockApi({ 'GET /threads?unread=true&limit=50': { threads: [] }, 'GET /notifications': [] })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     await screen.findByText('暂无动态')
     expect(screen.queryByRole('button', { name: '全部标为已读' })).toBeNull()
     expect(screen.queryByRole('button', { name: '清除已读' })).toBeNull()
   })
 
   it('opens the notification settings from its head', async () => {
-    mockApi({ 'GET /threads': { threads: [] }, 'GET /notifications': [] })
+    mockApi({ 'GET /threads?unread=true&limit=50': { threads: [] }, 'GET /notifications': [] })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     await screen.findByText('暂无动态')
     fireEvent.click(screen.getByRole('button', { name: '通知设置' }))
     expect(useSettings.getState().page).toBe('notifications')
@@ -475,11 +476,11 @@ describe('动态', () => {
   it('shows loading, then a retryable error instead of 暂无动态', async () => {
     let fail = true
     mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': () => (fail ? apiError(500, 'internal') : [note({})]),
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = screen.getByTestId('notification-list')
     expect(within(list).getByRole('status')).toBeTruthy()
     expect(await within(list).findByText('动态加载失败')).toBeTruthy()
@@ -493,13 +494,13 @@ describe('动态', () => {
     const done = new Date().toISOString()
     let release = () => {}
     const calls = mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': [note({ id: 'n1' }), note({ id: 'n2', readAt: done, type: 'chain_done' })],
       'POST /notifications/read-all': () => new Promise<void>((r) => (release = r)),
       'DELETE /notifications/read': () => new Promise<void>(() => {}),
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     await screen.findByText('待审批')
     const readAll = screen.getByRole('button', { name: '全部标为已读' })
     fireEvent.click(readAll)
@@ -516,12 +517,12 @@ describe('动态', () => {
 
   it('toasts when marking all read fails and keeps the count', async () => {
     mockApi({
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /notifications': [note({})],
       'POST /notifications/read-all': apiError(500, 'internal', '服务异常'),
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     await screen.findByText('待审批')
     fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
     expect(await screen.findByText('服务异常')).toBeTruthy()
@@ -532,7 +533,53 @@ describe('动态', () => {
     mockApi({})
     renderShell()
     act(() => useWorkspace.getState().applyEvent({ t: 'notification.new', notification: note({ id: 'n9' }) }))
-    expect(screen.getByRole('button', { name: /^动态/ }).textContent).toContain('3')
+    expect(screen.getByRole('tab', { name: /^动态/ }).textContent).toContain('3')
+  })
+
+  it('uses group name + @我 as mention headline and offers inline 完成/改期 on due reminders', async () => {
+    const calls = mockApi({
+      'GET /threads?unread=true&limit=50': { threads: [] },
+      'GET /notifications': [
+        note({
+          id: 'n-mention',
+          type: 'mention',
+          payload: {
+            groupId: 'g1',
+            groupName: '支付对账',
+            messageId: 'm1',
+            byName: '王磊',
+            text: '看下对账单',
+          },
+        }),
+        note({
+          id: 'n-rem',
+          type: 'reminder',
+          payload: {
+            groupId: 'g1',
+            groupName: '发版群',
+            messageId: 'm2',
+            byName: '陈晨',
+            text: '记得切流量',
+          },
+        }),
+      ],
+      'PUT /messages/m2/save/done': { ok: true },
+    })
+    renderShell()
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
+    const list = await screen.findByTestId('notification-list')
+    await within(list).findByText('支付对账')
+    expect(within(list).queryByText('有人@我')).toBeNull()
+    expect(within(list).getByText('@我')).toBeTruthy()
+    // Due reminder pins ahead of normal @ mention and can be completed right here.
+    const rows = [...list.querySelectorAll('.notif__row')]
+    expect(rows[0]?.getAttribute('data-id')).toBe('n-rem')
+    fireEvent.click(within(rows[0] as HTMLElement).getByRole('button', { name: '完成' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({ method: 'PUT', path: '/messages/m2/save/done', body: { done: true } }),
+      ),
+    )
   })
 })
 
@@ -575,7 +622,7 @@ describe('动态 list and badges', () => {
     },
   })
 
-  it('folds an unread @ into its thread card, filters to @ and to what waits on me, and opens the thread', async () => {
+  it('folds an unread @ into its thread card, pins awaiting items first, filters to @, and opens the thread', async () => {
     Element.prototype.scrollIntoView = vi.fn()
     mockApi({
       'GET /notifications': [
@@ -589,7 +636,7 @@ describe('动态 list and badges', () => {
           payload: { groupId: 'g1', hops: 2 },
         }),
       ],
-      'GET /threads': {
+      'GET /threads?unread=true&limit=50': {
         threads: [
           thread,
           {
@@ -601,7 +648,7 @@ describe('动态 list and badges', () => {
       },
     })
     renderShell()
-    fireEvent.click(screen.getByRole('button', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
     const list = await screen.findByTestId('notification-list')
     const card = (await within(list).findByText('李建国：要，周四开始')).closest('button') as HTMLElement
     expect(within(card).getByText('@我')).toBeTruthy()
@@ -610,11 +657,10 @@ describe('动态 list and badges', () => {
     expect(within(list).queryByText(/看下/)).toBeNull()
     expect(within(list).queryByText('读过的话题')).toBeNull()
     expect(list.querySelectorAll('.notif__item')).toHaveLength(3)
+    // Awaiting approval (n1) pins ahead of normal thread/notifications.
+    expect(list.querySelector('.notif__row')?.getAttribute('data-id')).toBe('n1')
 
     fireEvent.click(screen.getByRole('tab', { name: '@我' }))
-    expect(list.querySelectorAll('.notif__item')).toHaveLength(1)
-    fireEvent.click(screen.getByRole('tab', { name: '待处理' }))
-    expect(within(list).getByText('待审批')).toBeTruthy()
     expect(list.querySelectorAll('.notif__item')).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('tab', { name: '全部' }))

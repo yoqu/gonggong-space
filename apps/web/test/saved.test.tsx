@@ -173,22 +173,23 @@ describe('稍后处理 on a message', () => {
   })
 })
 
-describe('稍后处理 page', () => {
-  it('marks due reminders in the sidebar and lists saved messages', async () => {
+describe('稍后 inside 动态', () => {
+  it('redirects /later into 动态 → 稍后, marks due reminders with a dot, and completes items', async () => {
     const calls = renderAt('/later', {
       'GET /saved/state': { ids: ['m1'], due: 1 },
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': {
         items: [saved({ remindAt: '2026-11-08T03:00:00.000Z', remindedAt: '2026-11-08T03:00:00.000Z' })],
       },
       'PUT /messages/m1/save/done': { ok: true },
     })
-    const row = await screen.findByTestId('later-item')
-    await waitFor(() => expect(within(row).getByText('1 条提醒到期')).toBeTruthy())
-    // A dot, not a count: the due reminder itself counts in 动态.
-    expect(row.querySelector('.pn-shortcut__dot')).toBeTruthy()
-    expect(within(row).queryByText('1')).toBeNull()
+    const laterTab = await screen.findByRole('tab', { name: '稍后' })
+    expect(laterTab.getAttribute('aria-selected')).toBe('true')
+    await waitFor(() => expect(laterTab.querySelector('.activity__subtab-dot')).toBeTruthy())
+    expect(within(laterTab).queryByText('1')).toBeNull()
     const item = await screen.findByTestId('later-m1')
-    expect(within(item).getByText('记得看发版清单')).toBeTruthy()
+    expect(within(item).getByText(/记得看发版清单/)).toBeTruthy()
     expect(within(item).getByText('提醒已到期')).toBeTruthy()
     fireEvent.click(within(item).getByRole('button', { name: '完成' }))
     await waitFor(() =>
@@ -198,26 +199,29 @@ describe('稍后处理 page', () => {
     )
   })
 
-  it('shows no count while nothing is due, and lists done ones on their tab', async () => {
+  it('shows no dot while nothing is due, and lists done ones on their tab', async () => {
     renderAt('/later', {
       'GET /saved/state': { ids: ['m1'], due: 0 },
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': { items: [saved()] },
       'GET /saved?state=done': {
         items: [saved({ message: msg({ seq: 2, body: '已经处理了' }), doneAt: '2026-11-08T04:00:00.000Z' })],
       },
     })
-    const row = await screen.findByTestId('later-item')
-    await waitFor(() => expect(within(row).getByText('1 条进行中')).toBeTruthy())
-    expect(row.querySelector('.ui-badge')).toBeNull()
+    const laterTab = await screen.findByRole('tab', { name: '稍后' })
+    expect(laterTab.querySelector('.activity__subtab-dot')).toBeNull()
     await screen.findByTestId('later-m1')
-    await act(async () => fireEvent.click(screen.getByRole('radio', { name: '已完成' })))
-    expect(await screen.findByText('已经处理了')).toBeTruthy()
+    await act(async () => fireEvent.click(screen.getByRole('tab', { name: '已完成' })))
+    expect(await screen.findByText(/已经处理了/)).toBeTruthy()
     expect(screen.getByRole('button', { name: '移回进行中' })).toBeTruthy()
   })
 
   it('previews a markdown message as plain text', async () => {
     renderAt('/later', {
       'GET /saved/state': { ids: ['m1'], due: 0 },
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': {
         items: [saved({ message: msg({ seq: 1, body: '## 结论\n耗时 **39s**，见 `run.ts`\n- 先拆分' }) })],
       },
@@ -230,6 +234,8 @@ describe('稍后处理 page', () => {
 describe('稍后处理 page actions', () => {
   it('puts fired reminders first', async () => {
     renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': {
         items: [
           saved(),
@@ -250,6 +256,8 @@ describe('稍后处理 page actions', () => {
 
   it('takes a done item off the list at once, with 撤销 in the toast', async () => {
     const calls = renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': { items: [saved()] },
       'PUT /messages/m1/save/done': { ok: true },
     })
@@ -268,6 +276,8 @@ describe('稍后处理 page actions', () => {
 
   it('removes an item and brings it back with its reminder on 撤销', async () => {
     const calls = renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': { items: [saved({ remindAt: '2026-11-09T01:00:00.000Z' })] },
       'DELETE /messages/m1/save': { ok: true },
       'PUT /messages/m1/save': { ok: true },
@@ -301,6 +311,8 @@ describe('稍后处理 加载更多', () => {
   it('fires one request on a double click', async () => {
     let release: (v: unknown) => void = () => {}
     const calls = renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': { items: page },
       [olderPath]: () => new Promise((r) => (release = () => r({ items: [] }))),
     })
@@ -313,6 +325,8 @@ describe('稍后处理 加载更多', () => {
 
   it('toasts a failure and keeps the list', async () => {
     renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': { items: page },
       [olderPath]: apiError(500, 'internal', '服务器出错了'),
     })
@@ -327,6 +341,8 @@ describe('稍后处理 tab races and double-click guards', () => {
   it('ignores a slow open response that resolves after switching to done', async () => {
     let resolveOpen!: (v: unknown) => void
     renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': () =>
         new Promise((resolve) => {
           resolveOpen = resolve
@@ -335,19 +351,21 @@ describe('稍后处理 tab races and double-click guards', () => {
         items: [saved({ message: msg({ seq: 2, body: '已完成条目' }), doneAt: '2026-11-08T04:00:00.000Z' })],
       },
     })
-    fireEvent.click(await screen.findByRole('radio', { name: '已完成' }))
-    expect(await screen.findByText('已完成条目')).toBeTruthy()
+    fireEvent.click(await screen.findByRole('tab', { name: '已完成' }))
+    expect(await screen.findByText(/已完成条目/)).toBeTruthy()
 
     await act(async () => {
       resolveOpen({ items: [saved({ message: msg({ seq: 1, body: '陈旧进行中条目' }) })] })
     })
-    expect(screen.getByText('已完成条目')).toBeTruthy()
-    expect(screen.queryByText('陈旧进行中条目')).toBeNull()
+    expect(screen.getByText(/已完成条目/)).toBeTruthy()
+    expect(screen.queryByText(/陈旧进行中条目/)).toBeNull()
   })
 
   it('resets failed state immediately when switching tabs after an error', async () => {
     let resolveDone!: (v: unknown) => void
     renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': apiError(500, 'internal', '加载失败'),
       'GET /saved?state=done': () =>
         new Promise((resolve) => {
@@ -356,7 +374,7 @@ describe('稍后处理 tab races and double-click guards', () => {
     })
     expect(await screen.findByText('稍后加载失败')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('radio', { name: '已完成' }))
+    fireEvent.click(screen.getByRole('tab', { name: '已完成' }))
     expect(screen.queryByText('稍后加载失败')).toBeNull()
 
     await act(async () => {
@@ -367,6 +385,8 @@ describe('稍后处理 tab races and double-click guards', () => {
 
   it('disables action buttons while leaving so double-clicking 完成 sends one request', async () => {
     const calls = renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': { items: [saved()] },
       'PUT /messages/m1/save/done': { ok: true },
     })
@@ -411,13 +431,14 @@ describe('reminder presets', () => {
 })
 
 describe('稍后处理 reminder wording and custom time', () => {
-  it('calls the reminder action 修改提醒 on the page as in the message menu, and says why a past time is refused', async () => {
+  it('offers 改期 with custom time validation', async () => {
     renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /saved?state=open': { items: [saved({ remindAt: '2026-11-09T01:00:00.000Z' })] },
     })
     const item = await screen.findByTestId('later-m1')
-    expect(within(item).queryByRole('button', { name: '改提醒' })).toBeNull()
-    fireEvent.click(within(item).getByRole('button', { name: '修改提醒' }))
+    fireEvent.click(within(item).getByRole('button', { name: '改期' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '自定义…' }))
     const dialog = await screen.findByRole('dialog', { name: '设置提醒时间' })
     fireEvent.change(within(dialog).getByLabelText('提醒时间'), { target: { value: '2020-01-01T09:00' } })

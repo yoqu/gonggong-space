@@ -21,17 +21,13 @@ import {
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { botCostume } from '../features/bots/avatars'
 import { draftKey } from '../features/chat/MessageComposer'
-import { ThreadsRow } from '../features/chat/ThreadsRow'
-import { UnreadsRow } from '../features/chat/UnreadsRow'
 import { groupsApi } from '../features/groups/api'
 import { channelKind } from '../features/groups/channel'
 import { GroupAvatar } from '../features/groups/GroupAvatar'
 import { NOTIFY_LEVELS } from '../features/groups/notify'
 import { type SidebarDialog, SidebarDialogHost } from '../features/groups/SidebarDialogs'
 import { sectionsApi, teamSectionsApi, useSections, useTeamSections } from '../features/groups/sections'
-import { HomeRow } from '../features/home/HomeRow'
 import { middle } from '../features/repos/repo-access'
-import { LaterRow } from '../features/saved/LaterRow'
 import { t } from '../i18n'
 import { api } from '../lib/api'
 import { copyWithToast } from '../lib/clipboard'
@@ -51,13 +47,14 @@ import {
   Presence,
   PullDownButton,
   RollingNumber,
-  ShortcutContent,
   toast,
 } from '../ui'
 import { keyNav } from '../ui/im/keynav'
+import { useActivityMode } from './activityMode'
 import { useIsBuilder } from './builder'
 import { activityOf } from './convActivity'
 import { useInspector } from './inspector'
+import { ReadAllDialog, SetupGuide } from './SidebarExtras'
 import { useSelectionCapsule } from './selectionCapsule'
 import { useSession } from './session'
 import { useHeldOrder, useReorderGlide } from './sidebarOrder'
@@ -77,8 +74,10 @@ export interface SidebarProps {
   machines: MachineDto[]
   /** My machine terminals, listed among the conversations. */
   spaces?: TerminalSpaceDto[]
-  /** Toolbar row and search above the list. */
+  /** Toolbar row and search above the list (omitted when the parent mounts a persistent ShellBar). */
   header?: ReactNode
+  /** True when ShellBar above already renders the 未读 filter toggle. */
+  embedded?: boolean
   /** All lists have arrived: empty states and the 开始使用 guide wait for it so "not yet" never reads as "none". */
   loaded?: boolean
   /** Show the 开始使用 card; off while the main area shows the full first-run welcome. */
@@ -419,67 +418,6 @@ function DirectoryRow({ d, tabStop }: { d: DirectoryGroupDto; tabStop: boolean }
   )
 }
 
-function SetupGuide({
-  bound,
-  hasBot,
-  chatted,
-  onBindMachine,
-  onNewBot,
-  onNewGroup,
-}: {
-  bound: boolean
-  hasBot: boolean
-  chatted: boolean
-  onBindMachine?: () => void
-  onNewBot?: () => void
-  onNewGroup?: () => void
-}) {
-  const steps = [
-    {
-      label: t('绑定新电脑'),
-      hint: t('把一句话发给你的 Agent，它会自己接入'),
-      done: bound,
-      onClick: onBindMachine,
-    },
-    {
-      label: t('新建 Bot'),
-      hint: t('选择电脑上的 Claude Code、Codex 或 Gemini CLI'),
-      done: hasBot,
-      onClick: onNewBot,
-    },
-    {
-      label: t('发起第一次对话'),
-      hint: t('和 Bot 私聊，或拉上同事建群'),
-      done: chatted,
-      onClick: onNewGroup,
-    },
-  ]
-  return (
-    <section className="sidebar-guide" aria-label={t('开始使用')}>
-      <div className="sidebar-guide__title">{t('开始使用')}</div>
-      {steps.map((s, i) => (
-        <button
-          key={s.label}
-          type="button"
-          className="sidebar-guide__step"
-          data-done={s.done || undefined}
-          disabled={s.done}
-          onClick={s.onClick}
-        >
-          <span className="sidebar-guide__mark">
-            {s.done ? <Icon name="check" size={11} weight={2.4} /> : i + 1}
-          </span>
-          <span className="sidebar-guide__text">
-            <span className="sidebar-guide__label">{s.label}</span>
-            <span className="sidebar-guide__hint">{s.hint}</span>
-          </span>
-          {s.done ? null : <Icon name="chevron-right" size={13} className="sidebar__chevron" />}
-        </button>
-      ))}
-    </section>
-  )
-}
-
 /** 移出列表: moved out and no message since; a new one brings it back to its list. */
 const isDone = (g: GroupDto) => g.doneSeq != null && g.lastSeq <= g.doneSeq
 
@@ -617,6 +555,7 @@ export function Sidebar({
   machines,
   spaces = [],
   header,
+  embedded = false,
   onNewGroup,
   loaded,
   guide = true,
@@ -630,16 +569,23 @@ export function Sidebar({
   const own = useSections((s) => s.sections)
   const team = useTeamSections()
   const me = useSession((s) => s.user?.id)
-  const [onlyUnread, setOnlyUnread] = useState(false)
+  const storeUnread = useActivityMode((s) => s.onlyUnread)
+  const setStoreUnread = useActivityMode((s) => s.setOnlyUnread)
+  const [localUnread, setLocalUnread] = useState(false)
+  const onlyUnread = embedded ? storeUnread : localUnread
+  const setOnlyUnread = embedded ? setStoreUnread : setLocalUnread
+  const [askingReadAll, setAskingReadAll] = useState(false)
   const [showDone, setShowDone] = useState(false)
   /** 浏览频道, or a section to create (under `parent`), rename, or delete. */
   const [dialog, setDialog] = useState<SidebarDialog | null>(null)
   const [dropAt, setDropAt] = useState('')
   const newSection = useCallback(() => setDialog({ team: false }), [])
   const unreadNow = (g: GroupDto) => g.unread > 0 && g.notifyLevel !== 'off'
-  const anyUnread = groups.some(unreadNow)
+  const unreadGroups = groups.filter(unreadNow)
+  const anyUnread = unreadGroups.length > 0
   // Reading the last one ends the filter: the whole list comes back.
   if (onlyUnread && !anyUnread) setOnlyUnread(false)
+  const openReadAll = useCallback(() => setAskingReadAll(true), [])
   // The open conversation stays while it is being read.
   const shown = groups.filter((g) => !onlyUnread || unreadNow(g) || pathname === `/g/${g.id}`)
   const [hovered, setHovered] = useState(false)
@@ -771,28 +717,15 @@ export function Sidebar({
   const actionsOf = (sec: Section) => {
     if (sec.key === 'group')
       return (
-        <>
-          <button
-            type="button"
-            className="sidebar__add"
-            title={t('浏览频道')}
-            aria-label={t('浏览频道')}
-            onClick={() => setDialog('browse')}
-          >
-            <Icon name="globe" size={13} />
-          </button>
-          {onNewGroup ? (
-            <button
-              type="button"
-              className="sidebar__add"
-              title={t('发起会话')}
-              aria-label={t('发起会话')}
-              onClick={onNewGroup}
-            >
-              <Icon name="plus" size={14} />
-            </button>
-          ) : null}
-        </>
+        <button
+          type="button"
+          className="sidebar__add"
+          title={t('浏览频道')}
+          aria-label={t('浏览频道')}
+          onClick={() => setDialog('browse')}
+        >
+          <Icon name="globe" size={13} />
+        </button>
       )
     const mine = sec.sec
     if (!mine || (sec.team && !team.canManage)) return null
@@ -870,9 +803,37 @@ export function Sidebar({
       onNewSection={newSection}
     />
   )
-  return (
-    <div className="sidebar">
-      {header}
+  const unreadButton = (
+    <button
+      type="button"
+      className={cx(
+        'shellbar__unread',
+        anyUnread && 'shellbar__unread--any',
+        onlyUnread && 'shellbar__unread--on',
+      )}
+      data-testid="unreads-item"
+      aria-pressed={onlyUnread}
+      aria-label={t('未读')}
+      title={onlyUnread ? t('显示全部会话') : anyUnread ? t('只看有未读的会话') : t('没有未读消息')}
+      disabled={!anyUnread && !onlyUnread}
+      onClick={() => (anyUnread || onlyUnread) && setOnlyUnread(!onlyUnread)}
+    >
+      <span>{t('未读')}</span>
+      {anyUnread && !onlyUnread ? <span className="shellbar__unread-dot" aria-hidden="true" /> : null}
+    </button>
+  )
+  const body = (
+    <>
+      {!embedded ? header : null}
+      {!embedded && anything ? <div className="sidebar__filter">{unreadButton}</div> : null}
+      {onlyUnread ? (
+        <div className="sidebar__unreadbar">
+          <span>{t('只看未读 · {n}', { n: unreadGroups.length })}</span>
+          <button type="button" className="sidebar__readall" onClick={() => setAskingReadAll(true)}>
+            {t('全部已读#action')}
+          </button>
+        </div>
+      ) : null}
       <div
         ref={scroll}
         className="sidebar__scroll"
@@ -889,14 +850,6 @@ export function Sidebar({
               onNewBot={onNewBot}
               onNewGroup={onNewGroup}
             />
-          ) : null}
-          {anything ? (
-            <nav className="sidebar__shortcuts" aria-label={t('快捷入口')}>
-              <HomeRow />
-              <ThreadsRow />
-              <UnreadsRow on={onlyUnread} any={anyUnread} onToggle={() => setOnlyUnread(!onlyUnread)} />
-              <LaterRow />
-            </nav>
           ) : null}
           <section ref={glide} aria-label={t('会话#list')}>
             {anything ? (
@@ -978,6 +931,8 @@ export function Sidebar({
       </div>
       <Footer bots={bots} machines={machines} />
       <SidebarDialogHost dialog={dialog} onClose={() => setDialog(null)} />
-    </div>
+      <ReadAllDialog open={askingReadAll} onOpen={openReadAll} onClose={() => setAskingReadAll(false)} />
+    </>
   )
+  return embedded ? body : <div className="sidebar">{body}</div>
 }

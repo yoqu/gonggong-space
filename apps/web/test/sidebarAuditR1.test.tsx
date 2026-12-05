@@ -99,18 +99,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('R1-02 sidebar keyboard access', () => {
-  it('keeps ThreadsRow, UnreadsRow and LaterRow focusable by Tab without tabindex="-1"', () => {
+  it('keeps the 未读 filter focusable by Tab when unread exists, without tabindex="-1"', () => {
     mockApi(baseRoutes)
-    useWorkspace.setState({ groups: [group('g1', '退款')] })
+    useWorkspace.setState({ groups: [{ ...group('g1', '退款'), unread: 2 }] })
     renderSidebar('/g/g1')
 
-    for (const id of ['threads-item', 'unreads-item', 'later-item']) {
-      const link = screen.getByTestId(id)
-      expect(link.getAttribute('tabindex')).not.toBe('-1')
-      expect(link.tabIndex).toBe(0)
-      link.focus()
-      expect(document.activeElement).toBe(link)
-    }
+    const btn = screen.getByTestId('unreads-item')
+    expect(btn.getAttribute('tabindex')).not.toBe('-1')
+    expect(btn.tabIndex).toBe(0)
+    btn.focus()
+    expect(document.activeElement).toBe(btn)
   })
 
   it('gives the first directory row tabindex="0" when the user has no joined groups and navigates with arrow keys', () => {

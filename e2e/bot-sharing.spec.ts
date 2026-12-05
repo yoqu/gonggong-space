@@ -70,7 +70,7 @@ test('a shared bot: DM in its own workspace, the owner approves from the notific
     const card = other.getByTestId('run-card').last()
     await expect(card).toContainText('等待审批', { timeout: 3 * 60_000 })
     await page.goto('/')
-    await page.getByRole('button', { name: /^动态/ }).click()
+    await page.getByRole('tab', { name: /^动态/ }).click()
     await page.getByTestId('notification-list').getByRole('button', { name: '拒绝' }).click()
     await expect(card).toContainText('sharer1 已拒绝')
     await expect(card).toHaveAttribute('data-status', 'completed', { timeout: 3 * 60_000 })

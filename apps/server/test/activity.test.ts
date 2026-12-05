@@ -4,6 +4,7 @@ import type {
   NotificationDto,
   NotificationUnreadDto,
   TeamDto,
+  ThreadInboxDto,
   WebEvent,
 } from '@gonggong/protocol'
 import { eq } from 'drizzle-orm'
@@ -144,5 +145,23 @@ describe('push suppression', () => {
     expect(t.ctx.bus.isReading('u1', 'g1', 'r1')).toBe(true)
     expect(t.ctx.bus.isReading('u1', 'g1', 'r2')).toBe(false)
     expect(t.ctx.bus.isReading('u1', 'g2')).toBe(false)
+  })
+})
+
+describe('GET /api/threads?unread=true', () => {
+  it('returns only unread followed threads even when newer followed threads are already read', async () => {
+    const s = await setup()
+    const older = (await send(s.asWang, s.g.id, '旧话题')).body
+    await send(s.asWang, s.g.id, '@李建国 请看旧话题', older.id)
+    const newer = (await send(s.asWang, s.g.id, '新话题')).body
+    await send(s.asWang, s.g.id, '@李建国 请看新话题', newer.id)
+    await s.asLi.put(`/api/messages/${newer.id}/thread/read`, {})
+
+    const all = (await s.asLi.get<ThreadInboxDto>('/api/threads')).body.threads
+    expect(all.map((x) => x.root.id)).toEqual([newer.id, older.id])
+
+    const onlyUnread = (await s.asLi.get<ThreadInboxDto>('/api/threads?unread=true&limit=1')).body.threads
+    expect(onlyUnread.map((x) => x.root.id)).toEqual([older.id])
+    expect(onlyUnread[0]?.state.unread).toBe(1)
   })
 })

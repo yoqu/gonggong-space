@@ -3,8 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkspace } from '../src/app/workspace'
+import { ActivityThreads } from '../src/features/activity/ActivityThreads'
 import { GroupThreads } from '../src/features/chat/GroupThreads'
-import { ThreadInbox } from '../src/features/chat/ThreadInbox'
 import { api } from '../src/lib/api'
 
 const GROUP: GroupDto = {
@@ -61,7 +61,7 @@ describe('ThreadInbox & GroupThreads UX', () => {
     vi.restoreAllMocks()
   })
 
-  it('strips Markdown in ThreadInbox, avoids <p> inside <button>, and provides a close-reply button', async () => {
+  it('strips Markdown in ActivityThreads and avoids <p> inside <button>', async () => {
     const inbox: ThreadInboxDto = {
       threads: [
         {
@@ -84,22 +84,16 @@ describe('ThreadInbox & GroupThreads UX', () => {
 
     const { container } = render(
       <MemoryRouter>
-        <ThreadInbox />
+        <ActivityThreads />
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(screen.getByText(/发布检查/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/已运行/)).toBeTruthy())
     expect(container.textContent).not.toContain('## ')
     expect(container.textContent).not.toContain('**')
     expect(container.textContent).not.toContain('`pnpm check`')
     expect(container.textContent).not.toContain('https://example.com')
-    expect(container.querySelector('button.thread-inbox__open p')).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: '回复' }))
-    const closeReply = screen.getByRole('button', { name: '收起回复' })
-    expect(closeReply).toBeTruthy()
-    fireEvent.click(closeReply)
-    expect(screen.getByRole('button', { name: '回复' })).toBeTruthy()
+    expect(container.querySelector('button.notif__item p')).toBeNull()
   })
 
   it('strips Markdown in GroupThreads and shows retry when loading more fails', async () => {

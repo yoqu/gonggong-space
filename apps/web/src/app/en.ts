@@ -132,4 +132,10 @@ export default {
     'No online Bot with a workspace is available to open this file',
   移出列表: 'Move out of list',
   '已移出 · {n}': 'Moved out · {n}',
+  回到主页: 'Back to Home',
+  切换会话与动态: 'Switch between conversations and activity',
+  '会话#tab': 'Chats',
+  '只看未读 · {n}': 'Unread only · {n}',
+  '全部已读#action': 'Read all',
+  显示全部会话: 'Show all conversations',
 } satisfies Record<string, string>

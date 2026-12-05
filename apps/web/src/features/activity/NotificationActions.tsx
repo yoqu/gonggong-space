@@ -4,9 +4,11 @@ import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { toastError } from '../../lib/errors'
-import { Button, Icon, IconButton, type IconName } from '../../ui'
+import { Button, Icon, IconButton, type IconName, MenuButton, Presence, toast } from '../../ui'
 import type { AccessFocus } from '../bots/accessScope'
 import { useBotDialog } from '../bots/dialogStore'
+import { RemindDialog } from '../saved/SaveMenu'
+import { remindPresets, savedApi } from '../saved/store'
 
 export const ICON: Record<NotificationDto['type'], { icon: IconName; color: string }> = {
   approval: { icon: 'shield-warning', color: 'var(--system-orange)' },
@@ -157,6 +159,64 @@ export function ApprovalActions({ n, onClose }: { n: NotificationDto; onClose?: 
           <Icon name="gear" size={14} />
         </IconButton>
       ) : null}
+    </div>
+  )
+}
+
+/** Inline 完成 / 改期 actions on a due 稍后 reminder right inside 动态. */
+export function ReminderActions({ n, onSettled }: { n: NotificationDto; onSettled?: () => void }) {
+  const messageId = typeof n.payload.messageId === 'string' ? n.payload.messageId : null
+  const [busy, setBusy] = useState(false)
+  const [custom, setCustom] = useState(false)
+  if (!messageId) return null
+  const complete = async () => {
+    setBusy(true)
+    try {
+      const ok = await savedApi.done(messageId, true)
+      if (ok) {
+        onSettled?.()
+        toast({
+          type: 'success',
+          message: t('已完成'),
+          action: { label: t('撤销#undo'), onClick: () => void savedApi.done(messageId, false) },
+        })
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+  const snooze = async (at: Date | null) => {
+    setBusy(true)
+    try {
+      const ok = await savedApi.save(messageId, at)
+      if (ok) {
+        onSettled?.()
+        toast({ type: 'success', message: t('已更新提醒') })
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="notif__actions">
+      <Button size="small" variant="primary" loading={busy} disabled={busy} onClick={() => void complete()}>
+        {t('完成')}
+      </Button>
+      <MenuButton
+        className="ui-btn ui-btn--small"
+        portal
+        disabled={busy}
+        items={remindPresets().map((p) => ({ value: p.value, label: p.label }))}
+        onSelect={(v) => {
+          if (v === 'remind:custom') setCustom(true)
+          else void snooze(remindPresets().find((p) => p.value === v)?.at ?? null)
+        }}
+      >
+        {t('改期')}
+      </MenuButton>
+      <Presence>
+        {custom ? <RemindDialog onPick={(at) => void snooze(at)} onClose={() => setCustom(false)} /> : null}
+      </Presence>
     </div>
   )
 }

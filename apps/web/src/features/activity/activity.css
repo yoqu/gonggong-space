@@ -1,27 +1,72 @@
-/* 动态 in the sidebar's place: a head with the bulk actions, the filter, then the rows. */
-.activity__head {
-  /* As tall with the bulk buttons as without them: they come and go without moving the list. */
-  min-height: calc(var(--control-small) + var(--space-4));
+/* 动态 inside the messaging sidebar: hairline sub-tabs under ShellBar, then unified rows. */
+.activity__tools {
+  flex: none;
+  min-height: var(--control-large);
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-4) var(--space-8) 0 var(--space-16);
+  gap: 2px;
 }
-/* The bulk buttons come with the first item and go with the last. */
-.activity__head > .ui-btn {
+.activity__tools > .ui-btn {
   animation: var(--fade-in) ui-fade-in;
 }
-.activity__title {
-  margin: 0;
-  font-size: var(--text-headline-size);
-  line-height: var(--text-headline-line);
-  font-weight: var(--text-headline-weight);
+.activity__tools .ui-icon-btn {
+  --btn-h: 28px;
+  min-width: 28px;
 }
-.activity__filter {
-  padding: var(--space-6) var(--space-12) var(--space-4);
+.activity__subtabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 var(--space-12);
+  border-bottom: 1px solid var(--separator);
 }
-.activity__filter .ui-seg {
-  width: 100%;
+.activity__subtab {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 var(--space-4);
+  border: 0;
+  background: transparent;
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: var(--text-subheadline-size);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--fade-fast);
+}
+.activity__subtab:hover {
+  color: var(--label);
+}
+.activity__subtab--bold {
+  color: var(--label);
+  font-weight: 600;
+}
+.activity__subtab--active {
+  color: var(--label);
+  font-weight: 600;
+}
+.activity__subtab--active::after {
+  content: "";
+  position: absolute;
+  left: var(--space-6);
+  right: var(--space-6);
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--radius-capsule);
+  background: var(--accent);
+}
+.activity__subtab-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--system-orange);
 }
 .activity__list {
   display: flex;
@@ -34,6 +79,52 @@
   color: var(--system-red);
   font-size: var(--text-subheadline-size);
   font-weight: 600;
+}
+.activity__at--bot {
+  color: var(--accent);
+}
+.activity__more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-6) 0;
+}
+.activity-later__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-4) var(--space-6);
+}
+.activity-later__chip {
+  height: 24px;
+  padding: 0 var(--space-10);
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: transparent;
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: var(--text-subheadline-size);
+  cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
+}
+.activity-later__chip:hover {
+  background: var(--control-track);
+  color: var(--label);
+}
+.activity-later__chip--active {
+  background: var(--control-track);
+  color: var(--label);
+  font-weight: 600;
+}
+.activity-later__remind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.activity-later__remind--due {
+  color: var(--system-orange);
+  font-weight: 500;
 }
 .notif__item--current {
   background: var(--selection-fill);
@@ -54,6 +145,18 @@
     ui-fade-in var(--fade-in),
     ui-enter var(--spring-snappy);
   --enter-y: -8px;
+}
+/* Urgent items (awaiting approvals, requests, due reminders) sit on a crisp subtle card aligned with the feed. */
+.notif__row[data-urgent],
+.activity-later__row--due {
+  margin: 2px 0 6px;
+  border-radius: var(--radius-field);
+  background: var(--control-fill);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+.notif__row[data-urgent]:hover .notif__item,
+.activity-later__row--due:hover .notif__item {
+  background: transparent;
 }
 .notif__row-inner {
   position: relative;
@@ -81,10 +184,10 @@
 .notif__item::before {
   content: "";
   position: absolute;
-  top: 14px;
-  left: 5px;
-  width: 7px;
-  height: 7px;
+  top: 15px;
+  left: 6px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--accent);
   opacity: 0;
@@ -123,11 +226,17 @@
   display: flex;
   align-items: center;
   gap: var(--space-6);
+  min-width: 0;
 }
 .notif__type {
   font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .notif__time {
+  flex: none;
   font-size: var(--text-subheadline-size);
   color: var(--label-secondary);
 }
@@ -143,19 +252,33 @@
     scale var(--spring-interactive),
     opacity var(--fade-fast);
 }
+.notif__hover-actions {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--fade-fast);
+}
 .notif__row:hover .notif__delete,
-.notif__delete:focus-visible {
+.notif__delete:focus-visible,
+.notif__row:hover .notif__hover-actions,
+.notif__hover-actions:focus-within {
   opacity: 1;
 }
 .notif__row:hover .notif__time {
   visibility: hidden;
 }
 @media (hover: none) {
-  .notif__delete {
+  .notif__delete,
+  .notif__hover-actions {
     opacity: 1;
   }
-  .notif__row .notif__line {
-    padding-right: var(--space-20);
+  .notif__row:has(.notif__delete) .notif__line,
+  .notif__row:has(.notif__hover-actions) .notif__line {
+    padding-right: 30px;
   }
   .notif__row:hover .notif__time {
     visibility: visible;
@@ -177,18 +300,47 @@
   font-size: var(--text-subheadline-size);
   color: var(--label-secondary);
 }
-/* Decisions on an approval from a chat the owner is not in, under its text */
+.notif__group.activity-later__remind--due {
+  color: var(--system-orange);
+  font-weight: 500;
+}
+/* Decisions on an approval, request or due reminder, under its text */
 .notif__actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-8);
   padding: 0 var(--space-8) var(--space-8) 54px;
 }
+.notif__actions .ui-icon-btn {
+  --btn-h: 26px;
+  min-width: 26px;
+  padding: 0;
+}
 @media (pointer: coarse) {
-  .notif__delete {
+  .activity__subtab {
+    height: 36px;
+  }
+  .activity__tools .ui-icon-btn {
+    --btn-h: 32px;
+    min-width: 32px;
+  }
+  .notif__actions .ui-icon-btn {
+    --btn-h: 28px;
+    min-width: 28px;
+    padding: 0;
+  }
+  .notif__delete,
+  .notif__hover-actions .ui-btn {
+    --btn-h: 32px;
     min-width: 32px;
     min-height: 32px;
   }
-  .notif__row .notif__line {
+  .notif__delete {
+    top: 2px;
+  }
+  .notif__row:has(.notif__delete) .notif__line,
+  .notif__row:has(.notif__hover-actions) .notif__line {
     padding-right: var(--space-32);
   }
 }

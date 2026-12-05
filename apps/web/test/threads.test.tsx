@@ -334,7 +334,7 @@ describe('thread composer', () => {
   })
 })
 
-describe('话题 inbox', () => {
+describe('话题 inside 动态', () => {
   const inbox: ThreadInboxDto = {
     threads: [
       {
@@ -347,78 +347,49 @@ describe('话题 inbox', () => {
     ],
   }
 
-  it('lists followed threads; the sidebar only turns bold, an @ counts in 动态', async () => {
+  it('redirects /threads into 动态 → 话题, turns the tab bold without a count, and opens the thread', async () => {
     renderAt('/threads', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': inbox,
       'GET /threads': inbox,
       'GET /threads/unread': { unread: 3, mentioned: 1 },
     })
-    const row = await screen.findByTestId('threads-item')
-    await waitFor(() => expect(within(row).getByText('3 个话题有新回复')).toBeTruthy())
-    expect(within(row).queryByText('1')).toBeNull()
-    const card = (await screen.findByText('发版前要不要冻结主干？')).closest('article') as HTMLElement
-    expect(within(card).getByText('[有人@我]')).toBeTruthy()
-    expect(within(card).getByText('要，周四开始')).toBeTruthy()
+    const tab = await screen.findByRole('tab', { name: '话题' })
+    expect(tab.getAttribute('aria-selected')).toBe('true')
+    await waitFor(() => expect(tab.classList.contains('activity__subtab--bold')).toBe(true))
+    expect(within(tab).queryByText('3')).toBeNull()
+    const list = screen.getByTestId('notification-list')
+    const card = (await within(list).findByText('发版前要不要冻结主干？')).closest(
+      '.notif__row',
+    ) as HTMLElement
+    expect(within(card).getByText('@我')).toBeTruthy()
+    expect(within(card).getByText(/同意/)).toBeTruthy()
     fireEvent.click(within(card).getByRole('button', { name: /发版前要不要冻结主干/ }))
     expect(await panel()).toBeTruthy()
   })
 
-  it('replies from the card without leaving the page, then collapses and reloads', async () => {
-    const sent: unknown[] = []
-    let loads = 0
-    renderAt('/threads', {
-      'GET /threads': () => {
-        loads++
-        return inbox
-      },
-      'POST /groups/g1/messages': (body: unknown) => {
-        sent.push(body)
-        return msg({ seq: 9, body: '收到', threadRootId: 'm1', authorId: 'u1', authorName: '王磊' })
-      },
-    })
-    const card = (await screen.findByText('发版前要不要冻结主干？')).closest('article') as HTMLElement
-    fireEvent.click(within(card).getByRole('button', { name: '回复' }))
-    const input = within(card).getByPlaceholderText('回复话题，@ 触发 Bot')
-    fireEvent.click(input)
-    expect(screen.queryByRole('complementary', { name: '话题' })).toBeNull()
-    fireEvent.change(input, { target: { value: '收到' } })
-    fireEvent.click(within(card).getByRole('button', { name: '发送' }))
-    await waitFor(() => expect(sent).toHaveLength(1))
-    expect(sent[0]).toMatchObject({ body: '收到', threadRootId: 'm1' })
-    await waitFor(() => expect(within(card).queryByPlaceholderText('回复话题，@ 触发 Bot')).toBeNull())
-    await waitFor(() => expect(loads).toBe(2))
-  })
-
-  it('focuses the card composer when it opens and closes it on Esc, back on 回复', async () => {
-    renderAt('/threads', { 'GET /threads': inbox })
-    const card = (await screen.findByText('发版前要不要冻结主干？')).closest('article') as HTMLElement
-    fireEvent.click(within(card).getByRole('button', { name: '回复' }))
-    const input = within(card).getByPlaceholderText('回复话题，@ 触发 Bot')
-    await waitFor(() => expect(document.activeElement).toBe(input))
-    fireEvent.keyDown(input, { key: 'Escape' })
-    await waitFor(() =>
-      expect(document.activeElement).toBe(within(card).getByRole('button', { name: '回复' })),
-    )
-  })
-
-  it('marks a card read, all of them from the header, and unfollows with 撤销', async () => {
+  it('marks all read from the header, and unfollows with 撤销', async () => {
     const calls = renderAt('/threads', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': inbox,
       'GET /threads': inbox,
       'PUT /messages/m1/thread/follow': threadDto().state,
     })
-    const main = await screen.findByRole('region', { name: '话题' })
-    const card = (await within(main).findByText('发版前要不要冻结主干？')).closest('article') as HTMLElement
+    const list = await screen.findByTestId('notification-list')
+    const card = (await within(list).findByText('发版前要不要冻结主干？')).closest(
+      '.notif__row',
+    ) as HTMLElement
     expect(card.hasAttribute('data-unread')).toBe(true)
-    fireEvent.click(within(main).getByRole('button', { name: '全部标为已读' }))
-    expect(card.hasAttribute('data-unread')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '全部标为已读' }))
+    await waitFor(() => expect(card.hasAttribute('data-unread')).toBe(false))
     expect(within(card).queryByRole('button', { name: '标为已读' })).toBeNull()
-    expect(within(main).queryByRole('button', { name: '全部标为已读' })).toBeNull()
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'PUT' && c.path === '/messages/m1/thread/read')).toBe(true),
     )
 
     fireEvent.click(within(card).getByRole('button', { name: '取消关注' }))
     expect(card.classList.contains('ui-leaving')).toBe(true)
-    await waitFor(() => expect(within(main).queryByText('发版前要不要冻结主干？')).toBeNull())
+    await waitFor(() => expect(within(list).queryByText('发版前要不要冻结主干？')).toBeNull())
     fireEvent.click(await screen.findByRole('button', { name: '撤销' }))
     await waitFor(() =>
       expect(calls.filter((c) => c.path === '/messages/m1/thread/follow').map((c) => c.body)).toEqual([
@@ -436,14 +407,15 @@ describe('话题 inbox', () => {
     expect(await screen.findByText('已取消关注话题')).toBeTruthy()
   })
 
-  it('shows no count for new replies without an @', async () => {
+  it('shows empty state when there are no followed threads', async () => {
     renderAt('/threads', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'GET /threads': { threads: [] },
       'GET /threads/unread': { unread: 2, mentioned: 0 },
     })
-    const row = await screen.findByTestId('threads-item')
-    await waitFor(() => expect(within(row).getByText('2 个话题有新回复')).toBeTruthy())
-    expect(row.querySelector('.ui-badge')).toBeNull()
+    const tab = await screen.findByRole('tab', { name: '话题' })
+    await waitFor(() => expect(tab.classList.contains('activity__subtab--bold')).toBe(true))
     expect(await screen.findByText('还没有关注的话题')).toBeTruthy()
   })
 })

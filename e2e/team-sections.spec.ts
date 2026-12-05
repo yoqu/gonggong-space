@@ -48,7 +48,7 @@ test('a group filed under a team section is seen by the team; a teammate asks to
   await expect(preview).toContainText('已申请，等待群管理员处理')
 
   await page.goto(`/g/${group.id}`)
-  await page.getByRole('button', { name: /^动态/ }).first().click()
+  await page.getByRole('tab', { name: /^动态/ }).first().click()
   await page.getByRole('button', { name: '同意' }).first().click()
 
   await expect(other.getByRole('heading', { name: '结算 e2e' })).toBeVisible()

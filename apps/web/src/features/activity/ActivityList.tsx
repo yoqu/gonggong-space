@@ -8,6 +8,7 @@ import {
 } from '@gonggong/protocol'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
+import { type ActivityTab, useActivityMode } from '../../app/activityMode'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
@@ -22,19 +23,19 @@ import {
   listTime,
   NoNotificationsArt,
   Spinner,
-  Tabs,
   Tag,
   toast,
   useLeaving,
 } from '../../ui'
 import { useListGlide } from '../../ui/glide'
 import { messageSnippet } from '../chat/snippet'
-import { useSettings } from '../settings/store'
+import { useThreadUnread } from '../chat/threadUnread'
+import { useSaved } from '../saved/store'
 import { otherTeam } from '../teams/store'
-import { ApprovalActions, DECIDED_HERE, DecideActions, ICON } from './NotificationActions'
+import { ActivityLater } from './ActivityLater'
+import { ActivityThreads } from './ActivityThreads'
+import { ApprovalActions, DECIDED_HERE, DecideActions, ICON, ReminderActions } from './NotificationActions'
 import './activity.css'
-
-type Filter = 'all' | 'mentions' | 'pending'
 
 type Item =
   | { kind: 'n'; key: string; at: string; n: NotificationDto }
@@ -43,27 +44,44 @@ type Item =
 const threadAt = (x: ThreadInboxItemDto) => x.latest.at(-1)?.createdAt ?? x.root.createdAt
 const threadOf = (n: NotificationDto) =>
   n.type === 'mention' && typeof n.payload.threadRootId === 'string' ? n.payload.threadRootId : null
+const isUrgent = (it: Item) =>
+  it.kind === 'n' && (awaitsAction(it.n) || (it.n.type === 'reminder' && !it.n.readAt))
 
 /**
- * 动态 in place of the conversation list: notifications and the followed threads with new replies, newest first. An
- * unread @ in a listed thread folds into its card; a thread opened from here stays listed, no longer bold.
+ * 动态 inside the messaging sidebar: 全部 / @我 / 话题 / 稍后.
+ * 全部 combines notifications and unread followed threads (awaiting approvals & due reminders pinned first);
+ * an unread @ in a listed thread folds into its card.
  */
-export function ActivityList({ header }: { header?: ReactNode }) {
+export function ActivityList({
+  header,
+  embedded = false,
+}: {
+  header?: ReactNode
+  /** True when the parent already mounts a persistent ShellBar above this list. */
+  embedded?: boolean
+}) {
   const navigate = useNavigate()
   const { pathname, search } = useLocation()
+  const tab = useActivityMode((s) => s.tab)
+  const setTab = useActivityMode((s) => s.setTab)
+  const setTools = useActivityMode((s) => s.setTools)
   const [notes, setNotes] = useState<NotificationDto[] | null>(null)
   const [threads, setThreads] = useState<ThreadInboxItemDto[]>([])
   const [failed, setFailed] = useState(false)
-  const [filter, setFilter] = useState<Filter>('all')
   const [bulk, setBulk] = useState<'read' | 'clear' | null>(null)
+  const [threadsReadAll, setThreadsReadAll] = useState<{ run: () => Promise<void> } | null>(null)
+  const handleThreadsReadAll = useCallback((fn: (() => Promise<void>) | null) => {
+    setThreadsReadAll(fn ? { run: fn } : null)
+  }, [])
   const { leaving, leave } = useLeaving()
   // Pushed while the list is open: these drop in on top, the loaded ones stay still.
   const arrived = useRef(new Set<string>())
-  const openSettings = useSettings((s) => s.open)
   const groups = useWorkspace((s) => s.groups)
+  const { unread: threadUnread } = useThreadUnread()
+  const { due: savedDue } = useSaved()
 
   const loadThreads = useCallback(async () => {
-    const { threads: list } = await api.get<ThreadInboxDto>('/threads')
+    const { threads: list } = await api.get<ThreadInboxDto>('/threads?unread=true&limit=50')
     // Listed once, a thread stays for this visit; new ones join while they have something new.
     setThreads((prev) => {
       const fresh = new Map(list.map((x) => [x.root.id, x]))
@@ -110,7 +128,8 @@ export function ActivityList({ header }: { header?: ReactNode }) {
     }
   }, [load, loadThreads])
 
-  const items = merge(notes ?? [], threads).filter((it) => shows(it, filter))
+  const inFeed = tab === 'all' || tab === 'mentions'
+  const items = inFeed ? merge(notes ?? [], threads).filter((it) => shows(it, tab)) : []
   const glide = useListGlide<HTMLDivElement>(
     items.map((x) => x.key).join(),
     '.notif__row[data-id]',
@@ -163,7 +182,6 @@ export function ActivityList({ header }: { header?: ReactNode }) {
         }),
       })
     setNotes((list) => list?.filter((n) => !n.readAt || awaitsAction(n)) ?? null)
-    // Threads read by now are cleared too: what is left is what still has something new.
     setThreads((list) => list.filter((x) => x.state.unread > 0))
   }
 
@@ -183,13 +201,18 @@ export function ActivityList({ header }: { header?: ReactNode }) {
     if (!n.readAt) uncount(n)
   }
 
+  const markLocalRead = (n: NotificationDto) => {
+    if (n.readAt) return
+    setNotes(
+      (list) => list?.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)) ?? null,
+    )
+    uncount(n)
+  }
+
   const openNote = (n: NotificationDto) => {
     if (!n.readAt) {
-      setNotes(
-        (list) => list?.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)) ?? null,
-      )
+      markLocalRead(n)
       void api.post(`/notifications/${n.id}/read`).catch(() => {})
-      uncount(n)
     }
     navigate(notificationView(n, t.text).href)
   }
@@ -197,58 +220,75 @@ export function ActivityList({ header }: { header?: ReactNode }) {
   const openThread = (x: ThreadInboxItemDto) => navigate(`/g/${x.groupId}?thread=${x.root.id}`)
   const here = `${pathname}${search}`
 
-  return (
-    <div className="sidebar activity">
-      {header}
-      <div className="activity__head">
-        <h2 className="activity__title">{t('动态')}</h2>
-        <span className="spacer" />
-        {notes?.length || threads.length ? (
-          <>
-            <IconButton
-              size="small"
-              variant="plain"
-              title={t('全部标为已读')}
-              disabled={!!bulk || !anyUnread}
-              onClick={() => void readAll()}
+  const actionsRef = useRef({ readAll, clearRead, runBulk, threadsReadAll })
+  actionsRef.current = { readAll, clearRead, runBulk, threadsReadAll }
+  const hasFeedItems = !!(notes?.length || threads.length)
+  const hasThreadsReadAll = !!threadsReadAll
+  useEffect(() => {
+    if (inFeed) {
+      setTools({
+        showBulk: hasFeedItems,
+        busy: !!bulk,
+        canReadAll: anyUnread,
+        canClearRead: anyCleared,
+        onReadAll: () => void actionsRef.current.readAll(),
+        onClearRead: () => void actionsRef.current.clearRead(),
+      })
+    } else if (tab === 'threads') {
+      setTools({
+        showBulk: hasThreadsReadAll,
+        busy: !!bulk,
+        canReadAll: hasThreadsReadAll,
+        canClearRead: false,
+        onReadAll: () => {
+          const fn = actionsRef.current.threadsReadAll?.run
+          if (fn) void actionsRef.current.runBulk('read', fn, t('标记已读失败'))
+        },
+      })
+    } else {
+      setTools({ showBulk: false, busy: false, canReadAll: false, canClearRead: false })
+    }
+    return () => setTools(null)
+  }, [inFeed, tab, hasFeedItems, hasThreadsReadAll, bulk, anyUnread, anyCleared, setTools])
+
+  const subTabs: { value: ActivityTab; label: string; bold?: boolean; dot?: boolean }[] = [
+    { value: 'all', label: t('全部#activity') },
+    { value: 'mentions', label: t('@我') },
+    { value: 'threads', label: t('话题#inbox'), bold: threadUnread > 0 },
+    { value: 'later', label: t('稍后'), dot: savedDue > 0 },
+  ]
+
+  const body = (
+    <>
+      {!embedded ? header : null}
+      <div className="activity__subtabs" role="tablist" aria-label={t('筛选动态')}>
+        {subTabs.map((it) => {
+          const active = tab === it.value
+          return (
+            <button
+              key={it.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={cx(
+                'activity__subtab',
+                active && 'activity__subtab--active',
+                it.bold && 'activity__subtab--bold',
+              )}
+              onClick={() => setTab(it.value)}
             >
-              <Icon name="check" />
-            </IconButton>
-            <IconButton
-              size="small"
-              variant="plain"
-              title={t('清除已读')}
-              disabled={!!bulk || !anyCleared}
-              onClick={() => void clearRead()}
-            >
-              <Icon name="trash" />
-            </IconButton>
-          </>
-        ) : null}
-        <IconButton
-          size="small"
-          variant="plain"
-          title={t('通知设置')}
-          onClick={() => openSettings('notifications')}
-        >
-          <Icon name="gear" />
-        </IconButton>
-      </div>
-      <div className="activity__filter">
-        <Tabs
-          size="sm"
-          aria-label={t('筛选动态')}
-          value={filter}
-          onChange={setFilter}
-          items={[
-            { value: 'all', label: t('全部#activity') },
-            { value: 'mentions', label: t('@我') },
-            { value: 'pending', label: t('待处理') },
-          ]}
-        />
+              <span>{it.label}</span>
+              {it.dot ? <span className="activity__subtab-dot" aria-hidden="true" /> : null}
+            </button>
+          )
+        })}
       </div>
       <div className="sidebar__scroll activity__list" data-testid="notification-list" ref={glide}>
-        {failed ? (
+        {tab === 'threads' ? (
+          <ActivityThreads onReadAllReady={handleThreadsReadAll} />
+        ) : tab === 'later' ? (
+          <ActivityLater />
+        ) : failed ? (
           <div className="notif__empty">
             <Alert variant="error" title={t('动态加载失败')} onRetry={load} />
           </div>
@@ -282,16 +322,18 @@ export function ActivityList({ header }: { header?: ReactNode }) {
                 }
                 onOpen={() => openNote(it.n)}
                 onRemove={() => void remove(it.n)}
+                onSettled={() => markLocalRead(it.n)}
               />
             ),
           )
         )}
       </div>
-    </div>
+    </>
   )
+  return embedded ? body : <div className="sidebar activity">{body}</div>
 }
 
-/** Newest first; an unread @ in a listed thread is shown by its card, not on its own. */
+/** Awaiting approvals/requests & due reminders first, then newest first; unread @ in a listed thread folds into its card. */
 function merge(notes: NotificationDto[], threads: ThreadInboxItemDto[]): Item[] {
   const listed = new Set(threads.map((x) => x.root.id))
   const folded = new Map<string, NotificationDto[]>()
@@ -306,14 +348,13 @@ function merge(notes: NotificationDto[], threads: ThreadInboxItemDto[]): Item[] 
     const at = [threadAt(x), ...mentions.map((n) => n.createdAt)].sort().at(-1) ?? threadAt(x)
     out.push({ kind: 't', key: `thread:${x.root.id}`, at, thread: x, mentions })
   }
-  return out.sort((a, b) => b.at.localeCompare(a.at))
+  return out.sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.at.localeCompare(a.at))
 }
 
-function shows(it: Item, filter: Filter) {
+function shows(it: Item, filter: 'all' | 'mentions') {
   if (filter === 'all') return true
-  if (it.kind === 't') return filter === 'mentions' && (it.thread.state.mentioned || it.mentions.length > 0)
-  if (filter === 'mentions') return it.n.type === 'mention'
-  return awaitsAction(it.n) || (it.n.type === 'reminder' && !it.n.readAt)
+  if (it.kind === 't') return it.thread.state.mentioned || it.mentions.length > 0
+  return it.n.type === 'mention'
 }
 
 /** Ahead of the server's count, which follows over realtime. */
@@ -328,6 +369,7 @@ function NoteRow({
   outside,
   onOpen,
   onRemove,
+  onSettled,
 }: {
   n: NotificationDto
   leaving: boolean
@@ -335,11 +377,22 @@ function NoteRow({
   outside: boolean
   onOpen: () => void
   onRemove: () => void
+  onSettled: () => void
 }) {
   const v = notificationView(n, t.text)
   const { icon, color } = ICON[n.type]
+  const isMention = n.type === 'mention'
+  const botReply = isMention && !!n.payload.botReply
+  const headline = isMention && v.group ? v.group : v.label
+  const showGroup = !isMention && !!v.group
+  const dueReminder = n.type === 'reminder' && !n.readAt && typeof n.payload.messageId === 'string'
   return (
-    <div data-id={n.id} data-new={arrived || undefined} className={cx('notif__row', leaving && 'ui-leaving')}>
+    <div
+      data-id={n.id}
+      data-new={arrived || undefined}
+      data-urgent={awaitsAction(n) || dueReminder || undefined}
+      className={cx('notif__row', leaving && 'ui-leaving')}
+    >
       <div className="notif__row-inner">
         <button
           type="button"
@@ -355,7 +408,12 @@ function NoteRow({
           </span>
           <div className="notif__body">
             <div className="notif__line">
-              <span className="notif__type">{v.label}</span>
+              <span className="notif__type">{headline}</span>
+              {isMention && v.group ? (
+                <span className={cx('activity__at', botReply && 'activity__at--bot')}>
+                  {botReply ? t('Bot 回复#activity') : t('@我')}
+                </span>
+              ) : null}
               {n.resolvedAt ? <Tag>{t('已处理')}</Tag> : null}
               <span className="spacer" />
               <span className="notif__time">{listTime(n.createdAt)}</span>
@@ -363,11 +421,12 @@ function NoteRow({
             <div className="notif__text" title={v.text}>
               {v.text}
             </div>
-            {v.group ? <div className="notif__group">{v.group}</div> : null}
+            {showGroup ? <div className="notif__group">{v.group}</div> : null}
           </div>
         </button>
         {outside ? <ApprovalActions n={n} /> : null}
         {DECIDED_HERE.has(n.type) && !n.resolvedAt ? <DecideActions n={n} /> : null}
+        {dueReminder ? <ReminderActions n={n} onSettled={onSettled} /> : null}
         <IconButton
           size="small"
           variant="plain"
@@ -414,7 +473,9 @@ function ThreadRow({
           </span>
           <div className="notif__body">
             <div className="notif__line">
-              <span className="notif__type">{item.root.threadTitle || item.groupName}</span>
+              <span className="notif__type">
+                {item.root.threadTitle || messageSnippet(item.root) || item.groupName}
+              </span>
               {mentioned && unread ? <span className="activity__at">{t('@我')}</span> : null}
               <span className="spacer" />
               <span className="notif__time">{listTime(threadAt(item))}</span>

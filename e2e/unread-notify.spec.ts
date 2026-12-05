@@ -34,7 +34,7 @@ test('an admin @所有人 shows as a mention count; the reader saves it for late
     memberIds: [b.id],
   })
 
-  await reader.goto('/threads')
+  await reader.goto('/')
   const row = reader.getByTestId(`group-item-${group.id}`)
   await expect(row).toBeVisible()
 
@@ -55,8 +55,6 @@ test('an admin @所有人 shows as a mention count; the reader saves it for late
   await reader.getByRole('menuitem', { name: '不提醒' }).click()
   await expect(row.locator('.ui-badge')).toHaveCount(0)
 
-  const later = reader.getByTestId('later-item')
-  await expect(later).toContainText('1 条进行中')
   const saved = await call<{ items: { message: { id: string } }[] }>(
     reader.request,
     'get',
@@ -66,11 +64,13 @@ test('an admin @所有人 shows as a mention count; the reader saves it for late
   await call(reader.request, 'put', `/api/messages/${id}/save`, {
     remindAt: new Date(Date.now() + 1000).toISOString(),
   })
-  await expect(later).toContainText('1 条提醒到期', { timeout: 60_000 })
+  await reader.getByRole('tab', { name: /^动态/ }).click()
+  const laterTab = reader.getByRole('tab', { name: '稍后' })
+  await expect(laterTab.locator('.activity__subtab-dot')).toBeVisible({ timeout: 60_000 })
 
-  await later.click()
-  const item = reader.getByRole('main').getByText('@所有人 记得填周报')
-  await expect(item).toBeVisible()
-  await reader.getByRole('button', { name: '完成' }).click()
-  await expect(reader.getByText('没有待处理的消息')).toBeVisible()
+  await laterTab.click()
+  const list = reader.getByTestId('notification-list')
+  await expect(list.getByText(/记得填周报/)).toBeVisible()
+  await list.getByRole('button', { name: '完成' }).click()
+  await expect(list.getByText('没有待处理的消息')).toBeVisible()
 })

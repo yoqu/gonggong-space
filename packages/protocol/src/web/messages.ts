@@ -217,6 +217,10 @@ export type ThreadInboxItemDto = z.infer<typeof ThreadInboxItemDto>
 export const ThreadInboxQuery = z.object({
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  unread: z
+    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+    .transform((v) => v === true || v === 'true' || v === '1')
+    .optional(),
 })
 export const ThreadInboxDto = z.object({ threads: z.array(ThreadInboxItemDto) })
 export type ThreadInboxDto = z.infer<typeof ThreadInboxDto>

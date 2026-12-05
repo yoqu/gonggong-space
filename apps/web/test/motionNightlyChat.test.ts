@@ -18,9 +18,6 @@ describe('nightly motion: chat threads and composer', () => {
     expect(row).toContain('background-color var(--fade-fast)')
     expect(row).toContain('scale var(--spring-interactive)')
     expect(ruleOf(rail, '.group-threads__row:active')).toContain('scale: var(--press-card)')
-    const inbox = ruleOf(read('features/chat/thread-inbox.css'), '.thread-inbox__card:not(.ui-leaving)')
-    expect(inbox).toContain('ui-enter var(--spring-smooth)')
-    expect(inbox).toContain('--enter-y: 6px')
   })
 
   it('reply strip eases its hover fill and new-reply outline, presses like a card, arrow glides on a spring', () => {
@@ -40,11 +37,9 @@ describe('nightly motion: chat threads and composer', () => {
   })
 
   it('unread badges stay mounted so they animate out when a thread is read', () => {
-    for (const f of ['features/chat/GroupThreads.tsx', 'features/chat/ThreadInbox.tsx']) {
-      const src = read(f)
-      expect(src).toContain('<Badge count={state.unread} />')
-      expect(src).not.toMatch(/state\.unread \? <Badge/)
-    }
+    const src = read('features/chat/GroupThreads.tsx')
+    expect(src).toContain('<Badge count={state.unread} />')
+    expect(src).not.toMatch(/state\.unread \? <Badge/)
   })
 
   it('live thread replies enter like main-timeline arrivals', () => {

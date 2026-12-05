@@ -86,7 +86,7 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
     expect(useSidebarCollapse.getState().collapsed).toBe(false)
   })
 
-  it('only switches back from 动态 when it is shown', () => {
+  it('still toggles the sidebar when 动态 is shown inside 消息', () => {
     useActivityMode.setState({ on: true })
     render(
       <MemoryRouter initialEntries={['/g/g1']}>
@@ -95,8 +95,8 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
     )
     const btn = screen.getByRole('button', { name: '消息' })
     fireEvent.click(btn)
-    expect(useActivityMode.getState().on).toBe(false)
-    expect(useSidebarCollapse.getState().collapsed).toBe(false)
+    expect(useActivityMode.getState().on).toBe(true)
+    expect(useSidebarCollapse.getState().collapsed).toBe(true)
   })
 
   it('does not collapse the sidebar on mobile bottom tab bar', () => {

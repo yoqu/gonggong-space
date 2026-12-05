@@ -8,8 +8,8 @@ import { useBotDialog } from '../features/bots/dialogStore'
 import { BotPage, NewBotDialog } from '../features/bots/lazy'
 import { confirmBot } from '../features/bots/model'
 import { ChatView } from '../features/chat/ChatView'
-import { ThreadInbox } from '../features/chat/ThreadInbox'
 import { useThreadLayout } from '../features/chat/threadLayout'
+import { useThreadUnreadSync } from '../features/chat/threadUnread'
 import { JoinPreview } from '../features/groups/JoinPreview'
 import { loadSections, loadTeamSections, useTeamSections } from '../features/groups/sections'
 import { HomePage } from '../features/home/HomePage'
@@ -17,7 +17,7 @@ import { AdminMachinePage, BindMachineDialog, MachinePage, MachinesOverview } fr
 import { MarketPage } from '../features/market/MarketPage'
 import { UserGuide } from '../features/onboarding/UserGuide'
 import { openInWorkbench } from '../features/previews/store'
-import { LaterPage } from '../features/saved/LaterPage'
+import { useSavedSync } from '../features/saved/store'
 import { useGroupOutsideList } from '../features/teams/store'
 import { loadTerminalSpaces, useTerminalSpaces } from '../features/terminal/spaces'
 import { openTab } from '../features/workbench/open'
@@ -239,6 +239,16 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const market = isMarketPath(pathname)
   const factory = isFactoryPath(pathname)
   const mobile = useIsMobile()
+  // Keep 话题 bold indicator and 稍后 due-dot fresh even while browsing 会话.
+  useThreadUnreadSync()
+  useSavedSync()
+  // Legacy /threads and /later URLs land cleanly inside 动态's 话题 / 稍后 sub-tab.
+  useEffect(() => {
+    if (!threads && !later) return
+    useActivityMode.getState().openTab(threads ? 'threads' : 'later')
+    useSidebarCollapse.getState().setCollapsed(false)
+    navigate('/', { replace: true })
+  }, [threads, later, navigate])
   // 主页: `/` on a desktop (a phone's `/` is the conversation list), `/home` on both.
   const home = !notFound && (pathname === '/home' || (pathname === '/' && !mobile))
   const [homeParams] = useSearchParams()
@@ -289,17 +299,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
       <ChatLayout
         sidebarCollapsed={inChat && sidebarCollapsed}
         mobileView={
-          notFound ||
-          groupId ||
-          botId ||
-          machineId ||
-          spaceId ||
-          works ||
-          market ||
-          factory ||
-          threads ||
-          later ||
-          home
+          notFound || groupId || botId || machineId || spaceId || works || market || factory || home
             ? 'chat'
             : 'list'
         }
@@ -336,21 +336,26 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
               onNewBot={(machineId) => setNewBot({ machineId })}
               onConfirmBot={(id) => confirmBot(id)}
             />
-          ) : activity ? (
-            <ActivityList header={<ShellBar onNewGroup={() => setCreating(true)} />} />
           ) : (
-            <Sidebar
-              groups={groups}
-              bots={myBots}
-              machines={myMachines}
-              spaces={spaces}
-              guide={!firstRun || mobile}
-              header={<ShellBar onNewGroup={() => setCreating(true)} />}
-              onNewGroup={() => setCreating(true)}
-              loaded={workspaceLoaded && groupsState === 'ready'}
-              onBindMachine={() => setBinding(true)}
-              onNewBot={() => setNewBot({})}
-            />
+            <div className="sidebar">
+              <ShellBar onNewGroup={() => setCreating(true)} showModeTabs />
+              {activity ? (
+                <ActivityList embedded />
+              ) : (
+                <Sidebar
+                  groups={groups}
+                  bots={myBots}
+                  machines={myMachines}
+                  spaces={spaces}
+                  guide={!firstRun || mobile}
+                  embedded
+                  onNewGroup={() => setCreating(true)}
+                  loaded={workspaceLoaded && groupsState === 'ready'}
+                  onBindMachine={() => setBinding(true)}
+                  onNewBot={() => setNewBot({})}
+                />
+              )}
+            </div>
           )
         }
       >
@@ -369,10 +374,6 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           <Suspense fallback={null}>
             <FactoryPage onBack={mobile ? () => navigate('/') : undefined} />
           </Suspense>
-        ) : threads ? (
-          <ThreadInbox onBack={mobile ? () => navigate('/') : undefined} />
-        ) : later ? (
-          <LaterPage onBack={mobile ? () => navigate('/') : undefined} />
         ) : works ? (
           <WorksPage onBack={mobile ? () => navigate('/') : undefined} />
         ) : machineId ? (

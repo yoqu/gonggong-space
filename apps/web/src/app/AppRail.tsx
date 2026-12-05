@@ -12,9 +12,9 @@ import { useWorkbench } from './workbench'
 import { alertCount, useWorkspace } from './workspace'
 
 /**
- * Chat window NavRail (D12): 消息 / 作品 (with a creation plugin on) / 市场 / 沙盘 / 机器与 Bot / 动态 / 管理后台 (sysadmin)
- * and the account menu. 市场 is visible to all signed-in members; 机器与 Bot is a builder tool hidden from people
- * who only @ bots (its route stays open).
+ * Chat window NavRail (D12): 消息 / 作品 (with a creation plugin on) / 市场 / 沙盘 / 机器与 Bot / 管理后台 (sysadmin)
+ * and the account menu. 动态 lives at the top of the 消息 sidebar; the 消息 badge is DM unread + 动态 count (same as
+ * the tab title and team switcher).
  */
 export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical' | 'horizontal' }) {
   const navigate = useNavigate()
@@ -26,15 +26,13 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
   const worksShown = useWorksShown()
   const builder = useIsBuilder()
   const admin = useSession((s) => s.user?.role === 'sysadmin')
-  const unread = useWorkspace((s) => s.groups.reduce((n, g) => n + alertCount(g), 0))
-  const notifCount = useWorkspace((s) => s.notifCount)
-  const activity = useActivityMode((s) => s.on)
+  const unread = useWorkspace((s) => s.groups.reduce((n, g) => n + alertCount(g), 0) + s.notifCount)
   const setActivity = useActivityMode((s) => s.set)
   const sidebarCollapsed = useSidebarCollapse((s) => s.collapsed)
   const workbenchFull = useWorkbench((s) => !!s.groupId && s.open && s.mode === 'full')
   const inChat = !machines && !works && !market && !factory
   const bar = orientation === 'horizontal'
-  const canToggleSidebar = !bar && inChat && !activity
+  const canToggleSidebar = !bar && inChat
   const sidebarVisible = !workbenchFull && !sidebarCollapsed
   const items: NavRailItem[] = [
     {
@@ -54,7 +52,6 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
     { id: 'market', label: t('市场'), icon: 'tag' as const },
     { id: 'factory', label: t('沙盘'), icon: 'layers' as const },
     ...(builder || machines ? [{ id: 'machines', label: t('电脑与 Bot#nav'), icon: 'server' as const }] : []),
-    { id: 'activity', label: t('动态'), icon: 'bell', badge: notifCount },
   ]
   const adminItems: NavRailItem[] = admin
     ? [{ id: 'admin', label: t('管理后台#nav'), icon: 'shield-check' }]
@@ -63,29 +60,28 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
     if (id === 'admin') {
       setActivity(false)
       navigate('/admin')
-    } else if (id === 'activity') {
-      setActivity(true)
-      useSidebarCollapse.getState().setCollapsed(false)
-      if (workbenchFull) useWorkbench.getState().setMode('split')
-      // A phone shows the list only at `/`.
-      if (!inChat || bar) navigate('/')
-    } else {
-      const wasActivity = activity && inChat
-      // Leaving for another module ends 动态 too: coming back shows the conversation list.
+    } else if (id === 'machines') {
       setActivity(false)
-      if (id === 'machines' && !machines) navigate('/machines')
-      else if (id === 'works' && !works) navigate('/works')
-      else if (id === 'market' && !market) navigate('/market')
-      else if (id === 'factory' && !factory) navigate('/sandbox')
-      else if (id === 'chat') {
-        if (!inChat) navigate('/')
-        else if (!wasActivity && !bar) {
-          if (workbenchFull) {
-            useWorkbench.getState().setMode('split')
-            useSidebarCollapse.getState().setCollapsed(false)
-          } else {
-            useSidebarCollapse.getState().toggle()
-          }
+      if (!machines) navigate('/machines')
+    } else if (id === 'works') {
+      setActivity(false)
+      if (!works) navigate('/works')
+    } else if (id === 'market') {
+      setActivity(false)
+      if (!market) navigate('/market')
+    } else if (id === 'factory') {
+      setActivity(false)
+      if (!factory) navigate('/sandbox')
+    } else if (id === 'chat') {
+      if (!inChat) {
+        setActivity(false)
+        navigate('/')
+      } else if (!bar) {
+        if (workbenchFull) {
+          useWorkbench.getState().setMode('split')
+          useSidebarCollapse.getState().setCollapsed(false)
+        } else {
+          useSidebarCollapse.getState().toggle()
         }
       }
     }
@@ -95,19 +91,7 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
       orientation={orientation}
       items={bar ? [...items, ...adminItems] : items}
       footer={!bar && admin ? adminItems : undefined}
-      selected={
-        inChat && activity
-          ? 'activity'
-          : machines
-            ? 'machines'
-            : works
-              ? 'works'
-              : market
-                ? 'market'
-                : factory
-                  ? 'factory'
-                  : 'chat'
-      }
+      selected={machines ? 'machines' : works ? 'works' : market ? 'market' : factory ? 'factory' : 'chat'}
       onSelect={select}
       trailing={<AccountMenu size={bar ? 24 : 32} align={bar ? 'end' : 'start'} placement="above" />}
     />

@@ -135,14 +135,18 @@ test('a bot answering in a closed thread is listed, then marks the sidebar until
     const list = page.getByRole('complementary', { name: '本群话题' })
     await expect(list.getByTestId('group-thread')).toContainText('Bot 回复中', { timeout: 30_000 })
 
-    const sidebar = page.getByTestId('threads-item')
-    await expect(sidebar.locator('.ui-badge')).toHaveText('1', { timeout: 60_000 })
-    await sidebar.click()
-    await page.getByRole('article').filter({ hasText: '稍后回复我' }).getByRole('button').first().click()
+    await page.getByRole('tab', { name: /^动态/ }).click()
+    const threadsTab = page.getByRole('tab', { name: '话题' })
+    await expect(threadsTab).toHaveClass(/activity__subtab--bold/, { timeout: 60_000 })
+    await threadsTab.click()
+    await page
+      .getByTestId('notification-list')
+      .getByRole('button', { name: /稍后回复我/ })
+      .click()
     await expect(
       page.getByRole('complementary', { name: '话题' }).getByText('想好了', { exact: true }),
     ).toBeVisible()
-    await expect(sidebar.locator('.ui-badge')).toHaveCount(0)
+    await expect(threadsTab).not.toHaveClass(/activity__subtab--bold/)
   } finally {
     setup.m.stop()
   }

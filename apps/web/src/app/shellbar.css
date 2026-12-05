@@ -1,0 +1,184 @@
+/* Sidebar toolbar row, search trigger (+ contextual action) and 会话 / 动态 mode switcher */
+.shellbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: var(--space-8);
+}
+.shellbar--activity {
+  padding-bottom: var(--space-4);
+}
+.shellbar .ui-toolbar {
+  padding: 0 var(--space-12);
+}
+.shellbar .ui-toolbar__titles {
+  padding-left: var(--space-2);
+}
+.shellbar .ui-toolbar__title {
+  font-size: var(--text-headline-size);
+  line-height: var(--text-headline-line);
+  letter-spacing: 0.08em;
+}
+.shellbar__home,
+.shellbar__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: var(--radius-field);
+  color: var(--label);
+  text-decoration: none;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.shellbar__home:hover,
+.shellbar__brand:hover {
+  background: var(--control-track);
+}
+.shellbar__home:active,
+.shellbar__brand:active {
+  scale: var(--press-icon);
+}
+.shellbar__home:focus-visible,
+.shellbar__brand:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.shellbar__title {
+  margin: 0;
+  font-size: var(--text-headline-size);
+  line-height: var(--text-headline-line);
+  font-weight: var(--text-headline-weight);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.shellbar__searchrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin: 0 var(--space-12);
+}
+.shellbar__search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  height: var(--control-large);
+  padding: 0 var(--space-10);
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--control-track);
+  box-shadow: var(--shadow-outline, none);
+  color: var(--label-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--fade-fast);
+}
+.shellbar__search:hover {
+  background: var(--control-stroke);
+}
+.shellbar__placeholder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-tertiary);
+}
+.shellbar__kbd {
+  flex: none;
+  font: inherit;
+  font-size: var(--text-subheadline-size);
+  color: var(--label-secondary);
+}
+.shellbar__unread {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--control-large);
+  padding: 0 var(--space-10);
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--control-track);
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: var(--text-subheadline-size);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
+}
+.shellbar__unread:hover:not(:disabled) {
+  background: var(--control-stroke);
+  color: var(--label);
+}
+.shellbar__unread:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.shellbar__unread--any {
+  color: var(--label);
+}
+.shellbar__unread--on {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+.shellbar__unread--on:hover:not(:disabled) {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  filter: brightness(0.96);
+}
+.shellbar__unread-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.shellbar__modes {
+  padding: var(--space-8) var(--space-12) 0;
+}
+.shellbar__modes .ui-seg {
+  width: 100%;
+  height: 28px;
+}
+.shellbar__modes .ui-seg__item {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: var(--text-callout-size);
+}
+.shellbar__mode-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.shellbar__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-capsule);
+  background: var(--control-stroke);
+  color: var(--label);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.shellbar__count--alert {
+  background: var(--system-red);
+  color: #fff;
+}
+:root[data-window-inactive] .shellbar .ui-logo,
+:root[data-window-inactive] .ui-rail .ui-badge {
+  filter: grayscale(1);
+}

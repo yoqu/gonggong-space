@@ -358,7 +358,7 @@ export function threadRoutes(ctx: Ctx) {
     app.get('/api/threads', async (req): Promise<ThreadInboxDto> => {
       const me = await requireUser(ctx, req)
       const teamId = await currentTeam(ctx, req, me.id)
-      const { before, limit } = ThreadInboxQuery.parse(req.query)
+      const { before, limit, unread } = ThreadInboxQuery.parse(req.query)
       const lastSeq = sql<number>`(select max(m.seq) from messages m where m.thread_root_id = ${threadFollows.rootMessageId})`
       const rows = await ctx.db
         .select({ ...stateColumns, lastSeq, groupName: groups.name })
@@ -373,6 +373,7 @@ export function threadRoutes(ctx: Ctx) {
             followedBy(me.id, teamId),
             sql`${lastSeq} is not null`,
             before ? sql`${lastSeq} < ${before}` : undefined,
+            unread ? sql`${stateColumns.unread} > 0` : undefined,
           ),
         )
         .orderBy(desc(lastSeq))

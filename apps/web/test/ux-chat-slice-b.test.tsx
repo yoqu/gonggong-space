@@ -423,7 +423,7 @@ describe('Slice B Chat, UI, Shell & Schedules TDD', () => {
     }
     const calls = mockApi({
       'GET /notifications': () => (fail ? apiError(500, 'internal', 'err') : [notif]),
-      'GET /threads': { threads: [] },
+      'GET /threads?unread=true&limit=50': { threads: [] },
       'DELETE /notifications/n1': () => new Promise((r) => (resolveDel = r)),
     })
     render(

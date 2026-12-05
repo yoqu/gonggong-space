@@ -94,7 +94,7 @@ it('a group with unread only turns bold; its number is the @ of me, a DM’s its
   expect(badge('g4')?.classList.contains('ui-badge--muted')).toBe(true)
 })
 
-it('marks public channels with # and private groups with a lock; shortcuts share one line', () => {
+it('marks public channels with # and private groups with a lock; omits the old shortcuts row', () => {
   render(
     <MemoryRouter initialEntries={['/']}>
       <Sidebar
@@ -111,13 +111,8 @@ it('marks public channels with # and private groups with a lock; shortcuts share
   )
   expect(screen.getByTestId('group-item-g1').querySelector('[aria-label="公开频道"]')).toBeTruthy()
   expect(screen.getByTestId('group-item-g2').querySelector('[aria-label="私有群"]')).toBeTruthy()
-  const shortcuts = screen.getByRole('navigation', { name: '快捷入口' })
-  expect([...shortcuts.querySelectorAll('.pn-shortcut__label')].map((e) => e.textContent)).toEqual([
-    '主页',
-    '话题',
-    '未读',
-    '稍后',
-  ])
+  expect(screen.queryByRole('navigation', { name: '快捷入口' })).toBeNull()
+  expect(screen.getByTestId('unreads-item')).toBeTruthy()
 })
 
 it('does not hint 把会话拖到这里 or show 0 counts under my sections before the conversations load', () => {
