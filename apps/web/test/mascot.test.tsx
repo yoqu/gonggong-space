@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { useSession } from '../src/app/session'
-import { ROLES } from '../src/features/bots/avatars'
+import { avatarSrc } from '../src/features/bots/avatars'
 import { runMascot } from '../src/features/runs/mascot'
 import { MASCOT_ACTIONS, MASCOT_MOVES, MASCOT_SCENES, Mascot, type MascotCostume } from '../src/ui'
 
@@ -123,14 +123,12 @@ describe('splash', () => {
 })
 
 describe('共字君 avatar', () => {
-  it('uses the flat brand blue tile with an amber dot and ink eyes', () => {
-    const gong = ROLES['role-gong']
-    expect(gong.from).toBe(gong.to)
-    expect(gong.from).toBe('#3b7bff')
-    const art = gong.glyph(gong.to)
-    expect(art).toContain('class="dot"')
-    expect(art).toContain('fill="#ffb224"')
-    expect(art).toContain('fill="#10203a"')
-    expect(art).not.toContain('jade')
+  it('uses the IP 2.0 brand blue gumdrop with an amber orb, 共 chest mark and ink eyes', () => {
+    const svg = decodeURIComponent(avatarSrc('role-gong'))
+    expect(svg).toContain('fill="#3b7bff"')
+    expect(svg).toContain('fill="#ffb224"')
+    expect(svg).toContain('fill="#10203a"')
+    expect(svg).toContain('M7 3h3v13H7z')
+    expect(svg).not.toContain('jade')
   })
 })

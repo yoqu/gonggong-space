@@ -1,4 +1,4 @@
-import { AgentKind, BOT_AVATARS, type BotDto } from '@gonggong/protocol'
+import { AGENT_META, AgentKind, BOT_AVATARS, type BotDto } from '@gonggong/protocol'
 import { fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { useWorkspace } from '../src/app/workspace'
@@ -11,7 +11,7 @@ import {
   roleCostume,
   useBotCostume,
 } from '../src/features/bots/avatars'
-import { MASCOT_SCENES } from '../src/ui'
+import { MASCOT_SCENES, Mascot } from '../src/ui'
 
 const PERSONAS = BOT_AVATARS.filter((k) => k !== 'role-gong')
 
@@ -180,5 +180,23 @@ describe('agent figures', () => {
     expect(container.querySelector('.role-card__still')?.getAttribute('src')).toBe(avatarSrc('agent-pi'))
     fireEvent.click(screen.getByRole('radio', { name: /跟随 Agent/ }))
     expect(picked).toBe('role-agent')
+  })
+
+  it('unifies all 25 avatars, mascot scenes and 共字君 Mascot on IP 2.0 matte gumdrops', () => {
+    const claudeSpark = AGENT_META.claude.mark[0]
+    for (const k of BOT_AVATARS) {
+      const svg = decodeURIComponent(avatarSrc(k))
+      expect(svg).toContain('class="ip2-char"')
+      if (k !== 'role-gong') expect(svg).not.toContain(claudeSpark)
+    }
+    for (const a of AGENTS) {
+      const svg = decodeURIComponent(avatarSrc(`agent-${a}`))
+      expect(svg).toContain('class="ip2-char"')
+      expect(svg).toContain(AGENT_META[a].mark[0])
+    }
+    const { container } = render(<Mascot action="idle" size={120} />)
+    expect(container.querySelector('.ui-mascot__window')).toBeNull()
+    expect(container.querySelector('.ui-mascot__lamp')).toBeTruthy()
+    expect(container.innerHTML).toContain('M7 3h3v13H7z')
   })
 })

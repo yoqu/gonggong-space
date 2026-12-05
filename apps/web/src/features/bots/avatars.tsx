@@ -4,7 +4,9 @@ import { useId } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { Avatar, type AvatarProps, type MascotCostume } from '../../ui'
+import { figureOfFace } from '../home/stage/looks'
 import { AGENT_FIGURES } from './agentFigures'
+import { renderIp2AvatarSvg } from './ip2Svg'
 import { presenceBadge } from './model'
 import { PERSONAS, type Persona, personaScene } from './personas'
 
@@ -14,36 +16,12 @@ interface Role {
   mix: string
   /** One line on how it works. */
   line: string
-  /** Tile gradient; `to` doubles as the ink of the face. */
-  from: string
-  to: string
-  glyph: (ink: string) => string
-  /** The live avatar's signature move, keyed on classes in the glyph. */
-  motion: string
 }
-
-const W = '#fff'
-const stroke = (color: string, w: number) =>
-  `fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`
 
 const GONG: Role = {
   name: t('共字君'),
   mix: t('默认角色'),
   line: t('品牌吉祥物，什么活都肯接，头顶的小灯告诉你它在忙什么'),
-  from: '#3b7bff',
-  to: '#3b7bff',
-  glyph: () =>
-    `<circle class="dot" cx="20" cy="6.1" r="2.9" fill="#ffb224"/>` +
-    `<g class="legs" ${stroke(W, 3.2)}><path d="M16.4 28.4 13.8 34.6"/><path d="M23.6 28.4l2.6 6.2"/></g>` +
-    `<rect x="15" y="15.6" width="10" height="10" rx="1.6" fill="${W}"/>` +
-    `<g fill="${W}"><rect x="12.2" y="9.4" width="3.6" height="17.6" rx="1.8"/><rect x="24.2" y="9.4" width="3.6" height="17.6" rx="1.8"/>` +
-    `<rect x="8.6" y="13.4" width="22.8" height="3.6" rx="1.8"/><rect x="9.8" y="24.6" width="20.4" height="3.6" rx="1.8"/></g>` +
-    `<circle cx="17.9" cy="20.2" r="1.4" fill="#10203a"/><circle cx="22.1" cy="20.2" r="1.4" fill="#10203a"/>` +
-    `<circle cx="16.6" cy="22.6" r=".8" fill="#ff8fb1"/><circle cx="23.4" cy="22.6" r=".8" fill="#ff8fb1"/>`,
-  motion:
-    '.dot{animation:float 1.6s ease-in-out infinite}@keyframes float{50%{transform:translateY(-1.4px)}}' +
-    '.legs path{transform-box:fill-box;transform-origin:50% 0;animation:step .5s ease-in-out infinite alternate}' +
-    '.legs path+path{animation-direction:alternate-reverse}@keyframes step{from{transform:rotate(-14deg)}to{transform:rotate(14deg)}}',
 }
 
 /** The art a bot can wear: a built-in character or an agent's figure. */
@@ -53,10 +31,6 @@ const asRole = (ip: Persona): Role => ({
   name: ip.name,
   mix: ip.mix,
   line: ip.line,
-  from: ip.from,
-  to: ip.to,
-  glyph: (ink: string) => ip.glyph(ink, ip.open(ink), 'open'),
-  motion: ip.motion.replaceAll('var(--t)', String(ip.tempo)),
 })
 
 const FIGURES = new Map<string, Persona>([
@@ -81,20 +55,12 @@ export const faceOf = (bot: Pick<BotDto, 'avatar' | 'followAgent' | 'agentKind'>
 
 const cache = new Map<string, string>()
 
-/** SVG data URI, so the avatar works anywhere `<Avatar src>` does; `live` adds the role's signature move. */
+/** IP 2.0 SVG data URI, so the avatar works anywhere `<Avatar src>` does; `live` adds gentle motion. */
 export function avatarSrc(key: FaceKey, live = false) {
   const id = live ? `${key}!` : key
   let src = cache.get(id)
   if (!src) {
-    const { from, to, glyph, motion } = ROLES[key]
-    const svg =
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">` +
-      (live
-        ? `<style>${motion}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>`
-        : '') +
-      `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>` +
-      `<rect width="40" height="40" fill="url(#g)"/>${glyph(to)}</svg>`
-    src = `data:image/svg+xml,${encodeURIComponent(svg)}`
+    src = `data:image/svg+xml,${encodeURIComponent(renderIp2AvatarSvg(figureOfFace(key), live))}`
     cache.set(id, src)
   }
   return src

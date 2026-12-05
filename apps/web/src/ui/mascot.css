@@ -16,9 +16,6 @@
 .ui-mascot__rf {
   transition: transform 0.25s ease;
 }
-.ui-mascot__window {
-  fill: #fff;
-}
 .ui-mascot__shadow {
   fill: color-mix(in srgb, var(--label) 10%, transparent);
   transform-box: fill-box;

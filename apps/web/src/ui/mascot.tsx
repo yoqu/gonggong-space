@@ -23,7 +23,15 @@ export type MascotMove = (typeof MASCOT_MOVES)[number]
 export const MASCOT_SCENES = [...MASCOT_ACTIONS, ...MASCOT_MOVES] as const
 
 const INK = 'var(--brand-ink)'
-const HEAD_BOX = '26 0 68 68'
+const HEAD_BOX = '24 10 72 72'
+const GUMDROP_D =
+  'M36 100L84 100Q90 100 90 91.3C91.2 62.8 81.6 38 60 38C38.4 38 28.8 62.8 30 91.3Q30 100 36 100Z'
+const GONG_MARK = [
+  'M7 3h3v13H7zM14 3h3v13h-3z',
+  'M3 6.4h18v3H3zM2 13.6h20v3H2z',
+  'M7.6 18h2.8l-3.1 4.8H4.5zM13.6 18h2.8l3.1 4.8h-2.8z',
+]
+const EDGE = 'rgba(16,32,58,.14)'
 
 /**
  * A limb pivots at (ox, oy); `rest` is its drawn angle measured from hanging straight down, so every action's keyframes
@@ -52,50 +60,50 @@ function Limb({
   )
 }
 
-const EYES = [55.5, 64.5]
+const EYES = [51, 69]
 
 function Face() {
   return (
     <>
       <g className="ui-mascot__eyes ui-mascot__eyes--open" fill={INK}>
         {EYES.map((x) => (
-          <circle key={x} className="ui-mascot__eye" cx={x} cy="50.5" r="2.6" />
+          <circle key={x} className="ui-mascot__eye" cx={x} cy="55.5" r="2.7" />
         ))}
       </g>
-      <g fill="none" stroke={INK} strokeWidth="1.8" strokeLinecap="round">
+      <g fill="none" stroke={INK} strokeWidth="2.1" strokeLinecap="round">
         <g className="ui-mascot__eyes ui-mascot__eyes--happy">
           {EYES.map((x) => (
-            <path key={x} d={`M${x - 2.4} 51.6q2.4-4.4 4.8 0`} />
+            <path key={x} d={`M${x - 3} 56.5q3-4.6 6 0`} />
           ))}
         </g>
         <g className="ui-mascot__eyes ui-mascot__eyes--closed">
           {EYES.map((x) => (
-            <path key={x} d={`M${x - 2.4} 50.6q2.4 3 4.8 0`} />
+            <path key={x} d={`M${x - 3} 55.5q3 3.4 6 0`} />
           ))}
         </g>
         <g className="ui-mascot__eyes ui-mascot__eyes--x">
           {EYES.map((x) => (
-            <path key={x} d={`M${x - 2} 48.5l4 4m0-4-4 4`} />
+            <path key={x} d={`M${x - 2.4} 53.2l4.8 4.8m0-4.8-4.8 4.8`} />
           ))}
         </g>
         <path
           className="ui-mascot__mouth ui-mascot__mouth--smile"
-          d="M58.2 56.4q1.8 1.6 3.6 0"
-          strokeWidth="1.4"
+          d="M56.8 61.2q3.2 2.4 6.4 0"
+          strokeWidth="1.8"
         />
         <path
           className="ui-mascot__mouth ui-mascot__mouth--wobble"
-          d="M57.4 57.4l1.3-1 1.3 1 1.3-1 1.3 1"
-          strokeWidth="1.3"
+          d="M55.6 62.2l2.2-1.4 2.2 1.4 2.2-1.4 2.2 1.4"
+          strokeWidth="1.6"
         />
       </g>
       <path
         className="ui-mascot__mouth ui-mascot__mouth--open"
-        d="M57.8 55.4h4.4a2.2 2.2 0 0 1-4.4 0Z"
+        d="M56.4 60.4h7.2a3.6 3.6 0 0 1-7.2 0Z"
         fill={INK}
       />
-      <circle cx="52.4" cy="56" r="1.6" fill="#FF8FB1" />
-      <circle cx="67.6" cy="56" r="1.6" fill="#FF8FB1" />
+      <ellipse cx="43.8" cy="59.6" rx="3.6" ry="2.4" fill="rgba(255,128,150,.55)" />
+      <ellipse cx="76.2" cy="59.6" rx="3.6" ry="2.4" fill="rgba(255,128,150,.55)" />
     </>
   )
 }
@@ -290,8 +298,8 @@ export interface MascotCostume {
 }
 
 /**
- * 共字君, the brand mascot: the glyph 共 whose two bottom dots are its legs, whose long stroke breaks into arms and
- * whose two raised verticals hold an amber dot, the logo's second color, that doubles as its status light. `crop="head"` frames it for avatars and drops the props;
+ * 共字君 (IP 2.0 matte gumdrop): brand-blue gumdrop body with the white 共 chest mark, floating amber status orb,
+ * stubby arms with white mittens and white oval feet. `crop="head"` frames the head and orb for compact badges;
  * a `costume` puts a bot's character in its place, acting out the same states its own way.
  */
 export function Mascot({
@@ -346,41 +354,51 @@ export function Mascot({
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
-      {full ? <ellipse className="ui-mascot__shadow" cx="60" cy="109" rx="24" ry="3" /> : null}
+      {full ? <ellipse className="ui-mascot__shadow" cx="60" cy="108.5" rx="26" ry="3" /> : null}
       <g className="ui-mascot__fig">
         <g className="ui-mascot__bob" fill="var(--brand-blue)">
-          <Limb part="lf" ox={50} oy={78} rest={19}>
+          <Limb part="la" ox={36} oy={72} rest={72}>
             <path
-              d="M50 78 41 103"
+              d="M36 72L21 77"
               fill="none"
               stroke="var(--brand-blue)"
-              strokeWidth="9"
+              strokeWidth="10"
               strokeLinecap="round"
             />
+            <circle cx="24.5" cy="74.2" r="2.8" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+            <circle cx="19.5" cy="77.2" r="6.4" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
           </Limb>
-          <Limb part="rf" ox={70} oy={78} rest={-19}>
+          <Limb part="ra" ox={84} oy={72} rest={-72}>
             <path
-              d="M70 78 79 103"
+              d="M84 72L99 77"
               fill="none"
               stroke="var(--brand-blue)"
-              strokeWidth="9"
+              strokeWidth="10"
               strokeLinecap="round"
             />
+            <circle cx="95.5" cy="74.2" r="2.8" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+            <circle cx="100.5" cy="77.2" r="6.4" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
           </Limb>
-          <Limb part="la" ox={40} oy={66.5} rest={90}>
-            <rect x="22" y="62" width="22" height="9" rx="4.5" />
-          </Limb>
-          <Limb part="ra" ox={80} oy={66.5} rest={-90}>
-            <rect x="76" y="62" width="22" height="9" rx="4.5" />
-          </Limb>
-          <rect className="ui-mascot__window" x="48" y="41" width="24" height="23" rx="4" />
-          <rect x="41" y="22" width="9" height="44" rx="4.5" />
-          <rect x="70" y="22" width="9" height="44" rx="4.5" />
-          <rect x="31" y="34" width="58" height="9" rx="4.5" />
-          <rect x="38" y="62" width="44" height="9" rx="4.5" />
+          <path d={GUMDROP_D} fill="var(--brand-blue)" stroke="rgba(16,32,58,.1)" strokeWidth="1.2" />
+          <path
+            d="M66 39C82.4 41.2 91 63.4 90 91.3Q90 100 84 100H68C76 86 78 58 66 39Z"
+            fill="rgba(16,32,58,.1)"
+          />
+          <g transform="translate(48.6 67.5) scale(.95)" fill="#fff" fillRule="evenodd">
+            {GONG_MARK.map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </g>
           <Face />
+          <Limb part="lf" ox={48} oy={96} rest={8}>
+            <ellipse cx="48" cy="101.5" rx="10.2" ry="5.1" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+          </Limb>
+          <Limb part="rf" ox={72} oy={96} rest={-8}>
+            <ellipse cx="72" cy="101.5" rx="10.2" ry="5.1" fill="#fff" stroke={EDGE} strokeWidth="1.1" />
+          </Limb>
           <g className="ui-mascot__dot">
-            <circle className="ui-mascot__lamp" cx="60" cy="11.5" r="6.5" fill="var(--brand-amber)" />
+            <circle cx="60" cy="24" r="8" fill="rgba(255,178,36,.24)" />
+            <circle className="ui-mascot__lamp" cx="60" cy="24" r="4.8" fill="var(--brand-amber)" />
           </g>
         </g>
       </g>

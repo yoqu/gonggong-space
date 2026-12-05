@@ -1,11 +1,19 @@
 <script setup lang="ts">
-// Port of apps/web/src/ui/mascot.tsx (full-body 共字君 only); it shares that component's stylesheet.
+// Port of apps/web/src/ui/mascot.tsx (IP 2.0 matte gumdrop 共字君); shares mascot.css.
 import '../../../../apps/web/src/ui/mascot.css'
 
 withDefaults(defineProps<{ action?: string; size?: number }>(), { action: 'idle', size: 120 })
 
 const INK = 'var(--brand-ink)'
-const EYES = [55.5, 64.5]
+const EDGE = 'rgba(16,32,58,.14)'
+const EYES = [51, 69]
+const GUMDROP_D =
+  'M36 100L84 100Q90 100 90 91.3C91.2 62.8 81.6 38 60 38C38.4 38 28.8 62.8 30 91.3Q30 100 36 100Z'
+const GONG_MARK = [
+  'M7 3h3v13H7zM14 3h3v13h-3z',
+  'M3 6.4h18v3H3zM2 13.6h20v3H2z',
+  'M7.6 18h2.8l-3.1 4.8H4.5zM13.6 18h2.8l3.1 4.8h-2.8z',
+]
 const CONFETTI: [number, number, string][] = [
   [-34, -26, 'var(--system-blue)'],
   [30, -34, 'var(--system-teal)'],
@@ -21,10 +29,6 @@ const CODE = [
   ['</>', 60, -0.6, 'var(--system-teal)'],
   ['01', 80, -1.2, 'var(--system-orange)'],
 ] as const
-const limbs = [
-  { part: 'lf', ox: 50, oy: 78, rest: 19 },
-  { part: 'rf', ox: 70, oy: 78, rest: -19 },
-] as const
 const origin = (ox: number, oy: number, rest: number) => ({
   transformOrigin: `${ox}px ${oy}px`,
   '--rest': `${rest}deg`,
@@ -33,36 +37,48 @@ const origin = (ox: number, oy: number, rest: number) => ({
 
 <template>
   <svg class="ui-mascot" :data-action="action" :width="size" :height="size" viewBox="0 0 120 120" aria-hidden="true">
-    <ellipse class="ui-mascot__shadow" cx="60" cy="109" rx="24" ry="3" />
+    <ellipse class="ui-mascot__shadow" cx="60" cy="108.5" rx="26" ry="3" />
     <g class="ui-mascot__fig">
-      <g class="ui-mascot__bob" fill="var(--brand-blue)">
-        <g v-for="l in limbs" :key="l.part" :class="`ui-mascot__${l.part}`" :style="origin(l.ox, l.oy, l.rest)">
-          <path :d="`M${l.ox} 78 ${l.ox + (l.rest > 0 ? -9 : 9)} 103`" fill="none" stroke="var(--brand-blue)" stroke-width="9" stroke-linecap="round" />
+      <g class="ui-mascot__bob">
+        <g class="ui-mascot__la" :style="origin(36, 72, 72)">
+          <path d="M36 72L21 77" fill="none" stroke="var(--brand-blue)" stroke-width="10" stroke-linecap="round" />
+          <circle cx="24.5" cy="74.2" r="2.8" fill="#fff" :stroke="EDGE" stroke-width="1.1" />
+          <circle cx="19.5" cy="77.2" r="6.4" fill="#fff" :stroke="EDGE" stroke-width="1.1" />
         </g>
-        <g class="ui-mascot__la" :style="origin(40, 66.5, 90)"><rect x="22" y="62" width="22" height="9" rx="4.5" /></g>
-        <g class="ui-mascot__ra" :style="origin(80, 66.5, -90)"><rect x="76" y="62" width="22" height="9" rx="4.5" /></g>
-        <rect class="ui-mascot__window" x="48" y="41" width="24" height="23" rx="4" />
-        <rect x="41" y="22" width="9" height="44" rx="4.5" />
-        <rect x="70" y="22" width="9" height="44" rx="4.5" />
-        <rect x="31" y="34" width="58" height="9" rx="4.5" />
-        <rect x="38" y="62" width="44" height="9" rx="4.5" />
+        <g class="ui-mascot__ra" :style="origin(84, 72, -72)">
+          <path d="M84 72L99 77" fill="none" stroke="var(--brand-blue)" stroke-width="10" stroke-linecap="round" />
+          <circle cx="95.5" cy="74.2" r="2.8" fill="#fff" :stroke="EDGE" stroke-width="1.1" />
+          <circle cx="100.5" cy="77.2" r="6.4" fill="#fff" :stroke="EDGE" stroke-width="1.1" />
+        </g>
+        <path :d="GUMDROP_D" fill="var(--brand-blue)" stroke="rgba(16,32,58,.1)" stroke-width="1.2" />
+        <path d="M66 39C82.4 41.2 91 63.4 90 91.3Q90 100 84 100H68C76 86 78 58 66 39Z" fill="rgba(16,32,58,.1)" />
+        <g transform="translate(48.6 67.5) scale(.95)" fill="#fff" fill-rule="evenodd">
+          <path v-for="d in GONG_MARK" :key="d" :d="d" />
+        </g>
         <g class="ui-mascot__eyes ui-mascot__eyes--open" :fill="INK">
-          <circle v-for="x in EYES" :key="x" class="ui-mascot__eye" :cx="x" cy="50.5" r="2.6" />
+          <circle v-for="x in EYES" :key="x" class="ui-mascot__eye" :cx="x" cy="55.5" r="2.7" />
         </g>
-        <g fill="none" :stroke="INK" stroke-width="1.8" stroke-linecap="round">
+        <g fill="none" :stroke="INK" stroke-width="2.1" stroke-linecap="round">
           <g class="ui-mascot__eyes ui-mascot__eyes--happy">
-            <path v-for="x in EYES" :key="x" :d="`M${x - 2.4} 51.6q2.4-4.4 4.8 0`" />
+            <path v-for="x in EYES" :key="x" :d="`M${x - 3} 56.5q3-4.6 6 0`" />
           </g>
           <g class="ui-mascot__eyes ui-mascot__eyes--closed">
-            <path v-for="x in EYES" :key="x" :d="`M${x - 2.4} 50.6q2.4 3 4.8 0`" />
+            <path v-for="x in EYES" :key="x" :d="`M${x - 3} 55.5q3 3.4 6 0`" />
           </g>
-          <path class="ui-mascot__mouth ui-mascot__mouth--smile" d="M58.2 56.4q1.8 1.6 3.6 0" stroke-width="1.4" />
+          <path class="ui-mascot__mouth ui-mascot__mouth--smile" d="M56.8 61.2q3.2 2.4 6.4 0" stroke-width="1.8" />
         </g>
-        <path class="ui-mascot__mouth ui-mascot__mouth--open" d="M57.8 55.4h4.4a2.2 2.2 0 0 1-4.4 0Z" :fill="INK" />
-        <circle cx="52.4" cy="56" r="1.6" fill="#FF8FB1" />
-        <circle cx="67.6" cy="56" r="1.6" fill="#FF8FB1" />
+        <path class="ui-mascot__mouth ui-mascot__mouth--open" d="M56.4 60.4h7.2a3.6 3.6 0 0 1-7.2 0Z" :fill="INK" />
+        <ellipse cx="43.8" cy="59.6" rx="3.6" ry="2.4" fill="rgba(255,128,150,.55)" />
+        <ellipse cx="76.2" cy="59.6" rx="3.6" ry="2.4" fill="rgba(255,128,150,.55)" />
+        <g class="ui-mascot__lf" :style="origin(48, 96, 8)">
+          <ellipse cx="48" cy="101.5" rx="10.2" ry="5.1" fill="#fff" :stroke="EDGE" stroke-width="1.1" />
+        </g>
+        <g class="ui-mascot__rf" :style="origin(72, 96, -8)">
+          <ellipse cx="72" cy="101.5" rx="10.2" ry="5.1" fill="#fff" :stroke="EDGE" stroke-width="1.1" />
+        </g>
         <g class="ui-mascot__dot">
-          <circle class="ui-mascot__lamp" cx="60" cy="11.5" r="6.5" fill="var(--brand-amber)" />
+          <circle cx="60" cy="24" r="8" fill="rgba(255,178,36,.24)" />
+          <circle class="ui-mascot__lamp" cx="60" cy="24" r="4.8" fill="var(--brand-amber)" />
         </g>
       </g>
     </g>

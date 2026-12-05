@@ -6,39 +6,20 @@ import { rigScene } from './personaRig'
 export type { Persona }
 
 /*
- * The twelve blended work personalities (docs/brand/roles). Each character is its own tile with floating gloves and
- * feet; every mascot action is one self-contained animated SVG, played at the persona's own tempo.
+ * The twelve blended work personalities rendered via IP 2.0 matte gumdrops (`ip2Svg.ts` + `home/stage/looks.ts`).
+ * Every mascot action is one self-contained animated SVG, played at the persona's own tempo.
  */
-
-const W = '#fff'
-const stroke = (c: string, w: number) =>
-  `fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`
 
 export const PERSONAS: Persona[] = [
   {
     key: 'hammock',
+    figure: 'hammock',
     line: t('看着在发呆，其实在想第二层。问题没说清楚，一行代码都不写。'),
     name: t('慢想'),
     mix: t('深思 × 逆向 × 守边界'),
     tempo: 1.5,
     from: '#a3b5ff',
     to: '#4b5fd6',
-    E: [
-      [17.8, 18.9],
-      [22.2, 18.9],
-    ],
-    M: [20, 22.6],
-    s: 0.75,
-    open: (k) =>
-      `<path d="M16.3 18.6h3a1.5 1.5 0 0 1-3 0zM20.7 18.6h3a1.5 1.5 0 0 1-3 0z" fill="${k}"/><path d="M18.6 22.4q1.4.8 2.8 0" ${stroke(k, 1.1)}/>`,
-    glyph: (k, f) =>
-      `<g class="think"><circle class="ring" cx="30" cy="8" r="4" ${stroke(W, 1.2)}/><circle cx="30" cy="8" r="1.6" fill="${W}"/><circle cx="25.4" cy="12.6" r=".9" fill="${W}"/></g>` +
-      `<g class="swing"><path d="M6 21 3.5 12.5M34 21l2.5-8.5" ${stroke(W, 1)} opacity=".7"/><circle cx="20" cy="19" r="7" fill="${W}"/>${f}` +
-      `<path d="M6 21q14 13 28 0-14 8-28 0z" fill="${W}" stroke="${k}" stroke-width=".8"/>` +
-      `<path d="M10 23.8q10 6 20 0" stroke="${k}" stroke-width=".7" stroke-dasharray="1.2 1.2" fill="none" opacity=".4"/></g>`,
-    motion:
-      '.swing{transform-origin:20px 6px;animation:swing calc(var(--t)*2s) ease-in-out infinite}@keyframes swing{25%{transform:rotate(4deg)}75%{transform:rotate(-4deg)}}' +
-      '.ring{transform-origin:30px 8px;animation:ring 1.6s ease-out infinite}@keyframes ring{from{transform:scale(.5);opacity:1}to{transform:scale(1.4);opacity:0}}',
     acts: {
       idle: ['吊床里缓缓地摇'],
       wave: ['懒洋洋地抬一下手'],
@@ -50,43 +31,22 @@ export const PERSONAS: Persona[] = [
       carry: ['扛着一卷蓝图慢慢走', '蓝图'],
       run: ['踱步式小跑，全员最慢的步频'],
       done: ['头顶亮起灯泡：想通了', '💡'],
-      error: [
-        '从吊床里翻下来，眼冒金星',
-        '✦',
-        {
-          css: '.fig{animation:fall calc(var(--t)*1.6s) ease-in-out infinite}@keyframes fall{0%,15%{transform:rotate(0)}40%,80%{transform:rotate(16deg) translateY(2px)}100%{transform:rotate(0)}}',
-        },
-      ],
+      error: ['从吊床里翻下来，眼冒金星', '✦'],
       sleep: ['在吊床里睡着，Z 跟着摆动'],
     },
   },
   {
     key: 'braces',
+    figure: 'braces',
     line: t('嘴毒是因为对代码有洁癖。空谈免谈，只认跑得起来的实现。'),
     name: t('铁码'),
     mix: t('毒舌 × 洁癖 × 实干'),
     tempo: 0.8,
     from: '#a0a9b5',
     to: '#39424f',
-    E: [
-      [16.2, 19.8],
-      [23.8, 19.8],
-    ],
-    M: [20, 24.4],
-    s: 0.9,
-    open: (k) =>
-      `<path d="M14 15.4l4 1.2M26 15.4l-4 1.2" ${stroke(k, 1.6)}/><rect x="15" y="18.6" width="2.4" height="2.4" rx=".6" fill="${k}"/><rect x="22.6" y="18.6" width="2.4" height="2.4" rx=".6" fill="${k}"/><path d="M17.4 24h5.2" ${stroke(k, 1.5)}/>`,
-    glyph: (_k, f) =>
-      `<g class="bl" ${stroke(W, 2)}><path d="M9.5 10.5c-2 0-2.5 1-2.5 3V17c0 1.5-1 2.5-2.4 2.5 1.4 0 2.4 1 2.4 2.5v3.5c0 2 .5 3 2.5 3"/></g>` +
-      `<g class="br" ${stroke(W, 2)}><path d="M30.5 10.5c2 0 2.5 1 2.5 3V17c0 1.5 1 2.5 2.4 2.5-1.4 0-2.4 1-2.4 2.5v3.5c0 2-.5 3-2.5 3"/></g>` +
-      `<rect x="11.5" y="10" width="17" height="18" rx="3.5" fill="${W}"/>${f}` +
-      `<g fill="${W}"><rect class="c1" x="11.5" y="31" width="17" height="1.8" rx=".9"/><rect class="c2" x="11.5" y="34.2" width="11" height="1.8" rx=".9"/></g>`,
-    motion:
-      '.bl{animation:bl 1.2s ease-in-out infinite}.br{animation:br 1.2s ease-in-out infinite}@keyframes bl{50%{transform:translateX(1.2px)}}@keyframes br{50%{transform:translateX(-1.2px)}}' +
-      '.c1,.c2{transform-box:fill-box;transform-origin:0 50%;animation:del 2.4s ease-in-out infinite}.c2{animation-delay:.4s}@keyframes del{0%,20%{transform:scaleX(1)}60%,80%{transform:scaleX(.25)}100%{transform:scaleX(1)}}',
     acts: {
       idle: ['面无表情，眉头一直微皱'],
-      wave: ['两指一挥，敷衍式致意', undefined, { css: '.hand{animation-duration:.25s}' }],
+      wave: ['两指一挥，敷衍式致意'],
       think: ['花括号收紧，气泡里只有「{ }」', '{ }'],
       ask: ['冷冷一句「代码呢？」', 'code?'],
       raise: ['举牌「LGTM?」，等你批', 'LGTM?'],
@@ -95,39 +55,19 @@ export const PERSONAS: Persona[] = [
       carry: ['扛着一块删到最精简的代码块', '{ }'],
       run: ['直线冲刺，一步不绕'],
       done: ['只冒出四个字母', 'LGTM'],
-      error: [
-        '头顶冒烟，眉毛竖起来',
-        '#!',
-        {
-          fx: `<g class="steam" ${stroke('#b8c0cc', 1.6)}><path d="M14 -1q-2-3 0-6"/><path d="M20 -2q2-3 0-6"/><path d="M26 -1q-2-3 0-6"/></g>`,
-          css: '.steam path{animation:steam .9s ease-out infinite}.steam path:nth-child(2){animation-delay:.3s}.steam path:nth-child(3){animation-delay:.6s}@keyframes steam{from{transform:translateY(2px);opacity:0}50%{opacity:1}to{transform:translateY(-4px);opacity:0}}',
-        },
-      ],
+      error: ['头顶冒烟，眉毛竖起来', '#!'],
       sleep: ['趴着睡，眉头还皱着'],
     },
   },
   {
     key: 'focus',
+    figure: 'focus',
     line: t('一进心流就戴上耳机屏蔽世界；先测量，只抠真正关键的 3%。'),
     name: t('闭关'),
     mix: t('沉默 × 狂热 × 精算'),
     tempo: 1,
     from: '#7a6dff',
     to: '#23198a',
-    E: [
-      [16, 19.6],
-      [24, 19.6],
-    ],
-    M: [20, 24],
-    s: 0.9,
-    open: (k) =>
-      `<path d="M14 16.6h3.8M22.2 16.6H26" ${stroke(k, 1.3)}/><ellipse cx="16" cy="19.6" rx="1.7" ry="1.1" fill="${k}"/><ellipse cx="24" cy="19.6" rx="1.7" ry="1.1" fill="${k}"/><path d="M18.6 23.8h2.8" ${stroke(k, 1.3)}/>`,
-    glyph: (_k, f) =>
-      `<path d="M8.6 19a11.4 11.4 0 0 1 22.8 0" ${stroke(W, 2.2)}/><rect x="10.5" y="10" width="19" height="18" rx="8" fill="${W}"/>` +
-      `<rect x="6" y="15" width="4.2" height="8" rx="2.1" fill="${W}"/><rect x="29.8" y="15" width="4.2" height="8" rx="2.1" fill="${W}"/>${f}` +
-      `<rect class="f1" x="16" y="29.4" width="8" height="2" rx=".6" fill="#ffd84a"/><rect class="f2" x="13" y="31.8" width="14" height="2" rx=".6" fill="#ffa24a"/><rect class="f3" x="9" y="34.2" width="22" height="2" rx=".6" fill="#ff6b5a"/>`,
-    motion:
-      '.f1,.f2,.f3{transform-box:fill-box;transform-origin:0 50%;animation:opt 2.4s ease-in-out infinite}.f2{animation-delay:.3s}.f3{animation-delay:.6s}@keyframes opt{0%,15%{transform:scaleX(1)}55%,85%{transform:scaleX(.45)}100%{transform:scaleX(1)}}',
     acts: {
       idle: ['戴着耳机，轻轻点头打拍子'],
       wave: ['头也不抬，举手示意一下'],
@@ -145,27 +85,13 @@ export const PERSONAS: Persona[] = [
   },
   {
     key: 'steps',
+    figure: 'steps',
     line: t('红了就修，绿了就走；对复杂度零容忍，笑着删功能。'),
     name: t('小步'),
     mix: t('乐天 × 务实 × 敢割舍'),
     tempo: 0.7,
     from: '#8be07a',
     to: '#239a3c',
-    E: [
-      [16, 14],
-      [24, 14],
-    ],
-    M: [20, 17.6],
-    s: 0.9,
-    open: (k) =>
-      `<path d="M14.4 14.4q1.6-2 3.2 0M22.4 14.4q1.6-2 3.2 0" ${stroke(k, 1.5)}/><path d="M16.4 17.4h7.2a3.6 3.6 0 0 1-7.2 0z" fill="${k}"/>`,
-    glyph: (_k, f) =>
-      `<g class="hop"><rect x="10.5" y="6.5" width="19" height="17" rx="7" fill="${W}"/>${f}</g>` +
-      `<path d="M5 36.5h9.5V33h9.5v-3.5h10" ${stroke(W, 1.6)}/>` +
-      `<circle class="s s1" cx="9.8" cy="34.4" r="1.4" fill="#ff5f57"/><circle class="s s2" cx="19.3" cy="30.9" r="1.4" fill="#ff5f57"/><circle class="s s3" cx="29" cy="27.4" r="1.4" fill="#ff5f57"/>`,
-    motion:
-      '.hop{animation:hop .6s cubic-bezier(.3,0,.5,1) infinite alternate}@keyframes hop{to{transform:translateY(-2px)}}' +
-      '.s{animation:green 2.4s steps(1) infinite}.s2{animation-delay:.6s}.s3{animation-delay:1.2s}@keyframes green{0%{fill:#ff5f57}25%,100%{fill:#30c85e}}',
     acts: {
       idle: ['原地小碎跳，停不下来'],
       wave: ['双手大力挥，热情过头'],
@@ -183,26 +109,13 @@ export const PERSONAS: Persona[] = [
   },
   {
     key: 'blank',
+    figure: 'blank',
     line: t('说话轻声细语，对粗糙零容忍；每个像素都要讲得出理由。'),
     name: t('留白'),
     mix: t('温柔 × 偏执 × 克制'),
     tempo: 1.3,
     from: '#ffc3d6',
     to: '#d8578a',
-    E: [
-      [16.4, 19.2],
-      [23.6, 19.2],
-    ],
-    M: [20, 23.6],
-    s: 0.85,
-    open: (k) =>
-      `<circle cx="16.4" cy="19.2" r="1.2" fill="${k}"/><circle cx="23.6" cy="19.2" r="1.2" fill="${k}"/><path d="M18.4 23.4q1.6 1 3.2 0" ${stroke(k, 1.2)}/>`,
-    glyph: (_k, f) =>
-      `<g ${stroke(W, 1.3)}><path class="k k1" d="M5 10V5h5"/><path class="k k2" d="M30 5h5v5"/><path class="k k3" d="M35 30v5h-5"/><path class="k k4" d="M10 35H5v-5"/></g>` +
-      `<g class="breath"><circle cx="20" cy="20" r="10" fill="${W}"/>${f}<circle cx="25.6" cy="23" r=".9" fill="#ff9fbf"/></g>`,
-    motion:
-      '.breath{transform-origin:20px 20px;animation:breath 3.6s ease-in-out infinite}@keyframes breath{50%{transform:scale(1.05)}}' +
-      '.k{animation:fade 3.6s ease-in-out infinite}.k2{animation-delay:.3s}.k3{animation-delay:.6s}.k4{animation-delay:.9s}@keyframes fade{0%,10%{opacity:1}40%,80%{opacity:0}100%{opacity:1}}',
     acts: {
       idle: ['安静地呼吸'],
       wave: ['轻轻招一下手'],
@@ -220,29 +133,13 @@ export const PERSONAS: Persona[] = [
   },
   {
     key: 'no',
+    figure: 'no',
     line: t('对诱惑说不，对用户说是；发现方向错了，当场叫停。'),
     name: t('说不'),
     mix: t('果断 × 本分 × 聚焦'),
     tempo: 0.9,
     from: '#ffcf40',
     to: '#ec7300',
-    E: [
-      [17, 12.8],
-      [23, 12.8],
-    ],
-    M: [20, 16.2],
-    s: 0.7,
-    open: (k) =>
-      `<path d="M15.6 10.2h3M21.4 10.2h3" ${stroke(k, 1.4)}/><ellipse cx="17" cy="12.8" rx="1.2" ry="1.4" fill="${k}"/><ellipse cx="23" cy="12.8" rx="1.2" ry="1.4" fill="${k}"/><path d="M18.2 16.4h3.6" ${stroke(k, 1.3)}/>`,
-    glyph: (k, f) =>
-      `<circle cx="20" cy="12.6" r="7.6" fill="${W}"/>${f}` +
-      `<rect x="10.5" y="19.5" width="19" height="16" rx="2.4" fill="${W}" stroke="${k}" stroke-width="1.1"/>` +
-      `<g fill="${k}" opacity=".35"><rect x="13.5" y="22.8" width="11" height="1.6" rx=".8"/><rect x="13.5" y="26.8" width="9" height="1.6" rx=".8"/><rect x="13.5" y="30.8" width="10" height="1.6" rx=".8"/></g>` +
-      `<path class="x x1" d="M12.5 23.6h13" stroke="#ff5f57" stroke-width="1.3" stroke-linecap="round"/><path class="x x2" d="M12.5 31.6h12" stroke="#ff5f57" stroke-width="1.3" stroke-linecap="round"/>` +
-      `<path class="ok" d="M24.4 27.4l1.4 1.4 2.4-2.8" ${stroke('#30c85e', 1.4)}/>`,
-    motion:
-      '.x{stroke-dasharray:14;animation:strike 2.8s ease-in-out infinite}.x2{animation-delay:.4s}@keyframes strike{0%,10%{stroke-dashoffset:14}40%,90%{stroke-dashoffset:0}100%{stroke-dashoffset:14}}' +
-      '.ok{transform-box:fill-box;transform-origin:center;animation:ok 2.8s ease-in-out infinite}@keyframes ok{0%,45%{transform:scale(0)}60%{transform:scale(1.4)}70%,90%{transform:scale(1)}100%{transform:scale(0)}}',
     acts: {
       idle: ['站定，目光坚定'],
       wave: ['抬手即止，干脆利落'],
@@ -260,27 +157,13 @@ export const PERSONAS: Persona[] = [
   },
   {
     key: 'abacus',
+    figure: 'abacus',
     line: t('不听故事只看账：用户价值 = 新体验 − 旧体验 − 替换成本。'),
     name: t('算盘'),
     mix: t('冷静 × 理性 × 算账'),
     tempo: 1,
     from: '#5fdcf0',
     to: '#0a82a8',
-    E: [
-      [15.9, 22.4],
-      [24.1, 22.4],
-    ],
-    M: [20, 28],
-    s: 0.8,
-    open: (k) =>
-      `<circle cx="15.9" cy="22.4" r="1.2" fill="${k}"/><circle cx="24.1" cy="22.4" r="1.2" fill="${k}"/><path d="M18.4 28h3.2" ${stroke(k, 1.3)}/>`,
-    glyph: (k, f) =>
-      `<path d="M8 7.5h24" ${stroke(W, 1.2)}/><path d="M8 4.5v6M32 4.5v6" ${stroke(W, 1.6)}/>` +
-      `<g fill="${W}"><ellipse class="b1" cx="12" cy="7.5" rx="1.7" ry="2"/><ellipse class="b2" cx="15.6" cy="7.5" rx="1.7" ry="2"/><ellipse class="b3" cx="24.4" cy="7.5" rx="1.7" ry="2"/><ellipse cx="28" cy="7.5" rx="1.7" ry="2"/></g>` +
-      `<circle cx="20" cy="23" r="10" fill="${W}"/>${f}<g ${stroke(k, 1.3)}><circle cx="15.9" cy="22.4" r="3.1"/><circle cx="24.1" cy="22.4" r="3.1"/><path d="M19 22.4h2"/></g>`,
-    motion:
-      '.b1,.b2{animation:flick 1.6s ease-in-out infinite}.b2{animation-delay:.2s}.b3{animation:flickr 1.6s ease-in-out infinite .6s}' +
-      '@keyframes flick{0%,20%{transform:translateX(0)}40%,70%{transform:translateX(5px)}90%,100%{transform:translateX(0)}}@keyframes flickr{0%,20%{transform:translateX(0)}40%,70%{transform:translateX(-5px)}90%,100%{transform:translateX(0)}}',
     acts: {
       idle: ['推推眼镜，面无波澜'],
       wave: ['规规矩矩地挥手'],
@@ -298,26 +181,13 @@ export const PERSONAS: Persona[] = [
   },
   {
     key: 'invert',
+    figure: 'invert',
     line: t('总在问「它会怎么坏」——就是为了让它永远不坏。'),
     name: t('反推'),
     mix: t('悲观 × 缜密 × 守护'),
     tempo: 1.1,
     from: '#57d6b8',
     to: '#0b7d68',
-    E: [
-      [13.8, 19.8],
-      [20.2, 19.8],
-    ],
-    M: [17, 25],
-    s: 0.85,
-    open: (k) =>
-      `<path d="M10.8 16.6l3.6-1.4M23.2 16.6l-3.6-1.4" ${stroke(k, 1.3)}/><ellipse cx="13.8" cy="19.8" rx="1.5" ry="1.8" fill="${k}"/><ellipse cx="20.2" cy="19.8" rx="1.5" ry="1.8" fill="${k}"/><path d="M13.2 24.8q1.1-1 2.2 0t2.2 0 2.2 0" ${stroke(k, 1.1)}/>`,
-    glyph: (k, f) =>
-      `<rect x="6.5" y="10" width="21" height="20" rx="8.5" fill="${W}"/>${f}` +
-      `<g class="glass"><path d="M27 18.5h9l-4.5 6 4.5 6h-9l4.5-6z" fill="${W}" stroke="${k}" stroke-width=".9" stroke-linejoin="round"/>` +
-      `<path d="M29 19.8h5l-2.5 3.2z" fill="#ffd84a"/><path d="M29.6 29.4h3.8l-1.9-2.4z" fill="#ffd84a"/></g>`,
-    motion:
-      '.glass{transform-origin:31.5px 24.5px;animation:flip 2.4s ease-in-out infinite}@keyframes flip{0%,35%{transform:rotate(0)}55%,100%{transform:rotate(180deg)}}',
     acts: {
       idle: ['看着沙漏，眉头紧锁'],
       wave: ['犹犹豫豫地挥手'],
@@ -335,40 +205,16 @@ export const PERSONAS: Persona[] = [
   },
   {
     key: 'sentry',
+    figure: 'sentry',
     line: t('默认已经被攻破，却从不制造恐慌；风险是连续的，不是非黑即白。'),
     name: t('哨兵'),
     mix: t('警觉 × 冷静 × 讲流程'),
     tempo: 1,
     from: '#56688a',
     to: '#121a2a',
-    E: [
-      [16.4, 22.3],
-      [23.6, 22.3],
-    ],
-    M: [20, 29],
-    s: 0.75,
-    eyeInk: '#7cf0c4',
-    open: (k) => `<path d="M18 29h4" ${stroke(k, 1.3)}/>`,
-    glyph: (k, f, st) =>
-      `<path d="M20 11.4V7" ${stroke(W, 1.4)}/><circle class="tip" cx="20" cy="6" r="1.6" fill="#ff5f57"/>` +
-      `<path d="M9 23a11 11 0 0 1 22 0v5a3 3 0 0 1-3 3H12a3 3 0 0 1-3-3z" fill="${W}"/>` +
-      `<defs><clipPath id="v"><rect x="11" y="18.6" width="18" height="7.4" rx="3.7"/></clipPath></defs><rect x="11" y="18.6" width="18" height="7.4" rx="3.7" fill="${k}"/>` +
-      (st === 'open'
-        ? `<g clip-path="url(#v)"><path class="sweep" d="M20 22.3 20 12A10.3 10.3 0 0 1 28.9 17.2z" fill="#7cf0c4" opacity=".55"/><circle class="blip" cx="24.6" cy="21" r=".9" fill="#7cf0c4"/><circle cx="20" cy="22.3" r=".8" fill="#7cf0c4"/></g>`
-        : '') +
-      f,
-    motion:
-      '.sweep{transform-origin:20px 22.3px;animation:spin 2s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}' +
-      '.blip{animation:blip 2s steps(1) infinite}@keyframes blip{0%,10%{opacity:1}20%,100%{opacity:.15}}.tip{animation:tip 1s steps(1) infinite}@keyframes tip{50%{opacity:.3}}',
     acts: {
       idle: ['雷达慢慢扫'],
-      wave: [
-        '挥手改成敬礼',
-        undefined,
-        {
-          css: '.hand{animation:salute calc(var(--t)*1.6s) ease-in-out infinite}@keyframes salute{0%,20%{transform:translate(0,0)}40%,80%{transform:translate(-4px,-2px) rotate(-30deg)}}',
-        },
-      ],
+      wave: ['挥手改成敬礼'],
       think: ['气泡里雷达扫描', '◔'],
       ask: ['「谁？」', '谁?'],
       raise: ['举盾，等授权', '🛡'],
@@ -383,27 +229,13 @@ export const PERSONAS: Persona[] = [
   },
   {
     key: 'spring',
+    figure: 'spring',
     line: t('嘴上冷笑话，骨子里抗造；每次事故都让系统更强一点。'),
     name: t('抗摔'),
     mix: t('冷幽默 × 反脆弱 × 少即是多'),
     tempo: 0.9,
     from: '#c08eff',
     to: '#6a2bd6',
-    E: [
-      [16, 16.4],
-      [24.4, 16.4],
-    ],
-    M: [20, 21],
-    s: 0.9,
-    open: (k) =>
-      `<path d="M13.8 13.2l3-.8M23.4 13.4h3" ${stroke(k, 1.3)}/><circle cx="16" cy="16.4" r="1.3" fill="${k}"/><circle cx="24.4" cy="16.4" r="1.3" fill="${k}"/><path d="M17.4 21q2.6 1 4.8-.8" ${stroke(k, 1.3)}/>`,
-    glyph: (_k, f) =>
-      `<path d="M11 36.5h18" ${stroke(W, 1.6)}/><path class="coil" d="M15 35.2l10-1.5-10-1.5 10-1.5-10-1.5 10-1.5" ${stroke(W, 1.4)}/>` +
-      `<g class="cube"><rect x="11" y="8" width="18" height="18" rx="3.4" fill="${W}"/>${f}` +
-      `<g transform="rotate(-35 24.6 10.4)"><rect x="21.4" y="9.1" width="6.4" height="2.6" rx="1.3" fill="#ffd9b0"/><rect x="23.8" y="9.1" width="1.6" height="2.6" fill="#f2b98a"/></g></g>`,
-    motion:
-      '.cube{transform-origin:20px 26px;animation:sq 1s ease-in-out infinite}@keyframes sq{0%,100%{transform:translateY(0)}35%{transform:translateY(2.4px) scale(1.08,.88)}65%{transform:translateY(-2.6px) scale(.97,1.04)}}' +
-      '.coil{transform-box:fill-box;transform-origin:50% 100%;animation:coil 1s ease-in-out infinite}@keyframes coil{35%{transform:scaleY(.72)}65%{transform:scaleY(1.12)}}',
     acts: {
       idle: ['在弹簧上轻轻颠'],
       wave: ['弹一下再挥手'],
@@ -415,39 +247,19 @@ export const PERSONAS: Persona[] = [
       carry: ['头顶一台服务器', '▤▤'],
       run: ['弹跳着前进'],
       done: ['弹得比之前更高', '★'],
-      error: [
-        '被压扁，贴上创可贴弹回来',
-        '+1',
-        {
-          css: '.fig{animation:flat calc(var(--t)*1.4s) ease-in-out infinite}@keyframes flat{0%,15%{transform:scale(1)}30%,55%{transform:scale(1.2,.6)}75%{transform:scale(.95,1.1)}100%{transform:scale(1)}}',
-        },
-      ],
+      error: ['被压扁，贴上创可贴弹回来', '+1'],
       sleep: ['压在弹簧上睡'],
     },
   },
   {
     key: 'compass',
+    figure: 'compass',
     line: t('方向寸步不让，路径随时可绕；可逆的决定当场拍板。'),
     name: t('灰度'),
     mix: t('外柔内刚 × 果断 × 放权'),
     tempo: 1.1,
     from: '#e8c089',
     to: '#a26a2e',
-    E: [
-      [16, 19.8],
-      [24, 19.8],
-    ],
-    M: [20, 24.2],
-    s: 0.85,
-    open: (k) =>
-      `<path d="M14.2 16.6h3.4M22.4 16.6h3.4" ${stroke(k, 1.4)}/><ellipse cx="16" cy="19.8" rx="1.5" ry="1.8" fill="${k}"/><ellipse cx="24" cy="19.8" rx="1.5" ry="1.8" fill="${k}"/><path d="M17 23.8q3 2 6 0" ${stroke(k, 1.4)}/>`,
-    glyph: (k, f) =>
-      `<path class="road" d="M5 36c4-3 7 0 11-2s6-3 10-1.6 6 .6 9-1.4" ${stroke(W, 1.6)} stroke-dasharray="2.4 2"/>` +
-      `<g class="sway"><rect x="10.5" y="11" width="19" height="18" rx="8" fill="${W}"/>${f}` +
-      `<g class="needle"><path d="M20 2.4l1.9 5h-3.8z" fill="#ff6b5a"/><path d="M18.1 7.4h3.8L20 11.6z" fill="${W}"/><circle cx="20" cy="7.4" r="1" fill="${k}"/></g></g>`,
-    motion:
-      '.sway{transform-origin:20px 30px;animation:sw 2.4s ease-in-out infinite}@keyframes sw{25%{transform:rotate(-8deg)}75%{transform:rotate(8deg)}}' +
-      '.needle{transform-origin:20px 7.4px;animation:un 2.4s ease-in-out infinite}@keyframes un{25%{transform:rotate(8deg)}75%{transform:rotate(-8deg)}}.road{animation:road 1s linear infinite}@keyframes road{to{stroke-dashoffset:-8.8}}',
     acts: {
       idle: ['身体轻摆，指针不动'],
       wave: ['稳稳地挥手'],
@@ -465,27 +277,13 @@ export const PERSONAS: Persona[] = [
   },
   {
     key: 'loop',
+    figure: 'loop',
     line: t('把问题摊开讲，是为了让人成长；每个里程碑都要复盘。'),
     name: t('复盘'),
     mix: t('直率 × 暖心 × 透明'),
     tempo: 1,
     from: '#ff9270',
     to: '#d8342c',
-    E: [
-      [16.6, 19.6],
-      [23.4, 19.6],
-    ],
-    M: [20, 24.4],
-    s: 0.8,
-    open: (k) =>
-      `<ellipse cx="16.6" cy="19.6" rx="1.4" ry="1.7" fill="${k}"/><ellipse cx="23.4" cy="19.6" rx="1.4" ry="1.7" fill="${k}"/><path d="M16.8 23.2h6.4a3.2 3.2 0 0 1-6.4 0z" fill="${k}"/>`,
-    glyph: (_k, f) =>
-      `<g class="arc"><path d="M31.3 14.5A13 13 0 1 1 26.5 9.7" ${stroke(W, 1.6)}/><path d="M28.2 10.7 25.7 11.1 27.3 8.4z" fill="${W}" stroke="${W}" stroke-width="1" stroke-linejoin="round"/></g>` +
-      `<path class="heart" d="M8 10.8 5.3 8.1a1.7 1.7 0 0 1 2.7-2.1 1.7 1.7 0 0 1 2.7 2.1z" fill="${W}"/>` +
-      `<circle cx="20" cy="21" r="8.6" fill="${W}"/>${f}<circle cx="14.6" cy="23" r="1" fill="#ffc2b0"/><circle cx="25.4" cy="23" r="1" fill="#ffc2b0"/>`,
-    motion:
-      '.arc{transform-origin:20px 21px;animation:spin 2.4s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}' +
-      '.heart{transform-box:fill-box;transform-origin:center;animation:beat 2.4s ease-in-out infinite}@keyframes beat{0%,80%,100%{transform:scale(1)}88%{transform:scale(1.45)}}',
     acts: {
       idle: ['循环箭头慢慢转'],
       wave: ['热情挥手，冒出爱心'],
