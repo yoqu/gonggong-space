@@ -341,9 +341,9 @@ impl Handler for Engine {
                 });
             }
             ServerToDaemon::WorkspacesList { request_id } => {
-                let (home, config, out) = (self.0.config.home.clone(), self.0.config.api.clone(), out.clone());
+                let (inner, out) = (self.0.clone(), out.clone());
                 tokio::spawn(async move {
-                    let (entries, disk, error) = match workspace::list_for_web(home, config).await {
+                    let (entries, disk, error) = match inner.workspaces.list_for_web(inner.config.api.clone()).await {
                         Ok((entries, disk)) => (entries, disk, None),
                         Err(e) => (vec![], None, Some(e)),
                     };

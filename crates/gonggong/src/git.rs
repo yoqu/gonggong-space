@@ -13,6 +13,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncReadExt;
 use tokio::sync::OnceCell;
 
+mod worktree;
+pub(crate) use worktree::{everything, work_tree, work_tree_with};
+
 /// Daemon-private files inside a workspace; never reported as the agent's changes.
 pub(crate) const PRIVATE_DIR: &str = ".gonggong/";
 pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -81,7 +84,12 @@ async fn run_git_raw(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<
 
 /// Like [`git`], with `input` on stdin (path lists too long for a command line).
 pub(crate) async fn git_input(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {
-    let out = output::<&str>(dir, args, &[], Some(input)).await?;
+    run_git_input(dir, args, input, None).await
+}
+
+async fn run_git_input(dir: &Path, args: &[&str], input: &[u8], index: Option<&Path>) -> Result<String, String> {
+    let env: Vec<(&str, &Path)> = index.map(|i| ("GIT_INDEX_FILE", i)).into_iter().collect();
+    let out = output(dir, args, &env, Some(input)).await?;
     if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into_owned()) } else { Err(failure(&out.stderr)) }
 }
 
@@ -237,7 +245,13 @@ impl Scans {
     }
 
     async fn tree(&self, dir: &Path) -> Result<String, String> {
-        self.trees.get(dir, work_tree(dir)).await
+        let porcelain = self.porcelain(dir).await?;
+        let untracked: Vec<String> = porcelain
+            .iter()
+            .filter(|(_, xy)| xy.as_str() == "??")
+            .map(|(p, _)| p.trim_end_matches('/').to_string())
+            .collect();
+        self.trees.get(dir, work_tree_with(dir, untracked)).await
     }
 
     async fn branch(&self, dir: &Path) -> Option<String> {
@@ -582,8 +596,9 @@ pub(crate) async fn head(dir: &Path) -> Option<String> {
 }
 
 pub async fn snapshot(dir: &Path) -> Result<Snapshot, String> {
-    let (base, paths, head, tree) = tokio::join!(work_tree(dir), submodules(dir), head(dir), porcelain(dir));
-    let base = base.inspect_err(|e| tracing::warn!("work tree snapshot failed: {e}")).ok();
+    let scans = Scans::default();
+    let (paths, head, tree) = tokio::join!(submodules(dir), head(dir), scans.porcelain(dir));
+    let base = scans.tree(dir).await.inspect_err(|e| tracing::warn!("work tree snapshot failed: {e}")).ok();
     let mut tree = tree?;
     tree.retain(|path, _| !paths.contains(path));
     let mut subs = BTreeMap::new();
@@ -599,54 +614,6 @@ pub(crate) fn unique_temp(prefix: &str) -> PathBuf {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{seq}", std::process::id()))
-}
-
-/// A scratch index, deleted with its lock however the staging ends: a diff dropped on timeout leaves nothing behind.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        Scratch(unique_temp("gonggong-index"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let mut lock = self.0.clone().into_os_string();
-        lock.push(".lock");
-        let _ = std::fs::remove_file(lock);
-    }
-}
-
-/// Writes the current work tree (tracked + untracked, honoring .gitignore, without `.gonggong/`) as a tree object,
-/// staging through a scratch copy of the index so the user's staging area stays as it was.
-pub(crate) async fn work_tree(dir: &Path) -> Result<String, String> {
-    let (index, spec) =
-        tokio::join!(git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"]), everything(dir));
-    let index = PathBuf::from(index?.trim());
-    // The guard is made inside the copy task: if this future is dropped meanwhile, the task's output still drops it.
-    let scratch = tokio::task::spawn_blocking(move || {
-        let scratch = Scratch::new();
-        if index.exists() {
-            std::fs::copy(&index, &scratch.0)?;
-        }
-        Ok::<_, std::io::Error>(scratch)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| t!("无法复制 git index：{e}", e = e))?;
-    run_git(dir, &[&["add", "-A", "--"][..], spec].concat(), Some(&scratch.0)).await?;
-    Ok(run_git(dir, &["write-tree"], Some(&scratch.0)).await?.trim().to_string())
-}
-
-/// Pathspec of the whole work tree but the daemon's private dir.
-pub(crate) async fn everything(dir: &Path) -> &'static [&'static str] {
-    // Naming an ignored path in a pathspec is an error, so the exclusion is only spelled out when git doesn't ignore it.
-    match git(dir, &["check-ignore", "-q", ".gonggong"]).await {
-        Ok(_) => &["."],
-        Err(_) => &[".", ":(exclude).gonggong"],
-    }
 }
 
 /// A workspace patch (None when nothing differs, capped at PATCH_MAX_BYTES) and the repos it spans.
@@ -1583,18 +1550,6 @@ mod tests {
         assert!(capped.ends_with(patch_truncated()));
         let body = capped.strip_suffix(patch_truncated()).unwrap();
         assert!(body.ends_with('\n') && body.lines().all(|l| l == line.trim_end()));
-    }
-
-    #[test]
-    fn dropping_a_scratch_index_deletes_it_and_its_lock() {
-        let (a, b) = (Scratch::new(), Scratch::new());
-        assert_ne!(a.0, b.0);
-        let lock = PathBuf::from(format!("{}.lock", a.0.display()));
-        fs::write(&a.0, "index").unwrap();
-        fs::write(&lock, "").unwrap();
-        let path = a.0.clone();
-        drop(a);
-        assert!(!path.exists() && !lock.exists());
     }
 
     #[tokio::test]

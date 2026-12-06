@@ -496,9 +496,11 @@ pub struct Changes {
 /// what stopped midway and HEAD's commit. Renames only pair tracked paths: an untracked file is no rename target.
 pub async fn changes(dir: &Path) -> Result<Changes, String> {
     repo_dir(dir)?;
-    let (tree, head, untracked, conflicts, ongoing) =
-        tokio::join!(git::work_tree(dir), head_commit(dir), untracked(dir), unmerged(dir), git::ongoing(dir));
-    let (tree, untracked, conflicts) = (tree?, untracked?, conflicts?);
+    let (head, untracked, conflicts, ongoing) =
+        tokio::join!(head_commit(dir), untracked(dir), unmerged(dir), git::ongoing(dir));
+    let (untracked, conflicts) = (untracked?, conflicts?);
+    let untracked_paths: Vec<String> = untracked.iter().filter(|p| !private(p)).cloned().collect();
+    let tree = git::work_tree_with(dir, untracked_paths).await?;
     let base = head.as_ref().map_or(EMPTY_TREE, |h| h.hash.as_str());
     let raw = git(dir, &["diff", "--raw", "--numstat", "-z", "-M", base, &tree, "--"]).await?;
     let (entries, mut counts) = raw_numstat(&raw);
@@ -523,6 +525,7 @@ pub async fn changes(dir: &Path) -> Result<Changes, String> {
         let (add, del) = counts.get(&path).copied().unwrap_or_default();
         changes.push(GitWorkChange { untracked: untracked.contains(&path), path, change, old_path, add, del });
     }
+    let mut needs_sort = false;
     if !split.is_empty() {
         // A rename onto an untracked file is that file added and its source deleted, counted on their own.
         let raw = git(dir, &["diff", "--raw", "--numstat", "-z", "--no-renames", base, &tree, "--"]).await?;
@@ -534,6 +537,24 @@ pub async fn changes(dir: &Path) -> Result<Changes, String> {
             let untracked = untracked.contains(&path);
             changes.push(GitWorkChange { untracked, path, change, old_path: None, add, del });
         }
+        needs_sort = true;
+    }
+    // Untracked files omitted from the scratch tree by the size/count budget still appear as untracked changes.
+    let seen: HashSet<String> = changes.iter().map(|c| c.path.clone()).collect();
+    for path in &untracked {
+        if !skip(path) && !seen.contains(path) {
+            changes.push(GitWorkChange {
+                untracked: true,
+                path: path.clone(),
+                change: GitChangeKind::Added,
+                old_path: None,
+                add: None,
+                del: None,
+            });
+            needs_sort = true;
+        }
+    }
+    if needs_sort {
         changes.sort_by(|a, b| a.path.cmp(&b.path));
     }
     Ok(Changes { changes, conflicts, ongoing: ongoing?, head })
