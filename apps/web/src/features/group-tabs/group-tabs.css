@@ -3,9 +3,9 @@
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  height: 36px;
+  height: 38px;
   padding: 0 var(--space-12);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .gtabs__list {
   flex: 0 1 auto;
@@ -67,11 +67,11 @@
 .gtab--active {
   color: var(--label);
   font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--accent);
-  border-radius: 0;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .gtab--current:hover {
-  background: none;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .gtab--stale {
   opacity: 0.55;

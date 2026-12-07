@@ -32,7 +32,7 @@
   padding: 0 var(--space-8);
   border-radius: var(--radius-capsule);
   background: var(--content-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   font-size: var(--text-callout-size);
 }
 .gs-chip__name {
@@ -236,7 +236,7 @@
   padding: var(--space-12) var(--space-8);
   overflow-y: auto;
   background: var(--sidebar-bg);
-  border-right: 1px solid var(--separator);
+  border-right: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .gs-settings__heading {
   padding: 0 var(--space-8) var(--space-6);
@@ -307,7 +307,7 @@
 }
 .ui-group > * + .gs-member,
 .ui-group > * + .gs-bot {
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 @media (max-width: 767px) {
   .gs-settings {
@@ -325,7 +325,7 @@
     scrollbar-width: none;
     scroll-padding-inline: var(--space-12);
     border-right: 0;
-    border-bottom: 1px solid var(--separator);
+    border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
     -webkit-mask-image: linear-gradient(
       to right,
       transparent,
@@ -403,7 +403,7 @@
   align-items: center;
   gap: var(--space-8);
   padding: 0 var(--space-16);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   background: var(--content-bg);
 }
 .join-preview__head-title {
@@ -509,7 +509,7 @@
   padding: var(--space-12) var(--space-16);
   border-radius: var(--radius-menu);
   background: var(--content-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
 }
 .gs-cap-summary__main {
   flex: 1 1 220px;

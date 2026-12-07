@@ -357,12 +357,20 @@ body {
   height: var(--capsule-h, 0);
   transform: translateY(var(--capsule-y, 0));
   border-radius: var(--radius-menu);
-  /* Heavier than the hover fill (--selection-fill) so the current row reads at a glance. */
-  background: var(--selection-inactive);
+  /* Elevated crisp surface over the sidebar canvas instead of a heavy grey wash. */
+  background: var(--control-fill);
+  box-shadow:
+    inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 70%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.05);
   pointer-events: none;
   transition:
     transform var(--spring-interactive),
     height var(--spring-interactive);
+}
+[data-theme="dark"] .sidebar__scroll::before,
+[data-theme="hc-dark"] .sidebar__scroll::before {
+  background: color-mix(in srgb, var(--content-bg) 52%, var(--sidebar-bg));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--label) 12%, transparent);
 }
 .sidebar .pn-conv[aria-current] {
   background: transparent;

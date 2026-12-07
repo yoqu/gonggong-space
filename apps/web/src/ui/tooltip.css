@@ -14,12 +14,15 @@
   gap: var(--space-8);
   width: max-content;
   max-width: 240px;
-  padding: 4px var(--space-8);
+  padding: 5px var(--space-10);
   border-radius: var(--radius-control);
   background: var(--glass-fill);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--shadow-menu);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.6),
+    0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent),
+    0 6px 18px -4px rgba(0, 0, 0, 0.14);
   color: var(--label);
   font-size: var(--text-subheadline-size);
   line-height: 14px;

@@ -47,7 +47,7 @@
 .mkt-group-box {
   border-radius: var(--radius-menu);
   background: var(--content-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   overflow: hidden;
 }
 
@@ -57,7 +57,7 @@
   gap: var(--space-16);
   align-items: center;
   padding: var(--space-12) var(--space-16);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 
 .mkt-inst-row:last-child {
@@ -117,7 +117,7 @@
   padding: var(--space-16) var(--space-20);
   border-radius: var(--radius-menu);
   background: var(--content-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   display: flex;
   flex-direction: column;
   gap: var(--space-12);
@@ -155,7 +155,7 @@
   gap: var(--space-12);
   flex-wrap: wrap;
   padding-top: var(--space-12);
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 
 .mkt-req-row {
@@ -164,7 +164,7 @@
   gap: var(--space-12);
   align-items: center;
   padding: var(--space-12) var(--space-16);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 
 .mkt-req-row:last-child {
@@ -183,7 +183,7 @@
   padding: var(--space-20);
   border-radius: var(--radius-menu);
   background: var(--window-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   display: flex;
   flex-direction: column;
   gap: var(--space-16);
@@ -201,7 +201,7 @@
   border: 0;
   border-radius: var(--radius-menu);
   background: var(--content-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   color: inherit;
   font: inherit;
   text-align: start;
@@ -263,14 +263,14 @@
   justify-content: flex-end;
   gap: var(--space-8);
   padding-top: var(--space-12);
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 
 .mkt-preview-box {
   padding: var(--space-16);
   border-radius: var(--radius-menu);
   background: var(--window-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   display: flex;
   flex-direction: column;
   gap: var(--space-12);
@@ -320,7 +320,7 @@
 .mkt-review-queue {
   border-radius: var(--radius-menu);
   background: var(--window-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   padding: var(--space-10);
   display: flex;
   flex-direction: column;
@@ -343,7 +343,7 @@
   border: 0;
   border-radius: var(--radius-field);
   background: var(--content-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   color: inherit;
   font: inherit;
   text-align: start;
@@ -362,7 +362,7 @@
 .mkt-review-pane {
   border-radius: var(--radius-window);
   background: var(--content-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
   padding: var(--space-20);
   display: flex;
   flex-direction: column;
@@ -375,7 +375,7 @@
   justify-content: space-between;
   gap: var(--space-12);
   padding-bottom: var(--space-16);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 
 .mkt-audit-grid {
@@ -388,7 +388,7 @@
   padding: var(--space-12);
   border-radius: var(--radius-field);
   background: var(--window-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
 }
 
 .mkt-audit-box small {
@@ -403,7 +403,7 @@
   align-items: center;
   gap: var(--space-10);
   padding-top: var(--space-16);
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 
 .mkt-review-decision > :first-child {
@@ -499,7 +499,7 @@
   gap: var(--space-6);
   padding: var(--space-8) var(--space-12);
   border-radius: var(--radius-field);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent);
 }
 
 /* Responsive (shell, sidebar, featured and card grids live in market.css) */
@@ -542,7 +542,7 @@
     width: auto;
     max-height: 180px;
     border-right: 0;
-    border-bottom: 1px solid var(--separator);
+    border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
     border-radius: 0;
   }
 }

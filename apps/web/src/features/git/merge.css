@@ -26,7 +26,7 @@
   gap: 8px;
   min-height: 40px;
   padding: 4px 10px;
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .gm-bar__path {
   overflow: hidden;
@@ -58,7 +58,7 @@
   align-items: center;
   gap: 4px;
   padding: 4px 10px;
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   background: var(--window-bg);
 }
 .gm-tools__count {
@@ -85,7 +85,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   background: var(--window-bg);
 }
 
@@ -106,7 +106,7 @@
   position: sticky;
   z-index: 1;
   top: 0;
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   background: var(--window-bg);
 }
 .gm3-title {
@@ -123,7 +123,7 @@
   min-width: 0;
 }
 .gm3-cell[data-col="base"] {
-  border-right: 1px solid var(--separator);
+  border-right: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .gm3-no,
 .gm3-code {
@@ -203,8 +203,8 @@
   flex-direction: column;
   align-items: center;
   gap: 1px;
-  border-right: 1px solid var(--separator);
-  border-left: 1px solid var(--separator);
+  border-right: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .gm3-act {
   width: 22px;
@@ -248,7 +248,7 @@
   gap: 8px;
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--separator);
+  border: 1px solid color-mix(in srgb, var(--separator) 70%, transparent);
   border-top: 3px solid var(--gm-ours);
   border-radius: var(--radius-field);
 }

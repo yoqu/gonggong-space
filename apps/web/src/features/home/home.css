@@ -5,7 +5,13 @@
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  background: var(--content-bg);
+  background:
+    radial-gradient(
+      640px 320px at 50% 24%,
+      color-mix(in srgb, var(--brand-blue) 5%, transparent),
+      transparent 72%
+    ),
+    var(--content-bg);
 }
 .home__center {
   width: min(720px, 100%);
@@ -128,12 +134,13 @@
 /* The one place to start work: a roomier box than a chat's, three lines tall before any typing. */
 .home-card .pn-composer {
   gap: var(--space-10);
-  padding: var(--space-16) var(--space-16) var(--space-10) var(--space-20);
+  padding: 18px 18px 12px 20px;
   border-radius: var(--radius-bubble);
   --composer-font-size: 15px;
   box-shadow:
-    inset 0 0 0 1px var(--control-stroke),
-    0 2px 12px rgba(0, 0, 0, 0.06);
+    inset 0 0 0 1px color-mix(in srgb, var(--control-stroke) 80%, transparent),
+    0 4px 16px rgba(0, 0, 0, 0.05),
+    0 14px 36px -8px rgba(0, 0, 0, 0.06);
 }
 .home-card .pn-composer textarea {
   min-height: 66px;
@@ -145,8 +152,8 @@
 }
 .home-card .pn-composer:focus-within {
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--label-secondary) 70%, transparent),
-    0 4px 18px rgba(0, 0, 0, 0.08);
+    inset 0 0 0 1px color-mix(in srgb, var(--label-secondary) 72%, transparent),
+    0 8px 28px -4px rgba(0, 0, 0, 0.08);
 }
 .home-shelf {
   position: relative;
@@ -154,11 +161,11 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin: 0 var(--space-12) -10px;
-  padding: var(--space-4) var(--space-6) 14px;
+  margin: 0 16px -12px;
+  padding: 5px 8px 16px;
   border-radius: var(--radius-menu) var(--radius-menu) 0 0;
-  background: var(--group-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
+  background: color-mix(in srgb, var(--group-bg) 85%, var(--content-bg));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 75%, transparent);
 }
 .home-shelf__trigger {
   display: inline-flex;

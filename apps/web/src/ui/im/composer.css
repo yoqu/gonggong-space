@@ -4,22 +4,24 @@
 .pn-composer {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
-  padding: var(--space-8) 10px 6px var(--space-12);
+  gap: var(--space-8);
+  padding: 12px 12px 8px 16px;
   border-radius: var(--radius-bubble);
   background: var(--content-bg);
   box-shadow:
-    inset 0 0 0 1px var(--control-stroke),
-    0 1px 3px rgba(0, 0, 0, 0.06);
+    inset 0 0 0 1px color-mix(in srgb, var(--control-stroke) 80%, transparent),
+    0 2px 8px rgba(0, 0, 0, 0.04),
+    0 8px 24px rgba(0, 0, 0, 0.03);
   transition:
     box-shadow var(--fade-in),
     background-color var(--fade-in);
 }
-/* The composer is focused nearly all the time, so focus only deepens the stroke; the blue glow is for drops. */
+/* The composer is focused nearly all the time, so focus deepens the stroke and shadow; blue glow stays for drops. */
 .pn-composer:focus-within {
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--label-secondary) 70%, transparent),
-    0 1px 3px rgba(0, 0, 0, 0.06);
+    inset 0 0 0 1px color-mix(in srgb, var(--label-secondary) 72%, transparent),
+    0 4px 16px rgba(0, 0, 0, 0.06),
+    0 10px 28px rgba(0, 0, 0, 0.04);
 }
 .pn-composer__reply {
   display: flex;
@@ -39,10 +41,10 @@
   background: transparent;
   color: var(--label);
   font: inherit;
-  font-size: var(--composer-font-size, var(--text-body-size));
-  line-height: 19px;
+  font-size: var(--composer-font-size, 14px);
+  line-height: 21px;
   padding: 0;
-  min-height: 19px;
+  min-height: 21px;
 }
 /* About 40% of the label colour: --label-tertiary (26%) was barely readable. */
 .pn-composer textarea::placeholder {

@@ -14,7 +14,11 @@
   background: var(--glass-fill);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--shadow-menu);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.65),
+    0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent),
+    0 10px 28px -6px rgba(0, 0, 0, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.05);
   color: var(--label);
   touch-action: none;
   animation:
@@ -200,7 +204,11 @@ button[data-copied]::after {
   background: var(--glass-fill);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--shadow-menu);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.65),
+    0 0 0 0.5px color-mix(in srgb, var(--separator) 80%, transparent),
+    0 10px 28px -6px rgba(0, 0, 0, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.05);
   color: var(--label);
 }
 .ui-hud__icon {

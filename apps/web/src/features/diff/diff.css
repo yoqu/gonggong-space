@@ -144,7 +144,7 @@
   --diff-del-num: color-mix(in srgb, var(--system-red) 12%, var(--tint-red));
   --diff-add-word: color-mix(in srgb, var(--system-green) 30%, var(--tint-green));
   --diff-del-word: color-mix(in srgb, var(--system-red) 26%, var(--tint-red));
-  border: 1px solid var(--separator);
+  border: 1px solid color-mix(in srgb, var(--separator) 70%, transparent);
   border-radius: var(--radius-field);
   background: var(--content-bg);
   overflow: hidden;
@@ -159,7 +159,7 @@
   align-items: center;
   gap: var(--space-8);
   padding: var(--space-4) var(--space-12);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   background: var(--diff-gutter);
 }
 .diff__name {
@@ -353,7 +353,7 @@
   color: var(--label-secondary);
 }
 .diff__side + .diff__side {
-  border-left: 1px solid var(--separator);
+  border-left: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .diff__side--empty {
   background: var(--quote-fill);
@@ -484,7 +484,7 @@
   max-height: 40vh;
   overflow: auto;
   padding: var(--space-4);
-  border: 1px solid var(--separator);
+  border: 1px solid color-mix(in srgb, var(--separator) 70%, transparent);
   border-radius: var(--radius-field);
 }
 .diff-pane__pick {
@@ -493,7 +493,7 @@
   gap: var(--space-8);
   height: var(--control-regular);
   padding: 0 var(--space-8);
-  border: 1px solid var(--separator);
+  border: 1px solid color-mix(in srgb, var(--separator) 70%, transparent);
   border-radius: var(--radius-field);
   background: var(--content-bg);
   color: var(--label);

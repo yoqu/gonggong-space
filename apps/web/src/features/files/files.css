@@ -15,7 +15,7 @@
   gap: var(--space-4);
   min-height: 40px;
   padding: var(--space-4) var(--space-8) var(--space-4) var(--space-12);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .fv__bar a {
   text-decoration: none;
@@ -113,7 +113,7 @@
   gap: var(--space-8);
   padding: var(--space-4) var(--space-8);
   padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   background: var(--content-bg);
 }
 .fv:has(> .fv-pager) > .fv__body {
@@ -227,7 +227,7 @@
 .fv__pdf {
   flex: 1;
   width: 100%;
-  border: 1px solid var(--separator);
+  border: 1px solid color-mix(in srgb, var(--separator) 70%, transparent);
   border-radius: var(--radius-field);
   background: var(--group-bg);
   opacity: 0;
@@ -244,7 +244,7 @@
   align-items: center;
   gap: var(--space-16);
   padding: var(--space-20) var(--space-16);
-  border: 1px solid var(--separator);
+  border: 1px solid color-mix(in srgb, var(--separator) 70%, transparent);
   border-radius: var(--radius-field);
   background: var(--group-bg);
   overflow: hidden;
@@ -335,7 +335,7 @@
 }
 .fv__md .md :is(h1, h2) {
   padding-bottom: var(--space-6);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .fv__md .md img {
   max-width: 100%;
@@ -589,7 +589,7 @@
   margin: 0 calc(var(--space-12) * -1 + 2px) 0 calc(var(--space-12) * -1);
   padding: 0 8px 0 12px;
   overflow: hidden;
-  border-right: 1px solid var(--separator);
+  border-right: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   color: var(--label-secondary);
   font-family: var(--font-sans);
   font-size: var(--text-caption-size);
@@ -761,7 +761,7 @@
   align-items: center;
   gap: var(--space-6);
   padding: 6px var(--space-8);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 /* On a phone the search box gives way instead of 显示忽略的 breaking onto two lines. */
 .wt-files__bar > .ui-check {
@@ -786,7 +786,7 @@
   width: 260px;
   min-height: 0;
   overflow: auto;
-  border-right: 1px solid var(--separator);
+  border-right: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   background: var(--window-bg);
 }
 .wt-files[data-layout="narrow"] .wt-files__tree {
@@ -825,7 +825,7 @@
   align-items: center;
   gap: var(--space-8);
   padding: var(--space-6) var(--space-8);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .wt-files__compare-note {
   min-width: 0;
@@ -957,7 +957,7 @@
   display: inline-flex;
   align-items: stretch;
   height: 26px;
-  border: 1px solid var(--separator);
+  border: 1px solid color-mix(in srgb, var(--separator) 70%, transparent);
   border-radius: var(--radius-field);
 }
 .open-with__main,
@@ -976,7 +976,7 @@
 }
 .open-with__more {
   width: 22px;
-  border-left: 1px solid var(--separator);
+  border-left: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .open-with .ui-menu-anchor {
   display: flex;

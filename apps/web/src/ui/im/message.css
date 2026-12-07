@@ -4,17 +4,17 @@
   --pn-list-x: var(--space-20);
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: 12px;
   padding: var(--space-16) var(--pn-list-x);
 }
 .pn-msg {
   position: relative;
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: flex-start;
-  line-height: 16px;
+  line-height: 20px;
   margin-inline: calc(-1 * var(--pn-list-x, 0px));
-  padding: var(--space-4) var(--pn-list-x, 0px);
+  padding: 6px var(--pn-list-x, 0px);
   transition: background-color var(--fade-fast);
 }
 @media (hover: hover) {
@@ -75,16 +75,16 @@
   max-width: 100%;
 }
 /* Text sits straight on the page; the class stays the hook for links, code and reactions inside a message. */
-/* Message text reads at 14px (one step above the 13px UI body, as Slack/Linear do); same 22px line. */
+/* Message text reads at 14px with generous 24px (1.71) line height for comfortable Chinese/mixed prose. */
 .pn-bubble {
   color: var(--label);
   font-size: 14px;
-  line-height: 22px;
+  line-height: 24px;
   overflow-wrap: anywhere;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-8);
 }
 .pn-bubble--urgent {
   padding-left: var(--space-8);
@@ -108,10 +108,11 @@
 }
 .pn-bubble :not(pre) > code {
   font-family: var(--font-mono);
-  font-size: var(--text-body-size);
-  padding: 1px 6px;
+  font-size: 12.5px;
+  padding: 1.5px 6px;
   border-radius: var(--radius-check);
   background: var(--quote-fill);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--separator) 75%, transparent);
 }
 .pn-msg__bare {
   display: flex;

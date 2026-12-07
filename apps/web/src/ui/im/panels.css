@@ -7,7 +7,7 @@
   height: 100%;
   background: var(--content-bg);
   color: var(--label);
-  line-height: 16px;
+  line-height: 20px;
 }
 .pn-info__head {
   height: var(--toolbar-height);
@@ -18,7 +18,7 @@
   padding: 0 var(--space-12) 0 var(--space-16);
   font-size: var(--text-body-size);
   font-weight: 600;
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .pn-info__close {
   appearance: none;
@@ -201,7 +201,7 @@
   padding: var(--space-8) var(--space-12);
 }
 .pn-info__row + .pn-info__row {
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .pn-info__row--button {
   appearance: none;
@@ -236,7 +236,7 @@
   background: transparent;
 }
 .pn-info__danger + .pn-info__danger {
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
 }
 .pn-info__danger .pn-info__row--danger {
   border-radius: var(--radius-menu);
@@ -447,7 +447,7 @@
   gap: var(--space-6) var(--space-12);
   margin: 0;
   padding: var(--space-12) 0 0;
-  border-top: 1px solid var(--separator);
+  border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   font-size: var(--text-callout-size);
   line-height: 15px;
 }

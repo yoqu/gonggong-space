@@ -12,10 +12,10 @@ describe('group chat reading details', () => {
   const message = read('ui/im/message.css')
   const composer = read('ui/im/composer.css')
 
-  it('sets message text at 14px on a 22px line, prose, code and tables capped at the reply measure', () => {
+  it('sets message text at 14px on a 24px line, prose, code and tables capped at the reply measure', () => {
     const bubble = ruleOf(message, '.pn-bubble')
     expect(bubble).toContain('font-size: 14px;')
-    expect(bubble).toContain('line-height: 22px;')
+    expect(bubble).toContain('line-height: 24px;')
     expect(
       ruleOf(message, '.pn-bubble .md > :is(p, ul, ol, blockquote, h1, h2, h3, h4, .pn-code, .md-table)'),
     ).toContain('max-width: min(100%, var(--msg-measure));')
@@ -33,13 +33,12 @@ describe('group chat reading details', () => {
     expect(ruleOf(composer, '.pn-composer textarea::placeholder')).not.toContain('--label-tertiary')
   })
 
-  it('marks the current conversation with a heavier fill than hover', () => {
+  it('marks the current conversation with an elevated surface over hover', () => {
     const conv = read('ui/im/conversation.css')
     expect(ruleOf(conv, '.pn-conv:hover')).toContain('var(--selection-fill)')
-    expect(ruleOf(conv, '.pn-conv[aria-current]')).toContain('background: var(--selection-inactive);')
+    expect(ruleOf(conv, '.pn-conv[aria-current]')).toContain('background: var(--control-fill);')
     const capsule = ruleOf(read('app/shell.css'), '.sidebar__scroll::before')
-    expect(capsule).toContain('background: var(--selection-inactive);')
-    expect(capsule).not.toContain('box-shadow')
+    expect(capsule).toContain('background: var(--control-fill);')
   })
 
   it('deepens the composer stroke on focus and saves the blue glow for drops', () => {

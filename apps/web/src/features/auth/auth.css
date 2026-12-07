@@ -17,16 +17,21 @@
   gap: var(--space-4);
 }
 
-/* Stage */
+/* Stage: tonal surface separation instead of a harsh 1px full-height border */
 .auth-stage {
   position: relative;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: var(--space-20);
-  padding: var(--space-32) calc(var(--space-20) * 2) calc(var(--space-20) * 2);
-  background: var(--window-bg);
-  border-right: 1px solid var(--separator);
+  gap: var(--space-24);
+  padding: var(--space-32) calc(var(--space-20) * 2.4) calc(var(--space-20) * 2.2);
+  background:
+    radial-gradient(
+      520px 360px at 78% 18%,
+      color-mix(in srgb, var(--brand-blue) 7%, transparent),
+      transparent 72%
+    ),
+    var(--window-bg);
 }
 .auth-stage > :not(.auth-rings) {
   position: relative;
@@ -72,14 +77,17 @@
 }
 .auth-stage__title {
   margin: 0 0 var(--space-12);
-  font-size: var(--text-large-title-size);
-  line-height: var(--text-large-title-line);
+  font-size: 30px;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
   font-weight: 600;
   word-break: keep-all;
 }
 .auth-stage__lead {
   margin: 0;
-  max-width: 380px;
+  max-width: 400px;
+  font-size: 14px;
+  line-height: 1.65;
   color: var(--label-secondary);
   text-wrap: pretty;
 }
@@ -90,13 +98,16 @@
   }
 }
 
-/* Relay demo: a small Pane chat window */
+/* Relay demo: a crisp, compact Pane chat preview without muddy halo shadows */
 .relay {
-  width: min(420px, 100%);
+  width: min(440px, 100%);
   margin-bottom: auto;
   border-radius: var(--radius-window);
   background: var(--content-bg);
-  box-shadow: var(--shadow-window);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--separator) 75%, transparent),
+    0 12px 32px -8px rgba(0, 0, 0, 0.09),
+    0 2px 6px rgba(0, 0, 0, 0.04);
   overflow: hidden;
   animation: auth-rise var(--spring-smooth) 300ms both;
 }
@@ -106,7 +117,7 @@
   gap: var(--space-8);
   height: 44px;
   padding: 0 var(--space-12);
-  border-bottom: 1px solid var(--separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--separator) 60%, transparent);
 }
 .relay__group {
   font-weight: 600;
@@ -114,15 +125,16 @@
 .relay__members {
   margin-left: auto;
   font-size: var(--text-subheadline-size);
+  font-variant-numeric: tabular-nums;
   color: var(--label-secondary);
 }
 .relay__body {
-  height: 360px;
+  height: 260px;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: var(--space-8);
-  padding: var(--space-12) var(--space-8);
+  padding: var(--space-16) var(--space-12);
   overflow: hidden;
 }
 /* Rows keep their height; the oldest scroll off the top instead of being squashed under the next one. */
