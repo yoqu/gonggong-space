@@ -233,6 +233,86 @@ describe('Sidebar selection capsule', () => {
       HTMLElement.prototype.getBoundingClientRect = saved
     }
   })
+
+  it('uses layout offsetTop when offsetParent reaches .sidebar__scroll, ignoring WAAPI glide transforms', () => {
+    const savedRect = HTMLElement.prototype.getBoundingClientRect
+    // Simulate a row visually displaced +36px by list-glide WAAPI translate while its layout offsetTop is 92px.
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return { top: this.dataset.testid === 'group-item-g2' ? 128 : 0, height: 48 } as DOMRect
+    }
+    try {
+      const { rerender } = render(
+        <MemoryRouter initialEntries={['/g/g2']}>
+          <Sidebar
+            groups={[{ ...group('g1', '前端'), unread: 1 }, group('g2', '后端')]}
+            bots={[]}
+            machines={[]}
+          />
+        </MemoryRouter>,
+      )
+      const active = screen.getByTestId('group-item-g2')
+      const scroll = active.closest('.sidebar__scroll') as HTMLElement
+      Object.defineProperty(active, 'offsetParent', { configurable: true, value: scroll })
+      Object.defineProperty(active, 'offsetTop', { configurable: true, value: 92 })
+      Object.defineProperty(active, 'offsetHeight', { configurable: true, value: 64 })
+      // Trigger unread filter so useSelectionCapsule re-measures with the layout geometry.
+      fireEvent.click(screen.getByTestId('unreads-item'))
+      expect(scroll.style.getPropertyValue('--capsule-y')).toBe('92px')
+      expect(scroll.style.getPropertyValue('--capsule-h')).toBe('64px')
+      rerender(
+        <MemoryRouter initialEntries={['/g/g2']}>
+          <Sidebar
+            groups={[{ ...group('g1', '前端'), unread: 1 }, group('g2', '后端')]}
+            bots={[]}
+            machines={[]}
+          />
+        </MemoryRouter>,
+      )
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = savedRect
+    }
+  })
+
+  it('re-measures when toggling 未读 even if the open row keeps the same index, and after WAAPI animations finish', async () => {
+    let top = 160
+    let finishAnim!: () => void
+    const finished = new Promise<void>((r) => {
+      finishAnim = r
+    })
+    const savedRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return { top: this.dataset.testid === 'group-item-g2' ? top : 0, height: 64 } as DOMRect
+    }
+    try {
+      render(
+        <MemoryRouter initialEntries={['/g/g2']}>
+          <Sidebar
+            groups={[{ ...group('g1', '前端'), unread: 1 }, group('g2', '后端')]}
+            bots={[]}
+            machines={[]}
+          />
+        </MemoryRouter>,
+      )
+      const active = screen.getByTestId('group-item-g2')
+      const scroll = active.closest('.sidebar__scroll') as HTMLElement
+      expect(scroll.style.getPropertyValue('--capsule-y')).toBe('160px')
+      // Simulate toggling 未读 while g2 stays at index 1 and a WAAPI list-glide animation runs.
+      top = 128
+      active.getAnimations = () => [{ finished } as unknown as Animation]
+      fireEvent.click(screen.getByTestId('unreads-item'))
+      expect(scroll.style.getPropertyValue('--capsule-y')).toBe('128px')
+      // Once WAAPI glide finishes, row settles at final 92px and capsule must re-measure.
+      top = 92
+      active.getAnimations = () => []
+      await act(async () => {
+        finishAnim()
+        await finished
+      })
+      expect(scroll.style.getPropertyValue('--capsule-y')).toBe('92px')
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = savedRect
+    }
+  })
 })
 
 describe('Sidebar unread filter', () => {

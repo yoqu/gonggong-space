@@ -673,7 +673,8 @@ export function Sidebar({
   const rows: NavRow[] = [...sections.flatMap(flat), ...(showDone ? done : []), ...shownSpaces]
   const at = rows.findIndex(isOpen)
   const stop = rows[at]?.id ?? rows[0]?.id
-  const scroll = useSelectionCapsule(pathname, at)
+  const layoutKey = `${onlyUnread ? 1 : 0}:${sections.map((s) => `${s.key}:${s.fold ? 1 : 0}:${s.rows.length}`).join(',')}:${showDone ? done.length : 0}`
+  const scroll = useSelectionCapsule(pathname, at, layoutKey)
   const anything = open.length || own.length || team.sections.length || terminals.length
   const dropProps = (key: string) => ({
     onDragOver: (e: DragEvent) => {
