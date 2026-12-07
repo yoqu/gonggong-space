@@ -208,4 +208,29 @@ describe('agent figures', () => {
     expect(container.querySelector('.ui-mascot__lamp')).toBeTruthy()
     expect(container.innerHTML).toContain('M7 3h3v13H7z')
   })
+
+  it('never combines CSS transform animations with an inline SVG transform attribute on the same element', () => {
+    const parser = new DOMParser()
+    const checkSvg = (svg: string) => {
+      const doc = parser.parseFromString(svg, 'image/svg+xml')
+      expect(doc.querySelector('parsererror')).toBeNull()
+      const css = doc.querySelector('style')?.textContent ?? ''
+      for (const el of doc.querySelectorAll('[transform][class]')) {
+        for (const cls of (el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean)) {
+          // A CSS rule animating `transform` on an element with an SVG `transform="..."` attribute overrides the
+          // attribute per CSS Transforms spec, throwing the character off-canvas (blank running avatar bug).
+          expect(css).not.toMatch(new RegExp(`\\.${cls}\\b[^}]*animation:`))
+        }
+      }
+    }
+    for (const k of [...BOT_AVATARS, ...AGENTS.map((a) => `agent-${a}` as const)]) {
+      checkSvg(decodeURIComponent(avatarSrc(k, true).slice('data:image/svg+xml,'.length)))
+    }
+    for (const k of [...PERSONAS, ...AGENTS.map((a) => `agent-${a}` as const)]) {
+      const c = roleCostume(k)
+      for (const a of MASCOT_SCENES) {
+        checkSvg(decodeURIComponent(c.scene(a, false).slice('data:image/svg+xml,'.length)))
+      }
+    }
+  })
 })

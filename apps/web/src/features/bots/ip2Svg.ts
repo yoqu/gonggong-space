@@ -763,9 +763,10 @@ function footSvg(cx: number, cy: number, rx: number, ry: number, w: number): str
   )
 }
 
-function avatarLiveCss(kind: FigureKind): string {
+function avatarLiveCss(kind: FigureKind, cx: number, cy: number): string {
   const { idle, tempo, elasticity } = LOOKS[kind].temperament
   const d = (s: number) => `${f(s * tempo)}s`
+  const origin = `${cx}px ${f(cy)}px`
   const sqX = f(1 + 0.032 * elasticity)
   const sqY = f(1 - 0.036 * elasticity)
   const stX = f(1 - 0.028 * elasticity)
@@ -774,20 +775,20 @@ function avatarLiveCss(kind: FigureKind): string {
   let charRule = ''
   if (idle === 'float') {
     charRule =
-      `.ip2-char{transform-origin:20px 36px;animation:ip2-flb ${d(2.4)} ease-in-out infinite}` +
+      `.ip2-char{transform-origin:${origin};animation:ip2-flb ${d(2.4)} ease-in-out infinite}` +
       `@keyframes ip2-flb{0%,100%{transform:translateY(-1.2px) rotate(-1.2deg)}50%{transform:translateY(-3px) rotate(1.2deg)}}` +
       `.ip2-shadow{transform-box:fill-box;transform-origin:center;animation:ip2-shf ${d(2.4)} ease-in-out infinite}` +
       `@keyframes ip2-shf{0%,100%{transform:scale(.82);opacity:.72}50%{transform:scale(.66);opacity:.48}}`
   } else if (idle === 'bounce') {
     charRule =
-      `.ip2-char{transform-origin:20px 36px;animation:ip2-bnc ${d(1.15)} cubic-bezier(.34,.12,.4,1) infinite}` +
+      `.ip2-char{transform-origin:${origin};animation:ip2-bnc ${d(1.15)} cubic-bezier(.34,.12,.4,1) infinite}` +
       `@keyframes ip2-bnc{0%,100%{transform:translateY(0) scale(${sqX},${sqY})}38%{transform:translateY(-2.4px) scale(${stX},${stY})}74%{transform:translateY(0) scale(${f(1 + 0.045 * elasticity)},${f(1 - 0.05 * elasticity)})}}` +
       `.ip2-shadow{transform-box:fill-box;transform-origin:center;animation:ip2-shb ${d(1.15)} ease-in-out infinite}` +
       `@keyframes ip2-shb{0%,100%{transform:scale(1.04);opacity:1}38%{transform:scale(.72);opacity:.55}}`
   } else if (idle === 'sway') {
     const deg = kind === 'hammock' ? 4.2 : 3.2
     charRule =
-      `.ip2-char{transform-origin:20px 36px;animation:ip2-swb ${d(2.5)} ease-in-out infinite}` +
+      `.ip2-char{transform-origin:${origin};animation:ip2-swb ${d(2.5)} ease-in-out infinite}` +
       `@keyframes ip2-swb{0%,100%{transform:rotate(0) scale(1,1)}25%{transform:rotate(-${deg}deg) translateY(-.5px) scale(${stX},${stY})}50%{transform:rotate(0) scale(${sqX},${sqY})}75%{transform:rotate(${deg}deg) translateY(-.5px) scale(${stX},${stY})}}` +
       (kind === 'compass'
         ? `.ip2-w-needle{transform-box:fill-box;transform-origin:center;animation:ip2-cnd ${d(2.5)} ease-in-out infinite}` +
@@ -795,19 +796,19 @@ function avatarLiveCss(kind: FigureKind): string {
         : '')
   } else if (idle === 'tick') {
     charRule =
-      `.ip2-char{transform-origin:20px 36px;animation:ip2-tkb ${d(1.5)} steps(2) infinite}` +
+      `.ip2-char{transform-origin:${origin};animation:ip2-tkb ${d(1.5)} steps(2) infinite}` +
       `@keyframes ip2-tkb{0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-.9px) rotate(1deg)}}`
   } else if (idle === 'scan') {
     charRule =
-      `.ip2-char{transform-origin:20px 36px;animation:ip2-scb ${d(2.8)} ease-in-out infinite}` +
+      `.ip2-char{transform-origin:${origin};animation:ip2-scb ${d(2.8)} ease-in-out infinite}` +
       `@keyframes ip2-scb{0%,18%,100%{transform:rotate(0) translateY(0)}32%,46%{transform:rotate(-3.2deg) translateY(-.6px)}66%,80%{transform:rotate(3.2deg) translateY(-.6px)}}`
   } else if (idle === 'nod') {
     charRule =
-      `.ip2-char{transform-origin:20px 36px;animation:ip2-ndb ${d(0.75)} ease-in-out infinite}` +
+      `.ip2-char{transform-origin:${origin};animation:ip2-ndb ${d(0.75)} ease-in-out infinite}` +
       `@keyframes ip2-ndb{0%,100%{transform:translateY(0) scale(1,1)}50%{transform:translateY(.9px) rotate(2.4deg) scale(1.03,.96)}}`
   } else {
     charRule =
-      `.ip2-char{transform-origin:20px 36px;animation:ip2-bob ${d(2.0)} ease-in-out infinite}` +
+      `.ip2-char{transform-origin:${origin};animation:ip2-bob ${d(2.0)} ease-in-out infinite}` +
       `@keyframes ip2-bob{0%,100%{transform:translateY(0) scale(${sqX},${sqY})}50%{transform:translateY(-1.4px) scale(${stX},${stY})}}`
   }
 
@@ -864,10 +865,10 @@ export function renderIp2AvatarSvg(kind: FigureKind, live = false): string {
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">` +
-    (live ? `<style>${avatarLiveCss(kind)}</style>` : '') +
+    (live ? `<style>${avatarLiveCss(kind, cx, cy)}</style>` : '') +
     `<defs><radialGradient id="g" cx="50%" cy="42%" r="65%"><stop offset="0" stop-color="${bgInner}"/><stop offset="1" stop-color="${bgOuter}"/></radialGradient>${defs}</defs>` +
     `<rect width="40" height="40" fill="url(#g)"/>${shadow}` +
-    `<g class="ip2-char" transform="translate(${cx} ${f(cy)})">${arms}${svg}${feet}${gloves}</g></svg>`
+    `<g class="ip2-char"><g transform="translate(${cx} ${f(cy)})">${arms}${svg}${feet}${gloves}</g></g></svg>`
   )
 }
 

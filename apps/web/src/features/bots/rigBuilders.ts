@@ -263,7 +263,7 @@ export function load(f: Persona, t: string, w = 28, opts: LoadOpts = {}): RigAct
       (opts.hover ? ARMS.out : '.r-la,.r-ra{display:none}') +
       (opts.hover ? A('.ld', '50%{transform:translateY(-1.8px)}', 1.4) : ''),
     held:
-      `<g class="ld" transform="translate(0 ${floatY})">` +
+      `<g class="ld">${floatY ? `<g transform="translate(0 ${floatY})">` : ''}` +
       (opts.hover
         ? ''
         : `<path d="M8.5 23.5Q1 11 ${lx} -4.5" fill="none" stroke="${armCol}" stroke-width="4.6" stroke-linecap="round"/>` +
@@ -271,7 +271,7 @@ export function load(f: Persona, t: string, w = 28, opts: LoadOpts = {}): RigAct
       `<rect x="${20 - w / 2}" y="-13" width="${w}" height="10.4" rx="2.6" fill="${bg}" stroke="${bd}" stroke-width="1.1"/>` +
       `${opts.inner || lbl(t, 20, -7.8, fg, fitSize(t) - 0.4)}` +
       (opts.hover ? '' : mittenSvg(lx, -5.2, 3.2, -1) + mittenSvg(rx, -5.2, 3.2, 1)) +
-      '</g>',
+      `${floatY ? '</g>' : ''}</g>`,
   }
 }
 
