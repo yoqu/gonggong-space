@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from 'react'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
-import { Button, IconButton, Textarea, useLeaving } from '../../ui'
+import { Button, IconButton, useLeaving } from '../../ui'
 import { Markdown } from '../chat/Markdown'
+import { uploadImage } from './actions'
 import type { PageDocBox } from './geometry'
+import { PageDocEditor } from './PageDocEditor'
 import { type PageRulesProps, PageRulesSection, useSavedText } from './pageRules'
 
 /** Every page's document (docs/<id>.md) of the shown version, read once per version. */
@@ -64,6 +66,7 @@ export function PageDocNode({
   zoom,
   onResize,
   onMove,
+  artifactId,
 }: {
   screenId: string
   title: string
@@ -89,6 +92,7 @@ export function PageDocNode({
   onResize: (size: { w: number; h: number }, done: boolean) => void
   /** Dragged by its header this far (canvas px) from where it started, as it goes; `done` on letting go. */
   onMove: (by: { dx: number; dy: number }, done: boolean) => void
+  artifactId?: string
 }) {
   const me = useSession((s) => s.user?.id ?? null)
   /** A note's 删除 asks once more, in place; a press anywhere else or Esc takes it back. */
@@ -168,20 +172,31 @@ export function PageDocNode({
       </header>
       <div className="art-pagedoc__body">
         {editing ? (
-          <Textarea
-            aria-label={t('页面文档')}
-            className="art-pagedoc__input"
+          <PageDocEditor
+            label={t('页面文档')}
             value={draft}
-            rows={16}
-            maxLength={100_000}
-            // biome-ignore lint/a11y/noAutofocus: opened on purpose to type the document
             autoFocus
-            placeholder={t('用 Markdown 写：页面目标、内容与模块、交互说明、异常与边界')}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={setDraft}
+            onUploadImage={
+              artifactId
+                ? async (file) => {
+                    const { uploadId } = await uploadImage(artifactId, file)
+                    const hash = (uploadId.split('.')[0] ?? '').slice(0, 32)
+                    return `/api/artifacts/${artifactId}/files/_blob/${hash}`
+                  }
+                : undefined
+            }
             onBlur={() => void done()}
           />
         ) : text.trim() ? (
-          <Markdown text={text} />
+          <Markdown
+            text={text}
+            doc={{
+              path: 'docs/page.md',
+              raw: (path) => (path.startsWith('api/') ? `/${path}` : path),
+              open: () => {},
+            }}
+          />
         ) : (
           <p className="art-pagedoc__empty">
             {t('还没有文档')}
@@ -398,6 +413,7 @@ export function usePageDocLayer(o: {
         onFocusNote={o.focus}
         rules={o.rulesOf(screenId)}
         zoom={o.zoom}
+        artifactId={o.artifactId}
         onResize={(size, done) => setBox(screenId, size, done)}
         onMove={(by, done) => {
           const at = moveFrom.current.get(screenId) ?? boxes[screenId] ?? {}

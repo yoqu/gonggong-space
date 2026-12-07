@@ -777,34 +777,14 @@ export const noEditReasonOf = (versionKey: string, readOnly: boolean, manifest: 
         ? t('单页产物不支持画布编辑')
         : undefined
 
-/** Pill shown at top-center of the canvas when filtered to a single page or folder. */
-export function PagePill({
-  id,
-  page,
-  manifest,
-  empty,
-  first,
-}: {
-  id: string
-  page: string | null
-  manifest?: GgArtifactManifest | null
-  empty?: boolean
-  first?: boolean
-}) {
+/** First-version and empty-page hints shown above the canvas. */
+export function PagePill({ empty, first }: { empty?: boolean; first?: boolean }) {
   // The first version's hint fades out as the screens come in.
   const firstHint = <Presence>{first ? <PageEmpty first /> : null}</Presence>
-  if (first || !page) return firstHint
-  const folder = manifest?.groups?.find((g) => g.id === page)
-  const title = folder?.title ?? manifest?.screens.find((s) => s.id === page)?.title ?? page
+  if (first) return firstHint
+  // A single-page canvas is intentionally quiet; the page rail remains the place to switch back to 全部页面.
   return (
     <>
-      <div className="art-page-pill" role="status" data-testid="art-page-pill">
-        <Icon name={folder ? 'folder' : 'smartphone'} size={13} />
-        <span>{t('正在查看「{name}」', { name: title })}</span>
-        <button type="button" className="art-page-pill__all" onClick={() => setArtifactPage(id, null)}>
-          {t('查看全部页面')}
-        </button>
-      </div>
       {empty ? <PageEmpty /> : null}
       {firstHint}
     </>

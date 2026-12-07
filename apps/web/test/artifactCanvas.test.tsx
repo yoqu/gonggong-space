@@ -391,6 +391,7 @@ describe('nodes', () => {
     setArtifactPage('a1', 'p1')
     render(<ArtifactTab tab={tab} tabKey="artifact:a1" active />)
     await screen.findByTitle('书籍详情')
+    expect(screen.queryByTestId('art-page-pill')).toBeNull()
     expect(screen.queryByTestId('art-node-home')).toBeNull()
     expect(screen.queryByTestId('art-node-@system')).toBeNull()
     expect(screen.queryByTestId('art-node-@prototype')).toBeNull()

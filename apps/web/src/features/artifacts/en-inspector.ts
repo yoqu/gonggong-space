@@ -86,6 +86,13 @@ export default {
   写文档: 'Write document',
   '页面文档 · {title}': 'Page doc · {title}',
   页面文档: 'Page doc',
+  文字层级: 'Text hierarchy',
+  正文: 'Body',
+  '标题#inspector': 'Heading',
+  小标题: 'Subheading',
+  引用: 'Quote',
+  插入图片: 'Insert image',
+  '写下页面目标、内容、交互和边界': 'Write the page goal, content, interactions and edge cases',
   旧版本上的: 'on an earlier version',
   '例如：库存为 0 时置灰并提示已售罄': 'e.g. greyed out with "sold out" when stock is 0',
   '在页面上点选这条规则挂的模块，或在上方提示条里选「挂到整页」':

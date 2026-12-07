@@ -843,6 +843,13 @@ fieldset.art-el {
   color: var(--label-tertiary);
   pointer-events: none;
 }
+.art-pagedoc__editor {
+  width: 100%;
+}
+.art-pagedoc__editor .art-rich__text {
+  min-height: 220px;
+  max-height: 320px;
+}
 .art-pagedoc__rule .art-rule__text {
   margin: 2px 0 0;
 }

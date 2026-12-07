@@ -1714,13 +1714,7 @@ export function Canvas({
             void upload([...e.dataTransfer.files])
           }}
         >
-          <PagePill
-            id={artifactId}
-            page={page}
-            manifest={manifest}
-            empty={!nodes.length}
-            first={!versionKey}
-          />
+          <PagePill empty={!nodes.length} first={!versionKey} />
           <ContextMenu items={contextItems} onSelect={command} className="art-ctx">
             {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: pointer panning and Esc clears selection */}
             <div

@@ -421,36 +421,3 @@ button.art-rail__name {
 .art-rail__row--below {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
-
-.art-page-pill {
-  position: absolute;
-  top: var(--space-12);
-  left: 50%;
-  z-index: 4;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-4) var(--space-10);
-  border: 1px solid var(--separator);
-  border-radius: var(--radius-capsule);
-  background: var(--glass-fill);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  color: var(--label);
-  font-size: var(--text-footnote-size);
-  white-space: nowrap;
-  animation: var(--fade-in) ui-fade-in;
-}
-.art-page-pill__all {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-}
-.art-page-pill__all:hover {
-  text-decoration: underline;
-}

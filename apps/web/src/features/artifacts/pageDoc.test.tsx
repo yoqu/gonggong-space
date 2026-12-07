@@ -31,12 +31,25 @@ it('keeps the typed page document when saving it fails', async () => {
   render(doc(onSave))
   fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
   const box = screen.getByRole('textbox', { name: '页面文档' })
-  fireEvent.change(box, { target: { value: '新写的一大段' } })
+  box.innerHTML = '<p>新写的一大段</p>'
+  fireEvent.input(box)
   fireEvent.blur(box)
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith('新写的一大段'))
-  expect(((await screen.findByRole('textbox', { name: '页面文档' })) as HTMLTextAreaElement).value).toBe(
-    '新写的一大段',
-  )
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith('<p>新写的一大段</p>'))
+  expect((await screen.findByRole('textbox', { name: '页面文档' })).textContent).toBe('新写的一大段')
+})
+
+it('edits page documents with a rich text toolbar instead of a markdown textarea', async () => {
+  const onSave = vi.fn(async () => true)
+  render(doc(onSave))
+  fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
+  expect(screen.getByRole('toolbar', { name: '文字格式' })).toBeTruthy()
+  const box = screen.getByRole('textbox', { name: '页面文档' })
+  expect(box.tagName).toBe('DIV')
+  expect(screen.getByRole('button', { name: '加粗' })).toBeTruthy()
+  box.innerHTML = '<h2>新的标题</h2><p><strong>重点</strong></p>'
+  fireEvent.input(box)
+  fireEvent.blur(box)
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith('<h2>新的标题</h2><p><strong>重点</strong></p>'))
 })
 
 it('keeps the edited page rules when saving them fails', async () => {

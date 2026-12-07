@@ -68,6 +68,10 @@ const artifact = (o: Partial<ArtifactDto> = {}): ArtifactDto => ({
   ...o,
 })
 const file = (path: string, hash = 'b') => ({ path, hash: hash.repeat(64), size: 10 })
+const typeInEditor = (element: HTMLElement, html: string) => {
+  element.innerHTML = html
+  fireEvent.input(element)
+}
 const detail = (n: number, files = [file('tokens.css'), file('screens/home.html')]) => ({
   ...version(n, { files, authorName: n === 1 ? '王磊' : '设计助手' }),
   manifest,
@@ -828,13 +832,13 @@ describe('mark (M)', () => {
     const left = (id: string) => Number.parseFloat(node(id).style.left)
     expect(left('pagedoc:home')).toBeGreaterThan(left('home'))
     const box = within(doc).getByRole('textbox', { name: '页面文档' })
-    fireEvent.change(box, { target: { value: '# 首页\n\n- 本周共读入口' } })
+    typeInEditor(box, '<h1>首页</h1><p>- 本周共读入口</p>')
     fireEvent.blur(box)
     await waitFor(() =>
       expect(bodies(calls, 'POST', '/artifacts/a1/edits')).toEqual([
         {
           baseVersionId: 'v2',
-          ops: [{ kind: 'file', path: 'docs/home.md', content: '# 首页\n\n- 本周共读入口' }],
+          ops: [{ kind: 'file', path: 'docs/home.md', content: '<h1>首页</h1><p>- 本周共读入口</p>' }],
         },
       ]),
     )

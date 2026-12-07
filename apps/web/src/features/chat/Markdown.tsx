@@ -283,6 +283,7 @@ const docSchema = {
     span: [
       ...(defaultSchema.attributes?.span ?? []),
       ['className', 'pn-mention', 'pn-mention--bot', 'pn-mention--me'],
+      'style',
     ],
     'file-ref': ['path', 'from', 'to'],
   },

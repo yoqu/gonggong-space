@@ -38,6 +38,11 @@ const deferred = () => {
   return { promise, resolve }
 }
 
+const typeInEditor = (element: HTMLElement, html: string) => {
+  element.innerHTML = html
+  fireEvent.input(element)
+}
+
 describe('页面文档: what was just written stays shown while it saves', () => {
   const doc = (o: Partial<Parameters<typeof PageDocNode>[0]> = {}) => (
     <PageDocNode
@@ -67,7 +72,7 @@ describe('页面文档: what was just written stays shown while it saves', () =>
     const onSave = vi.fn(() => save.promise)
     const { rerender } = render(doc({ onSave }))
     fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
-    fireEvent.change(screen.getByRole('textbox', { name: '页面文档' }), { target: { value: '新文档' } })
+    typeInEditor(screen.getByRole('textbox', { name: '页面文档' }), '新文档')
     fireEvent.click(screen.getByRole('button', { name: '完成' }))
     expect(onSave).toHaveBeenCalledWith('新文档')
     expect(screen.getByText('新文档')).toBeTruthy()
@@ -82,7 +87,7 @@ describe('页面文档: what was just written stays shown while it saves', () =>
   it('a first document does not flash 还没有文档 while it saves', () => {
     const save = deferred()
     render(doc({ md: '', start: true, onSave: () => save.promise }))
-    fireEvent.change(screen.getByRole('textbox', { name: '页面文档' }), { target: { value: '目标' } })
+    typeInEditor(screen.getByRole('textbox', { name: '页面文档' }), '目标')
     fireEvent.click(screen.getByRole('button', { name: '完成' }))
     expect(screen.getByText('目标')).toBeTruthy()
     expect(screen.queryByText(/还没有文档/)).toBeNull()
@@ -91,11 +96,9 @@ describe('页面文档: what was just written stays shown while it saves', () =>
   it('a failed save goes back to the typing', async () => {
     render(doc({ onSave: vi.fn(async () => false) }))
     fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
-    fireEvent.change(screen.getByRole('textbox', { name: '页面文档' }), { target: { value: '新文档' } })
+    typeInEditor(screen.getByRole('textbox', { name: '页面文档' }), '新文档')
     fireEvent.click(screen.getByRole('button', { name: '完成' }))
-    expect(((await screen.findByRole('textbox', { name: '页面文档' })) as HTMLTextAreaElement).value).toBe(
-      '新文档',
-    )
+    expect((await screen.findByRole('textbox', { name: '页面文档' })).textContent).toBe('新文档')
   })
 })
 
@@ -128,7 +131,7 @@ describe('页面文档: one save per edit; what shows is what editing starts fro
     render(doc({ onSave }))
     fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
     const box = screen.getByRole('textbox', { name: '页面文档' })
-    fireEvent.change(box, { target: { value: '新文档' } })
+    typeInEditor(box, '新文档')
     const finish = screen.getByRole('button', { name: '完成' })
     await act(async () => {
       fireEvent.blur(box)
@@ -141,10 +144,10 @@ describe('页面文档: one save per edit; what shows is what editing starts fro
     const onSave = vi.fn(async () => true)
     render(doc({ onSave }))
     fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
-    fireEvent.change(screen.getByRole('textbox', { name: '页面文档' }), { target: { value: '新文档' } })
+    typeInEditor(screen.getByRole('textbox', { name: '页面文档' }), '新文档')
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '完成' })))
     fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
-    expect((screen.getByRole('textbox', { name: '页面文档' }) as HTMLTextAreaElement).value).toBe('新文档')
+    expect(screen.getByRole('textbox', { name: '页面文档' }).textContent).toBe('新文档')
     // Unchanged: nothing to save again.
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '完成' })))
     expect(onSave).toHaveBeenCalledTimes(1)
@@ -154,11 +157,11 @@ describe('页面文档: one save per edit; what shows is what editing starts fro
     const save = deferred()
     render(doc({ onSave: () => save.promise }))
     fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
-    fireEvent.change(screen.getByRole('textbox', { name: '页面文档' }), { target: { value: '新文档' } })
+    typeInEditor(screen.getByRole('textbox', { name: '页面文档' }), '新文档')
     fireEvent.click(screen.getByRole('button', { name: '完成' }))
     await act(async () => save.resolve(false))
-    const box = screen.getByRole('textbox', { name: '页面文档' }) as HTMLTextAreaElement
-    fireEvent.change(box, { target: { value: '旧文档' } })
+    const box = screen.getByRole('textbox', { name: '页面文档' })
+    typeInEditor(box, '旧文档')
     fireEvent.blur(box)
     expect(screen.getByText('旧文档')).toBeTruthy()
   })
