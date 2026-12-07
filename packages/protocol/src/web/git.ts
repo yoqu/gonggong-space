@@ -480,6 +480,8 @@ export const CreateBotReq = z.object({
 })
 export const UpdateBotReq = z.object({
   name: z.string().min(1).max(40).optional(),
+  /** Bot owner only; resets sessions, group overrides, and unprovided model/effort/agentSettings. */
+  agentKind: AgentKind.optional(),
   avatar: BotRole.optional(),
   systemPrompt: z.string().max(4000).optional(),
   tier: Tier.optional(),

@@ -22,7 +22,13 @@ import type { Ctx } from '../../context.js'
 import { bots, groups, machines, runEvents, runs, users } from '../../db/schema.js'
 import { t } from '../../i18n/index.js'
 import { sysParams } from '../admin/params.js'
-import { buildPricingPlan, modelKeyExpr, resolvedModelExpr, type SqlPricingPlan } from './model-resolve.js'
+import {
+  buildPricingPlan,
+  modelKeyExpr,
+  resolvedModelExpr,
+  runAgentKindExpr,
+  type SqlPricingPlan,
+} from './model-resolve.js'
 import { matchModelPrice, toUnitPriceDto } from './pricing.js'
 import { getPricingStatus } from './pricing-sync.js'
 import {
@@ -77,8 +83,8 @@ const dimensionSql = (by: UsageBreakdownBy) => {
       }
     case 'agentKind':
       return {
-        key: sql<string>`${bots.agentKind}`,
-        name: sql<string | null>`${bots.agentKind}`,
+        key: sql<string>`${runAgentKindExpr}`,
+        name: sql<string | null>`${runAgentKindExpr}`,
         sublabel: NULL_TEXT,
       }
     case 'provider':

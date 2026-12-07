@@ -1,5 +1,4 @@
 import type {
-  AgentKind,
   UsageInsightsDto,
   UsageInsightsQuery,
   UsageSessionRowDto,
@@ -9,7 +8,7 @@ import { and, desc, eq, isNull, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { bots, groups, machines, messages, runEvents, runs, users } from '../../db/schema.js'
 import { sysParams } from '../admin/params.js'
-import { buildPricingPlan, resolvedModelExpr } from './model-resolve.js'
+import { buildPricingPlan, resolvedModelExpr, runAgentKindExpr } from './model-resolve.js'
 import {
   buildFilterWhere,
   durationMsExpr,
@@ -63,7 +62,7 @@ export async function getInsights(
         groupKind: sql<'group' | 'dm'>`${groups.kind}`,
         botId: bots.id,
         botName: bots.name,
-        agentKind: sql<AgentKind>`${bots.agentKind}`,
+        agentKind: runAgentKindExpr,
         userId: sql<string>`(array_agg(${users.id}::text order by ${runAtExpr} desc))[1]`,
         userName: sql<string>`(array_agg(${users.name} order by ${runAtExpr} desc))[1]`,
         model: sql<
@@ -86,7 +85,7 @@ export async function getInsights(
       .innerJoin(users, eq(users.id, runs.originUserId))
       .innerJoin(groups, eq(groups.id, runs.groupId))
       .where(where)
-      .groupBy(sessionKeyExpr, groups.id, groups.name, groups.kind, bots.id, bots.name, bots.agentKind),
+      .groupBy(sessionKeyExpr, groups.id, groups.name, groups.kind, bots.id, bots.name, runAgentKindExpr),
 
     ctx.db
       .select({

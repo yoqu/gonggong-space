@@ -354,6 +354,21 @@ fn session_pin_survives_default_changes() {
 }
 
 #[test]
+fn incompatible_bot_override_falls_back_to_machine_default_after_agent_switch() {
+    let mut store = Store::default();
+    let claude_only = kimi(&mut store);
+    store.use_bot("b", Claude, &claude_only).unwrap();
+    store.pin("s-claude", Claude, "g", "b", &store.effective(Claude, "b").unwrap());
+    // Switching the bot to Gemini (which `claude_only` does not serve) must fall back instead of erroring.
+    assert_eq!(store.effective(Gemini, "b").unwrap(), Selection::Official(Default::default()));
+    // A session pinned to Claude must not be resumed under Gemini.
+    assert_eq!(
+        store.resolve_run(Gemini, "b", Some("s-claude")).unwrap(),
+        RunPlan::New { selection: Selection::Official(Default::default()), provider_removed: false }
+    );
+}
+
+#[test]
 fn removing_a_pinned_provider_or_its_endpoint_starts_a_new_session() {
     let mut store = Store::default();
     let a = kimi(&mut store);

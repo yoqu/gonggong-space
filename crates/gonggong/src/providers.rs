@@ -834,18 +834,21 @@ impl Store {
         self.select(agent, self.machine.get(&agent).map_or(OFFICIAL, |d| d.provider.as_str()))
     }
 
-    /// Bot override, else the machine default, else official.
+    /// Bot override (if it serves `agent`), else the machine default, else official.
     pub fn effective(&self, agent: AgentKind, bot_id: &str) -> Result<Selection> {
-        match self.bots.get(bot_id) {
-            Some(key) => self.select(agent, key),
-            None => self.machine_default(agent),
+        if let Some(key) = self.bots.get(bot_id)
+            && let Ok(selection) = self.select(agent, key)
+        {
+            return Ok(selection);
         }
+        self.machine_default(agent)
     }
 
     /// The machine default's model, for a bot that inherits the machine default and runs on it (`selection`: the
     /// run's provider id or [`OFFICIAL`]); the server's model (message, group, bot) comes first.
     pub fn inherited_model(&self, agent: AgentKind, bot_id: &str, selection: &str) -> Option<String> {
-        let d = self.machine.get(&agent).filter(|d| d.provider == selection && !self.bots.contains_key(bot_id))?;
+        let overridden = self.bots.get(bot_id).is_some_and(|key| self.select(agent, key).is_ok());
+        let d = self.machine.get(&agent).filter(|d| d.provider == selection && !overridden)?;
         d.model.clone()
     }
 
@@ -854,10 +857,15 @@ impl Store {
         let Some(session) = resume else {
             return Ok(RunPlan::New { selection: self.effective(agent, bot_id)?, provider_removed: false });
         };
-        Ok(match self.sessions.get(session).map(|pin| pin.provider.as_str()) {
+        Ok(match self.sessions.get(session) {
+            // A session pinned to another agent (before an agent switch) cannot be resumed here.
+            Some(pin) if pin.agent != agent => {
+                RunPlan::New { selection: self.effective(agent, bot_id)?, provider_removed: false }
+            }
             // Sessions started before providers existed ran on the official login.
-            None | Some(OFFICIAL) => RunPlan::Resume(Selection::Official(self.official(agent))),
-            Some(id) => match self.get(id).and_then(|p| Selection::of(p, agent)) {
+            None => RunPlan::Resume(Selection::Official(self.official(agent))),
+            Some(pin) if pin.provider == OFFICIAL => RunPlan::Resume(Selection::Official(self.official(agent))),
+            Some(pin) => match self.get(&pin.provider).and_then(|p| Selection::of(p, agent)) {
                 Some(selection) => RunPlan::Resume(selection),
                 None => RunPlan::New { selection: self.effective(agent, bot_id)?, provider_removed: true },
             },

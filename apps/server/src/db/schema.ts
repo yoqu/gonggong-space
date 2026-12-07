@@ -836,6 +836,8 @@ export const runs = pgTable(
     botId: uuid('bot_id')
       .notNull()
       .references(() => bots.id),
+    /** Snapshot of bots.agent_kind when the run executed; null on legacy rows before it (falls back to bots.agent_kind). */
+    agentKind: text('agent_kind'),
     triggerMessageId: uuid('trigger_message_id')
       .notNull()
       .references(() => messages.id),

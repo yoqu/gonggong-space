@@ -96,6 +96,12 @@ export default {
   '{name} 已保存 · 运行中的任务立即生效': '{name} saved · Applies to running tasks immediately',
   '{name} 已保存 · 权限改动立即生效，其余稍后生效': '{name} saved · Access changes apply now; the rest later',
   '{name} 已保存 · 下一轮运行起生效': '{name} saved · Applies from the next run',
+  '{name} 已保存 · 下一轮运行起切换为 {agent}': '{name} saved · Switches to {agent} from the next run',
+  '只有 Bot 主人能修改 Agent': 'Only the Bot owner can change the Agent',
+  '切换为 {agent}？': 'Switch to {agent}?',
+  '切换后将重置该 Bot 在所有群和话题中的当前会话及模型设置；正在运行的任务会继续完成，下一轮起使用新 Agent。':
+    "Switching resets this Bot's active sessions and model overrides across all groups and threads. Any running task finishes on the current Agent; the next run uses the new one.",
+  确认切换: 'Switch',
   '{name} 已保存': '{name} saved',
   本次请求适用: 'Applies to this request',
   本次请求发起时仍可触发: 'Could still trigger it when this request was made',
