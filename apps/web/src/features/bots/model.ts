@@ -115,6 +115,7 @@ export type BotPatch = Partial<
   Pick<
     BotDto,
     | 'name'
+    | 'agentKind'
     | 'systemPrompt'
     | 'tier'
     | 'triggerScope'

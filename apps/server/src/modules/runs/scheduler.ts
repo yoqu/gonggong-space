@@ -187,6 +187,7 @@ export async function schedule(ctx: Ctx, botId: string) {
           .set({
             status: 'running',
             step: '',
+            agentKind: bot.agentKind,
             startedAt: ctx.now(),
             // A requeued turn's waiting reason is over.
             sync: null,

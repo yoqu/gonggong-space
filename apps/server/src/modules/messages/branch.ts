@@ -55,6 +55,8 @@ export async function branchMessage(ctx: Ctx, me: { id: string; name: string }, 
       ),
     )
   if (!row) return fail('not_found', '该 Bot 不在群内')
+  if (run.agentKind && run.agentKind !== row.agentKind)
+    return fail('conflict', '{bot} 已切换 Agent，该回复的旧会话无法分支', { bot: row.name })
   // Only the owner: a fork of a shared bot would expose its session history to the sharee.
   if (row.ownerId !== me.id) return fail('forbidden', '只能分支你自己的 Bot 的回复')
   const machineId = onlineMachine(ctx, row.machineId)

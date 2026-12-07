@@ -366,6 +366,7 @@ async function onContinue(ctx: Ctx, machineId: string, msg: Extract<DaemonMsg, {
     .values({
       groupId: run.groupId,
       botId: run.botId,
+      agentKind: run.agentKind,
       triggerMessageId: run.triggerMessageId,
       triggerUserId: run.triggerUserId,
       originUserId: run.originUserId,
@@ -402,7 +403,10 @@ async function onSessionConfig(
       .from(bots)
       .where(eq(bots.id, run.botId))
     if (bot) {
-      const catalog = await botCatalog(ctx.db, bot)
+      const catalog = await botCatalog(ctx.db, {
+        agentKind: run.agentKind ?? bot.agentKind,
+        machineId: bot.machineId,
+      })
       model = normalizeConcreteModel(catalog?.current)
     }
   }
@@ -483,8 +487,8 @@ async function terminate(ctx: Ctx, owned: RunRow, done: RunDone) {
         .select({ agentKind: bots.agentKind })
         .from(bots)
         .where(eq(bots.id, owned.botId))
-      const kind = bot?.agentKind as AgentKind | undefined
-      const agent = (kind && AGENT_META[kind]?.name) ?? bot?.agentKind ?? 'Agent'
+      const kind = (owned.agentKind ?? bot?.agentKind) as AgentKind | undefined
+      const agent = (kind && AGENT_META[kind]?.name) ?? kind ?? 'Agent'
       failedStep = runStep('运行出错：{agent} 尚未登录或登录已过期', { agent })
     } else {
       failedStep = runStep('运行出错：{error}', {
@@ -515,14 +519,20 @@ async function terminate(ctx: Ctx, owned: RunRow, done: RunDone) {
       .returning(unpatched)
     if (!run) return null
     // A scheduled turn's session is its own (see buildRunStart): the group keeps resuming its conversation.
-    const [trigger] = done.sessionId
-      ? await tx
-          .select({ meta: messages.meta, threadRootId: messages.threadRootId })
-          .from(messages)
-          .where(eq(messages.id, run.triggerMessageId))
+    // A run from before an agent switch must not write its old-framework sessionId back to the conversation.
+    const [currentBot] = done.sessionId
+      ? await tx.select({ agentKind: bots.agentKind }).from(bots).where(eq(bots.id, run.botId))
       : []
+    const sameAgent = !run.agentKind || !currentBot || currentBot.agentKind === run.agentKind
+    const [trigger] =
+      done.sessionId && sameAgent
+        ? await tx
+            .select({ meta: messages.meta, threadRootId: messages.threadRootId })
+            .from(messages)
+            .where(eq(messages.id, run.triggerMessageId))
+        : []
     const triggerMeta = trigger?.meta as MessageMeta | undefined
-    const sessionId = triggerMeta?.scheduleOf || triggerMeta?.webhookOf ? null : done.sessionId
+    const sessionId = !sameAgent || triggerMeta?.scheduleOf || triggerMeta?.webhookOf ? null : done.sessionId
     // Asked in a thread: the session is the thread's (plan 话题).
     const thread = sessionId ? trigger?.threadRootId : null
     if (thread && sessionId)

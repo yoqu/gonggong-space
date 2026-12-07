@@ -1687,11 +1687,12 @@ async fn connect(
                 user_home: &engine.config.user_home,
                 watch: None,
             };
-            let secrets = env_digest(&first.req.start.env);
-            // The CLI shims are on the process PATH too.
-            let hidden = (first.req.start.hidden_tools.clone(), first.req.start.cli_profiles.clone());
-            let tier = first.req.start.bot.tier;
-            let cwd = first.req.cwd.clone();
+            let (secrets, hidden, (agent_kind, tier), cwd) = (
+                env_digest(&first.req.start.env),
+                (first.req.start.hidden_tools.clone(), first.req.start.cli_profiles.clone()),
+                (first.req.start.bot.agent_kind, first.req.start.bot.tier),
+                first.req.cwd.clone(),
+            );
             let mut turn = first;
             loop {
                 let bot = &turn.req.start.bot;
@@ -1699,23 +1700,19 @@ async fn connect(
                     mode_for(bot.agent_kind, Tier::ReadOnly).is_some() && mode_for(bot.agent_kind, bot.tier).is_some();
                 match engine.workspaces.occupy(&turn.req, shared, guardable).await {
                     Some(dir) => {
-                        conv.skills = turn.skills.clone();
-                        conv.plugins = turn.plugins.clone();
-                        conv.launch = turn.launch.clone();
-                        conv.official = turn.official;
+                        (conv.skills, conv.plugins, conv.launch, conv.official) =
+                            (turn.skills.clone(), turn.plugins.clone(), turn.launch.clone(), turn.official);
                         conv.turn(turn.req, turn.removed, resume, dir.guarded.then(|| dir.gate())).await?;
                     }
                     None => shared.finish(Err(String::new()), resume.as_ref(), None, None),
                 }
                 turn = loop {
                     match tokio::time::timeout(engine.config.idle, rx.recv()).await {
-                        Ok(Some(next)) => match plan(engine, shared, next).await {
-                            Some(turn) => match ready(engine, shared, turn).await {
-                                Some(turn) => break turn,
-                                None => continue,
-                            },
-                            None => continue,
-                        },
+                        Ok(Some(next)) => {
+                            let Some(turn) = plan(engine, shared, next).await else { continue };
+                            let Some(turn) = ready(engine, shared, turn).await else { continue };
+                            break turn;
+                        }
                         // Kept while the agent may still go on by itself.
                         Err(_) if shared.holds_adapter() => continue,
                         Ok(None) | Err(_) => return Ok(None),
@@ -1724,7 +1721,9 @@ async fn connect(
                 // Claude only sees the plugins' skill lists and its settings as they were when the process started;
                 // secrets are its process env, and agents list the gonggong tools once per process. A live session
                 // stays in the directory it was opened in, which may have been moved meanwhile (`layout`).
-                if turn.selection != conv.selection
+                let switched = turn.req.start.bot.agent_kind != agent_kind;
+                if switched
+                    || turn.selection != conv.selection
                     || turn.req.cwd != cwd
                     || turn.launch != conv.launch
                     || turn.skills.names != conv.skills.names
@@ -1735,6 +1734,7 @@ async fn connect(
                     || (crate::adapters::get(turn.req.start.bot.agent_kind).is_some_and(|a| a.restarts_on_tier())
                         && turn.req.start.bot.tier != tier)
                 {
+                    switched.then(|| *resume = None);
                     return Ok(Some(turn));
                 }
             }

@@ -1,5 +1,7 @@
 import {
+  AGENT_KINDS,
   AGENT_META,
+  type AgentKind,
   type BotAccess,
   type BotDto,
   INHERIT_PROVIDER,
@@ -22,11 +24,13 @@ import { fmtTokens } from '../../lib/format'
 import {
   AgentIcon,
   Alert,
+  AlertDialog,
   Avatar,
   AvatarEditor,
   Button,
   Form,
   FormRow,
+  PopUpButton,
   Presence,
   Stepper,
   TabView,
@@ -57,7 +61,9 @@ import {
   agentUnavailableText,
   type BotPatch,
   botsApi,
+  clientRuns,
   confirmBot,
+  reportedAgent,
 } from './model'
 import './bots.css'
 
@@ -182,6 +188,11 @@ function saveToastMessage(
   workspaceChanged: boolean,
   providerChanged: boolean,
 ) {
+  if (patch.agentKind)
+    return t('{name} 已保存 · 下一轮运行起切换为 {agent}', {
+      name: botName,
+      agent: AGENT_META[patch.agentKind].name,
+    })
   const hasLive = 'tier' in patch || 'access' in patch
   // 审批方式 is one control: aiReview moving along with tier is that same switch, not a separate rule.
   const hasNextRun =
@@ -259,6 +270,7 @@ export function BotDetail({
   const [tab, setTab] = useState<string>(initialTab)
   useEffect(() => setTab(initialTab), [initialTab])
   const [name, setName] = useState(bot.name)
+  const [agent, setAgent] = useState<AgentKind>(bot.agentKind)
   const [avatar, setAvatar] = useState(botRole(bot))
   const [prompt, setPrompt] = useState(bot.systemPrompt)
   const [workspace, setWorkspace] = useState(bot.defaultWorkspace)
@@ -278,34 +290,60 @@ export function BotDetail({
   const [gitEmail, setGitEmail] = useState(bot.gitEmail ?? '')
   const [overrides, setOverrides] = useState(bot.agentSettings)
   const [saving, setSaving] = useState(false)
+  const [confirmSwitch, setConfirmSwitch] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
+  const agentChanged = agent !== bot.agentKind
   const machine = useWorkspace((s) => s.machines.find((m) => m.id === bot.machineId))
   const reason = providerBlocked(me.id, bot.ownerId, machine)
   const [view, setView] = useMachineProviders(bot.machineId, !!reason)
   const savedProvider = view?.bots[bot.id] ?? INHERIT_PROVIDER
-  const picked = provider !== null && provider !== savedProvider ? provider : null
-  const effective =
-    view && !reason ? effectiveProvider(view, bot.agentKind, bot.id).provider : OFFICIAL_PROVIDER
+  const activeProvider = agentChanged ? (provider ?? INHERIT_PROVIDER) : (provider ?? savedProvider)
+  const picked = agentChanged
+    ? activeProvider
+    : provider !== null && provider !== savedProvider
+      ? provider
+      : null
+  const effective = view && !reason ? effectiveProvider(view, agent, bot.id).provider : OFFICIAL_PROVIDER
   const live = useBotCatalog(bot.id, effective)
   const pickedCatalog = useProviderCatalog(
     bot.machineId,
-    bot.agentKind,
-    picked && view ? choiceProvider(view, bot.agentKind, picked) : null,
+    agent,
+    picked && view && !reason ? choiceProvider(view, agent, picked) : null,
   )
-  const catalog = picked ? pickedCatalog : (live?.catalog ?? bot.catalog)
+  const catalog = agentChanged
+    ? (pickedCatalog ?? (machine ? reportedAgent(machine, agent)?.catalog : null) ?? null)
+    : picked
+      ? pickedCatalog
+      : (live?.catalog ?? bot.catalog)
   // Only on the owner's own machine: it alone sees the machine, and a picked provider declares its own models.
   const refresh =
-    !picked && machine?.online && machine.features.includes('reprobe') ? live?.refresh : undefined
+    !picked && !agentChanged && machine?.online && machine.features.includes('reprobe')
+      ? live?.refresh
+      : undefined
   // The owner on their own machine sets provider, model and level in one go (PUT /bots/:id/provider).
   const together = !reason && !!view
-  const modelChanged = config.model !== bot.model
-  const effortChanged = config.effort !== bot.effort
+  const modelChanged = agentChanged ? config.model !== null : config.model !== bot.model
+  const effortChanged = agentChanged ? config.effort !== null : config.effort !== bot.effort
+
+  const onAgentChange = (next: AgentKind) => {
+    setAgent(next)
+    if (next === bot.agentKind) {
+      setProvider(null)
+      setConfig({ model: bot.model, effort: bot.effort })
+      setOverrides(bot.agentSettings)
+    } else {
+      setProvider(INHERIT_PROVIDER)
+      setConfig({ model: null, effort: null })
+      setOverrides({})
+    }
+  }
 
   const scoped = audiencePatch(audience, bot.access, !!demo)
   // Unchanged values are left out: one the catalog no longer lists would be refused.
   const patch: BotPatch = {
     ...(name.trim() !== bot.name && { name: name.trim() }),
+    ...(owner && agentChanged && { agentKind: agent }),
     ...(avatar !== botRole(bot) && { avatar }),
     ...(prompt !== bot.systemPrompt && { systemPrompt: prompt }),
     ...(tier !== bot.tier && { tier }),
@@ -321,16 +359,24 @@ export function BotDetail({
     ...(owner && (gitName.trim() || null) !== bot.gitName && { gitName: gitName.trim() || null }),
     ...(owner && (gitEmail.trim() || null) !== bot.gitEmail && { gitEmail: gitEmail.trim() || null }),
     ...(owner &&
-      !sameMap(cleanOverrides(overrides), bot.agentSettings) && { agentSettings: cleanOverrides(overrides) }),
+      (agentChanged
+        ? Object.keys(cleanOverrides(overrides)).length > 0
+        : !sameMap(cleanOverrides(overrides), bot.agentSettings)) && {
+        agentSettings: cleanOverrides(overrides),
+      }),
   }
-  const providerDirty = together && (picked !== null || modelChanged || effortChanged)
+  const providerDirty =
+    together &&
+    (agentChanged
+      ? activeProvider !== savedProvider || modelChanged || effortChanged
+      : picked !== null || modelChanged || effortChanged)
   const dirty = Object.keys(patch).length > 0 || workspace !== bot.defaultWorkspace || providerDirty
   useEffect(() => {
     onDirtyChange?.(canEdit && dirty)
   }, [canEdit, dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
-  const commit = async (providerSwitched = false) => {
+  const commit = async (providerSwitched = false, syncProviderAfter = false) => {
     setSaving(true)
     let changed = false
     const workspaceChanged = workspace !== bot.defaultWorkspace
@@ -340,6 +386,16 @@ export function BotDetail({
         changed = true
         if (hasPermissionChange(patch)) graduateApprovalGuide(me.id)
       }
+      if (syncProviderAfter && view) {
+        const body = {
+          choice: activeProvider,
+          ...(modelChanged && { model: config.model }),
+          ...(effortChanged && { effort: config.effort }),
+        }
+        setView(await api.put<ProviderStoreView>(`/bots/${bot.id}/provider`, body))
+        setProvider(null)
+        changed = true
+      }
       if (workspaceChanged) {
         await botsApi.setDefaultWorkspace(bot.id, workspace)
         changed = true
@@ -347,7 +403,12 @@ export function BotDetail({
       changed = true
       toast({
         type: 'success',
-        message: saveToastMessage(name.trim(), patch, workspaceChanged, providerSwitched),
+        message: saveToastMessage(
+          name.trim(),
+          patch,
+          workspaceChanged,
+          providerSwitched || syncProviderAfter,
+        ),
       })
     } catch (e) {
       toastError(e)
@@ -374,10 +435,17 @@ export function BotDetail({
     }
     await commit(true)
   })
-  const save = () =>
-    providerDirty && view
-      ? switcher.request({ agent: bot.agentKind, choice: picked ?? savedProvider, botId: bot.id }, view)
-      : void commit(false)
+  const save = () => {
+    if (agentChanged) {
+      setConfirmSwitch(true)
+      return
+    }
+    if (providerDirty && view) {
+      switcher.request({ agent: bot.agentKind, choice: picked ?? savedProvider, botId: bot.id }, view)
+      return
+    }
+    void commit(false)
+  }
 
   const basic = (
     <Form>
@@ -404,7 +472,7 @@ export function BotDetail({
                 name={bot.name}
                 shape="square"
                 size={40}
-                src={bot.avatarUrl ?? avatarSrc(roleFace(avatar, bot.agentKind))}
+                src={bot.avatarUrl ?? avatarSrc(roleFace(avatar, agent))}
               />
             }
             onUpload={async (image) => {
@@ -419,8 +487,8 @@ export function BotDetail({
         </FormRow>
       ) : null}
       {canEdit ? (
-        <FormRow label={t('角色')} align="top" hint={roleHint(avatar, bot.agentKind)}>
-          <RolePicker value={avatar} agent={bot.agentKind} onChange={setAvatar} />
+        <FormRow label={t('角色')} align="top" hint={roleHint(avatar, agent)}>
+          <RolePicker value={avatar} agent={agent} onChange={setAvatar} />
         </FormRow>
       ) : null}
       <FormRow
@@ -447,16 +515,55 @@ export function BotDetail({
           <MachineLink id={bot.machineId} name={bot.machineName} />
         </span>
       </FormRow>
-      <FormRow label="Agent">
-        <span className="bots-detail__mono">{agentCliVersion(bot)}</span>
+      <FormRow label="Agent" hint={!owner && canEdit ? t('只有 Bot 主人能修改 Agent') : undefined}>
+        {owner ? (
+          <PopUpButton<AgentKind>
+            aria-label="Agent"
+            value={agent}
+            options={AGENT_KINDS.filter(
+              (k) => k === bot.agentKind || clientRuns(machine, k) || machine?.online,
+            ).map((k) => {
+              const outdated = k !== bot.agentKind && !clientRuns(machine, k)
+              const v = machine && reportedAgent(machine, k)
+              const unknown = !!machine && agentsUndetected(machine)
+              const status = outdated
+                ? t('客户端需升级')
+                : !machine
+                  ? ''
+                  : v
+                    ? (v.version ?? t('已安装'))
+                    : unknown
+                      ? t('待检测')
+                      : t('未安装')
+              return {
+                value: k,
+                disabled: outdated,
+                label: (
+                  <span className="newbot__machine">
+                    <AgentIcon kind={k} size={16} className="newbot__agent-face" />
+                    {AGENT_META[k].name}
+                    {status ? (
+                      <span className={outdated || (!v && !unknown) ? 'newbot__missing' : 'newbot__muted'}>
+                        {status}
+                      </span>
+                    ) : null}
+                  </span>
+                ),
+              }
+            })}
+            onChange={onAgentChange}
+          />
+        ) : (
+          <span className="bots-detail__mono">{agentCliVersion(bot)}</span>
+        )}
       </FormRow>
       {bot.machineId ? (
         <ProviderModelFields
           reason={reason}
           view={view}
           machine={machine}
-          agent={bot.agentKind}
-          value={{ provider: provider ?? savedProvider, config }}
+          agent={agent}
+          value={{ provider: activeProvider, config }}
           catalog={catalog}
           disabled={!canEdit}
           refresh={refresh}
@@ -475,9 +582,9 @@ export function BotDetail({
         />
       )}
       <BotAgentSettingRows
-        agent={bot.agentKind}
+        agent={agent}
         value={overrides}
-        machine={view && !reason ? (view.agentSettings[bot.agentKind]?.values ?? {}) : undefined}
+        machine={view && !reason ? (view.agentSettings[agent]?.values ?? {}) : undefined}
         outdated={!!machine?.online && !machine.features.includes('agentSettings')}
         editable={owner}
         onChange={setOverrides}
@@ -721,6 +828,33 @@ export function BotDetail({
         </div>
       ) : null}
       {switcher.dialog}
+      <AlertDialog
+        open={confirmSwitch}
+        title={t('切换为 {agent}？', { agent: AGENT_META[agent].name })}
+        message={t(
+          '切换后将重置该 Bot 在所有群和话题中的当前会话及模型设置；正在运行的任务会继续完成，下一轮起使用新 Agent。',
+        )}
+        onClose={() => {
+          if (!saving) setConfirmSwitch(false)
+        }}
+        actions={[
+          {
+            label: t('取消'),
+            disabled: saving,
+            onClick: () => setConfirmSwitch(false),
+          },
+          {
+            label: t('确认切换'),
+            variant: 'primary',
+            disabled: saving,
+            loading: saving,
+            onClick: () => {
+              setConfirmSwitch(false)
+              void commit(false, providerDirty)
+            },
+          },
+        ]}
+      />
       <Presence>
         {deleting ? (
           <DeleteBotDialog

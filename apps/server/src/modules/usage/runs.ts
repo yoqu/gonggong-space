@@ -1,5 +1,4 @@
 import type {
-  AgentKind,
   RunStatus,
   UsageRunItemDto,
   UsageRunsDto,
@@ -14,6 +13,7 @@ import {
   modelSourceExpr,
   pairKey,
   resolvedModelExpr,
+  runAgentKindExpr,
   type SqlPricingPlan,
 } from './model-resolve.js'
 import { toUnitPriceDto } from './pricing.js'
@@ -94,7 +94,7 @@ export async function selectRunItems(
       groupKind: sql<'group' | 'dm'>`${groups.kind}`,
       botId: bots.id,
       botName: bots.name,
-      agentKind: sql<AgentKind>`${bots.agentKind}`,
+      agentKind: runAgentKindExpr,
       userId: users.id,
       userName: users.name,
       model: resolvedModelExpr,

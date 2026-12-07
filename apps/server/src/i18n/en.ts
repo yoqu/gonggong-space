@@ -367,6 +367,11 @@ export const en = {
   '选中的电脑不属于 Bot 主人或已解绑': "The selected computer doesn't belong to the Bot owner or was unbound",
   '审批方式只有 Bot 主人能修改': "Only the Bot's owner can change how it asks for approval",
   'Git 提交身份只有 Bot 主人能修改': "Only the Bot's owner can change its Git commit identity",
+  'Agent 类型只有 Bot 主人能修改': "Only the Bot's owner can change its Agent",
+  '请先升级该机器的共工客户端以支持 {agent}':
+    "Upgrade this computer's Gonggong client first to support {agent}",
+  '{bot} 已切换 Agent，该回复的旧会话无法分支':
+    '{bot} switched Agent; the old session of this reply cannot be branched',
   'Agent 设置只有 Bot 主人能修改': "Only the Bot's owner can change its Agent settings",
   'Bot 不能覆盖 Agent 设置「{id}」': 'A Bot cannot override the Agent setting "{id}"',
   'Agent 设置「{id}」的取值无效': 'Invalid value for the Agent setting "{id}"',

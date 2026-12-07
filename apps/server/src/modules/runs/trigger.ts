@@ -60,6 +60,7 @@ async function createRuns(ctx: Ctx, t: Trigger) {
   const targets = await ctx.db
     .select({
       id: bots.id,
+      agentKind: bots.agentKind,
       binding: bots.binding,
       machineId: bots.machineId,
       ownerId: bots.ownerId,
@@ -115,6 +116,7 @@ async function createRuns(ctx: Ctx, t: Trigger) {
         .values({
           groupId: t.groupId,
           botId: bot.id,
+          agentKind: bot.agentKind,
           triggerMessageId: t.messageId,
           triggerUserId: t.triggerUserId,
           originUserId: t.originUserId,

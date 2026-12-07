@@ -1,4 +1,9 @@
-import { USAGE_DEFAULT_SENTINEL, type UsageCostSource, type UsageModelSource } from '@gonggong/protocol'
+import {
+  type AgentKind,
+  USAGE_DEFAULT_SENTINEL,
+  type UsageCostSource,
+  type UsageModelSource,
+} from '@gonggong/protocol'
 import { eq, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { bots, groups, machines, runs, users } from '../../db/schema.js'
@@ -14,11 +19,14 @@ export function normalizeConcreteModel(raw: string | null | undefined): string |
   return trimmed
 }
 
-/** Machine catalog current default model for the bot's agentKind. */
+/** Snapshot of the bot's agent kind when the run executed; falls back to bots.agent_kind for legacy rows. */
+export const runAgentKindExpr = sql<AgentKind>`coalesce(${runs.agentKind}, ${bots.agentKind})`
+
+/** Machine catalog current default model for the run's agentKind. */
 export const machineCatalogModelExpr = sql<string | null>`(
   select nullif(nullif(nullif(elem->'catalog'->>'current', ''), 'default'), '<synthetic>')
   from jsonb_array_elements(coalesce(${machines.agents}, '[]'::jsonb)) as elem
-  where elem->>'kind' = ${bots.agentKind}
+  where elem->>'kind' = ${runAgentKindExpr}
   limit 1
 )`
 
@@ -39,7 +47,7 @@ end`
 /** Model grouping key: concrete model id, or `__default__:<agentKind>` when genuinely unknown. */
 export const modelKeyExpr = sql<string>`coalesce(
   ${resolvedModelExpr},
-  ${DEFAULT_PREFIX_SQL} || ${bots.agentKind}
+  ${DEFAULT_PREFIX_SQL} || ${runAgentKindExpr}
 )`
 
 /** Cache read tokens: the run end copies the last usage event's breakdown onto `runs.usage` when the agent omits it. */

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import {
+  AGENT_META,
   type AgentKind,
   type BotOwnerDto,
   type BotPlaceDto,
   type BotRecentDto,
   BotSharesReq,
   CreateBotReq,
+  clientRunsAgent,
   type DaemonBotDto,
   effortName,
   fitEffort,
@@ -30,6 +32,7 @@ import {
   runs,
   teamMembers,
   teams,
+  threadSessions,
   users,
 } from '../../db/schema.js'
 import { audit } from '../../lib/audit.js'
@@ -47,7 +50,7 @@ import { stepI18nOf } from '../runs/step.js'
 import { stopRuns } from '../runs/stop.js'
 import { leaveBots } from '../sync/switch.js'
 import { currentTeam, requireTeam } from '../teams/service.js'
-import { splitExtras, updateBotState } from '../workspaces/state.js'
+import { publishBotState, RESET_SESSION, splitExtras, updateBotState } from '../workspaces/state.js'
 import { normalizeAllowlist } from './allowlist.js'
 import { confirmBot } from './binding.js'
 import { botCapabilities } from './capabilities.js'
@@ -362,13 +365,25 @@ export function botRoutes(ctx: Ctx) {
       const bot = await loadBot(ctx, req.params.id)
       assertCanManage(user, bot)
       // Plan J9: what runs unattended on the owner's machine is the owner's call alone.
+      const agentChanged = body.agentKind !== undefined && body.agentKind !== bot.agentKind
+      if (agentChanged && user.id !== bot.ownerId) fail('forbidden', 'Agent 类型只有 Bot 主人能修改')
+      const nextAgent = (body.agentKind ?? bot.agentKind) as AgentKind
+      if (
+        agentChanged &&
+        bot.machineId &&
+        ctx.hub.isOnline(bot.machineId) &&
+        !clientRunsAgent(ctx.hub.features(bot.machineId), nextAgent)
+      )
+        fail('conflict', '请先升级该机器的共工客户端以支持 {agent}', { agent: AGENT_META[nextAgent].name })
       if ((body.alwaysAllow !== undefined || body.aiReview !== undefined) && user.id !== bot.ownerId)
         fail('forbidden', '审批方式只有 Bot 主人能修改')
       if ((body.gitName !== undefined || body.gitEmail !== undefined) && user.id !== bot.ownerId)
         fail('forbidden', 'Git 提交身份只有 Bot 主人能修改')
       if (body.agentSettings !== undefined) {
         if (user.id !== bot.ownerId) fail('forbidden', 'Agent 设置只有 Bot 主人能修改')
-        assertBotAgentSettings(bot.agentKind as AgentKind, body.agentSettings)
+        assertBotAgentSettings(nextAgent, body.agentSettings)
+      } else if (agentChanged) {
+        body.agentSettings = {}
       }
       if (body.alwaysAllow) body.alwaysAllow = normalizeAllowlist(body.alwaysAllow)
       await assertTierAllowed(ctx, body.tier, body.access)
@@ -382,14 +397,38 @@ export function botRoutes(ctx: Ctx) {
         await assertUsers(ctx, bot.teamId, body.triggerList)
       }
       if (body.model !== undefined || body.effort !== undefined) {
-        const catalog = await pickCatalog(ctx, bot)
-        assertPick(catalog, { model: body.model, effort: body.effort }, bot.model)
+        const catalog = await pickCatalog(ctx, { ...bot, agentKind: nextAgent })
+        const baseModel = agentChanged ? null : bot.model
+        const baseEffort = agentChanged ? null : bot.effort
+        assertPick(catalog, { model: body.model, effort: body.effort }, baseModel)
         // A new model keeps the old level only if it offers it.
         if (body.model !== undefined && body.effort === undefined)
-          body.effort = fitEffort(catalog, body.model, bot.effort) === bot.effort ? bot.effort : null
+          body.effort = fitEffort(catalog, body.model, baseEffort) === baseEffort ? baseEffort : null
+      }
+      if (agentChanged) {
+        if (body.model === undefined) body.model = null
+        if (body.effort === undefined) body.effort = null
       }
       const values = { ...body, ...(name !== undefined && { name }) }
       if (Object.keys(values).length) await ctx.db.update(bots).set(values).where(eq(bots.id, bot.id))
+      if (agentChanged) {
+        const resetGroups = await ctx.db
+          .update(groupBots)
+          .set({
+            ...RESET_SESSION,
+            newSessionReason: 'config_changed',
+            agentCommands: [],
+            model: null,
+            effort: null,
+          })
+          .where(eq(groupBots.botId, bot.id))
+          .returning()
+        for (const row of resetGroups) if (!row.removedAt) await publishBotState(ctx, row)
+        await ctx.db
+          .update(threadSessions)
+          .set({ sessionId: null, newSessionReason: 'config_changed', updatedAt: ctx.now() })
+          .where(eq(threadSessions.botId, bot.id))
+      }
       await auditForeign(ctx, user, bot, 'bot.update', { changes: body })
       const from = { alwaysAllow: bot.alwaysAllow, aiReview: bot.aiReview }
       const approval = {
