@@ -24,6 +24,7 @@ pub mod git;
 pub mod git_access;
 mod git_console;
 pub mod git_ops;
+pub(crate) mod git_read;
 pub mod git_write;
 pub mod hosted;
 pub mod html_render;

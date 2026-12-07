@@ -485,6 +485,7 @@ pub async fn diff(
     Ok((patch, truncated))
 }
 
+#[derive(Clone)]
 pub struct Changes {
     pub changes: Vec<GitWorkChange>,
     pub conflicts: Vec<GitConflict>,

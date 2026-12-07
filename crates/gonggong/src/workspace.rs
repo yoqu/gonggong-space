@@ -3,6 +3,7 @@
 use crate::coalesce::Coalesce;
 use crate::config::{Config, user_home};
 use crate::git::{self, git};
+use crate::git_read::GitReads;
 use crate::layout;
 use crate::protocol::{
     DaemonToServer, DirEntry, DirGit, DirPlace, DirPlaceKind, DirResult, GitStatus, RepoAccessReason, RepoFind,
@@ -525,13 +526,11 @@ async fn relocate(home: &Path, root: &Path, old: &Path, dir: &Path) -> std::io::
 }
 
 /// An unrequested workspace.state with the git status of `dir` as it is now, so the group sees a manual git action.
-pub(crate) async fn report_git(out: &Outbox, group: &str, bot: &str, spec: &WorkspaceSpec, dir: &Path) {
-    let (kind, remotes) = match spec.cd_path {
-        Some(_) => (WorkspaceKind::Cd, remotes(dir).await),
-        None => (WorkspaceKind::Managed, vec![]),
-    };
-    let extras: Vec<PathBuf> = spec.extra_dirs.iter().map(PathBuf::from).filter(|d| d.is_dir()).collect();
-    let status = git::status(dir, &extras, kind).await.ok();
+pub(crate) async fn report_git(out: &Outbox, group: &str, bot: &str, ws: &WorkspaceSpec, dir: &Path, git: &GitReads) {
+    let (kind, remotes) =
+        if ws.cd_path.is_some() { (WorkspaceKind::Cd, remotes(dir).await) } else { (WorkspaceKind::Managed, vec![]) };
+    let extras: Vec<PathBuf> = ws.extra_dirs.iter().map(PathBuf::from).filter(|d| d.is_dir()).collect();
+    let status = git.status(dir, &extras, kind).await.ok();
     send_state(out, group, bot, None, Some(Ok((dir.to_path_buf(), status, remotes))));
 }
 

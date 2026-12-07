@@ -105,6 +105,7 @@ pub(crate) struct Inner {
     /// The @ file popover queries on every keystroke.
     listings: files::Listings,
     diff_slots: Arc<tokio::sync::Semaphore>,
+    git_reads: crate::git_read::GitReads,
     /// Agent tools and providers driven from the Web.
     manage: Manage,
     /// CLI connectors: probed, connected and shimmed into the agents' PATH.
@@ -159,6 +160,7 @@ impl Engine {
             diffs: Coalesce::with_ttl(DIFF_TTL),
             listings: files::Listings::default(),
             diff_slots: Arc::new(tokio::sync::Semaphore::new(DIFF_SLOTS)),
+            git_reads: crate::git_read::GitReads::default(),
             manage,
             connectors,
             agent_login: crate::agent_login::AgentLoginManager::new(),
@@ -526,32 +528,8 @@ impl Handler for Engine {
             }
             ServerToDaemon::GitChanges(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
-                let out = out.clone();
-                tokio::spawn(async move {
-                    let changes = async {
-                        let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
-                        git_ops::changes(&repo).await
-                    };
-                    let request_id = req.request_id;
-                    out.send(match changes.await {
-                        Ok(c) => DaemonToServer::GitChangesResult {
-                            request_id,
-                            changes: c.changes,
-                            conflicts: c.conflicts,
-                            ongoing: c.ongoing,
-                            head: c.head,
-                            error: None,
-                        },
-                        Err(e) => DaemonToServer::GitChangesResult {
-                            request_id,
-                            changes: vec![],
-                            conflicts: vec![],
-                            ongoing: None,
-                            head: None,
-                            error: Some(e),
-                        },
-                    });
-                });
+                let (inner, out) = (self.0.clone(), out.clone());
+                tokio::spawn(async move { out.send(inner.git_reads.handle_changes(&dir, req).await) });
             }
             ServerToDaemon::GitBlame(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
@@ -660,51 +638,25 @@ impl Handler for Engine {
             }
             ServerToDaemon::GitCompare(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
-                let out = out.clone();
-                tokio::spawn(async move {
-                    let compare = async {
-                        let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
-                        git_ops::compare(&repo, &req.from, req.to.as_deref()).await
-                    };
-                    let (changes, error) = match compare.await {
-                        Ok(changes) => (changes, None),
-                        Err(e) => (vec![], Some(e)),
-                    };
-                    out.send(DaemonToServer::GitCompareResult { request_id: req.request_id, changes, error });
-                });
+                let (inner, out) = (self.0.clone(), out.clone());
+                tokio::spawn(async move { out.send(inner.git_reads.handle_compare(&dir, req).await) });
             }
             ServerToDaemon::GitDiff(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
-                let out = out.clone();
-                tokio::spawn(async move {
-                    let max = usize::try_from(req.max_bytes).unwrap_or(usize::MAX);
-                    let options = git_ops::DiffOptions {
-                        ignore_whitespace: req.ignore_whitespace == Some(true),
-                        whitespace: req.whitespace,
-                        context: req.context,
-                        old_path: req.old_path.clone(),
-                    };
-                    let diff = async {
-                        let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
-                        git_ops::diff(&repo, &req.from, req.to.as_deref(), req.path.as_deref(), max, options).await
-                    };
-                    let (patch, truncated, error) = match diff.await {
-                        Ok((patch, truncated)) => (Some(patch), truncated, None),
-                        Err(e) => (None, false, Some(e)),
-                    };
-                    out.send(DaemonToServer::GitDiffResult { request_id: req.request_id, patch, truncated, error });
-                });
+                let (inner, out) = (self.0.clone(), out.clone());
+                tokio::spawn(async move { out.send(inner.git_reads.handle_diff(&dir, req).await) });
             }
             ServerToDaemon::GitRefresh(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
-                let out = out.clone();
+                let (inner, out) = (self.0.clone(), out.clone());
                 tokio::spawn(async move {
                     let extras: Vec<PathBuf> = req.workspace.extra_dirs.iter().map(PathBuf::from).collect();
                     let error = match req.fetch {
                         true => git_ops::fetch(&dir, &extras).await.err(),
                         false => None,
                     };
-                    workspace::report_git(&out, &req.group_id, &req.bot_id, &req.workspace, &dir).await;
+                    workspace::report_git(&out, &req.group_id, &req.bot_id, &req.workspace, &dir, &inner.git_reads)
+                        .await;
                     out.send(DaemonToServer::GitRefreshResult { request_id: req.request_id, error });
                 });
             }
@@ -723,7 +675,7 @@ impl Handler for Engine {
                         detail: None,
                     });
                 };
-                let out = out.clone();
+                let (inner, out) = (self.0.clone(), out.clone());
                 tokio::spawn(async move {
                     // The run holds the workspace root; the action works in the chosen repo of it.
                     let result = match repo_in(&dir, &req.workspace, req.repo.as_deref()) {
@@ -743,7 +695,8 @@ impl Handler for Engine {
                         detail,
                     });
                     // Read before a waiting turn gets the directory, so the status is the action's own.
-                    workspace::report_git(&out, &req.group_id, &req.bot_id, &req.workspace, &dir).await;
+                    workspace::report_git(&out, &req.group_id, &req.bot_id, &req.workspace, &dir, &inner.git_reads)
+                        .await;
                     drop(guard);
                 });
             }
@@ -1334,9 +1287,21 @@ pub(crate) fn failed(run_id: &str, error: String) -> DaemonToServer {
 
 fn failed_done(run_id: &str, error: String) -> RunDone {
     RunDone {
-        run_id: run_id.into(), outcome: RunOutcome::Failed, reply: String::new(), files_changed: 0,
-        usage: None, session_id: None, new_session_reason: None, error: Some(error), error_kind: None,
-        git: None, patch: None, repos: vec![], appends_applied: 0, sync: None, model: None,
+        run_id: run_id.into(),
+        outcome: RunOutcome::Failed,
+        reply: String::new(),
+        files_changed: 0,
+        usage: None,
+        session_id: None,
+        new_session_reason: None,
+        error: Some(error),
+        error_kind: None,
+        git: None,
+        patch: None,
+        repos: vec![],
+        appends_applied: 0,
+        sync: None,
+        model: None,
     }
 }
 
