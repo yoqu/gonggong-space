@@ -12,19 +12,22 @@
     --window-bg: #f5f5f5; --content-bg: #ffffff; --label: #000000d9; --label-secondary: #00000094;
     --label-tertiary: #00000042; --separator: #0000001a; --group-bg: #0000000a; --control-fill: #ffffff;
     --control-track: #00000017; --accent: #0088ff; --accent-fill: #0071e3; --on-accent: #ffffff;
+    --warning: #f59e0b; --warning-text: #b45309; --warning-bg: rgba(245, 158, 11, 0.14);
     --selection-fill: #0000000f; --glass-fill: #ffffffb8; --glass-edge: #0000001f; --dot: #0000001f;
     --bezel: #d4d4da; --bezel-edge: #ffffffb3; --skeleton: #00000008;
     --shadow-control: 0 0 0 0.5px rgba(0,0,0,0.1), 0 0.5px 1.5px rgba(0,0,0,0.18);
     --shadow-glass: inset 0 1px 0 rgba(255,255,255,0.9), inset 0 0 0 0.5px rgba(0,0,0,0.12), 0 8px 24px rgba(0,0,0,0.12);
     --shadow-node: 0 0 0 0.5px rgba(0,0,0,0.1), 0 2px 6px rgba(0,0,0,0.06), 0 16px 40px rgba(0,0,0,0.1);
     --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Microsoft Yahei", system-ui, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --window-bg: #1e1e1e; --content-bg: #161616; --label: #ffffffd9; --label-secondary: #ffffff8c;
       --label-tertiary: #ffffff40; --separator: #ffffff1a; --group-bg: #ffffff0d; --control-fill: #ffffff24;
-      --control-track: #ffffff1f; --accent: #0091ff; --selection-fill: #ffffff17; --glass-fill: #282828b8;
+      --control-track: #ffffff1f; --accent: #0091ff; --warning: #fbbf24; --warning-text: #fbbf24; --warning-bg: rgba(251, 191, 36, 0.16);
+      --selection-fill: #ffffff17; --glass-fill: #282828b8;
       --glass-edge: #00000080; --dot: #ffffff1c; --bezel: #2c2c30; --bezel-edge: #ffffff1f; --skeleton: #ffffff0a;
       --shadow-control: 0 0 0 0.5px rgba(255,255,255,0.12), 0 0.5px 1.5px rgba(0,0,0,0.4);
       --shadow-glass: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 0 0 0.5px rgba(255,255,255,0.12), 0 8px 24px rgba(0,0,0,0.4);
@@ -43,7 +46,7 @@
 
   /* bar: title and version | 预览 / 总览 | where it is, or zoom */
   .bar {
-    position: relative; z-index: 3; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px 0 16px;
+    position: relative; z-index: 5; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px 0 12px;
     background: var(--glass-fill); border-bottom: 0.5px solid var(--separator);
     -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8);
   }
@@ -72,7 +75,7 @@
   }
   .btn:hover { background: var(--group-bg); }
   .btn[aria-pressed='true'] { background: var(--selection-fill); color: var(--accent); }
-  .btn:focus-visible, .seg button:focus-visible, .item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn:focus-visible, .seg button:focus-visible, .item:focus-visible, .rail-item:focus-visible, .rail-twisty:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .where { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
   .dims { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .dims label { display: flex; align-items: center; gap: 4px; color: var(--label-secondary); font-size: 12px; white-space: nowrap; }
@@ -138,8 +141,57 @@
   .hint .btn { height: 22px; min-width: 22px; padding: 0; border-radius: 999px; }
   @keyframes gg-hint { from { opacity: 0; transform: translate(-50%, -8px); } }
 
-  /* canvas: the screens in rows, like the app's */
-  .canvas { position: absolute; inset: 0; cursor: grab; touch-action: none; background: radial-gradient(circle, var(--dot) 1px, transparent 1px) 0 0 / 14px 14px; }
+  /* canvas overview: read-only left page rail + right canvas (single page shows its rules beside it) */
+  .canvas-view { position: absolute; inset: 0; display: flex; min-height: 0; }
+  .rail {
+    position: relative; z-index: 4; flex: none; width: 248px; display: flex; flex-direction: column; min-height: 0;
+    background: var(--window-bg); border-right: 0.5px solid var(--separator);
+  }
+  .rail.closed { display: none; }
+  .rail-head {
+    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 8px 8px 6px 14px; font-size: 12px; font-weight: 600; color: var(--label-secondary);
+  }
+  .rail-head .btn { height: 24px; min-width: 24px; padding: 0; color: var(--label-secondary); }
+  .rail-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 12px; }
+  .rail-list { margin: 0; padding: 0; list-style: none; }
+  .rail-row {
+    display: flex; align-items: center; gap: 4px; height: 28px; padding-right: 6px; border-radius: 6px;
+    color: var(--label); transition: background 0.12s;
+  }
+  .rail-row:hover { background: var(--group-bg); }
+  .rail-row.is-current { background: var(--selection-fill); }
+  .rail-row--group .rail-item { font-weight: 600; }
+  .rail-twisty, .rail-twisty-gap {
+    flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .rail-twisty {
+    border: 0; padding: 0; border-radius: 4px; background: none; color: var(--label-tertiary); cursor: pointer;
+  }
+  .rail-twisty:hover { color: var(--label); background: var(--group-bg); }
+  .rail-twisty svg { width: 11px; height: 11px; transition: transform 0.15s var(--ease); }
+  .rail-twisty[aria-expanded='true'] svg { transform: rotate(90deg); }
+  .rail-glyph { flex: none; width: 13px; height: 13px; color: var(--label-tertiary); }
+  .rail-item {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px;
+    border: 0; background: none; text-align: left; cursor: pointer;
+  }
+  .rail-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail-count { margin-left: auto; color: var(--label-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .rail-tag {
+    flex: none; padding: 0 5px; border-radius: 999px; background: var(--group-bg); color: var(--label-secondary);
+    font-style: normal; font-size: 10px; line-height: 15px;
+  }
+  .rail-scrim { display: none; }
+  .canvas-view.narrow .rail {
+    position: absolute; inset: 0 auto 0 0; width: min(84%, 280px); box-shadow: var(--shadow-glass);
+  }
+  .canvas-view.narrow .rail:not(.closed) + .rail-scrim {
+    display: block; position: absolute; inset: 0; z-index: 3; background: rgba(0, 0, 0, 0.24);
+  }
+
+  /* canvas: the screens in rows, or one screen with its rules beside it */
+  .canvas { position: relative; flex: 1; min-width: 0; cursor: grab; touch-action: none; overflow: hidden; background: radial-gradient(circle, var(--dot) 1px, transparent 1px) 0 0 / 14px 14px; }
   .canvas.dragging { cursor: grabbing; }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -148,6 +200,8 @@
   .frame { position: absolute; }
   .frame .device { box-shadow: var(--shadow-node); border-radius: 12px; cursor: pointer; transition: box-shadow 0.2s; }
   .frame .device:hover { box-shadow: 0 0 0 2px var(--accent), var(--shadow-node); }
+  .canvas-view.single .frame .device { cursor: default; }
+  .canvas-view.single .frame .device:hover { box-shadow: var(--shadow-node); }
   .frame iframe { pointer-events: none; }
   .label {
     position: absolute; left: 0; right: 0; bottom: 100%; display: flex; align-items: center; gap: 8px; height: 32px;
@@ -162,6 +216,110 @@
   .label button {
     flex: none; border: 0; border-radius: 999px; padding: 2px 10px; background: var(--control-fill); color: var(--label);
     font-size: 12px; line-height: 18px; cursor: pointer; box-shadow: var(--shadow-control);
+  }
+
+  /* numbered rule marks over a single screen */
+  .rule-marks { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+  .rule-mark {
+    position: absolute; display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px;
+    border: 1.5px solid #fff; border-radius: 999px; background: var(--accent-fill); color: #fff;
+    font-size: 11px; font-weight: 600; line-height: 1; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+    transform: translate(-50%, -50%); cursor: pointer; pointer-events: auto;
+  }
+  .rule-mark--page { transform: none; }
+  .rule-mark--pending { background: var(--warning); color: #1c1917; }
+  .rule-mark.is-selected { outline: 2px solid var(--accent); outline-offset: 2px; transform: translate(-50%, -50%) scale(1.12); }
+  .rule-mark--page.is-selected { transform: scale(1.12); }
+
+  /* read-only rules & page document card beside a single screen */
+  .doc-card {
+    position: absolute; display: flex; flex-direction: column; overflow: hidden;
+    border-radius: 12px; background: var(--content-bg); box-shadow: var(--shadow-node);
+    color: var(--label); cursor: auto; user-select: text;
+  }
+  .doc-head {
+    flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+    border-bottom: 1px solid var(--separator);
+  }
+  .doc-title { font-size: 14px; font-weight: 600; }
+  .doc-count {
+    padding: 1px 7px; border-radius: 999px; background: var(--group-bg); color: var(--label-secondary);
+    font-size: 11px; font-variant-numeric: tabular-nums;
+  }
+  .doc-shared-btn { margin-left: auto; height: 24px; padding: 0 8px; font-size: 12px; color: var(--accent); }
+  .doc-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 20px; line-height: 1.6; }
+  .doc-prose { font-size: 13px; color: var(--label); }
+  .doc-prose > :first-child { margin-top: 0; }
+  .doc-prose h1, .doc-prose h2, .doc-prose h3, .doc-prose h4 { margin: 14px 0 6px; font-weight: 600; line-height: 1.35; }
+  .doc-prose h1 { font-size: 17px; }
+  .doc-prose h2 { font-size: 15px; }
+  .doc-prose h3 { font-size: 14px; }
+  .doc-prose p { margin: 0 0 8px; }
+  .doc-prose ul, .doc-prose ol { margin: 0 0 8px; padding-left: 20px; }
+  .doc-prose blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--separator); color: var(--label-secondary); }
+  .doc-prose img { max-width: 100%; height: auto; border-radius: 6px; display: block; margin: 8px 0; }
+  .doc-prose code { padding: 1px 4px; border-radius: 4px; background: var(--group-bg); font-family: var(--font-mono); font-size: 12px; }
+  .doc-prose pre { margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: var(--group-bg); overflow-x: auto; }
+  .doc-prose pre code { padding: 0; background: none; }
+  .doc-prose table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12px; }
+  .doc-prose th, .doc-prose td { padding: 6px 8px; border: 1px solid var(--separator); text-align: left; }
+  .doc-prose th { background: var(--group-bg); font-weight: 600; }
+  .doc-rules-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--separator); }
+  .doc-rules-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  .doc-rules-head { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--label); }
+  .rule-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+  .rule-item {
+    display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; margin: 0 -8px; border-radius: 8px;
+    cursor: pointer; transition: background 0.12s;
+  }
+  .rule-item:hover { background: var(--group-bg); }
+  .rule-item.is-selected { background: var(--selection-fill); }
+  .rule-badge {
+    flex: none; display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-top: 2px;
+    border-radius: 999px; background: var(--accent-fill); color: #fff; font-size: 11px; font-weight: 600;
+  }
+  .rule-badge--pending { background: var(--warning); color: #1c1917; }
+  .rule-content { flex: 1; min-width: 0; }
+  .rule-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
+  .rule-label { font-weight: 600; color: var(--label); }
+  .rule-pending {
+    padding: 0 6px; border-radius: 999px; background: var(--warning-bg); color: var(--warning-text);
+    font-size: 11px; font-style: normal; line-height: 17px;
+  }
+  .rule-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--label); }
+  .rule-text code { padding: 1px 4px; border-radius: 4px; background: var(--group-bg); font-family: var(--font-mono); font-size: 12px; }
+  .rule-ref {
+    padding: 0 3px; border: 0; border-radius: 4px; background: none; color: var(--accent); font-weight: 600; cursor: pointer;
+  }
+  .rule-ref:hover { text-decoration: underline; }
+  .doc-empty { margin: 24px 0; text-align: center; color: var(--label-secondary); font-size: 13px; }
+
+  /* shared rules drawer on the right of the canvas */
+  .shared-panel {
+    position: absolute; top: 12px; right: 12px; bottom: 12px; z-index: 4; width: min(400px, calc(100% - 24px));
+    display: flex; flex-direction: column; border-radius: 12px; background: var(--content-bg);
+    box-shadow: var(--shadow-glass); overflow: hidden; cursor: auto; user-select: text;
+  }
+  .shared-head {
+    flex: none; display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 10px 16px;
+    border-bottom: 1px solid var(--separator); font-size: 14px;
+  }
+  .shared-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 20px; line-height: 1.6; }
+  .shared-section { padding: 8px 10px; margin: 0 -10px 8px; border-radius: 8px; }
+  .shared-section.is-focused { background: var(--selection-fill); }
+
+  /* clearly visible scrollbars for reading rules and page lists */
+  .doc-body::-webkit-scrollbar, .shared-body::-webkit-scrollbar { width: 14px; height: 14px; }
+  .doc-body::-webkit-scrollbar-track, .shared-body::-webkit-scrollbar-track { background: var(--group-bg); border-radius: 999px; }
+  .doc-body::-webkit-scrollbar-thumb, .shared-body::-webkit-scrollbar-thumb {
+    min-height: 36px; border: 2px solid transparent; border-radius: 999px;
+    background: color-mix(in srgb, var(--label) 34%, transparent); background-clip: content-box;
+  }
+  .doc-body::-webkit-scrollbar-thumb:hover, .shared-body::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--label) 52%, transparent); background-clip: content-box;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .doc-body, .shared-body { scrollbar-width: auto; scrollbar-color: color-mix(in srgb, var(--label) 38%, transparent) var(--group-bg); }
   }
 
   /* device */
@@ -234,7 +392,7 @@
   body.compact .list:not(.closed) ~ .scrim { opacity: 1; pointer-events: auto; }
   body.compact .item { padding: 11px 10px; font-size: 15px; }
   @media (prefers-reduced-motion: reduce) {
-    .list, .scrim, .seg button { transition: none; }
+    .list, .scrim, .seg button, .rail-twisty svg { transition: none; }
     .hint, .device.loading::before { animation: none; }
   }
 </style>
@@ -242,6 +400,7 @@
 <body>
 <header class="bar">
   <div class="brand">
+    <button class="btn rail-toggle" type="button" data-rail-toggle data-for="canvas" aria-label="页面列表" title="页面列表" aria-pressed="true" hidden><svg class="icon" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></button>
     <h1></h1>
     <span class="ver" hidden></span>
     <span class="by">共工空间</span>
@@ -265,11 +424,38 @@
   </div>
 </header>
 <main>
-  <div class="canvas" hidden>
-    <div class="world">
-      <svg class="links" width="1" height="1" aria-hidden="true" hidden>
-        <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
-      </svg>
+  <div class="canvas-view" hidden>
+    <aside class="rail" aria-label="页面列表">
+      <header class="rail-head">
+        <span>页面</span>
+        <button class="btn rail-close" type="button" title="收起侧栏" aria-label="收起侧栏"><svg class="icon" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></button>
+      </header>
+      <div class="rail-scroll">
+        <ul class="rail-list"></ul>
+      </div>
+    </aside>
+    <div class="rail-scrim"></div>
+    <div class="canvas">
+      <div class="world">
+        <svg class="links" width="1" height="1" aria-hidden="true" hidden>
+          <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
+        </svg>
+        <section class="doc-card" aria-label="规则说明" hidden>
+          <header class="doc-head">
+            <strong class="doc-title">规则说明</strong>
+            <span class="doc-count" hidden></span>
+            <button class="btn doc-shared-btn" type="button" hidden>共享规则</button>
+          </header>
+          <div class="doc-body"></div>
+        </section>
+      </div>
+      <aside class="shared-panel" aria-label="共享规则" hidden>
+        <header class="shared-head">
+          <strong>共享规则</strong>
+          <button class="btn shared-close" type="button" aria-label="关闭"><svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>
+        </header>
+        <div class="shared-body"></div>
+      </aside>
     </div>
   </div>
   <div class="play" hidden>
@@ -316,22 +502,28 @@
   // The app's canvas (apps/web geometry.ts): rows about 3400 wide, a 32px title above each screen, and the design
   // system (720) and DESIGN.md (560) cards left of the screens, so positions members dragged screens to line up.
   const GAP = 120, ROW_SPAN = 3400, TITLE = 32, LEFT = 720 + GAP + 560 + GAP, MAX_H = 8000, LOADING = 4
+  const DOC_GAP = 40, DOC_W = 440, DOC_MIN_H = 520, NARROW_RAIL = 720
   const $ = (s, root = document) => root.querySelector(s)
   const fail = (text) => { $('.error').hidden = false; $('.error').textContent = text }
   const json = (id) => { const el = document.getElementById(id); return el ? JSON.parse(el.textContent) : null }
 
-  // An exported zip carries the manifest inline: opened from disk (file://) the shell cannot fetch it.
+  // An exported zip carries the manifest (and any docs/rules) inline: opened from disk (file://) the shell cannot fetch them.
   let manifest
   try {
     manifest = json('gg-manifest') ?? (await (await fetch('gg-artifact.json', { cache: 'no-store' })).json())
   } catch {
     return fail('读不到 gg-artifact.json。请通过预览链接打开。')
   }
-  // The server says which version it plays; absent from disk and unhosted copies.
+  // The server says which version it plays (and which doc/rule files exist); absent from disk and unhosted copies.
   let meta = null
   try { meta = json('gg-meta') } catch {}
+  let inlineDocs = null
+  try { inlineDocs = json('gg-docs') } catch {}
+
   const device = DEVICES[manifest.device] ?? DEVICES.miniprogram
   const order = manifest.screens
+  const groups = manifest.groups ?? []
+  const knownGroups = new Set(groups.map((g) => g.id))
   const screens = new Map(order.map((s) => [s.id, s]))
   const entry = screens.has(manifest.entry) ? manifest.entry : order[0].id
   document.title = manifest.title
@@ -344,6 +536,326 @@
   // On a phone a phone-sized prototype is the page itself, no frame around it.
   const phone = matchMedia('(max-width: 520px)')
   const compact = () => device.framed && phone.matches
+
+  // ---- page hierarchy helpers (mirrors apps/web pageTree.ts) ----
+  const subpages = (id) => order.filter((s) => s.parent === id)
+  const lineage = (id) => {
+    const out = []
+    for (let p = id; p !== undefined && !out.includes(p); p = screens.get(p)?.parent) out.push(p)
+    return out
+  }
+  const rootOf = (id) => screens.get(lineage(id).at(-1))
+
+  // ---- docs & rules loading, parsing, and safe rendering ----
+  const metaFiles = meta ? new Set(meta.files ?? []) : null
+  const fileCache = new Map()
+  async function loadFile(path) {
+    if (fileCache.has(path)) return fileCache.get(path)
+    if (inlineDocs) {
+      const val = Object.prototype.hasOwnProperty.call(inlineDocs, path) ? inlineDocs[path] : null
+      fileCache.set(path, val)
+      return val
+    }
+    if (metaFiles && !metaFiles.has(path)) { fileCache.set(path, null); return null }
+    if (location.protocol === 'file:') { fileCache.set(path, null); return null }
+    try {
+      const res = await fetch(path, { cache: 'no-store' })
+      const val = res.ok ? await res.text() : null
+      fileCache.set(path, val)
+      return val
+    } catch {
+      fileCache.set(path, null)
+      return null
+    }
+  }
+  const hasSharedRulesFile = () =>
+    inlineDocs ? Object.prototype.hasOwnProperty.call(inlineDocs, 'rules/shared.md')
+      : metaFiles ? metaFiles.has('rules/shared.md') : location.protocol !== 'file:'
+
+  // Page rules parser (packages/protocol/src/artifact-rules.ts).
+  const RULE_ITEM = /^\d+[.)]\s+(.*)$/
+  const RULE_LABEL = /^\*\*(.+?)\*\*\s*/
+  const RULE_ANCHOR = /^`#([a-z0-9]+(?:-[a-z0-9]+)*)`\s*/
+  const RULE_PENDING = /^(?:\[待确认\]|【待确认】)\s*/
+  function parseRules(md) {
+    let title = null
+    const rules = []
+    let cur = null
+    for (const line of md.split(/\r?\n/)) {
+      const h = /^#\s+(.+)$/.exec(line)
+      if (h && title === null && !rules.length) { title = h[1].trim(); continue }
+      const item = RULE_ITEM.exec(line)
+      if (item) {
+        let rest = item[1] ?? ''
+        const take = (re) => { const m = re.exec(rest); if (m) rest = rest.slice(m[0].length); return m }
+        const label = take(RULE_LABEL)?.[1] ?? null
+        const anchor = take(RULE_ANCHOR)?.[1] ?? null
+        const pending = take(RULE_PENDING) !== null
+        cur = { label, anchor, pending, text: rest.replace(/^[:：]\s*/, '').trim() }
+        rules.push(cur)
+      } else if (cur && /^\s+\S/.test(line)) cur.text = cur.text ? `${cur.text}\n${line.trim()}` : line.trim()
+      else if (line.trim()) cur = null
+    }
+    return { title, rules }
+  }
+  function parseSharedRules(md) {
+    const out = []
+    let cur = null
+    const flush = () => { if (cur) out.push({ id: cur.id, title: cur.title, body: cur.lines.join('\n').trim() }) }
+    for (const line of md.split(/\r?\n/)) {
+      const h = /^##\s+(S\d{1,3})\s*[·.:：-]?\s*(.*)$/.exec(line)
+      if (h) { flush(); cur = { id: h[1], title: (h[2] ?? '').trim(), lines: [] } }
+      else if (/^#{1,2}\s/.test(line)) { flush(); cur = null }
+      else cur?.lines.push(line)
+    }
+    flush()
+    return out
+  }
+
+  // Inline rich rule text (apps/web ruleRich.ts).
+  const RULE_COLORS = ['#e5484d', '#f76b15', '#30a46c', '#0090ff', '#8e4ec6']
+  const RULE_TAGS = { b: 'b', strong: 'b', i: 'i', em: 'i', u: 'u', s: 's', del: 's', strike: 's', code: 'code' }
+  const RULE_MARKS = { '**': 'b', '*': 'i', '~~': 's' }
+  const RULE_TOKEN = /<(\/?)(b|strong|i|em|u|s|del|strike|code)>|<span style="color:\s*([^";]+);?">|<\/span>|\\([*~`\\])|\*\*|~~|\*|`|&(lt|gt|amp);|[^<\\*~`&]+|[\s\S]/g
+  const RULE_ENTITY = { lt: '<', gt: '>', amp: '&' }
+  function rgbOf(color) {
+    const c = (color || '').trim().toLowerCase()
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(c)?.[1]
+    if (hex) {
+      const full = hex.length === 3 ? [...hex].map((h) => h + h).join('') : hex
+      return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)).join(',')
+    }
+    return /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*1)?\)$/.exec(c)?.slice(1, 4).join(',') ?? null
+  }
+  const paletteColor = (c) => { const rgb = c ? rgbOf(c) : null; return (rgb && RULE_COLORS.find((x) => rgbOf(x) === rgb)) || null }
+  function parseRuleText(md) {
+    const tokens = [...md.matchAll(RULE_TOKEN)]
+    const paired = new Set()
+    for (const mark of ['**', '*', '~~', '`']) {
+      const at = []
+      tokens.forEach((m, i) => { if (m[0] === mark) at.push(i) })
+      for (let k = 0; k + 1 < at.length; k += 2) { paired.add(at[k]); paired.add(at[k + 1]) }
+    }
+    const runs = [], depth = { b: 0, i: 0, u: 0, s: 0, code: 0 }, colors = []
+    let tick = false
+    const push = (text) => {
+      const look = { b: depth.b > 0, i: depth.i > 0, u: depth.u > 0, s: depth.s > 0, code: depth.code > 0, color: colors.at(-1) ?? null }
+      const last = runs.at(-1)
+      if (last && last.b === look.b && last.i === look.i && last.u === look.u && last.s === look.s && last.code === look.code && last.color === look.color) last.text += text
+      else runs.push({ text, ...look })
+    }
+    tokens.forEach((m, i) => {
+      const [all, close, tag, color, escaped, entity] = m
+      if (tick && all !== '`') push(all)
+      else if (tag) depth[RULE_TAGS[tag]] = Math.max(0, depth[RULE_TAGS[tag]] + (close ? -1 : 1))
+      else if (color !== undefined) colors.push(paletteColor(color) ?? colors.at(-1) ?? null)
+      else if (all === '</span>') colors.pop()
+      else if (escaped) push(escaped)
+      else if (entity) push(RULE_ENTITY[entity])
+      else if (all === '`' && paired.has(i)) { tick = !tick; depth.code += tick ? 1 : -1 }
+      else if (RULE_MARKS[all] && paired.has(i)) { const f = RULE_MARKS[all]; depth[f] = depth[f] ? 0 : 1 }
+      else push(all)
+    })
+    return runs
+  }
+  function appendTextWithRefs(parent, text, onShared) {
+    const re = /(^|[^A-Za-z0-9])(S\d{1,3})(?!\d)/g
+    let last = 0, m
+    while ((m = re.exec(text))) {
+      const start = m.index + m[1].length
+      if (start > last) parent.append(document.createTextNode(text.slice(last, start)))
+      const ref = m[2]
+      if (onShared) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'rule-ref'
+        b.textContent = ref
+        b.onclick = (e) => { e.stopPropagation(); onShared(ref) }
+        parent.append(b)
+      } else parent.append(document.createTextNode(ref))
+      last = start + ref.length
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)))
+  }
+  function renderRichRuleText(md, onShared) {
+    const frag = document.createDocumentFragment()
+    for (const r of parseRuleText(md)) {
+      const span = document.createElement('span')
+      if (r.color) span.style.color = r.color
+      let cur = span
+      for (const [flag, tag] of [['u', 'u'], ['s', 's'], ['b', 'strong'], ['i', 'em'], ['code', 'code']]) {
+        if (!r[flag]) continue
+        const el = document.createElement(tag)
+        cur.append(el)
+        cur = el
+      }
+      appendTextWithRefs(cur, r.text, onShared)
+      frag.append(span)
+    }
+    return frag
+  }
+
+  // Safe rendering for docs/<id>.md and rules/shared.md (supports both rich HTML saved by PageDocEditor and Markdown).
+  const SAFE_TAGS = new Set(['H1','H2','H3','H4','H5','H6','P','DIV','BR','HR','BLOCKQUOTE','UL','OL','LI','PRE','CODE','STRONG','B','EM','I','U','S','DEL','STRIKE','SPAN','FONT','A','IMG','TABLE','THEAD','TBODY','TR','TH','TD'])
+  const rewriteMediaSrc = (src) => {
+    const s = (src || '').trim()
+    const blob = /^\/?api\/artifacts\/[^/]+\/files\/_blob\/([0-9a-f]{32})$/.exec(s)
+    if (blob) return `_blob/${blob[1]}`
+    if (/^(?:https?:\/\/|data:image\/|_blob\/|assets\/|\.?\.?\/|[a-zA-Z0-9_-])/.test(s) && !/^javascript:/i.test(s)) return s
+    return ''
+  }
+  const safeColor = (c) => {
+    const s = (c || '').trim()
+    return /^(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*[\d.]+)?\s*\)|inherit)$/.test(s) ? s : ''
+  }
+  function sanitizeNode(node) {
+    if (node.nodeType === 3) return document.createTextNode(node.nodeValue ?? '')
+    if (node.nodeType !== 1) return null
+    const tag = node.tagName.toUpperCase()
+    if (!SAFE_TAGS.has(tag)) return null
+    const out = document.createElement(tag === 'FONT' ? 'span' : tag.toLowerCase())
+    if (tag === 'FONT') {
+      const c = safeColor(node.getAttribute('color'))
+      if (c) out.style.color = c
+    } else if (tag === 'SPAN') {
+      const c = safeColor(node.style?.color)
+      if (c) out.style.color = c
+    } else if (tag === 'IMG') {
+      const src = rewriteMediaSrc(node.getAttribute('src'))
+      if (!src) return null
+      out.setAttribute('src', src)
+      out.setAttribute('alt', node.getAttribute('alt') ?? '')
+      out.setAttribute('loading', 'lazy')
+      return out
+    } else if (tag === 'A') {
+      const href = (node.getAttribute('href') || '').trim()
+      if (/^(?:https?:\/\/|#)/.test(href)) {
+        out.setAttribute('href', href)
+        out.setAttribute('target', '_blank')
+        out.setAttribute('rel', 'noopener noreferrer')
+      }
+    }
+    for (const child of node.childNodes) {
+      const clean = sanitizeNode(child)
+      if (clean) out.append(clean)
+    }
+    return out
+  }
+  function appendInlineMd(parent, line) {
+    const re = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g
+    let last = 0, m
+    while ((m = re.exec(line))) {
+      if (m.index > last) parent.append(renderRichRuleText(line.slice(last, m.index), null))
+      if (m[2] !== undefined) {
+        const src = rewriteMediaSrc(m[2])
+        if (src) {
+          const img = document.createElement('img')
+          img.src = src
+          img.alt = m[1] ?? ''
+          img.loading = 'lazy'
+          parent.append(img)
+        }
+      } else if (m[4] !== undefined) {
+        const a = document.createElement('a')
+        a.href = m[4]
+        a.target = '_blank'
+        a.rel = 'noopener noreferrer'
+        a.textContent = m[3]
+        parent.append(a)
+      }
+      last = m.index + m[0].length
+    }
+    if (last < line.length) parent.append(renderRichRuleText(line.slice(last), null))
+  }
+  function renderDocContent(raw) {
+    const frag = document.createDocumentFragment()
+    const text = (raw || '').trim()
+    if (!text) return frag
+    if (/^\s*</.test(text)) {
+      const tpl = document.createElement('template')
+      tpl.innerHTML = text
+      for (const child of tpl.content.childNodes) {
+        const clean = sanitizeNode(child)
+        if (clean) frag.append(clean)
+      }
+      return frag
+    }
+    const lines = text.split(/\r?\n/)
+    let i = 0
+    while (i < lines.length) {
+      const line = lines[i]
+      if (!line.trim()) { i++; continue }
+      if (/^```/.test(line)) {
+        const buf = []
+        i++
+        while (i < lines.length && !/^```/.test(lines[i])) { buf.push(lines[i]); i++ }
+        if (i < lines.length) i++
+        const pre = document.createElement('pre'), code = document.createElement('code')
+        code.textContent = buf.join('\n')
+        pre.append(code)
+        frag.append(pre)
+        continue
+      }
+      const h = /^(#{1,4})\s+(.+)$/.exec(line)
+      if (h) {
+        const el = document.createElement(`h${h[1].length}`)
+        appendInlineMd(el, h[2])
+        frag.append(el)
+        i++
+        continue
+      }
+      if (/^>\s?/.test(line)) {
+        const bq = document.createElement('blockquote')
+        const buf = []
+        while (i < lines.length && /^>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^>\s?/, '')); i++ }
+        appendInlineMd(bq, buf.join('\n'))
+        frag.append(bq)
+        continue
+      }
+      if (/^[-*+]\s+/.test(line) || /^\d+[.)]\s+/.test(line)) {
+        const ordered = /^\d+[.)]\s+/.test(line)
+        const listEl = document.createElement(ordered ? 'ol' : 'ul')
+        const re = ordered ? /^\d+[.)]\s+/ : /^[-*+]\s+/
+        while (i < lines.length && re.test(lines[i])) {
+          const li = document.createElement('li')
+          appendInlineMd(li, lines[i].replace(re, ''))
+          listEl.append(li)
+          i++
+        }
+        frag.append(listEl)
+        continue
+      }
+      if (/^\|/.test(line) && i + 1 < lines.length && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+        const splitRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
+        const table = document.createElement('table')
+        const thead = document.createElement('thead'), trH = document.createElement('tr')
+        for (const cell of splitRow(line)) { const th = document.createElement('th'); appendInlineMd(th, cell); trH.append(th) }
+        thead.append(trH); table.append(thead)
+        const tbody = document.createElement('tbody')
+        i += 2
+        while (i < lines.length && /^\|/.test(lines[i])) {
+          const tr = document.createElement('tr')
+          for (const cell of splitRow(lines[i])) { const td = document.createElement('td'); appendInlineMd(td, cell); tr.append(td) }
+          tbody.append(tr)
+          i++
+        }
+        table.append(tbody); frag.append(table)
+        continue
+      }
+      const p = document.createElement('p')
+      const buf = []
+      while (i < lines.length && lines[i].trim() && !/^(?:#{1,4}\s|```|>\s?|[-*+]\s|\d+[.)]\s|\|)/.test(lines[i])) {
+        buf.push(lines[i])
+        i++
+      }
+      buf.forEach((l, idx) => {
+        if (idx) p.append(document.createElement('br'))
+        appendInlineMd(p, l)
+      })
+      frag.append(p)
+    }
+    return frag
+  }
 
   // States (gg-kit.js): a screen plays with the global dims it uses and its own in its query; a global choice holds on
   // every screen, a screen's own only there. Unchosen dims take their first value.
@@ -365,12 +877,6 @@
       if (globals.has(k)) chosen.all[k] = v
       else chosen.screen.set(s.id, { ...chosen.screen.get(s.id), [k]: v })
     }
-  }
-  // The overview's address: the global choices, then each screen's own as <screen>.<dim>.
-  const canvasHash = () => {
-    const q = new URLSearchParams(chosen.all)
-    for (const [id, own] of chosen.screen) for (const [k, v] of Object.entries(own)) q.set(`${id}.${k}`, v)
-    return `#canvas${q.size ? `?${q}` : ''}`
   }
   const dimSelect = (s, d, text, onChange) => {
     const select = document.createElement('select')
@@ -403,37 +909,442 @@
     iframe.src = file
   }
 
-  // ---- canvas: the screens in rows, at their content's height, loaded as they come into view ----
-  const canvas = $('.canvas'), world = $('.world'), links = $('.links')
+  // ---- canvas: left read-only page rail + right canvas (all pages without rules, single page with rules) ----
+  const canvasView = $('.canvas-view'), rail = $('.rail'), railList = $('.rail-list'), railToggle = $('[data-rail-toggle]')
+  const canvas = $('.canvas'), world = $('.world'), links = $('.links'), linksBtn = $('[data-links]')
+  const docCard = $('.doc-card'), docBody = $('.doc-body'), docCount = $('.doc-count'), docSharedBtn = $('.doc-shared-btn')
+  const sharedPanel = $('.shared-panel'), sharedBody = $('.shared-body')
   const perRow = Math.max(1, Math.floor(ROW_SPAN / (device.w + GAP)))
+
+  /** null = 全部页面, screen id = single page with rules, group id = folder's pages without rules. */
+  let activePage = null
+  let selectedRule = null
+  let currentRules = []
+  let docLoadSeq = 0
+  let railOpenWide = store.get('gg.share.rail') !== '0'
+  let railOpenNarrow = false
+  const isNarrowRail = () => window.innerWidth < NARROW_RAIL
+  const isSingleScreen = () => activePage !== null && screens.has(activePage)
+  const canvasHash = () => {
+    const q = new URLSearchParams(chosen.all)
+    for (const [id, own] of chosen.screen) for (const [k, v] of Object.entries(own)) q.set(`${id}.${k}`, v)
+    const head = activePage ? `#canvas:${encodeURIComponent(activePage)}` : '#canvas'
+    return `${head}${q.size ? `?${q}` : ''}`
+  }
+
+  function syncRailVisibility(refit = false) {
+    const narrow = isNarrowRail()
+    canvasView.classList.toggle('narrow', narrow)
+    const open = narrow ? railOpenNarrow : railOpenWide
+    rail.classList.toggle('closed', !open)
+    railToggle.setAttribute('aria-pressed', String(open))
+    if (refit && current === 'canvas') fit()
+  }
+  railToggle.onclick = () => {
+    if (isNarrowRail()) railOpenNarrow = !railOpenNarrow
+    else { railOpenWide = !railOpenWide; store.set('gg.share.rail', railOpenWide ? '1' : '0') }
+    syncRailVisibility(true)
+  }
+  $('.rail-close').onclick = () => {
+    if (isNarrowRail()) railOpenNarrow = false
+    else { railOpenWide = false; store.set('gg.share.rail', '0') }
+    syncRailVisibility(true)
+  }
+  $('.rail-scrim').onclick = () => { railOpenNarrow = false; syncRailVisibility(false) }
+
+  // Build left page tree once (read-only).
+  const folded = new Set()
+  const svgIcon = (d, cls = 'rail-glyph') => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', '0 0 16 16')
+    svg.setAttribute('class', `icon ${cls}`)
+    svg.setAttribute('aria-hidden', 'true')
+    svg.innerHTML = d
+    return svg
+  }
+  const ICON_ALL = '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>'
+  const ICON_FOLDER = '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.5h4.8A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/>'
+  const ICON_DOC = '<path d="M4 2.5h5.5L12.5 5.5V13a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z"/><path d="M9.5 2.5v3h3"/>'
+  const ICON_CHEVRON = '<path d="M6 3.5 10.5 8 6 12.5"/>'
+
+  function updateFoldedRows() {
+    for (const s of order) {
+      const row = railList.querySelector(`.rail-row[data-page-row="screen:${s.id}"]`)
+      if (!row) continue
+      const anc = lineage(s.id).slice(1)
+      row.hidden = anc.some((a) => folded.has(a))
+    }
+  }
+  function makeRailRow(key, title, depth, icon, opts = {}) {
+    const li = document.createElement('li')
+    li.className = `rail-row${opts.group ? ' rail-row--group' : ''}`
+    li.dataset.pageRow = key
+    li.style.paddingLeft = `${8 + depth * 14}px`
+    if (opts.twisty) {
+      const tw = document.createElement('button')
+      tw.type = 'button'
+      tw.className = 'rail-twisty'
+      tw.dataset.for = opts.screenId
+      tw.setAttribute('aria-expanded', String(!folded.has(opts.screenId)))
+      tw.setAttribute('aria-label', '展开或收起子页面')
+      tw.append(svgIcon(ICON_CHEVRON, ''))
+      tw.onclick = (e) => {
+        e.stopPropagation()
+        if (folded.has(opts.screenId)) folded.delete(opts.screenId)
+        else folded.add(opts.screenId)
+        tw.setAttribute('aria-expanded', String(!folded.has(opts.screenId)))
+        updateFoldedRows()
+      }
+      li.append(tw)
+    } else if (opts.screen) {
+      const gap = document.createElement('span')
+      gap.className = 'rail-twisty-gap'
+      gap.setAttribute('aria-hidden', 'true')
+      li.append(gap)
+    }
+    li.append(svgIcon(icon))
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'rail-item'
+    btn.dataset.page = key
+    const span = document.createElement('span')
+    span.textContent = title
+    btn.append(span)
+    if (opts.count !== undefined) {
+      const c = document.createElement('small')
+      c.className = 'rail-count'
+      c.textContent = String(opts.count)
+      btn.append(c)
+    }
+    if (opts.entry) {
+      const tag = document.createElement('em')
+      tag.className = 'rail-tag'
+      tag.textContent = '入口'
+      btn.append(tag)
+    }
+    btn.onclick = () => {
+      selectPage(opts.target ?? null)
+      if (isNarrowRail()) { railOpenNarrow = false; syncRailVisibility(false) }
+    }
+    li.append(btn)
+    return li
+  }
+  function buildRail() {
+    railList.replaceChildren()
+    railList.append(makeRailRow('all', '全部页面', 0, ICON_ALL, { target: null, count: order.length }))
+    const appendScreens = (list, depth) => {
+      for (const s of list) {
+        const kids = subpages(s.id)
+        railList.append(
+          makeRailRow(`screen:${s.id}`, s.title, depth, ICON_DOC, {
+            screen: true,
+            screenId: s.id,
+            twisty: kids.length > 0,
+            entry: manifest.entry === s.id,
+            target: s.id,
+          }),
+        )
+        if (kids.length) appendScreens(kids, depth + 1)
+      }
+    }
+    const appendGroups = (parentId, depth) => {
+      for (const g of groups.filter((x) => (x.parent ?? undefined) === parentId)) {
+        railList.append(makeRailRow(`group:${g.id}`, g.title, depth, ICON_FOLDER, { group: true, target: g.id }))
+        appendGroups(g.id, depth + 1)
+        const gs = order.filter((s) => !s.parent && s.group === g.id)
+        appendScreens(gs, depth + 1)
+      }
+    }
+    appendGroups(undefined, 0)
+    const topScreens = order.filter((s) => !s.parent && !(s.group && knownGroups.has(s.group)))
+    appendScreens(topScreens, 0)
+    updateFoldedRows()
+  }
+  function updateRailSelection() {
+    const key = activePage === null ? 'all' : screens.has(activePage) ? `screen:${activePage}` : `group:${activePage}`
+    for (const row of railList.querySelectorAll('.rail-row')) {
+      const cur = row.dataset.pageRow === key
+      row.classList.toggle('is-current', cur)
+      const btn = row.querySelector('.rail-item')
+      if (cur) btn?.setAttribute('aria-current', 'page')
+      else btn?.removeAttribute('aria-current')
+    }
+  }
+
   const nodes = order.map((s) => {
     const frame = document.createElement('div')
     frame.className = 'frame'
+    frame.dataset.screen = s.id
     const label = document.createElement('div')
     label.className = 'label'
     const name = document.createElement('span')
     name.textContent = s.title
-    const play = document.createElement('button')
-    play.type = 'button'
-    play.textContent = '预览'
-    play.onclick = () => openScreen(s.id)
+    const playBtn = document.createElement('button')
+    playBtn.type = 'button'
+    playBtn.textContent = '预览'
+    playBtn.onclick = (e) => { e.stopPropagation(); openScreen(s.id) }
     // A screen with states shows its dims; switching one reloads the screens it changes, here in the overview.
     const selects = dimsOf(s).map((d) => dimSelect(s, d, (v) => `${d.label}：${v.label}`, refreshCanvas))
-    label.append(name, ...selects, play)
+    label.append(name, ...selects, playBtn)
     const { el, iframe } = makeDevice(s, false)
-    el.onclick = () => { if (!moved) openScreen(s.id) }
+    const marksEl = document.createElement('div')
+    marksEl.className = 'rule-marks'
+    marksEl.hidden = true
+    el.append(marksEl)
+    el.onclick = () => { if (!moved && !isSingleScreen()) selectPage(s.id) }
     frame.append(label, el)
     world.append(frame)
-    const n = { s, frame, label, el, iframe, x: 0, y: 0, h: device.h, state: 'idle' }
+    const n = { s, frame, label, el, iframe, marksEl, x: 0, y: 0, h: device.h, state: 'idle' }
     iframe.addEventListener('load', () => {
       n.state = 'loaded'
       measure(n)
+      if (isSingleScreen() && activePage === s.id) renderRuleMarks(n)
       // Fonts and images can grow the page after load.
-      setTimeout(() => measure(n), 800)
+      setTimeout(() => {
+        measure(n)
+        if (isSingleScreen() && activePage === s.id) renderRuleMarks(n)
+      }, 800)
       pump()
     })
     return n
   })
+  const visibleNodes = () => {
+    if (activePage === null) return nodes
+    if (screens.has(activePage)) return nodes.filter((n) => n.s.id === activePage)
+    return nodes.filter((n) => rootOf(n.s.id)?.group === activePage)
+  }
+
+  // ---- single-page rules & doc card + element marks ----
+  const cssEscape = (v) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(v) : v.replace(/[^\w-]/g, '\\$&'))
+  function clearIframeHighlight(n) {
+    try { n?.iframe.contentDocument?.getElementById('gg-share-hl')?.remove() } catch {}
+  }
+  function highlightIframeAnchor(n, rule) {
+    clearIframeHighlight(n)
+    if (!n || !rule?.anchor) return
+    let doc
+    try { doc = n.iframe.contentDocument } catch { return }
+    if (!doc) return
+    const target = doc.querySelector(`[data-gg-anchor="${cssEscape(rule.anchor)}"]`)
+    if (!target) return
+    const r = target.getBoundingClientRect()
+    const scrollX = doc.defaultView?.scrollX ?? 0
+    const scrollY = doc.defaultView?.scrollY ?? 0
+    const box = doc.createElement('div')
+    box.id = 'gg-share-hl'
+    const color = rule.pending ? '#f59e0b' : '#0071e3'
+    box.style.cssText = `position:absolute;pointer-events:none;z-index:2147483647;left:${r.left + scrollX}px;top:${r.top + scrollY}px;width:${r.width}px;height:${r.height}px;outline:2px solid ${color};outline-offset:1px;border-radius:4px;background:${rule.pending ? 'rgba(245,158,11,0.12)' : 'rgba(0,113,227,0.1)'};`
+    doc.body?.append(box)
+  }
+  function selectRule(idx) {
+    selectedRule = selectedRule === idx ? null : idx
+    const n = isSingleScreen() ? nodes.find((x) => x.s.id === activePage) : null
+    for (const el of docBody.querySelectorAll('.rule-item'))
+      el.classList.toggle('is-selected', Number(el.dataset.ruleIndex) === selectedRule)
+    for (const m of n?.marksEl.querySelectorAll('.rule-mark') ?? [])
+      m.classList.toggle('is-selected', Number(m.dataset.ruleIndex) === selectedRule)
+    if (selectedRule !== null) {
+      docBody.querySelector(`.rule-item[data-rule-index="${selectedRule}"]`)?.scrollIntoView?.({ block: 'nearest' })
+      highlightIframeAnchor(n, currentRules[selectedRule])
+    } else clearIframeHighlight(n)
+  }
+  function renderRuleMarks(n) {
+    n.marksEl.replaceChildren()
+    if (!isSingleScreen() || activePage !== n.s.id || !currentRules.length) {
+      n.marksEl.hidden = true
+      return
+    }
+    let doc = null
+    try { doc = n.iframe.contentDocument } catch {}
+    let pageCount = 0
+    const anchorHits = new Map()
+    currentRules.forEach((r, i) => {
+      let left, top, isPage = false
+      if (r.anchor && doc) {
+        const target = doc.querySelector(`[data-gg-anchor="${cssEscape(r.anchor)}"]`)
+        if (!target || target.closest('[data-gg-off]') || doc.defaultView?.getComputedStyle?.(target)?.display === 'none') return
+        const rect = target.getBoundingClientRect()
+        const scrollX = doc.defaultView?.scrollX ?? 0
+        const scrollY = doc.defaultView?.scrollY ?? 0
+        const shift = anchorHits.get(r.anchor) ?? 0
+        anchorHits.set(r.anchor, shift + 1)
+        left = Math.min(device.w - 12, Math.max(12, rect.right + scrollX + shift * 18))
+        top = Math.min(n.h - 12, Math.max(12, rect.top + scrollY))
+      } else if (!r.anchor) {
+        isPage = true
+        left = 10 + pageCount++ * 24
+        top = 10
+      } else {
+        return
+      }
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = `rule-mark${isPage ? ' rule-mark--page' : ''}${r.pending ? ' rule-mark--pending' : ''}${selectedRule === i ? ' is-selected' : ''}`
+      btn.dataset.ruleIndex = String(i)
+      btn.textContent = String(i + 1)
+      btn.title = `${r.label || r.anchor || '整页'}：${r.text.replace(/<[^>]+>/g, '')}`
+      btn.style.left = `${left}px`
+      btn.style.top = `${top}px`
+      btn.onclick = (e) => { e.stopPropagation(); selectRule(i) }
+      n.marksEl.append(btn)
+    })
+    n.marksEl.hidden = !n.marksEl.childElementCount
+  }
+
+  async function openSharedRules(focusId = null) {
+    sharedPanel.hidden = false
+    sharedBody.replaceChildren()
+    const loading = document.createElement('p')
+    loading.className = 'doc-empty'
+    loading.textContent = '加载共享规则…'
+    sharedBody.append(loading)
+    const md = await loadFile('rules/shared.md')
+    sharedBody.replaceChildren()
+    if (!md?.trim()) {
+      const p = document.createElement('p')
+      p.className = 'doc-empty'
+      p.textContent = '暂无共享规则'
+      sharedBody.append(p)
+      return
+    }
+    const sections = parseSharedRules(md)
+    if (!sections.length) {
+      const box = document.createElement('div')
+      box.className = 'doc-prose'
+      box.append(renderDocContent(md))
+      sharedBody.append(box)
+      return
+    }
+    for (const sec of sections) {
+      const el = document.createElement('section')
+      el.className = `shared-section${sec.id === focusId ? ' is-focused' : ''}`
+      el.dataset.section = sec.id
+      const h = document.createElement('h3')
+      h.style.margin = '0 0 6px'
+      h.style.fontSize = '14px'
+      h.textContent = sec.title ? `${sec.id} · ${sec.title}` : sec.id
+      const body = document.createElement('div')
+      body.className = 'doc-prose'
+      body.append(renderDocContent(sec.body))
+      el.append(h, body)
+      sharedBody.append(el)
+    }
+    if (focusId) sharedBody.querySelector(`[data-section="${cssEscape(focusId)}"]`)?.scrollIntoView?.({ block: 'start' })
+  }
+  docSharedBtn.onclick = () => void openSharedRules(null)
+  $('.shared-close').onclick = () => { sharedPanel.hidden = true }
+
+  async function loadSinglePageDocs(screenId) {
+    const seq = ++docLoadSeq
+    selectedRule = null
+    currentRules = []
+    sharedPanel.hidden = true
+    docCount.hidden = true
+    docSharedBtn.hidden = !hasSharedRulesFile()
+    docBody.replaceChildren()
+    const [docMd, ruleMd] = await Promise.all([loadFile(`docs/${screenId}.md`), loadFile(`rules/${screenId}.md`)])
+    if (seq !== docLoadSeq || activePage !== screenId) return
+    const parsed = ruleMd ? parseRules(ruleMd) : { title: null, rules: [] }
+    currentRules = parsed.rules
+    const hasDoc = !!docMd?.trim()
+    const hasRules = currentRules.length > 0
+    docCount.hidden = !hasRules
+    if (hasRules) docCount.textContent = `${currentRules.length} 条`
+    docBody.replaceChildren()
+    if (hasDoc) {
+      const prose = document.createElement('div')
+      prose.className = 'doc-prose'
+      prose.append(renderDocContent(docMd))
+      docBody.append(prose)
+    }
+    if (hasRules) {
+      const sec = document.createElement('section')
+      sec.className = 'doc-rules-section'
+      const h = document.createElement('h4')
+      h.className = 'doc-rules-head'
+      h.textContent = `页面规则（${currentRules.length}）`
+      const ol = document.createElement('ol')
+      ol.className = 'rule-list'
+      currentRules.forEach((r, i) => {
+        const li = document.createElement('li')
+        li.className = 'rule-item'
+        li.dataset.ruleIndex = String(i)
+        const badge = document.createElement('span')
+        badge.className = `rule-badge${r.pending ? ' rule-badge--pending' : ''}`
+        badge.textContent = String(i + 1)
+        const content = document.createElement('div')
+        content.className = 'rule-content'
+        const head = document.createElement('div')
+        head.className = 'rule-head'
+        const lbl = document.createElement('span')
+        lbl.className = 'rule-label'
+        lbl.textContent = !r.anchor && (!r.label || r.label === '整页') ? '整页' : (r.label ?? r.anchor ?? '整页')
+        head.append(lbl)
+        if (r.pending) {
+          const pend = document.createElement('em')
+          pend.className = 'rule-pending'
+          pend.textContent = '待确认'
+          head.append(pend)
+        }
+        const p = document.createElement('p')
+        p.className = 'rule-text'
+        p.append(renderRichRuleText(r.text, (ref) => void openSharedRules(ref)))
+        content.append(head, p)
+        li.append(badge, content)
+        li.onclick = () => selectRule(i)
+        ol.append(li)
+      })
+      sec.append(h, ol)
+      docBody.append(sec)
+    }
+    if (!hasDoc && !hasRules) {
+      const empty = document.createElement('p')
+      empty.className = 'doc-empty'
+      empty.textContent = '该页面暂无规则说明'
+      docBody.append(empty)
+    }
+    const n = nodes.find((x) => x.s.id === screenId)
+    if (n) renderRuleMarks(n)
+  }
+
+  // Scrolling inside the rules card scrolls the rules when it can, otherwise bubbles to pan the canvas.
+  docCard.addEventListener('pointerdown', (e) => e.stopPropagation())
+  docCard.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.metaKey) return
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
+    const canDown = dy > 0 && docBody.scrollTop + docBody.clientHeight < docBody.scrollHeight - 1
+    const canUp = dy < 0 && docBody.scrollTop > 1
+    if (canDown || canUp) e.stopPropagation()
+  })
+  sharedPanel.addEventListener('pointerdown', (e) => e.stopPropagation())
+  sharedPanel.addEventListener('wheel', (e) => e.stopPropagation())
+
+  function selectPage(pageId, skipFit = false) {
+    if (pageId !== null && !screens.has(pageId) && !knownGroups.has(pageId)) pageId = null
+    const prevSingle = isSingleScreen() ? nodes.find((n) => n.s.id === activePage) : null
+    if (prevSingle) clearIframeHighlight(prevSingle)
+    activePage = pageId
+    selectedRule = null
+    currentRules = []
+    canvasView.classList.toggle('single', isSingleScreen())
+    updateRailSelection()
+    if (!isSingleScreen()) {
+      docLoadSeq++
+      docCard.hidden = true
+      sharedPanel.hidden = true
+      for (const n of nodes) { n.marksEl.replaceChildren(); n.marksEl.hidden = true }
+    } else {
+      docCard.hidden = false
+      void loadSinglePageDocs(activePage)
+    }
+    layout()
+    if (current === 'canvas') {
+      history.replaceState(null, '', canvasHash())
+      if (!skipFit) fit()
+      pump()
+    }
+  }
+
   function refreshCanvas() {
     for (const n of nodes) {
       if (n.state !== 'idle' && n.iframe.getAttribute('src') !== srcOf(n.s)) {
@@ -454,11 +1365,31 @@
     layout()
   }
   function layout() {
+    const vis = visibleNodes()
+    const visSet = new Set(vis)
+    for (const n of nodes) n.frame.hidden = !visSet.has(n)
+    linksBtn.hidden = vis.length < 2
+    if (isSingleScreen() && vis.length === 1) {
+      const n = vis[0]
+      n.x = 0
+      n.y = 0
+      n.frame.style.left = '0px'
+      n.frame.style.top = '0px'
+      n.el.style.height = `${n.h}px`
+      docCard.hidden = false
+      docCard.style.left = `${device.w + DOC_GAP}px`
+      docCard.style.top = '0px'
+      docCard.style.width = `${DOC_W}px`
+      docCard.style.height = `${Math.max(n.h, DOC_MIN_H)}px`
+      links.hidden = true
+      return
+    }
+    docCard.hidden = true
     let y = 0
-    for (let i = 0; i < nodes.length; i += perRow) {
+    for (let i = 0; i < vis.length; i += perRow) {
       let x = LEFT, tallest = 0
-      for (const n of nodes.slice(i, i + perRow)) {
-        const placed = Number.isFinite(n.s.x) && Number.isFinite(n.s.y)
+      for (const n of vis.slice(i, i + perRow)) {
+        const placed = activePage === null && Number.isFinite(n.s.x) && Number.isFinite(n.s.y)
         n.x = placed ? n.s.x : x
         n.y = placed ? n.s.y : y
         n.frame.style.left = `${n.x}px`
@@ -469,26 +1400,32 @@
       }
       y += tallest + GAP + TITLE
     }
-    links.toggleAttribute('hidden', !showLinks)
-    if (showLinks) drawLinks()
+    links.toggleAttribute('hidden', !showLinks || vis.length < 2)
+    if (showLinks && vis.length >= 2) drawLinks(vis)
   }
   const bounds = () => {
+    const vis = visibleNodes()
+    if (!vis.length) return { x0: 0, y0: -TITLE, x1: device.w, y1: device.h }
     const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }
-    for (const n of nodes) {
+    for (const n of vis) {
       b.x0 = Math.min(b.x0, n.x); b.y0 = Math.min(b.y0, n.y - TITLE)
       b.x1 = Math.max(b.x1, n.x + device.w); b.y1 = Math.max(b.y1, n.y + n.h)
+    }
+    if (isSingleScreen() && !docCard.hidden) {
+      b.x1 = Math.max(b.x1, device.w + DOC_GAP + DOC_W)
+      b.y1 = Math.max(b.y1, Math.max(vis[0].h, DOC_MIN_H))
     }
     return b
   }
 
   let showLinks = false
-  function drawLinks() {
+  function drawLinks(vis = visibleNodes()) {
     for (const p of links.querySelectorAll(':scope > path')) p.remove()
     const b = bounds()
     links.setAttribute('width', String(Math.max(1, b.x1)))
     links.setAttribute('height', String(Math.max(1, b.y1)))
-    const byId = new Map(nodes.map((n) => [n.s.id, n]))
-    for (const f of nodes) {
+    const byId = new Map(vis.map((n) => [n.s.id, n]))
+    for (const f of vis) {
       let doc
       try { doc = f.iframe.contentDocument } catch { continue }
       if (f.state !== 'loaded' || !doc) continue
@@ -512,7 +1449,7 @@
       }
     }
   }
-  $('[data-links]').onclick = (e) => {
+  linksBtn.onclick = (e) => {
     showLinks = !showLinks
     e.currentTarget.setAttribute('aria-pressed', String(showLinks))
     layout()
@@ -521,14 +1458,16 @@
   // A few screens load at a time, nearest the view first.
   function pump() {
     if (current !== 'canvas') return
+    const vis = visibleNodes()
     const box = canvas.getBoundingClientRect()
     const near = (n) => {
+      if (vis.length === 1) return true
       const x = view.x + n.x * view.z, y = view.y + n.y * view.z
       const m = 300
       return x + device.w * view.z > -m && x < box.width + m && y + n.h * view.z > -m && y < box.height + m
     }
-    let busy = nodes.filter((n) => n.state === 'loading').length
-    for (const n of nodes) {
+    let busy = vis.filter((n) => n.state === 'loading').length
+    for (const n of vis) {
       if (busy >= LOADING) break
       if (n.state !== 'idle' || !near(n)) continue
       n.state = 'loading'
@@ -561,10 +1500,12 @@
   const fit = () => {
     const box = canvas.getBoundingClientRect()
     const b = bounds()
-    const w = b.x1 - b.x0, h = b.y1 - b.y0
-    view.z = snap(Math.min(1, (box.width - 96) / w))
-    view.x = (box.width - w * view.z) / 2 - b.x0 * view.z
-    view.y = h * view.z < box.height - 96 ? (box.height - h * view.z) / 2 - b.y0 * view.z : 48 - b.y0 * view.z
+    const w = Math.max(1, b.x1 - b.x0), h = Math.max(1, b.y1 - b.y0)
+    const availW = box.width || window.innerWidth
+    const availH = box.height || window.innerHeight
+    view.z = snap(Math.min(1, (availW - 96) / w))
+    view.x = (availW - w * view.z) / 2 - b.x0 * view.z
+    view.y = h * view.z < availH - 96 ? (availH - h * view.z) / 2 - b.y0 * view.z : 48 - b.y0 * view.z
     apply()
   }
 
@@ -578,7 +1519,7 @@
   }, { passive: false })
   let drag = null, moved = false
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, select')) return
+    if (e.target.closest('button, select, .doc-card, .shared-panel')) return
     drag = { id: e.pointerId, x: e.clientX - view.x, y: e.clientY - view.y, sx: e.clientX, sy: e.clientY }
     moved = false
   })
@@ -765,16 +1706,18 @@
     current = v
     for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v))
     for (const t of document.querySelectorAll('[data-for]')) t.hidden = t.dataset.for !== v
-    canvas.hidden = v !== 'canvas'
+    canvasView.hidden = v !== 'canvas'
     play.hidden = v !== 'play'
     $('.stage .status').hidden = !device.status || compact()
     if (v === 'canvas') {
       openList(false)
+      syncRailVisibility(false)
+      layout()
       refreshCanvas()
       fit()
     } else {
       fitStage()
-      if (!stack.length) go(entry, 'none')
+      if (!stack.length) go(isSingleScreen() ? activePage : entry, 'none')
       else show(stack.at(-1).id)
       if (!store.get('gg.share.hint')) { hint.hidden = false; setTimeout(closeHint, 8000) }
     }
@@ -784,19 +1727,31 @@
     stack.push({ id, t: 'none' })
     setView('play')
   }
-  for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => setView(b.dataset.view)
+  for (const b of document.querySelectorAll('[data-view]'))
+    b.onclick = () => {
+      if (b.dataset.view === 'play' && isSingleScreen()) openScreen(activePage)
+      else setView(b.dataset.view)
+    }
   const relayout = () => {
     document.body.classList.toggle('compact', compact())
     if (compact() && current === 'canvas') return setView('play')
     $('.stage .status').hidden = !device.status || compact()
-    return current === 'canvas' ? fit() : fitStage()
+    if (current === 'canvas') { syncRailVisibility(false); return fit() }
+    return fitStage()
   }
   addEventListener('resize', relayout)
   phone.addEventListener?.('change', relayout)
 
   document.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey || e.altKey) return
-    if (e.key === 'Escape') return nav.classList.contains('closed') ? goBack() : openList(false)
+    if (e.key === 'Escape') {
+      if (current === 'canvas') {
+        if (!sharedPanel.hidden) sharedPanel.hidden = true
+        else if (isNarrowRail() && railOpenNarrow) { railOpenNarrow = false; syncRailVisibility(false) }
+        return
+      }
+      return nav.classList.contains('closed') ? goBack() : openList(false)
+    }
     if (current !== 'play') return
     if (e.key === 'ArrowRight') step(1)
     else if (e.key === 'ArrowLeft') step(-1)
@@ -813,18 +1768,22 @@
     else goBack()
   })
 
+  buildRail()
+  updateRailSelection()
   document.body.classList.toggle('compact', compact())
   layout()
-  // A link opens to play; #canvas to the overview; #play:<id>?<state> to that screen in that state.
+  // A link opens to play; #canvas to the overview; #canvas:<id> to one page with its rules; #play:<id>?<state> to that screen.
   const hash = decodeURIComponent(location.hash.slice(1))
-  if (hash === 'canvas' || hash.startsWith('canvas?')) {
-    for (const [k, v] of new URLSearchParams(hash.slice(7))) {
+  if (hash === 'canvas' || hash.startsWith('canvas?') || hash.startsWith('canvas:')) {
+    const [head, q = ''] = hash.split('?')
+    for (const [k, v] of new URLSearchParams(q)) {
       const [id, dim] = k.includes('.') ? k.split('.') : [null, k]
       choose(screens.get(id) ?? { id: '', dims: [] }, { [dim]: v })
     }
+    const target = head.startsWith('canvas:') ? head.slice(7) : null
+    if (target && (screens.has(target) || knownGroups.has(target))) selectPage(target, true)
     setView('canvas')
-  }
-  else {
+  } else {
     const [at, q = ''] = hash.startsWith('play:') ? hash.slice(5).split('?') : [entry]
     const id = screens.has(at) ? at : entry
     choose(screens.get(id), Object.fromEntries(new URLSearchParams(q)))

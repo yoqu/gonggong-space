@@ -23,13 +23,19 @@ function unusedAssets(files: Map<string, Buffer>) {
   )
 }
 
-/** The shell with gg-artifact.json inline ahead of its scripts: opened from disk it cannot fetch the file. */
-function withManifest(shell: Buffer, manifest: Buffer) {
+const DOC_OR_RULE = /^(?:rules|docs)\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/
+
+/** The shell with gg-artifact.json (and any page docs/rules) inline ahead of its scripts: opened from disk it cannot fetch them. */
+function withManifest(shell: Buffer, manifest: Buffer, docs: Record<string, string>) {
   const html = shell.toString('utf8')
   const at = html.indexOf('<script')
   if (at < 0) return shell
   const json = manifest.toString('utf8').replace(/</g, '\\u003c')
-  const tag = `<script type="application/json" id="gg-manifest">${json}</script>\n`
+  let tag = `<script type="application/json" id="gg-manifest">${json}</script>\n`
+  if (Object.keys(docs).length) {
+    const docsJson = JSON.stringify(docs).replace(/</g, '\\u003c')
+    tag += `<script type="application/json" id="gg-docs">${docsJson}</script>\n`
+  }
   return Buffer.from(html.slice(0, at) + tag + html.slice(at))
 }
 
@@ -45,12 +51,16 @@ export async function exportZip(ctx: Ctx, a: Artifact, v: Version) {
   const files = new Map<string, Buffer>()
   for (const f of v.files) if (!(kit && kitName(f.path))) files.set(f.path, await readBlob(a.groupId, f.hash))
   const unused = unusedAssets(files)
+  const docs: Record<string, string> = {}
+  for (const [path, content] of files) if (DOC_OR_RULE.test(path)) docs[path] = content.toString('utf8')
   const entries: AsyncZippable = {}
   for (const [path, content] of files) if (!unused.has(path)) entries[`${slug}/${path}`] = content
   for (const [name, own] of kit ?? []) {
     const content = (LATEST_KIT_FILES.has(name) && (await currentKitFile(ctx.db, a, name))) || own
     entries[`${slug}/${name === 'index.html' ? name : `_gg/${name}`}`] =
-      name === 'index.html' && manifest ? withManifest(content, files.get(manifest.path) as Buffer) : content
+      name === 'index.html' && manifest
+        ? withManifest(content, files.get(manifest.path) as Buffer, docs)
+        : content
   }
   entries[`${slug}/README.txt`] = Buffer.from(
     `${t('「{title}」v{n}：双击 index.html 即可预览；也可以在这个目录运行 npx serve（或任意静态服务器），再打开它给出的地址。', { title: a.title, n: v.n })}\n`,

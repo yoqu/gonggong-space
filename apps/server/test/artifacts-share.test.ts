@@ -362,4 +362,43 @@ describe('artifact sharing', () => {
     for (let i = 0; i < 5; i++) await get(link.host, link.pathname, {}, { password: miss })
     expect((await get(link.host, link.pathname, {}, { password: right })).status).toBe(429)
   })
+
+  it('lists page doc and rule files in gg-meta for shared links and inlines gg-docs in export.zip', async () => {
+    const s = await setup()
+    await s.submit(
+      s.firstRun.id,
+      s.a.id,
+      {
+        ...s.files,
+        'docs/home.md': '<h2>首页文档</h2>',
+        'rules/home.md': '1. **按钮** `#btn`：点击跳转\n',
+        'rules/shared.md': '## S1 通用规则\n内容\n',
+      },
+      { parent: s.v1.versionId },
+    )
+    const share = (
+      await s.req('POST', `/api/artifacts/${s.a.id}/share`, s.wangCookie, { enabled: true, follow: true })
+    ).json() as ArtifactShareDto
+    const link = new URL(share.url!)
+    const cookie = cookieOf(await get(link.host, link.pathname))
+    const shell = await get(link.host, '/', { cookie })
+    const metaMatch = /<script type="application\/json" id="gg-meta">([^<]+)<\/script>/.exec(shell.text)
+    expect(metaMatch).not.toBeNull()
+    const meta = JSON.parse(metaMatch![1]!) as { version: number; files?: string[] }
+    expect(meta.version).toBe(2)
+    expect(meta.files?.sort()).toEqual(['docs/home.md', 'rules/home.md', 'rules/shared.md'])
+
+    const slug = s.a.dir.slice('design/'.length)
+    const exported = await s.req('GET', `/api/artifacts/${s.a.id}/export.zip`, s.liCookie)
+    expect(exported.statusCode).toBe(200)
+    const entries = unzipSync(new Uint8Array(exported.rawPayload))
+    const indexHtml = strFromU8(entries[`${slug}/index.html`]!)
+    const docsMatch = /<script type="application\/json" id="gg-docs">([^<]+)<\/script>/.exec(indexHtml)
+    expect(docsMatch).not.toBeNull()
+    expect(JSON.parse(docsMatch![1]!)).toEqual({
+      'docs/home.md': '<h2>首页文档</h2>',
+      'rules/home.md': '1. **按钮** `#btn`：点击跳转\n',
+      'rules/shared.md': '## S1 通用规则\n内容\n',
+    })
+  })
 })

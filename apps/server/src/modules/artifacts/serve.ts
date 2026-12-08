@@ -205,8 +205,12 @@ export async function serveArtifact(
   const kit = shell ? await pluginKit(ctx.db, a.pluginVersionId) : null
   if (shell === 'index.html' && kit?.has(shell)) {
     const page = ((await currentKitFile(ctx.db, a, shell)) ?? (kit.get(shell) as Buffer)).toString('utf8')
-    // The shell shows which version it plays.
-    const meta = `<script type="application/json" id="gg-meta">${JSON.stringify({ version: v.n })}</script>`
+    // The shell shows which version it plays, and which doc/rule files this version carries.
+    const docFiles = v.files
+      .filter((f) => /^(?:rules|docs)\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(f.path))
+      .map((f) => f.path)
+    const metaPayload = docFiles.length ? { version: v.n, files: docFiles } : { version: v.n }
+    const meta = `<script type="application/json" id="gg-meta">${JSON.stringify(metaPayload)}</script>`
     const at = page.indexOf('</head>')
     return send(mimeOf(path), Buffer.from(at < 0 ? page : page.slice(0, at) + meta + page.slice(at)))
   }

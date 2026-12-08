@@ -365,3 +365,58 @@
     text-overflow: ellipsis;
   }
 }
+
+/* Wider, higher-contrast scrollbars for rule & page-doc editing so vertical scrolling is easy to spot and grab. */
+.art-pagedoc__body::-webkit-scrollbar,
+.art-pagedoc__input::-webkit-scrollbar,
+.art-rich__text::-webkit-scrollbar,
+.art-rules__source::-webkit-scrollbar,
+.art-shared__body::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+.art-pagedoc__body::-webkit-scrollbar-track,
+.art-pagedoc__input::-webkit-scrollbar-track,
+.art-rich__text::-webkit-scrollbar-track,
+.art-rules__source::-webkit-scrollbar-track,
+.art-shared__body::-webkit-scrollbar-track {
+  border-radius: var(--radius-capsule);
+  background: var(--group-bg);
+}
+.art-pagedoc__body::-webkit-scrollbar-thumb,
+.art-pagedoc__input::-webkit-scrollbar-thumb,
+.art-rich__text::-webkit-scrollbar-thumb,
+.art-rules__source::-webkit-scrollbar-thumb,
+.art-shared__body::-webkit-scrollbar-thumb {
+  min-height: 36px;
+  border: 2px solid transparent;
+  border-radius: var(--radius-capsule);
+  background: color-mix(in srgb, var(--label) 36%, transparent);
+  background-clip: content-box;
+}
+.art-pagedoc__body::-webkit-scrollbar-thumb:hover,
+.art-pagedoc__input::-webkit-scrollbar-thumb:hover,
+.art-rich__text::-webkit-scrollbar-thumb:hover,
+.art-rules__source::-webkit-scrollbar-thumb:hover,
+.art-shared__body::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--label) 54%, transparent);
+  background-clip: content-box;
+}
+.art-pagedoc__body::-webkit-scrollbar-thumb:active,
+.art-pagedoc__input::-webkit-scrollbar-thumb:active,
+.art-rich__text::-webkit-scrollbar-thumb:active,
+.art-rules__source::-webkit-scrollbar-thumb:active,
+.art-shared__body::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--label) 68%, transparent);
+  background-clip: content-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .art-pagedoc__body,
+  .art-pagedoc__input,
+  .art-rich__text,
+  .art-rules__source,
+  .art-shared__body {
+    scrollbar-width: auto;
+    scrollbar-color: color-mix(in srgb, var(--label) 40%, transparent) var(--group-bg);
+  }
+}

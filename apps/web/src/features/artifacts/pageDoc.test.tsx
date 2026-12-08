@@ -153,3 +153,22 @@ it('drops a rule edit on Esc, and keeps the typing when saving fails', async () 
   await waitFor(() => expect(saveMd).toHaveBeenCalledWith(RULES_MD.replace('2. 整页说明', '2. 改了')))
   expect((await screen.findByRole('textbox', { name: '规则说明' })).textContent).toBe('改了')
 })
+
+it('gives rule and page-doc editing scroll areas a wider, clearly visible vertical scrollbar', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const css = readFileSync(join(import.meta.dirname, 'rules.css'), 'utf8')
+  for (const sel of [
+    '.art-pagedoc__body::-webkit-scrollbar',
+    '.art-pagedoc__input::-webkit-scrollbar',
+    '.art-rich__text::-webkit-scrollbar',
+    '.art-rules__source::-webkit-scrollbar',
+    '.art-shared__body::-webkit-scrollbar',
+  ]) {
+    expect(css).toContain(sel)
+  }
+  expect(css).toMatch(/width:\s*1[4-9]px;/)
+  expect(css).toContain('::-webkit-scrollbar-track')
+  expect(css).toContain('::-webkit-scrollbar-thumb')
+  expect(css).toContain('@supports not selector(::-webkit-scrollbar)')
+})
