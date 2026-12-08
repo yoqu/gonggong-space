@@ -904,7 +904,7 @@ export function ChatView({
                   <div className="chat-scroll__loading">
                     <Mascot action="wait" size={72} costume={dmCostume} label={t('加载中')} />
                   </div>
-                ) : shown.length ? (
+                ) : shown.length || firstDm ? (
                   <>
                     {shown.map((m, i) => {
                       const prev = shown[i - 1]
@@ -960,8 +960,6 @@ export function ChatView({
                     })}
                     {firstDm ? <FirstDmIntro groupId={group.id} owner={sharer} bot={dmBot} /> : null}
                   </>
-                ) : firstDm ? (
-                  <FirstDmIntro groupId={group.id} owner={sharer} bot={dmBot} />
                 ) : (
                   <EmptyState
                     bare
