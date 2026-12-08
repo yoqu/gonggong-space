@@ -1,5 +1,18 @@
 import { readFileSync } from 'node:fs'
-import type { AgentCatalog, BotDto, BotOwnerDto, MachineDto, UserDto, WebEvent } from '@gonggong/protocol'
+import type {
+  AgentCatalog,
+  BotDto,
+  BotOwnerDto,
+  MachineDto,
+  UsageBreakdownDto,
+  UsageFacetsDto,
+  UsageHeatmapDto,
+  UsageKpiDto,
+  UsageOverviewDto,
+  UsageTimeseriesDto,
+  UserDto,
+  WebEvent,
+} from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -159,7 +172,11 @@ beforeEach(() => {
         init.body instanceof FormData ? init.body : init.body ? JSON.parse(String(init.body)) : undefined
       calls.push({ key, body })
       // 管理后台 · Bot lists every team's bots; here they are the open team's.
-      const h = routes[key] ?? (key === 'GET /api/admin/bots' ? routes['GET /api/bots'] : undefined)
+      const baseKey = key.split('?')[0] ?? key
+      const h =
+        routes[key] ??
+        routes[baseKey] ??
+        (key === 'GET /api/admin/bots' ? routes['GET /api/bots'] : undefined)
       if (!h) return new Response(JSON.stringify({ error: 'not_found', message: key }), { status: 404 })
       const res = await h(body)
       return res instanceof Response ? res : new Response(JSON.stringify(res))
@@ -1079,6 +1096,81 @@ describe('bot detail', () => {
   })
 })
 
+function mockBotUsage(kpi: Partial<UsageKpiDto>) {
+  const capabilities = {
+    hasInputOutput: false,
+    hasCost: false,
+    hasCache: false,
+    hasProvider: false,
+    hasModels: false,
+    hasTools: false,
+    hasPlugins: false,
+    retentionDays: 30,
+  }
+  const facets: UsageFacetsDto = {
+    models: [],
+    providers: [],
+    agentKinds: [],
+    bots: [{ value: 'b1', label: '小王的 Claude', count: kpi.totalRuns ?? 0 }],
+    users: [],
+    groups: [],
+    capabilities,
+  }
+  const overview: UsageOverviewDto = {
+    range: {
+      from: '2026-11-08T00:00:00Z',
+      to: '2026-12-08T00:00:00Z',
+      previousFrom: null,
+      previousTo: null,
+      granularity: 'day',
+    },
+    kpi: {
+      totalTokens: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      tokenReportedRuns: 0,
+      unreportedRuns: 0,
+      totalRuns: 0,
+      endedRuns: 0,
+      completedRuns: 0,
+      failedRuns: 0,
+      cancelledRuns: 0,
+      liveRuns: 0,
+      successRate: null,
+      totalCostUsd: 0,
+      costReportedRuns: 0,
+      cacheReadTokens: 0,
+      cacheInputTokens: 0,
+      cacheHitRate: null,
+      cacheReportedRuns: 0,
+      avgDurationMs: null,
+      p50DurationMs: null,
+      p95DurationMs: null,
+      avgOutputTps: null,
+      activeUsers: 0,
+      activeBots: 0,
+      activeGroups: 0,
+      ...kpi,
+    },
+    previous: null,
+    capabilities,
+  }
+  const timeseries: UsageTimeseriesDto = {
+    granularity: 'day',
+    metric: 'tokens',
+    breakdown: 'agentKind',
+    buckets: [],
+    series: [],
+  }
+  const breakdown: UsageBreakdownDto = { by: 'agentKind', totalItems: 0, items: [] }
+  const heatmap: UsageHeatmapDto = { mode: 'calendar', metric: 'tokens', maxValue: 0, calendar: [] }
+  routes['GET /api/usage/facets'] = () => facets
+  routes['GET /api/usage/overview'] = () => overview
+  routes['GET /api/usage/timeseries'] = () => timeseries
+  routes['GET /api/usage/breakdown'] = () => breakdown
+  routes['GET /api/usage/heatmap'] = () => heatmap
+}
+
 describe('bot page', () => {
   it('shows where the bot works, its live turn and token usage in the activity view', async () => {
     routes['GET /api/bots'] = () => [bot({ presence: 'running', groupCount: 2 })]
@@ -1102,13 +1194,18 @@ describe('bot page', () => {
         lastRunAt: null,
       },
     ]
-    routes['GET /api/usage?by=user&days=30&botId=b1'] = () => [
-      { key: 'u1', name: '王磊', runs: 3, totalTokens: 256_000, unreported: 0 },
-      { key: 'u2', name: '李建国', runs: 1, totalTokens: 0, unreported: 1 },
-    ]
-    routes['GET /api/usage?by=group&days=30&botId=b1'] = () => [
-      { key: 'g1', name: '支付服务重构', runs: 4, totalTokens: 256_000, unreported: 1 },
-    ]
+    mockBotUsage({
+      totalTokens: 256_000,
+      tokenReportedRuns: 3,
+      unreportedRuns: 1,
+      totalRuns: 4,
+      endedRuns: 4,
+      completedRuns: 4,
+      successRate: 1,
+      activeUsers: 2,
+      activeBots: 1,
+      activeGroups: 2,
+    })
     renderAt('/bot/b1', wang)
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
     expect(within(page).getByRole('heading', { name: '小王的 Claude' })).toBeTruthy()
@@ -1123,10 +1220,15 @@ describe('bot page', () => {
     expect(within(places).getByText('~/docs')).toBeTruthy()
     expect(within(places).getByText('官网改版')).toBeTruthy()
 
-    const tile = (label: string) => within(page).getByText(label).closest('.usage-stat')?.textContent
-    await waitFor(() => expect(tile('Token 合计')).toBe('Token 合计256k'))
-    expect(tile('运行轮次')).toBe('运行轮次4')
-    expect(tile('所在群')).toBe('所在群2')
+    const tokensKpi = await within(page).findByTestId('usage-kpi-tokens')
+    expect(tokensKpi.textContent).toContain('Token')
+    expect(tokensKpi.textContent).toContain('25.6 万')
+    const runsKpi = within(page).getByTestId('usage-kpi-runs')
+    expect(runsKpi.textContent).toContain('运行轮次')
+    expect(runsKpi.textContent).toContain('4')
+    expect(
+      calls.some((c) => c.key.startsWith('GET /api/usage/overview?') && c.key.includes('botId=b1')),
+    ).toBe(true)
 
     fireEvent.click(within(places).getByRole('link', { name: /官网改版/ }))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Bot 概况' })).toBeNull())
@@ -1293,9 +1395,17 @@ describe('bot page profile', () => {
 
   it('lets someone it is shared with see it in the sidebar, chat with it and see their own usage', async () => {
     routes['GET /api/bots'] = () => [full, bot({ id: 'b2', name: '别人的', ownerId: 'u9' })]
-    routes['GET /api/usage?by=user&days=30&botId=b1'] = () => [
-      { key: 'u2', name: '李建国', runs: 2, totalTokens: 12_000, unreported: 0 },
-    ]
+    mockBotUsage({
+      totalTokens: 12_000,
+      tokenReportedRuns: 2,
+      totalRuns: 2,
+      endedRuns: 2,
+      completedRuns: 2,
+      successRate: 1,
+      activeUsers: 1,
+      activeBots: 1,
+      activeGroups: 1,
+    })
     routes['POST /api/groups'] = () => ({
       id: 'g9',
       teamId: 't1',
@@ -1320,9 +1430,13 @@ describe('bot page profile', () => {
     expect(within(page).getByText('王磊 共享给你')).toBeTruthy()
     expect(within(page).queryByRole('button', { name: '编辑 Bot' })).toBeNull()
     fireEvent.click(within(page).getByRole('radio', { name: '动态与用量' }))
-    expect(within(page).getByRole('heading', { name: '我的近 30 天用量' })).toBeTruthy()
-    const tile = (label: string) => within(page).getByText(label).closest('.usage-stat')?.textContent
-    await waitFor(() => expect(tile('Token 合计')).toBe('Token 合计12k'))
+    expect(await within(page).findByTestId('usage-workspace')).toBeTruthy()
+    const tokensKpi = await within(page).findByTestId('usage-kpi-tokens')
+    expect(tokensKpi.textContent).toContain('Token')
+    expect(tokensKpi.textContent).toContain('1.2 万')
+    expect(
+      calls.some((c) => c.key.startsWith('GET /api/usage/overview?') && c.key.includes('botId=b1')),
+    ).toBe(true)
     expect(calls.some((c) => c.key === 'GET /api/bots/b1/activity')).toBe(false)
 
     fireEvent.click(within(page).getByRole('button', { name: '私聊' }))
