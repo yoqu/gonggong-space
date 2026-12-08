@@ -25,6 +25,7 @@ for a in "$@"; do case "$prev" in --profile|--name) P="$a" ;; esac; prev="$a"; d
 case "$1 $2" in
 "--version ") echo "lark-cli version 1.0.96" ;;
 "auth status")
+  case "$*" in *--json*) echo '{"ok":false,"error":{"type":"unknown_flag","message":"unknown flag \"--json\" for \"lark-cli auth status\""}}' >&2; exit 2 ;; esac
   if [ -f "$S/logged-$P" ]; then
     echo '{"identities":{"user":{"status":"ready","userName":"姜维川","openId":"ou_1","expiresAt":"2026-11-24T12:00:00+08:00","refreshExpiresAt":"2026-12-01T10:00:00+08:00"}}}'
   elif [ -f "$S/inited-$P" ]; then
@@ -142,12 +143,12 @@ async fn probes_what_the_cli_says() {
     // The user's token is valid as is: reading who it is leaves it untouched.
     assert_eq!(p.feishu_user_id.as_deref(), Some("a1b2c3d4"));
     let calls = std::fs::read_to_string(bin.path().join("calls")).unwrap();
-    assert!(calls.contains("auth status --json\n") && !calls.contains("--profile"), "{calls}");
+    assert!(calls.contains("auth status\n") && !calls.contains("--profile"), "{calls}");
 
     // A member's profile is asked for by name.
     assert_eq!(c.probe(&lark(), &member(), false).await.state, ConnectorCliState::NeedsInit);
     let calls = std::fs::read_to_string(bin.path().join("calls")).unwrap();
-    assert!(calls.contains(&format!("auth status --json --profile {MEMBER}")), "{calls}");
+    assert!(calls.contains(&format!("auth status --profile {MEMBER}")), "{calls}");
 }
 
 #[tokio::test]

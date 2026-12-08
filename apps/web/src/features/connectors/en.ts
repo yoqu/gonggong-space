@@ -128,4 +128,6 @@ export default {
   '在 {machine} 上用你的账号登录，自动安装所需工具。':
     'Signs in with your account on {machine}, installing what is needed.',
   '请填写以上密钥（至少 8 个字符）': 'Fill in the keys above (at least 8 characters)',
+  '这台电脑的 lark-cli 版本过旧，请运行 npm i -g @larksuite/cli@latest 升级后重试':
+    'lark-cli on this computer is outdated; run npm i -g @larksuite/cli@latest and retry',
 }

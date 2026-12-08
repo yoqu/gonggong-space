@@ -397,7 +397,7 @@ impl Connectors {
         );
         let mut npm = node.npm()?;
         npm.args(["install", "--prefix"]).arg(&dir).args(["--registry", settings.mirror.registry()]);
-        npm.args(["--no-audit", "--no-fund", pkg]).envs(settings.child_env());
+        npm.args(["--no-audit", "--no-fund", &format!("{pkg}@latest")]).envs(settings.child_env());
         crate::tools::run(npm, &|l| r.progress(ConnectorsStage::Install, l)).await?;
         self.locate(spec.driver)
             .await

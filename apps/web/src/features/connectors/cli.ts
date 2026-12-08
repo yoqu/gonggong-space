@@ -24,6 +24,10 @@ const ERRORS: [RegExp, string][] = [
     /app.*(not (been )?enabled|disabled|not (been )?published)|应用未启用|应用未发布/i,
     t('飞书应用还没启用，请在飞书开放平台发布应用后重试'),
   ],
+  [
+    /unknown flag.*lark-cli/i,
+    t('这台电脑的 lark-cli 版本过旧，请运行 npm i -g @larksuite/cli@latest 升级后重试'),
+  ],
 ]
 
 /** A daemon / CLI error as one plain Chinese reason; unknown ones read as they are. */

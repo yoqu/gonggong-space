@@ -120,6 +120,7 @@ describe('CLI 连接器 · 状态', () => {
     expect(humanError('npm registry request timed out')).toMatch(/超时/)
     expect(humanError('keychain is locked')).toMatch(/钥匙串/)
     expect(humanError('app has not been enabled')).toMatch(/飞书应用还没启用/)
+    expect(humanError('unknown flag "--json" for "lark-cli auth status"')).toMatch(/@larksuite\/cli@latest/)
     expect(humanError('boom')).toBe('boom')
     expect(humanError('登录未完成：Device code expired, please try again')).toBe(EXPIRED)
     expect(humanError('等待授权超时，请重新连接')).toBe(EXPIRED)

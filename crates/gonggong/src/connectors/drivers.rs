@@ -23,7 +23,8 @@ pub fn with_profile(args: &[&str], profile: &ConnectorProfile) -> Vec<String> {
 
 pub fn status_args(driver: ConnectorDriver, profile: &ConnectorProfile) -> Vec<String> {
     match driver {
-        ConnectorDriver::LarkCli => with_profile(&["auth", "status", "--json"], profile),
+        // `lark-cli auth status` always prints JSON; `--json` was only added in 1.0.53.
+        ConnectorDriver::LarkCli => with_profile(&["auth", "status"], profile),
         ConnectorDriver::Meegle => with_profile(&["auth", "status", "--format", "json"], profile),
     }
 }
@@ -122,7 +123,7 @@ fn text(v: &Value) -> Option<String> {
     v.as_str().filter(|s| !s.is_empty()).map(String::from)
 }
 
-/// `lark-cli auth status --json`: `identities.user.status` is `ready` / `needs_refresh` when logged in (the latter
+/// `lark-cli auth status`: `identities.user.status` is `ready` / `needs_refresh` when logged in (the latter
 /// refreshes on the next call), `missing` when not; `error.subtype = not_configured` when no app is bound to the
 /// profile (or the profile does not exist).
 pub fn lark_status(out: &str) -> Status {
@@ -252,7 +253,7 @@ mod tests {
     #[test]
     fn profile_flag_only_for_members() {
         let d = ConnectorProfile::default_profile();
-        assert_eq!(status_args(ConnectorDriver::LarkCli, &d), ["auth", "status", "--json"]);
+        assert_eq!(status_args(ConnectorDriver::LarkCli, &d), ["auth", "status"]);
         assert_eq!(
             lark_login_args(&member(), &["calendar".into(), "mail".into()]),
             [
