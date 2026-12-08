@@ -19,8 +19,8 @@ import { SmallClose } from './notice'
 import { EmojiPicker, filterMembers, type MentionMember, MentionPicker } from './pickers'
 import './composer.css'
 
-/** Six lines of 19px. */
-const MAX_INPUT_PX = 114
+/** Six lines of 21px. */
+const MAX_INPUT_PX = 126
 
 export interface ComposerTool {
   icon: Glyph

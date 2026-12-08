@@ -805,7 +805,7 @@ button.chat-view__plugins:hover {
   }
   /* A draft shows its first line. */
   .chat-view--immersive .pn-composer textarea {
-    max-height: 19px;
+    max-height: 21px;
     overflow: hidden;
   }
   /* The task counts become badges at the pill's end. */

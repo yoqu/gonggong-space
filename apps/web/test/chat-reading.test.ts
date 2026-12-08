@@ -47,4 +47,16 @@ describe('group chat reading details', () => {
     expect(focus).not.toContain('--tint-blue')
     expect(ruleOf(composer, '.pn-composer--drop')).toContain('0 0 0 3px var(--tint-blue)')
   })
+
+  it('keeps the mention mirror and textarea on one shared typography rule so the caret never drifts', () => {
+    const shared = ruleOf(composer, '.pn-composer__mirror,\n.pn-composer textarea')
+    expect(shared).toContain('font-size: var(--composer-font-size, 14px);')
+    expect(shared).toContain('line-height: 21px;')
+    const textarea = ruleOf(composer, '.pn-composer textarea')
+    const mirror = ruleOf(composer, '.pn-composer__mirror')
+    expect(textarea).not.toContain('font-size:')
+    expect(textarea).not.toContain('line-height:')
+    expect(mirror).not.toContain('font-size:')
+    expect(mirror).not.toContain('line-height:')
+  })
 })
