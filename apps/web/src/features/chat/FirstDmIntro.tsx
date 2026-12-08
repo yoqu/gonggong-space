@@ -1,4 +1,7 @@
+import type { BotDto } from '@gonggong/protocol'
 import { t } from '../../i18n'
+import { Mascot } from '../../ui'
+import { botCostume } from '../bots/avatars'
 import { useRecalled } from './recalled'
 
 const EXAMPLES = [
@@ -7,10 +10,24 @@ const EXAMPLES = [
   t('检查一下当前目录的代码，列出最该先修的 3 个问题'),
 ]
 
-/** A private chat nobody has written in yet: what the Bot is for, and examples handed to the composer, not sent. */
-export function FirstDmIntro({ groupId, owner }: { groupId: string; owner?: string }) {
+type IntroBot = Pick<
+  BotDto,
+  'id' | 'name' | 'avatar' | 'followAgent' | 'agentKind' | 'avatarUrl' | 'presence'
+>
+
+/** A private chat nobody has written in yet: the bot's own character waves hello above starter examples. */
+export function FirstDmIntro({ groupId, owner, bot }: { groupId: string; owner?: string; bot?: IntroBot }) {
   return (
     <section className="first-dm" aria-label={t('开始和 Bot 对话')}>
+      {bot ? (
+        <div className="first-dm__hero" aria-hidden="true">
+          <Mascot
+            action={bot.presence === 'offline' ? 'sleep' : 'wave'}
+            size={84}
+            costume={botCostume(bot)}
+          />
+        </div>
+      ) : null}
       <p className="first-dm__lead">
         {owner
           ? t('它在 {owner} 的电脑上干活，直接说要做什么', { owner })

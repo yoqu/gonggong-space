@@ -49,10 +49,11 @@ describe('bot characters', () => {
   it('play their signature move while the bot is running', () => {
     useWorkspace.setState({ bots: [bot('running')] })
     const { container, rerender } = render(<BotAvatar id="b1" name="反推" />)
-    expect(container.querySelector('img')?.getAttribute('src')).toBe(avatarSrc('role-invert', true))
+    expect(container.querySelector('svg.ip2-fig')?.getAttribute('data-kind')).toBe('invert')
+    expect(container.querySelector('svg.ip2-fig')?.classList.contains('ip2-fig--live')).toBe(true)
     useWorkspace.setState({ bots: [bot('online')] })
     rerender(<BotAvatar id="b1" name="反推" />)
-    expect(container.querySelector('img')?.getAttribute('src')).toBe(avatarSrc('role-invert'))
+    expect(container.querySelector('svg.ip2-fig')?.classList.contains('ip2-fig--live')).toBe(false)
   })
 
   it('act out all fourteen mascot states and moves their own way; 共字君 plays itself', () => {
@@ -184,9 +185,9 @@ describe('agent figures', () => {
     const first = screen.getAllByRole('radio')[0] as HTMLInputElement
     expect(first.checked).toBe(true)
     expect(first.getAttribute('aria-label')).toBe('跟随 Agent · Gemini CLI')
-    expect(container.querySelector('.role-card__still')?.getAttribute('src')).toBe(avatarSrc('agent-gemini'))
+    expect(container.querySelector('.role-card__art svg.ip2-fig')?.getAttribute('data-kind')).toBe('gemini')
     rerender(<RolePicker value="role-gong" agent="pi" onChange={(v) => (picked = v)} />)
-    expect(container.querySelector('.role-card__still')?.getAttribute('src')).toBe(avatarSrc('agent-pi'))
+    expect(container.querySelector('.role-card__art svg.ip2-fig')?.getAttribute('data-kind')).toBe('pi')
     fireEvent.click(screen.getByRole('radio', { name: /跟随 Agent/ }))
     expect(picked).toBe('role-agent')
   })

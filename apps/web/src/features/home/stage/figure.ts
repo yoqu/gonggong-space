@@ -1,3 +1,4 @@
+import { brightenHex, deepenHex } from '../../bots/ip2Svg'
 import { chestPaths, type FigureKind, LOOKS, type Look } from './looks'
 import { drawWear } from './wear'
 
@@ -48,30 +49,39 @@ function body(ctx: CanvasRenderingContext2D, w: number, h: number) {
 }
 
 const shades = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasGradient>>()
-/** Cached matte volume gradients (crown skylight + flank shade) per canvas and rounded size. */
-function matteShades(ctx: CanvasRenderingContext2D, w: number, h: number, dark: boolean) {
+/** Cached Velvet Gumdrop 2.0 matte volume gradients (crown skylight + hue-matched flank shade + lower bounce). */
+function matteShades(ctx: CanvasRenderingContext2D, w: number, h: number, dark: boolean, baseHex: string) {
   let byCtx = shades.get(ctx)
   if (!byCtx) {
     byCtx = new Map()
     shades.set(ctx, byCtx)
   }
-  const key = `${Math.round(w)}:${dark ? 1 : 0}`
+  const key = `${Math.round(w)}:${dark ? 1 : 0}:${baseHex}`
   let flank = byCtx.get(`f:${key}`)
   if (!flank) {
-    flank = ctx.createLinearGradient(-0.36 * w, -0.72 * h, 0.52 * w, -0.05 * h)
-    flank.addColorStop(0, 'rgba(16,32,58,0)')
-    flank.addColorStop(0.58, 'rgba(16,32,58,.05)')
-    flank.addColorStop(1, 'rgba(16,32,58,.15)')
+    const shadeColor = dark ? '#0b1426' : deepenHex(baseHex, 0.44)
+    flank = ctx.createLinearGradient(-0.36 * w, -0.78 * h, 0.52 * w, -0.04 * h)
+    flank.addColorStop(0, `${shadeColor}00`)
+    flank.addColorStop(0.6, `${shadeColor}1f`)
+    flank.addColorStop(1, `${shadeColor}42`)
     byCtx.set(`f:${key}`, flank)
   }
   let crown = byCtx.get(`c:${key}`)
   if (!crown) {
-    crown = ctx.createRadialGradient(-0.18 * w, -0.78 * h, 0, -0.18 * w, -0.78 * h, 0.68 * w)
-    crown.addColorStop(0, dark ? 'rgba(210,226,255,.16)' : 'rgba(255,255,255,.2)')
+    crown = ctx.createRadialGradient(-0.18 * w, -0.8 * h, 0, -0.18 * w, -0.8 * h, 0.68 * w)
+    crown.addColorStop(0, dark ? 'rgba(210,226,255,.18)' : 'rgba(255,250,245,.28)')
     crown.addColorStop(1, 'rgba(255,255,255,0)')
     byCtx.set(`c:${key}`, crown)
   }
-  return { flank, crown }
+  let bounce = byCtx.get(`b:${key}`)
+  if (!bounce) {
+    const bounceColor = dark ? '#9fb8ff' : brightenHex(baseHex, 0.42)
+    bounce = ctx.createLinearGradient(0, 0, 0, -0.45 * h)
+    bounce.addColorStop(0, dark ? `${bounceColor}2e` : `${bounceColor}47`)
+    bounce.addColorStop(1, `${bounceColor}00`)
+    byCtx.set(`b:${key}`, bounce)
+  }
+  return { flank, crown, bounce }
 }
 
 function isDarkHex(hex: string) {
@@ -163,15 +173,18 @@ export function drawFigure(ctx: CanvasRenderingContext2D, p: FigurePose) {
   body(ctx, w, h)
   ctx.fillStyle = look.gradient && !p.offline ? gradient(ctx, h, look.gradient) : fill
   ctx.fill()
-  // Soft 3-layer matte volume inside the silhouette: diffused crown skylight, right-flank shade, base AO.
+  // Soft 3-layer Velvet Gumdrop volume inside the silhouette: crown skylight, hue-matched flank shade, lower bounce, base AO.
   ctx.save()
   ctx.clip()
-  const { flank, crown } = matteShades(ctx, w, h, dark)
+  const baseHex = p.offline ? OFFLINE_BODY : look.gradient ? look.gradient[1] : look.body
+  const { flank, crown, bounce } = matteShades(ctx, w, h, dark, baseHex)
   ctx.fillStyle = crown
   ctx.fillRect(-w, -h * 1.1, w * 2, h * 1.2)
   ctx.fillStyle = flank
   ctx.fillRect(-w, -h * 1.1, w * 2, h * 1.2)
-  ctx.fillStyle = 'rgba(16,32,58,.09)'
+  ctx.fillStyle = bounce
+  ctx.fillRect(-w, -h * 0.45, w * 2, h * 0.5)
+  ctx.fillStyle = 'rgba(16,32,58,.08)'
   ctx.beginPath()
   ctx.ellipse(0, 0.02 * h, 0.48 * w, 0.08 * h, 0, 0, Math.PI * 2)
   ctx.fill()

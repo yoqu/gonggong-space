@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { Mascot, type MascotAction } from './mascot'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Mascot, type MascotAction, type MascotCostume } from './mascot'
 import './illustrations.css'
 
 function Sparkle({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
@@ -12,22 +12,57 @@ function Sparkle({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
   )
 }
 
-/** Every empty state is 共字君 on the left acting out the situation, next to one prop on the right. */
-function Scene({ action, children }: { action: MascotAction; children: ReactNode }) {
+/** Every empty state is 共字君 (or the contextual bot's costume) on the left acting out the situation, next to one prop on the right. */
+function Scene({
+  action,
+  costume,
+  children,
+}: {
+  action: MascotAction
+  costume?: MascotCostume
+  children: ReactNode
+}) {
+  const [poked, setPoked] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current)
+    },
+    [],
+  )
+  const poke = () => {
+    setPoked(true)
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => setPoked(false), 440)
+  }
   return (
     <svg className="ui-art" viewBox="0 0 160 120" aria-hidden="true">
       <ellipse className="art-wash" cx="80" cy="62" rx="66" ry="52" />
       {children}
-      <g transform="translate(-2 14)">
-        <Mascot action={action} size={96} />
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: decorative aria-hidden illustration easter egg */}
+      <g className="ui-art__actor" data-poked={poked ? 'true' : undefined} onClick={poke}>
+        {costume ? (
+          <image
+            href={costume.scene(poked ? 'hop' : action, false)}
+            x="2"
+            y="14"
+            width="92"
+            height="92"
+            data-role={costume.role}
+          />
+        ) : (
+          <g transform="translate(-2 14)">
+            <Mascot action={poked ? 'hop' : action} size={96} />
+          </g>
+        )}
       </g>
     </svg>
   )
 }
 
-export function EmptyChatArt() {
+export function EmptyChatArt({ costume }: { costume?: MascotCostume } = {}) {
   return (
-    <Scene action="wave">
+    <Scene action="wave" costume={costume}>
       <rect className="art-frame" x="94" y="44" width="54" height="40" rx="12" />
       <rect className="art-muted" x="104" y="56" width="28" height="6" rx="3" />
       <rect className="art-accent-soft" x="104" y="68" width="34" height="6" rx="3" />
@@ -67,9 +102,9 @@ export function DeniedArt() {
   )
 }
 
-export function FailedArt() {
+export function FailedArt({ costume }: { costume?: MascotCostume } = {}) {
   return (
-    <Scene action="error">
+    <Scene action="error" costume={costume}>
       <path className="art-frame" d="M100 92h34a13 13 0 0 0 1-26 18 18 0 0 0-34-4 15 15 0 0 0-1 30Z" />
       <path className="art-stroke-muted" d="M118 92v6m0 5v4" />
       <rect className="art-muted" x="108" y="74" width="22" height="5" rx="2.5" />
@@ -124,9 +159,9 @@ export function NoResultsArt() {
   )
 }
 
-export function NoDataArt() {
+export function NoDataArt({ costume }: { costume?: MascotCostume } = {}) {
   return (
-    <Scene action="idle">
+    <Scene action="idle" costume={costume}>
       <rect className="art-frame" x="94" y="44" width="54" height="54" rx="12" />
       {[
         [104, 14],

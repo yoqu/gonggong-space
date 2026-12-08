@@ -60,6 +60,57 @@ export function shadeHex(hex: string, factor: number): string {
   return `#${ch(0)}${ch(2)}${ch(4)}`
 }
 
+/**
+ * Hue-matched deeper shadow tone: darkens while slightly boosting saturation so warm gumdrops
+ * (coral, amber, pink) shade into rich caramel/berry instead of muddy cold grey.
+ */
+export function deepenHex(hex: string, factor = 0.42): string {
+  const h = hex.replace('#', '')
+  if (h.length !== 6) return '#10203a'
+  const r = Number.parseInt(h.slice(0, 2), 16)
+  const g = Number.parseInt(h.slice(2, 4), 16)
+  const b = Number.parseInt(h.slice(4, 6), 16)
+  const avg = (r + g + b) / 3
+  const sat = (c: number) => Math.min(255, Math.max(0, Math.round((c + (c - avg) * 0.22) * (1 - factor))))
+  return `#${[sat(r), sat(g), sat(b)].map((v) => v.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** Softly brightens a hex color toward warm white for lower-edge subsurface bounce light. */
+export function brightenHex(hex: string, factor = 0.34): string {
+  const h = hex.replace('#', '')
+  if (h.length !== 6) return '#ffffff'
+  const ch = (i: number, target: number) => {
+    const v = Number.parseInt(h.slice(i, i + 2), 16)
+    return Math.min(255, Math.round(v + (target - v) * factor))
+      .toString(16)
+      .padStart(2, '0')
+  }
+  return `#${ch(0, 255)}${ch(2, 250)}${ch(4, 245)}`
+}
+
+export type IpLod = 'auto' | 'micro' | 'bust' | 'full' | 'stage'
+export type ResolvedIpLod = Exclude<IpLod, 'auto'>
+export type IpMood = 'online' | 'running' | 'offline' | 'error' | 'awaiting'
+
+/** Maps rendered CSS pixel size to semantic detail tier so tiny avatars stay crisp and heroes stay rich. */
+export function resolveIpLod(size: number, lod: IpLod = 'auto'): ResolvedIpLod {
+  if (lod !== 'auto') return lod
+  if (size <= 22) return 'micro'
+  if (size <= 36) return 'bust'
+  if (size <= 64) return 'full'
+  return 'stage'
+}
+
+/** Deterministic negative animation phase offset (0..3.6s) so parallel bots never blink or breathe in unison. */
+export function phaseDelaySec(seed: string): number {
+  let h = 2166136261
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return Number((((h >>> 0) % 360) / 100).toFixed(2))
+}
+
 const strokeAttr = (c: string, sw: number) =>
   `fill="none" stroke="${c}" stroke-width="${f(sw)}" stroke-linecap="round" stroke-linejoin="round"`
 
@@ -581,7 +632,14 @@ function renderWearLayer(
     .join('')
 }
 
-function renderFace(look: Look, face: Face, w: number, h: number): string {
+function renderFace(
+  look: Look,
+  face: Face,
+  w: number,
+  h: number,
+  gaze?: [number, number],
+  micro = false,
+): string {
   const plateGlow =
     look.plate && luma(look.plate.fill) < 120 ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.32)'
   const plate = look.plate
@@ -590,11 +648,13 @@ function renderFace(look: Look, face: Face, w: number, h: number): string {
     : ''
   const ink = look.plate?.ink ?? look.ink ?? INK
   const isDarkInk = ink === INK
-  const ey = -0.72 * h
-  const ex = 0.15 * w
-  const rx = 0.044 * w
-  const ry = 0.05 * w
-  const sw = Math.max(0.85, w * 0.032)
+  const gx = gaze ? Math.max(-1, Math.min(1, gaze[0])) * w * 0.045 : 0
+  const gy = gaze ? Math.max(-1, Math.min(1, gaze[1])) * h * 0.032 : 0
+  const ey = -0.72 * h + gy
+  const ex = (micro ? 0.165 : 0.15) * w
+  const rx = (micro ? 0.054 : 0.044) * w
+  const ry = (micro ? 0.06 : 0.05) * w
+  const sw = Math.max(micro ? 1.05 : 0.85, w * (micro ? 0.04 : 0.032))
 
   const cheeks =
     look.cheeks && face !== 'closed'
@@ -612,14 +672,14 @@ function renderFace(look: Look, face: Face, w: number, h: number): string {
     eyes = [-1, 1]
       .map(
         (s) =>
-          `<path d="M${f(s * ex - rx * 1.15)} ${f(ey + rx * 0.22)}Q${f(s * ex)} ${f(ey - rx * 1.38)} ${f(s * ex + rx * 1.15)} ${f(ey + rx * 0.22)}" ${strokeAttr(ink, sw)}/>`,
+          `<path d="M${f(s * ex + gx - rx * 1.15)} ${f(ey + rx * 0.22)}Q${f(s * ex + gx)} ${f(ey - rx * 1.38)} ${f(s * ex + gx + rx * 1.15)} ${f(ey + rx * 0.22)}" ${strokeAttr(ink, sw)}/>`,
       )
       .join('')
   } else if (face === 'closed') {
     eyes = [-1, 1]
       .map(
         (s) =>
-          `<path d="M${f(s * ex - rx * 1.15)} ${f(ey - rx * 0.08)}Q${f(s * ex)} ${f(ey + rx * 1.05)} ${f(s * ex + rx * 1.15)} ${f(ey - rx * 0.08)}" ${strokeAttr(ink, sw)}/>`,
+          `<path d="M${f(s * ex + gx - rx * 1.15)} ${f(ey - rx * 0.08)}Q${f(s * ex + gx)} ${f(ey + rx * 1.05)} ${f(s * ex + gx + rx * 1.15)} ${f(ey - rx * 0.08)}" ${strokeAttr(ink, sw)}/>`,
       )
       .join('')
   } else if (face === 'x') {
@@ -627,23 +687,23 @@ function renderFace(look: Look, face: Face, w: number, h: number): string {
     eyes = [-1, 1]
       .map(
         (s) =>
-          `<path d="M${f(s * ex - d)} ${f(ey - d)}l${f(2 * d)} ${f(2 * d)}m0 ${f(-2 * d)}l${f(-2 * d)} ${f(2 * d)}" ${strokeAttr(ink, sw * 0.95)}/>`,
+          `<path d="M${f(s * ex + gx - d)} ${f(ey - d)}l${f(2 * d)} ${f(2 * d)}m0 ${f(-2 * d)}l${f(-2 * d)} ${f(2 * d)}" ${strokeAttr(ink, sw * 0.95)}/>`,
       )
       .join('')
   } else if (face === 'wink') {
     eyes =
-      `<g class="ip2-eye"><ellipse cx="${f(-ex)}" cy="${f(ey)}" rx="${f(rx)}" ry="${f(ry * 1.06)}" fill="${ink}"/>` +
+      `<g class="ip2-eye"><ellipse cx="${f(-ex + gx)}" cy="${f(ey)}" rx="${f(rx)}" ry="${f(ry * 1.06)}" fill="${ink}"/>` +
       (isDarkInk
-        ? `<circle cx="${f(-ex - rx * 0.28)}" cy="${f(ey - ry * 0.32)}" r="${f(rx * 0.27)}" fill="rgba(255,255,255,.78)"/>`
+        ? `<circle cx="${f(-ex + gx - rx * 0.28)}" cy="${f(ey - ry * 0.32)}" r="${f(rx * 0.27)}" fill="rgba(255,255,255,.78)"/>`
         : '') +
-      `</g><path d="M${f(ex - rx * 1.15)} ${f(ey - rx * 0.08)}Q${f(ex)} ${f(ey + rx * 1.05)} ${f(ex + rx * 1.15)} ${f(ey - rx * 0.08)}" ${strokeAttr(ink, sw)}/>`
+      `</g><path d="M${f(ex + gx - rx * 1.15)} ${f(ey - rx * 0.08)}Q${f(ex + gx)} ${f(ey + rx * 1.05)} ${f(ex + gx + rx * 1.15)} ${f(ey - rx * 0.08)}" ${strokeAttr(ink, sw)}/>`
   } else {
     eyes = [-1, 1]
       .map(
         (s) =>
-          `<g class="ip2-eye"><ellipse cx="${f(s * ex)}" cy="${f(ey)}" rx="${f(rx)}" ry="${f(ry)}" fill="${ink}"/>` +
+          `<g class="ip2-eye"><ellipse cx="${f(s * ex + gx)}" cy="${f(ey)}" rx="${f(rx)}" ry="${f(ry)}" fill="${ink}"/>` +
           (isDarkInk
-            ? `<circle cx="${f(s * ex - rx * 0.28)}" cy="${f(ey - ry * 0.32)}" r="${f(rx * 0.27)}" fill="rgba(255,255,255,.78)"/>`
+            ? `<circle cx="${f(s * ex + gx - rx * 0.28)}" cy="${f(ey - ry * 0.32)}" r="${f(rx * 0.27)}" fill="rgba(255,255,255,.78)"/>`
             : '') +
           '</g>',
       )
@@ -698,23 +758,31 @@ function renderGumdropCore(
   w: number,
   h: number,
   idPrefix: string,
+  opts: { gaze?: [number, number]; lod?: ResolvedIpLod } = {},
 ): { defs: string; svg: string } {
   const look = LOOKS[kind]
+  const micro = opts.lod === 'micro'
   const dark = luma(look.body) < 88
-  const rim = dark ? 'rgba(255,255,255,.24)' : 'rgba(16,32,58,.11)'
+  const baseHex = look.gradient ? look.gradient[1] : look.body
+  const shadeColor = dark ? '#0b1426' : deepenHex(baseHex, 0.44)
+  const bounceColor = dark ? '#9fb8ff' : brightenHex(baseHex, 0.42)
+  const rim = dark ? 'rgba(255,255,255,.26)' : 'rgba(255,248,242,.32)'
+  const outerRim = dark ? 'rgba(255,255,255,.16)' : 'rgba(16,32,58,.1)'
   const path = gumdropPath(w, h)
   const clipId = `${idPrefix}clip`
   const glowId = `${idPrefix}gl`
   const shadeId = `${idPrefix}sh`
+  const bounceId = `${idPrefix}bn`
   const bodyGradId = `${idPrefix}bg`
 
-  // 3-layer matte soft-gummy volume: diffused upper-left skylight + right-flank/belly shade + clean silhouette rim.
-  const glowStop = dark ? '#d2e2ff' : '#ffffff'
-  const glowOp = dark ? '.15' : '.2'
+  // Velvet Gumdrop 2.0 volume: soft crown skylight + hue-matched deep flank shade + lower subsurface bounce rim.
+  const glowStop = dark ? '#d2e2ff' : '#fffaf5'
+  const glowOp = dark ? '.18' : '.28'
   const defs =
     `<clipPath id="${clipId}"><path d="${path}"/></clipPath>` +
-    `<radialGradient id="${glowId}" cx="34%" cy="22%" r="64%"><stop offset="0" stop-color="${glowStop}" stop-opacity="${glowOp}"/><stop offset="1" stop-color="${glowStop}" stop-opacity="0"/></radialGradient>` +
-    `<linearGradient id="${shadeId}" x1="12%" y1="28%" x2="98%" y2="96%"><stop offset="0" stop-color="#10203a" stop-opacity="0"/><stop offset=".58" stop-color="#10203a" stop-opacity=".05"/><stop offset="1" stop-color="#10203a" stop-opacity=".16"/></linearGradient>` +
+    `<radialGradient id="${glowId}" cx="34%" cy="20%" r="64%"><stop offset="0" stop-color="${glowStop}" stop-opacity="${glowOp}"/><stop offset="1" stop-color="${glowStop}" stop-opacity="0"/></radialGradient>` +
+    `<linearGradient id="${shadeId}" x1="12%" y1="22%" x2="96%" y2="96%"><stop offset="0" stop-color="${shadeColor}" stop-opacity="0"/><stop offset=".6" stop-color="${shadeColor}" stop-opacity=".12"/><stop offset="1" stop-color="${shadeColor}" stop-opacity=".26"/></linearGradient>` +
+    `<linearGradient id="${bounceId}" x1="50%" y1="100%" x2="50%" y2="58%"><stop offset="0" stop-color="${bounceColor}" stop-opacity="${dark ? '.18' : '.28'}"/><stop offset="1" stop-color="${bounceColor}" stop-opacity="0"/></linearGradient>` +
     (look.gradient
       ? `<linearGradient id="${bodyGradId}" x1="0" y1="0" x2="0" y2="1"><stop offset=".28" stop-color="${look.gradient[0]}"/><stop offset="1" stop-color="${look.gradient[1]}"/></linearGradient>`
       : '')
@@ -726,11 +794,13 @@ function renderGumdropCore(
     `<g clip-path="url(#${clipId})">` +
     `<rect x="${f(-w)}" y="${f(-h * 1.1)}" width="${f(w * 2)}" height="${f(h * 1.2)}" fill="url(#${glowId})"/>` +
     `<rect x="${f(-w)}" y="${f(-h * 1.1)}" width="${f(w * 2)}" height="${f(h * 1.2)}" fill="url(#${shadeId})"/>` +
-    `<ellipse cx="0" cy="${f(0.02 * h)}" rx="${f(0.48 * w)}" ry="${f(0.08 * h)}" fill="rgba(16,32,58,.1)"/></g>` +
-    `<path d="${path}" fill="none" stroke="${rim}" stroke-width="${f(Math.max(0.55, w * 0.022))}"/>` +
+    `<rect class="ip2-bounce" x="${f(-w)}" y="${f(-h * 0.45)}" width="${f(w * 2)}" height="${f(h * 0.5)}" fill="url(#${bounceId})"/>` +
+    `<ellipse cx="0" cy="${f(0.02 * h)}" rx="${f(0.48 * w)}" ry="${f(0.08 * h)}" fill="rgba(16,32,58,.08)"/></g>` +
+    `<path d="${path}" fill="none" stroke="${rim}" stroke-width="${f(Math.max(0.5, w * 0.024))}"/>` +
+    `<path d="${path}" fill="none" stroke="${outerRim}" stroke-width="${f(Math.max(0.45, w * 0.015))}"/>` +
     renderWearLayer(look.wear, 'over', w, h) +
-    renderChestMark(kind, w, h) +
-    renderFace(look, face, w, h) +
+    (micro ? '' : renderChestMark(kind, w, h)) +
+    renderFace(look, face, w, h, opts.gaze, micro) +
     renderWearLayer(look.wear, 'front', w, h)
 
   return { defs, svg }
@@ -835,41 +905,159 @@ function avatarLiveCss(kind: FigureKind, cx: number, cy: number): string {
   )
 }
 
-/** 40×40 IP 2.0 avatar SVG data URI; `live` adds personality-driven breathing, blinking, and accessory motion. */
-export function renderIp2AvatarSvg(kind: FigureKind, live = false): string {
+export interface Ip2AvatarOpts {
+  lod?: ResolvedIpLod
+  mood?: IpMood
+  /** Overrides the mood-derived facial expression (e.g. `'happy'` during poke/hop). */
+  face?: Face
+  phaseSeed?: string
+  gaze?: [number, number]
+  idPrefix?: string
+  backdrop?: 'pastel' | 'theme' | 'none'
+}
+
+export function faceForMood(mood: IpMood = 'online'): Face {
+  if (mood === 'offline') return 'closed'
+  if (mood === 'error') return 'x'
+  return 'open'
+}
+
+export function lodViewBox(lod: ResolvedIpLod, cx: number, cy: number, w: number, h: number): string {
+  if (lod === 'micro') {
+    // Tight head-crop centered on eyes + signature headpiece so 16-22px avatars stay unmistakable.
+    const boxW = w * 1.12
+    const x = cx - boxW / 2
+    const y = cy - h * 1.16
+    return `${f(x)} ${f(y)} ${f(boxW)} ${f(boxW)}`
+  }
+  if (lod === 'bust') {
+    // 75% upper-body portrait showing headpiece, face, and chest mark clearly at 24-36px.
+    const boxW = w * 1.46
+    const x = cx - boxW / 2
+    const y = cy - h * 1.22
+    return `${f(x)} ${f(y)} ${f(boxW)} ${f(boxW)}`
+  }
+  return '0 0 40 40'
+}
+
+/** Builds inner SVG markup + viewBox for inline `<IpFigure>` or data-URI avatars. */
+export function renderIp2AvatarInner(kind: FigureKind, opts: Ip2AvatarOpts = {}) {
   const look = LOOKS[kind]
+  const lod = opts.lod ?? 'full'
+  const mood = opts.mood ?? 'online'
   const hr = look.temperament.headroom ?? 0.35
-  // Shrink slightly and settle baseline down for tall headpieces so every crown/orb/antenna breathes inside 40×40.
   const w = 22.8 - hr * 1.9
   const h = w * 1.02
   const cx = 20
   const cy = 35.1 + hr * 1.5
   const dark = luma(look.body) < 88
-  const bgInner = dark ? tintHex(look.body, 0.89) : tintHex(look.body, 0.94)
-  const bgOuter = dark ? tintHex(look.body, 0.72) : tintHex(look.body, 0.79)
-  const { defs, svg } = renderGumdropCore(kind, 'open', w, h, 'a-')
+  const idPrefix = opts.idPrefix ?? 'a-'
+  const face = opts.face ?? faceForMood(mood)
+  const { defs, svg } = renderGumdropCore(kind, face, w, h, idPrefix, {
+    gaze: opts.gaze,
+    lod,
+  })
+  const viewBox = lodViewBox(lod, cx, cy, w, h)
 
   const [lx, ly, rx, ry] = look.temperament.restHands
   const armW = f(w * 0.165)
   const armColor = look.gradient ? look.gradient[1] : look.body
-  const arms =
-    `<g stroke="${armColor}" stroke-width="${armW}" stroke-linecap="round">` +
-    `<line x1="${f(-0.37 * w)}" y1="${f(-0.46 * h)}" x2="${f(lx * 0.92 * w)}" y2="${f(ly * h)}"/>` +
-    `<line x1="${f(0.37 * w)}" y1="${f(-0.46 * h)}" x2="${f(rx * 0.92 * w)}" y2="${f(ry * h)}"/></g>`
+  const showLimbs = lod !== 'micro'
+  const arms = showLimbs
+    ? `<g stroke="${armColor}" stroke-width="${armW}" stroke-linecap="round">` +
+      `<line x1="${f(-0.37 * w)}" y1="${f(-0.46 * h)}" x2="${f(lx * 0.92 * w)}" y2="${f(ly * h)}"/>` +
+      `<line x1="${f(0.37 * w)}" y1="${f(-0.46 * h)}" x2="${f(rx * 0.92 * w)}" y2="${f(ry * h)}"/></g>`
+    : ''
   const feet =
-    footSvg(-0.2 * w, 0.025 * w, 0.175 * w, 0.088 * w, w) +
-    footSvg(0.2 * w, 0.025 * w, 0.175 * w, 0.088 * w, w)
-  const gloves =
-    mittenSvg(lx * 0.92 * w, ly * h, w * 0.112, -1) + mittenSvg(rx * 0.92 * w, ry * h, w * 0.112, 1)
-  const shadow = `<ellipse class="ip2-shadow" cx="${cx}" cy="${f(cy + 0.08 * w)}" rx="${f(0.46 * w)}" ry="${f(0.085 * w)}" fill="rgba(16,32,58,.11)"/>`
+    lod === 'full' || lod === 'stage'
+      ? footSvg(-0.2 * w, 0.025 * w, 0.175 * w, 0.088 * w, w) +
+        footSvg(0.2 * w, 0.025 * w, 0.175 * w, 0.088 * w, w)
+      : ''
+  const gloves = showLimbs
+    ? mittenSvg(lx * 0.92 * w, ly * h, w * 0.112, -1) + mittenSvg(rx * 0.92 * w, ry * h, w * 0.112, 1)
+    : ''
+  const shadow =
+    lod === 'full' || lod === 'stage'
+      ? `<ellipse class="ip2-pool" cx="${cx}" cy="${f(cy + 0.085 * w)}" rx="${f(0.54 * w)}" ry="${f(0.11 * w)}" fill="${look.body}" opacity=".22"/>` +
+        `<ellipse class="ip2-shadow" cx="${cx}" cy="${f(cy + 0.08 * w)}" rx="${f(0.42 * w)}" ry="${f(0.075 * w)}" fill="rgba(16,32,58,.11)"/>`
+      : ''
 
+  const bgInner = dark ? tintHex(look.body, 0.89) : tintHex(look.body, 0.94)
+  const bgOuter = dark ? tintHex(look.body, 0.72) : tintHex(look.body, 0.79)
+  const bgGradId = `${idPrefix}g`
+  const backdrop = opts.backdrop ?? 'pastel'
+  const bgDefs =
+    backdrop === 'pastel'
+      ? `<radialGradient id="${bgGradId}" cx="50%" cy="42%" r="65%"><stop offset="0" stop-color="${bgInner}"/><stop offset="1" stop-color="${bgOuter}"/></radialGradient>`
+      : ''
+  const bgRect =
+    backdrop === 'pastel'
+      ? `<rect x="-20" y="-20" width="80" height="80" fill="url(#${bgGradId})"/>`
+      : backdrop === 'theme'
+        ? `<rect class="ip2-backdrop" x="-20" y="-20" width="80" height="80"/>`
+        : ''
+
+  return {
+    viewBox,
+    cx,
+    cy,
+    bodyColor: look.body,
+    tempo: look.temperament.tempo,
+    idle: look.temperament.idle,
+    innerHtml:
+      `<defs>${bgDefs}${defs}</defs>` +
+      `${bgRect}${shadow}` +
+      `<g class="ip2-char"><g transform="translate(${cx} ${f(cy)})">${arms}${svg}${feet}${gloves}</g></g>`,
+  }
+}
+
+/** 40×40 IP 2.0 avatar SVG data URI; `live` adds personality-driven breathing, blinking, and accessory motion. */
+export function renderIp2AvatarSvg(kind: FigureKind, live = false, opts: Ip2AvatarOpts = {}): string {
+  const { viewBox, cx, cy, innerHtml } = renderIp2AvatarInner(kind, {
+    ...opts,
+    backdrop: opts.backdrop ?? 'pastel',
+  })
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">` +
     (live ? `<style>${avatarLiveCss(kind, cx, cy)}</style>` : '') +
-    `<defs><radialGradient id="g" cx="50%" cy="42%" r="65%"><stop offset="0" stop-color="${bgInner}"/><stop offset="1" stop-color="${bgOuter}"/></radialGradient>${defs}</defs>` +
-    `<rect width="40" height="40" fill="url(#g)"/>${shadow}` +
-    `<g class="ip2-char"><g transform="translate(${cx} ${f(cy)})">${arms}${svg}${feet}${gloves}</g></g></svg>`
+    `${innerHtml}</svg>`
   )
+}
+
+/** Builds upper-body perch SVG markup (clips bottom 1/3 behind composer edge, paws rest over top border). */
+export function renderIp2PerchInner(
+  kind: FigureKind,
+  opts: { mood?: IpMood; gaze?: [number, number]; idPrefix?: string } = {},
+) {
+  const look = LOOKS[kind]
+  const w = 26
+  const h = w * 1.02
+  const cx = 24
+  const cy = 36
+  const idPrefix = opts.idPrefix ?? 'p-'
+  const { defs, svg } = renderGumdropCore(kind, faceForMood(opts.mood ?? 'online'), w, h, idPrefix, {
+    gaze: opts.gaze,
+    lod: 'bust',
+  })
+  const [plx, ply] = look.perch.l
+  const [prx, pry] = look.perch.r
+  // Clamp paws onto or slightly above the composer top border (y = 29 in perch viewBox).
+  const clampPawY = (py: number) => Math.min(-0.22 * h, Math.max(-0.88 * h, py * w))
+  const paws =
+    `<g class="ip2-perch__paws" transform="translate(${cx} ${cy})">` +
+    mittenSvg(plx * w, clampPawY(ply), w * 0.125, -1) +
+    mittenSvg(prx * w, clampPawY(pry), w * 0.125, 1) +
+    '</g>'
+  const cropId = `${idPrefix}crop`
+  return {
+    viewBox: '0 0 48 32',
+    bodyColor: look.body,
+    tempo: look.temperament.tempo,
+    innerHtml:
+      `<defs><clipPath id="${cropId}"><rect x="0" y="0" width="48" height="29.5"/></clipPath>${defs}</defs>` +
+      `<g clip-path="url(#${cropId})"><g class="ip2-char" transform="translate(${cx} ${cy})">${svg}</g></g>` +
+      paws,
+  }
 }
 
 export const RIG_WEAR_MOTION_CSS =

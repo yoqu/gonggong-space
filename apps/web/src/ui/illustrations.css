@@ -63,3 +63,26 @@
 .ui-art .ui-mascot[data-action] .ui-mascot__prop--ground {
   display: none;
 }
+.ui-art__actor {
+  cursor: pointer;
+  transform-origin: 48px 104px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ui-art__actor[data-poked="true"] {
+    animation: ui-art-poke 420ms cubic-bezier(0.22, 1.32, 0.36, 1) 1;
+  }
+}
+@keyframes ui-art-poke {
+  0% {
+    transform: scale(1, 1);
+  }
+  25% {
+    transform: translateY(2px) scale(1.12, 0.86);
+  }
+  58% {
+    transform: translateY(-4px) scale(0.94, 1.07);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}

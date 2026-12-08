@@ -1,0 +1,327 @@
+.ip2-fig {
+  display: block;
+  flex: none;
+  overflow: visible;
+  user-select: none;
+}
+
+.ip2-fig--clipped {
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.ip2-fig--interactive {
+  cursor: pointer;
+}
+
+.ip2-fig .ip2-backdrop {
+  fill: color-mix(in srgb, var(--ip-body, var(--accent)) 16%, var(--content-bg));
+}
+
+[data-theme="dark"] .ip2-fig .ip2-backdrop,
+[data-theme="hc-dark"] .ip2-fig .ip2-backdrop {
+  fill: color-mix(in srgb, var(--ip-body, var(--accent)) 24%, var(--sidebar-bg, var(--content-bg)));
+}
+
+/* Offline bots read immediately even at 18px without a presence dot */
+.ip2-fig[data-mood="offline"] {
+  filter: saturate(0.35) brightness(0.96);
+  opacity: 0.78;
+}
+
+[data-theme="dark"] .ip2-fig[data-mood="offline"] {
+  filter: saturate(0.32) brightness(0.88);
+  opacity: 0.74;
+}
+
+.ip2-fig .ip2-char {
+  transform-origin: 20px 36px;
+}
+
+.ip2-fig .ip2-shadow,
+.ip2-fig .ip2-pool,
+.ip2-fig .ip2-eye,
+.ip2-fig .ip2-float,
+.ip2-fig .ip2-twinkle,
+.ip2-fig .ip2-w-cycle-spin,
+.ip2-fig .ip2-w-braces,
+.ip2-fig .ip2-w-coil {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.ip2-fig .ip2-sway {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.ip2-fig .ip2-w-scarf-tail {
+  transform-box: fill-box;
+  transform-origin: 0% 50%;
+}
+
+/* Perch peeking above composer border */
+.ip2-perch {
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ip2-perch[data-mood="offline"] {
+  filter: saturate(0.4);
+  opacity: 0.82;
+}
+
+.ip2-perch .ip2-char {
+  transform-origin: 24px 34px;
+}
+
+.ip2-perch .ip2-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ip2-perch {
+    animation: ip2-perch-in var(--spring-bouncy, 369ms cubic-bezier(0.22, 1.2, 0.36, 1)) both;
+  }
+
+  .ip2-perch .ip2-char {
+    animation: ip2-perch-idle calc(2.6s * var(--ip-t, 1)) ease-in-out infinite;
+  }
+
+  .ip2-perch .ip2-eye {
+    animation: ip2-fig-blink 4.4s infinite;
+  }
+
+  /* Always-on subtle eye life on online/running/awaiting figures, staggered per botId */
+  .ip2-fig:not([data-mood="offline"]):not([data-mood="error"]):not([data-still="true"]) .ip2-eye {
+    animation: ip2-fig-blink calc(4.2s * var(--ip-t, 1)) infinite;
+    animation-delay: calc(-1 * var(--ip-phase, 0s));
+  }
+
+  /* Active motion when running, stage hero, or hovered in RolePicker */
+  .ip2-fig--live:not([data-still="true"]):not([data-poked="true"]) .ip2-char {
+    animation: ip2-fig-breathe calc(2.1s * var(--ip-t, 1)) cubic-bezier(0.36, 0, 0.64, 1) infinite;
+    animation-delay: calc(-1 * var(--ip-phase, 0s));
+  }
+
+  .ip2-fig--live[data-idle="float"]:not([data-still="true"]):not([data-poked="true"]) .ip2-char {
+    animation-name: ip2-fig-float;
+    animation-duration: calc(2.4s * var(--ip-t, 1));
+  }
+
+  .ip2-fig--live[data-idle="bounce"]:not([data-still="true"]):not([data-poked="true"]) .ip2-char {
+    animation-name: ip2-fig-bounce;
+    animation-duration: calc(1.15s * var(--ip-t, 1));
+  }
+
+  .ip2-fig--live[data-idle="sway"]:not([data-still="true"]):not([data-poked="true"]) .ip2-char {
+    animation-name: ip2-fig-sway;
+    animation-duration: calc(2.4s * var(--ip-t, 1));
+  }
+
+  /* Secondary follow-through lag (-0.16s * tempo) on headpieces & scarves */
+  .ip2-fig--live:not([data-still="true"]) .ip2-float {
+    animation: ip2-fig-wear-float calc(2.1s * var(--ip-t, 1)) ease-in-out infinite;
+    animation-delay: calc(-1 * var(--ip-phase, 0s) - 0.16s * var(--ip-t, 1));
+  }
+
+  .ip2-fig--live:not([data-still="true"]) .ip2-sway {
+    animation: ip2-fig-wear-sway calc(2.1s * var(--ip-t, 1)) ease-in-out infinite;
+    animation-delay: calc(-1 * var(--ip-phase, 0s) - 0.16s * var(--ip-t, 1));
+  }
+
+  .ip2-fig--live:not([data-still="true"]) .ip2-twinkle {
+    animation: ip2-fig-twinkle calc(1.7s * var(--ip-t, 1)) ease-in-out infinite;
+  }
+
+  .ip2-fig--live:not([data-still="true"]) .ip2-pulse {
+    animation: ip2-fig-pulse calc(1.5s * var(--ip-t, 1)) ease-in-out infinite;
+  }
+
+  .ip2-fig--live:not([data-still="true"]) .ip2-w-scarf-tail {
+    animation: ip2-fig-scarf calc(1.8s * var(--ip-t, 1)) ease-in-out infinite;
+    animation-delay: calc(-0.14s * var(--ip-t, 1));
+  }
+
+  .ip2-fig--live:not([data-still="true"]) .ip2-pool {
+    animation: ip2-fig-pool calc(2.1s * var(--ip-t, 1)) ease-in-out infinite;
+    animation-delay: calc(-1 * var(--ip-phase, 0s));
+  }
+
+  /* Click-to-poke Q-elastic jelly squish */
+  .ip2-fig.ip2-fig--interactive[data-poked="true"]:not([data-still="true"]) .ip2-char {
+    animation: ip2-fig-poke 420ms cubic-bezier(0.22, 1.32, 0.36, 1) 1;
+  }
+
+  /* Celebratory hop when selected in RolePicker */
+  .ip2-fig.ip2-fig--live[data-reaction="hop"]:not([data-still="true"]):not([data-poked="true"]) .ip2-char,
+  .ip2-fig[data-reaction="hop"]:not([data-still="true"]):not([data-poked="true"]):not(.ip2-fig--live)
+    .ip2-char {
+    animation: ip2-fig-hop 520ms cubic-bezier(0.24, 1.24, 0.36, 1) 1;
+  }
+}
+
+@keyframes ip2-fig-blink {
+  0%,
+  91%,
+  100% {
+    transform: scaleY(1);
+  }
+  95.5% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes ip2-fig-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.032, 0.968);
+  }
+  50% {
+    transform: translateY(-1.8px) scale(0.972, 1.032);
+  }
+}
+
+@keyframes ip2-fig-float {
+  0%,
+  100% {
+    transform: translateY(-1.2px) rotate(-1.4deg);
+  }
+  50% {
+    transform: translateY(-3.2px) rotate(1.4deg);
+  }
+}
+
+@keyframes ip2-fig-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.045, 0.955);
+  }
+  40% {
+    transform: translateY(-2.8px) scale(0.965, 1.04);
+  }
+  74% {
+    transform: translateY(0) scale(1.05, 0.95);
+  }
+}
+
+@keyframes ip2-fig-sway {
+  0%,
+  100% {
+    transform: rotate(0) scale(1, 1);
+  }
+  25% {
+    transform: rotate(-3.4deg) translateY(-0.6px) scale(0.98, 1.02);
+  }
+  50% {
+    transform: rotate(0) scale(1.03, 0.97);
+  }
+  75% {
+    transform: rotate(3.4deg) translateY(-0.6px) scale(0.98, 1.02);
+  }
+}
+
+@keyframes ip2-fig-wear-float {
+  50% {
+    transform: translateY(-1.6px);
+  }
+}
+
+@keyframes ip2-fig-wear-sway {
+  25% {
+    transform: rotate(6deg);
+  }
+  75% {
+    transform: rotate(-6deg);
+  }
+}
+
+@keyframes ip2-fig-twinkle {
+  50% {
+    transform: scale(0.76);
+    opacity: 0.65;
+  }
+}
+
+@keyframes ip2-fig-pulse {
+  50% {
+    opacity: 0.42;
+  }
+}
+
+@keyframes ip2-fig-scarf {
+  50% {
+    transform: rotate(-7deg);
+  }
+}
+
+@keyframes ip2-fig-pool {
+  0%,
+  100% {
+    transform: scale(1.05);
+    opacity: 0.28;
+  }
+  50% {
+    transform: scale(0.84);
+    opacity: 0.16;
+  }
+}
+
+@keyframes ip2-fig-poke {
+  0% {
+    transform: scale(1, 1);
+  }
+  24% {
+    transform: translateY(1.8px) scale(1.16, 0.82);
+  }
+  55% {
+    transform: translateY(-2.6px) scale(0.92, 1.09);
+  }
+  80% {
+    transform: translateY(0.5px) scale(1.03, 0.97);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes ip2-fig-hop {
+  0% {
+    transform: translateY(0) scale(1, 1);
+  }
+  18% {
+    transform: translateY(1.6px) scale(1.12, 0.86);
+  }
+  48% {
+    transform: translateY(-5.4px) scale(0.92, 1.1);
+  }
+  76% {
+    transform: translateY(0.8px) scale(1.06, 0.94);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+
+@keyframes ip2-perch-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ip2-perch-idle {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.02, 0.98);
+  }
+  50% {
+    transform: translateY(-1.1px) scale(0.985, 1.015);
+  }
+}

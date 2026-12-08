@@ -254,6 +254,8 @@ function AvatarArt({ name, color, members }: { name: string; color?: string; mem
 export interface AvatarProps {
   name: string
   src?: string
+  /** Custom inline artwork (e.g. inline IP 2.0 SVG) rendered in place of `src`/initials. */
+  art?: ReactNode
   size?: number
   status?: AvatarStatus
   /** Spoken in place of the status's own word, e.g. 在线空闲. */
@@ -273,6 +275,7 @@ export interface AvatarProps {
 export function Avatar({
   name,
   src,
+  art,
   size = 32,
   status,
   statusLabel,
@@ -283,7 +286,7 @@ export function Avatar({
   style,
 }: AvatarProps) {
   const text = initials(name, shape === 'square')
-  const tiles = !src && members && members.length > 1 ? members.slice(0, 4) : undefined
+  const tiles = !src && !art && members && members.length > 1 ? members.slice(0, 4) : undefined
   return (
     <span
       className={cx('ui-avatar', shape === 'square' && 'ui-avatar--square', className)}
@@ -299,6 +302,8 @@ export function Avatar({
     >
       {src ? (
         <img src={src} alt="" />
+      ) : art ? (
+        <span className="ui-avatar__inline">{art}</span>
       ) : (
         <>
           <AvatarArt name={name} color={color} members={tiles} />

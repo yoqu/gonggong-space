@@ -21,16 +21,18 @@ import { Button, ChatHeader, Tag } from '../../ui'
 import { botProviderText } from '../agents/model'
 import { RUN_STATUS } from '../chat/TimelineItems'
 import { FeishuAppTag } from '../feishu/FeishuAppTag'
+import { figureOfFace } from '../home/stage/looks'
 import { providerBlocked } from '../machines/providers'
 import { stepText } from '../runs/mcp'
 import { Trend, UsageBars, WINDOW } from '../usage/UsagePage'
 import { agentLabel } from './AgentConfig'
 import { approvalText } from './ApprovalFields'
 import { AUDIENCE_LEVEL_LABEL, audienceValue } from './AudienceFields'
-import { BotAvatar, botRole, roleOf } from './avatars'
+import { BotAvatar, botMood, botRole, faceOf, roleOf } from './avatars'
 import { BotCapabilitiesPanel } from './BotCapabilitiesPanel'
 import { useMachineProviders } from './BotProvider'
 import { type BotTab, BotWarning } from './BotSettings'
+import { IpFigure } from './IpFigure'
 import { agentCliVersion, agentLine, PRESENCE } from './model'
 import { ShareRequestAction, useDm } from './ShareRequest'
 import './bots.css'
@@ -387,7 +389,21 @@ export function BotPage({
       />
       <div className="bot-page__body">
         <div className="bot-page__hero">
-          <BotAvatar id={bot.id} name={bot.name} size={72} />
+          {bot.avatarUrl ? (
+            <BotAvatar id={bot.id} name={bot.name} size={72} />
+          ) : (
+            <div className="bot-page__stage" title={t('点一下互动')}>
+              <IpFigure
+                kind={figureOfFace(faceOf(bot))}
+                size={76}
+                lod="stage"
+                mood={botMood(bot)}
+                interactive
+                phaseSeed={bot.id}
+                label={bot.name}
+              />
+            </div>
+          )}
           <div className="bot-page__intro">
             <div className="bot-page__line">
               <span className="bot-page__role">

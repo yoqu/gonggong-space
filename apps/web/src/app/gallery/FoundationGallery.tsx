@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import { avatarSrc, type PersonaRole, ROLES, roleCostume } from '../../features/bots/avatars'
+import { IpFigure, IpPerch } from '../../features/bots/IpFigure'
+import type { IpMood } from '../../features/bots/ip2Svg'
+import { FIGURE_KINDS, type FigureKind } from '../../features/home/stage/looks'
 import {
   Button,
   ComingSoonArt,
@@ -108,6 +111,108 @@ function IconGrid({ title, names }: { title: string; names: string[] }) {
         ))}
       </div>
     </>
+  )
+}
+
+const QA_KINDS: FigureKind[] = ['gong', 'claude', 'codex', 'steps', 'kimi']
+const QA_LODS = [
+  { size: 18, label: '18px · micro' },
+  { size: 32, label: '32px · bust' },
+  { size: 44, label: '44px · full' },
+  { size: 76, label: '76px · stage' },
+] as const
+const QA_MOODS: IpMood[] = ['online', 'running', 'offline', 'error']
+
+/** Dual-theme visual QA matrix for IP 2.0 2D LOD, moods, click-to-poke stage, and composer perch. */
+function Ip2dQaMatrix() {
+  const [all25, setAll25] = useState(false)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {(['light', 'dark'] as const).map((theme) => (
+        <div
+          key={theme}
+          data-theme={theme}
+          style={{
+            background: 'var(--window-bg)',
+            color: 'var(--label)',
+            padding: 12,
+            borderRadius: 'var(--radius-menu)',
+            boxShadow: 'var(--shadow-outline)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+          }}
+        >
+          <div style={{ fontSize: 'var(--text-callout-size)', fontWeight: 600 }}>
+            {theme} · 4 档 LOD + 情绪态 + 趴框
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-end' }}>
+            {QA_LODS.map(({ size, label }) => (
+              <div key={size} style={{ display: 'grid', justifyItems: 'center', gap: 4 }}>
+                <span style={{ borderRadius: size <= 64 ? '28%' : 18, overflow: 'hidden' }}>
+                  <IpFigure
+                    kind="claude"
+                    size={size}
+                    interactive={size > 64}
+                    phaseSeed={`qa-${theme}-${size}`}
+                  />
+                </span>
+                <span style={{ fontSize: 11, color: 'var(--label-secondary)' }}>{label}</span>
+              </div>
+            ))}
+            {QA_MOODS.map((mood) => (
+              <div key={mood} style={{ display: 'grid', justifyItems: 'center', gap: 4 }}>
+                <span style={{ borderRadius: '28%', overflow: 'hidden' }}>
+                  <IpFigure kind="gong" size={40} mood={mood} phaseSeed={`qa-m-${mood}`} />
+                </span>
+                <span style={{ fontSize: 11, color: 'var(--label-secondary)' }}>{mood}</span>
+              </div>
+            ))}
+            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, paddingBottom: 4 }}>
+              {QA_KINDS.slice(0, 3).map((k) => (
+                <IpPerch key={k} kind={k} mood="online" gaze={[0.25, 0.2]} width={42} />
+              ))}
+            </div>
+          </div>
+        </div>
+      ))}
+      <div>
+        <Button size="small" onClick={() => setAll25((v) => !v)}>
+          {all25 ? '收起全部 25 角色 LOD' : '展开全部 25 角色 × 4 档 LOD'}
+        </Button>
+      </div>
+      {all25 ? (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+            gap: 8,
+          }}
+        >
+          {FIGURE_KINDS.map((k) => (
+            <div
+              key={k}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: 8,
+                borderRadius: 'var(--radius-field)',
+                background: 'var(--content-bg)',
+                border: '1px solid var(--separator)',
+              }}
+            >
+              <span style={{ width: 68, fontSize: 11, color: 'var(--label-secondary)' }}>{k}</span>
+              {[18, 28, 40].map((s) => (
+                <span key={s} style={{ borderRadius: '28%', overflow: 'hidden' }}>
+                  <IpFigure kind={k} size={s} phaseSeed={`all-${k}-${s}`} />
+                </span>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -227,6 +332,11 @@ export function FoundationGallery() {
             </div>
           </div>
         ))}
+      </section>
+
+      <section className="gallery__section" data-testid="ip2d-qa-matrix">
+        <h2 className="eyebrow">IP 2.0 2D · 4 档 LOD / 情绪态 / 趴框验收矩阵</h2>
+        <Ip2dQaMatrix />
       </section>
 
       <section className="gallery__section" data-testid="role-overview">

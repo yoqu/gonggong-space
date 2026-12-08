@@ -7,9 +7,13 @@ import { HOPS, profileOf } from './rigHops'
 import { ARMS, GAITS, IDLES, RIG_BASE, type RigActResult, type RigOpts } from './rigPrimitives'
 
 const ALL_SPEC = { ...PERSONA_SPEC, ...AGENT_SPEC }
+const rigCache = new Map<string, string>()
 
 /** Renders one self-contained animated IP 2.0 SVG document for any persona/agent across all 14 states and moves. */
 export function rigScene(ip: Persona, act: MascotAction | MascotMove, opts: RigOpts = {}): string {
+  const key = `${ip.key}|${act}|${opts.compact ? 1 : 0}|${opts.still ? 1 : 0}`
+  const cached = rigCache.get(key)
+  if (cached) return cached
   const profile = profileOf(ip.key)
   const T = ip.tempo || 1
   let r: RigActResult
@@ -29,12 +33,13 @@ export function rigScene(ip: Persona, act: MascotAction | MascotMove, opts: RigO
   const css = RIG_BASE + (r.css || '') + own + animRule
   const parts = renderIp2RigParts(ip.figure, faceKey)
 
-  return (
+  const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-22 -24 84 82" style="--t:${T}"><style>${css}</style>` +
     `<defs>${parts.defs}</defs>` +
     `<ellipse class="r-shadow" cx="20" cy="46.5" rx="14" ry="1.8" fill="#000" opacity=".12"/>${r.back || ''}` +
     `<g class="r-root"><g class="r-lean">${parts.footL}${parts.footR}` +
     `<g class="r-body"><g class="r-spin">${parts.body}</g></g>` +
     `${parts.armL}${parts.armR}${r.held || ''}</g></g>${r.front || ''}</svg>`
-  )
+  rigCache.set(key, svg)
+  return svg
 }

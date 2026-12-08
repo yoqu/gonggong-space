@@ -129,7 +129,7 @@ function ActivityTag({ activity: a }: { activity: ConversationActivity }) {
     <Tag tone={a.tone} className="pn-conv__live">
       <span className="pn-conv__actors">
         {a.actors.map((x, i) => (
-          <Mascot key={x.key} action={x.action} costume={x.costume} size={22} still={i > 0} />
+          <Mascot key={x.key} action={x.action} costume={x.costume} size={20} crop="head" still={i > 0} />
         ))}
       </span>
       {a.more ? <span className="pn-conv__more">+{a.more}</span> : null}

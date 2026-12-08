@@ -757,6 +757,11 @@
   max-width: 520px;
   text-align: center;
 }
+.first-dm__hero {
+  display: grid;
+  place-items: center;
+  margin-bottom: -4px;
+}
 .first-dm__lead {
   margin: 0;
   font-size: var(--text-headline-size);

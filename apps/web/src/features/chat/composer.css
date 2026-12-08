@@ -1,6 +1,25 @@
 .composer {
+  position: relative;
   flex: none;
   padding: var(--space-8) var(--space-16) var(--space-16);
+}
+.composer__stage {
+  position: relative;
+}
+.composer-perch {
+  position: absolute;
+  top: -26px;
+  right: 18px;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
+}
+@media (max-width: 480px) {
+  .composer-perch {
+    display: none;
+  }
 }
 .composer__chips {
   display: flex;

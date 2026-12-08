@@ -264,7 +264,7 @@ describe('sidebar 我的 BOT', () => {
     expect(await within(nav).findByText('wanglei-mbp · 在线')).toBeTruthy()
     expect(within(nav).queryByText('别人的')).toBeNull()
     const row = within(nav).getByRole('link', { name: /小王的 Claude/ })
-    expect(row.querySelector('.ui-avatar img')?.getAttribute('src')).toMatch(/^data:image\/svg/)
+    expect(row.querySelector('.ui-avatar svg.ip2-fig')).toBeTruthy()
     expect(row.getAttribute('href')).toBe('/bot/b1')
     fireEvent.click(within(nav).getByRole('button', { name: '确认' }))
     expect(await within(nav).findByText('wanglei-mbp · Agent 缺失')).toBeTruthy()

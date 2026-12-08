@@ -42,7 +42,7 @@ import {
   TypingIndicator,
   toast,
 } from '../../ui'
-import { useBotCostume } from '../bots/avatars'
+import { botCostume, useBotCostume } from '../bots/avatars'
 import { dmLead } from '../bots/model'
 import { FeishuChatLink } from '../feishu/FeishuChatLink'
 import { LinkedGitOperation } from '../git/GitOperations'
@@ -650,7 +650,9 @@ export function ChatView({
   ) : (
     <span className="chat-view__plugins">{pluginLabel}</span>
   )
-  const sharer = dm ? bots.find((b) => b.id === group.botIds[0] && b.ownerId !== meId)?.ownerName : undefined
+  const dmBot = dm ? bots.find((b) => b.id === group.botIds[0]) : undefined
+  const dmCostume = botCostume(dmBot)
+  const sharer = dmBot && dmBot.ownerId !== meId ? dmBot.ownerName : undefined
   // Its bot was unshared or deleted: the history stays, nothing can be asked any more.
   const closed = dm && !botCount
   const dmWorkspace = useWorkspace((s) =>
@@ -889,7 +891,7 @@ export function ChatView({
                 {tl.failed ? (
                   <EmptyState
                     bare
-                    illustration={<FailedArt />}
+                    illustration={<FailedArt costume={dmCostume} />}
                     title={t('消息加载失败')}
                     description={t('请检查网络后重试。')}
                     actions={
@@ -900,7 +902,7 @@ export function ChatView({
                   />
                 ) : !tl.loaded ? (
                   <div className="chat-scroll__loading">
-                    <Mascot action="wait" size={72} label={t('加载中')} />
+                    <Mascot action="wait" size={72} costume={dmCostume} label={t('加载中')} />
                   </div>
                 ) : shown.length ? (
                   <>
@@ -956,14 +958,14 @@ export function ChatView({
                         </Fragment>
                       )
                     })}
-                    {firstDm ? <FirstDmIntro groupId={group.id} owner={sharer} /> : null}
+                    {firstDm ? <FirstDmIntro groupId={group.id} owner={sharer} bot={dmBot} /> : null}
                   </>
                 ) : firstDm ? (
-                  <FirstDmIntro groupId={group.id} owner={sharer} />
+                  <FirstDmIntro groupId={group.id} owner={sharer} bot={dmBot} />
                 ) : (
                   <EmptyState
                     bare
-                    illustration={<EmptyChatArt />}
+                    illustration={<EmptyChatArt costume={dmCostume} />}
                     title={t('还没有消息')}
                     description={
                       noBots

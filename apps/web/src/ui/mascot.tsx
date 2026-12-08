@@ -298,6 +298,10 @@ function Props() {
 /** A bot's character playing the mascot: one self-contained animated scene per action or move. */
 export interface MascotCostume {
   role: string
+  /** Optional IP 2.0 figure key for inline head-crop rendering. */
+  figure?: string
+  /** Inline micro head-crop renderer for compact badges (`crop="head"`). */
+  head?: (size: number, still?: boolean) => ReactNode
   /** `words` is false when too small to read the props' captions; a `still` scene holds its pose. */
   scene: (action: MascotAction | MascotMove, words: boolean, still?: boolean) => string
 }
@@ -326,7 +330,39 @@ export function Mascot({
   className?: string
 }) {
   const uid = useId()
-  if (costume)
+  if (costume) {
+    if (crop === 'head' && costume.head) {
+      const cls = cx(
+        'ui-mascot',
+        'ui-mascot--role',
+        'ui-mascot--head',
+        still && 'ui-mascot--still',
+        className,
+      )
+      const style = {
+        width: size,
+        height: size,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      } as const
+      return label ? (
+        <span
+          className={cls}
+          data-action={action}
+          data-role={costume.role}
+          style={style}
+          role="img"
+          aria-label={label}
+        >
+          {costume.head(size, still)}
+        </span>
+      ) : (
+        <span className={cls} data-action={action} data-role={costume.role} style={style} aria-hidden="true">
+          {costume.head(size, still)}
+        </span>
+      )
+    }
     return (
       <img
         className={cx('ui-mascot', 'ui-mascot--role', still && 'ui-mascot--still', className)}
@@ -341,6 +377,7 @@ export function Mascot({
         aria-hidden={label ? undefined : true}
       />
     )
+  }
   const full = crop !== 'head'
   const compact = size < 48
   const clipId = `${uid}-mc`

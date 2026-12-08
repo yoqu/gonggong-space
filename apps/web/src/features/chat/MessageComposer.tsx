@@ -50,6 +50,7 @@ import {
   type Section,
   useCandidates,
 } from './ComposerCandidates'
+import { ComposerPerch } from './ComposerPerch'
 import { useCite } from './cite'
 import { startEditing } from './editing'
 import { mentions, useMention } from './mention'
@@ -660,223 +661,238 @@ export const MessageComposer = memo(function MessageComposer({
           onConnect={(c) => setConnectorId(c.id)}
         />
       ) : null}
-      <Composer
-        value={draft}
-        onChange={change}
-        onCaretChange={setCaret}
-        onEmojiOpenChange={(open) => {
-          setEmojiOpen(open)
-          if (open) {
-            setDismissed(true)
-            setConnectorMenu(false)
+      <div className="composer__stage">
+        {!mobile && !canvasChat && !chips ? (
+          <ComposerPerch
+            bots={targets}
+            gaze={
+              draft.length
+                ? [Math.max(-0.7, Math.min(0.7, (caret / Math.max(draft.length, 1)) * 1.4 - 0.7)), 0.35]
+                : [0, 0.2]
+            }
+          />
+        ) : null}
+        <Composer
+          value={draft}
+          onChange={change}
+          onCaretChange={setCaret}
+          onEmojiOpenChange={(open) => {
+            setEmojiOpen(open)
+            if (open) {
+              setDismissed(true)
+              setConnectorMenu(false)
+            }
+          }}
+          onSend={() => void send()}
+          canSend={
+            hasCanvasBot &&
+            (variations ? hasText(draft) : (hasText(draft) || uploads.items.length > 0) && !uploads.uploading)
           }
-        }}
-        onSend={() => void send()}
-        canSend={
-          hasCanvasBot &&
-          (variations ? hasText(draft) : (hasText(draft) || uploads.items.length > 0) && !uploads.uploading)
-        }
-        busy={busy}
-        sent={sent}
-        onFiles={uploads.add}
-        maxInputHeight={Math.min(MAX_INPUT_PX, window.innerHeight * 0.4)}
-        placeholder={
-          addressed
-            ? t('输入任务，发给 @{name}', { name: addressed.name })
-            : thread
-              ? soleDm
-                ? t('回复话题，直接发送即可触发 Bot')
-                : t('回复话题，@ 触发 Bot')
-              : chatRoot && !variations
-                ? t('描述要怎么改，Bot 的回复显示在「AI 对话」里')
-                : variations
-                  ? t('描述变体方向，生成 {n} 个变体', { n: variations })
-                  : canvasBot
-                    ? t('描述要怎么改，发给 @{name}', { name: canvasBot.name })
-                    : mobile
-                      ? t('发消息，@ 触发 Bot')
-                      : t('输入消息，@ 触发 Bot 或引用文件，/ 查看命令')
-        }
-        tools={
-          canvasChat
-            ? canvasTools
-            : [
-                {
-                  icon: 'at',
-                  label: t('@ 提及'),
-                  onClick: () => {
-                    const c = focused()?.selectionStart ?? draft.length
-                    const at = c > 0 && !/\s/.test(draft[c - 1] ?? '') ? ' @' : '@'
-                    change(draft.slice(0, c) + at + draft.slice(c), c + at.length)
+          busy={busy}
+          sent={sent}
+          onFiles={uploads.add}
+          maxInputHeight={Math.min(MAX_INPUT_PX, window.innerHeight * 0.4)}
+          placeholder={
+            addressed
+              ? t('输入任务，发给 @{name}', { name: addressed.name })
+              : thread
+                ? soleDm
+                  ? t('回复话题，直接发送即可触发 Bot')
+                  : t('回复话题，@ 触发 Bot')
+                : chatRoot && !variations
+                  ? t('描述要怎么改，Bot 的回复显示在「AI 对话」里')
+                  : variations
+                    ? t('描述变体方向，生成 {n} 个变体', { n: variations })
+                    : canvasBot
+                      ? t('描述要怎么改，发给 @{name}', { name: canvasBot.name })
+                      : mobile
+                        ? t('发消息，@ 触发 Bot')
+                        : t('输入消息，@ 触发 Bot 或引用文件，/ 查看命令')
+          }
+          tools={
+            canvasChat
+              ? canvasTools
+              : [
+                  {
+                    icon: 'at',
+                    label: t('@ 提及'),
+                    onClick: () => {
+                      const c = focused()?.selectionStart ?? draft.length
+                      const at = c > 0 && !/\s/.test(draft[c - 1] ?? '') ? ' @' : '@'
+                      change(draft.slice(0, c) + at + draft.slice(c), c + at.length)
+                    },
                   },
-                },
-                { icon: 'smile', label: t('表情') },
-                {
-                  icon: 'slash',
-                  label: t('命令'),
-                  onClick: () => {
-                    if (popoverShown && token?.char === '/') {
-                      setDismissed(true)
-                      input.current?.focus()
-                      return
-                    }
-                    const el = focused()
-                    const c = el?.selectionStart ?? draft.length
-                    const end = el?.selectionEnd ?? c
-                    if (c === end && /(?:^|\s)\/$/.test(draft.slice(0, c))) {
-                      pendingCaret.current = c
-                      setCaret(c)
-                      setDismissed(false)
-                      setActive(0)
-                      input.current?.focus()
-                      return
-                    }
-                    const slash = c > 0 && !/\s/.test(draft[c - 1] ?? '') ? ' /' : '/'
-                    change(draft.slice(0, c) + slash + draft.slice(end), c + slash.length)
+                  { icon: 'smile', label: t('表情') },
+                  {
+                    icon: 'slash',
+                    label: t('命令'),
+                    onClick: () => {
+                      if (popoverShown && token?.char === '/') {
+                        setDismissed(true)
+                        input.current?.focus()
+                        return
+                      }
+                      const el = focused()
+                      const c = el?.selectionStart ?? draft.length
+                      const end = el?.selectionEnd ?? c
+                      if (c === end && /(?:^|\s)\/$/.test(draft.slice(0, c))) {
+                        pendingCaret.current = c
+                        setCaret(c)
+                        setDismissed(false)
+                        setActive(0)
+                        input.current?.focus()
+                        return
+                      }
+                      const slash = c > 0 && !/\s/.test(draft[c - 1] ?? '') ? ' /' : '/'
+                      change(draft.slice(0, c) + slash + draft.slice(end), c + slash.length)
+                    },
                   },
-                },
-                { icon: 'paperclip', label: t('附件'), onClick: () => filePicker.current?.click() },
-                { icon: 'image', label: t('图片'), onClick: () => imagePicker.current?.click() },
-                ...connectorTool,
-                ...(plugins.length && !scope
-                  ? [
-                      {
-                        icon: <span className="composer__spark">✦</span>,
-                        label: t('创作'),
-                        text: t('创作'),
-                        accent: true,
-                        onClick: () => openCreation({ groupId: group.id }),
-                      },
-                    ]
-                  : []),
-              ]
-        }
-        hint={
-          // With the canvas selected, the chips (or CanvasBotPicker) say who the message goes to.
-          !hasCanvasBot || mobile || thread || targets.length || soleDm || !draft.trim()
-            ? false
-            : MENTIONS_ALL.test(draft)
-              ? t('@所有人 只通知成员，不会触发 Bot')
-              : t('未 @ 的消息不会触发 Bot，会作为背景补充给下一次任务')
-        }
-        accessory={
-          canvasChat ? (
-            <>
-              <CanvasBotPicker bot={canvasPick.bot} options={canvasPick.options} onPick={canvasPick.pick} />
-              <RunConfigChips
-                group={group}
-                bots={targets}
-                picks={picks}
-                onChange={setPicks}
-                bare={targets.length === 1}
-              />
-            </>
-          ) : targets.length || thread ? (
-            <>
-              {thread ? (
-                <Checkbox
-                  label={group.kind === 'dm' ? t('同时发送到私聊') : t('同时发送到群')}
-                  checked={alsoSent}
-                  onChange={setAlsoSent}
+                  { icon: 'paperclip', label: t('附件'), onClick: () => filePicker.current?.click() },
+                  { icon: 'image', label: t('图片'), onClick: () => imagePicker.current?.click() },
+                  ...connectorTool,
+                  ...(plugins.length && !scope
+                    ? [
+                        {
+                          icon: <span className="composer__spark">✦</span>,
+                          label: t('创作'),
+                          text: t('创作'),
+                          accent: true,
+                          onClick: () => openCreation({ groupId: group.id }),
+                        },
+                      ]
+                    : []),
+                ]
+          }
+          hint={
+            // With the canvas selected, the chips (or CanvasBotPicker) say who the message goes to.
+            !hasCanvasBot || mobile || thread || targets.length || soleDm || !draft.trim()
+              ? false
+              : MENTIONS_ALL.test(draft)
+                ? t('@所有人 只通知成员，不会触发 Bot')
+                : t('未 @ 的消息不会触发 Bot，会作为背景补充给下一次任务')
+          }
+          accessory={
+            canvasChat ? (
+              <>
+                <CanvasBotPicker bot={canvasPick.bot} options={canvasPick.options} onPick={canvasPick.pick} />
+                <RunConfigChips
+                  group={group}
+                  bots={targets}
+                  picks={picks}
+                  onChange={setPicks}
+                  bare={targets.length === 1}
                 />
-              ) : null}
-              <RunConfigChips group={group} bots={targets} picks={picks} onChange={setPicks} />
-            </>
-          ) : undefined
-        }
-        above={
-          chips ? (
-            <div className="composer__chips" data-testid="composer-chips">
-              <AppendBanner groupId={group.id} scope={scope} />
-              {canvasChat ? (
-                pageChips ? (
-                  <CanvasPageChips
-                    context={selection}
-                    page={soloTitle}
-                    pageKind={soloFolder ? 'folder' : 'screen'}
-                    onClearPage={() => setArtifactPage(canvasChat.artifactId, null)}
+              </>
+            ) : targets.length || thread ? (
+              <>
+                {thread ? (
+                  <Checkbox
+                    label={group.kind === 'dm' ? t('同时发送到私聊') : t('同时发送到群')}
+                    checked={alsoSent}
+                    onChange={setAlsoSent}
                   />
-                ) : null
-              ) : canvas ? (
-                <ContextChips
-                  context={canvas}
-                  onEnd={editingContext ? () => setEditing(main, null) : undefined}
-                  bot={canvasBot}
-                  others={canvasBot ? groupBots.filter((b) => b.id !== canvasBot.id) : []}
-                  onSwitch={(name) => change(`@${name} ${draft}`, name.length + 2)}
-                  onDismissBot={
-                    canvasBot && !canvasChat
-                      ? () => {
-                          setBypassCanvasBot(true)
-                          setVariations(null)
-                          input.current?.focus()
-                        }
-                      : undefined
-                  }
-                  bypassedBot={canvasBotBypassed ? rawCanvasBot : null}
-                  onRestoreBot={
-                    canvasBotBypassed
-                      ? () => {
-                          setBypassCanvasBot(false)
-                          input.current?.focus()
-                        }
-                      : undefined
-                  }
-                  variations={variations}
-                  onVariations={(v) => {
-                    setVariations(v)
-                    if (v !== null) setBypassCanvasBot(false)
-                  }}
-                />
-              ) : null}
-              {foreground ? (
-                <ForegroundChip title={foreground.title} onRemove={() => setNoFront(foreground.artifactId)} />
-              ) : null}
-              {quote ? <QuoteChip quote={quote} /> : null}
-              <AttachmentChips uploads={uploads} />
-            </div>
-          ) : null
-        }
-        mentionNames={names}
-        inputRef={input}
-        onKeyDown={onKeyDown}
-        textareaProps={{
-          role: 'combobox',
-          'aria-autocomplete': 'list',
-          'aria-expanded': open,
-          'aria-controls': listId,
-          'aria-activedescendant': open && current >= 0 ? `${listId}-${current}` : undefined,
-        }}
-        popover={
-          connectorMenu ? (
-            <ConnectorMenu
-              groupId={group.id}
-              onClose={() => setConnectorMenu(false)}
-              onPick={(c) => {
-                setConnectorMenu(false)
-                setConnectorId(c.id)
-              }}
-            />
-          ) : !emojiOpen && popPresence.mounted && lastPop.current ? (
-            <div
-              className="mention-pop-wrap"
-              data-state={popPresence.state}
-              aria-hidden={popPresence.state === 'closed' || undefined}
-              inert={popPresence.state === 'closed' || undefined}
-              onAnimationEnd={popPresence.onAnimationEnd}
-            >
-              <CandidatePopover
-                id={listId}
-                char={lastPop.current.char}
-                sections={lastPop.current.sections}
-                empty={lastPop.current.empty}
-                active={lastPop.current.active}
-                onPick={pick}
+                ) : null}
+                <RunConfigChips group={group} bots={targets} picks={picks} onChange={setPicks} />
+              </>
+            ) : undefined
+          }
+          above={
+            chips ? (
+              <div className="composer__chips" data-testid="composer-chips">
+                <AppendBanner groupId={group.id} scope={scope} />
+                {canvasChat ? (
+                  pageChips ? (
+                    <CanvasPageChips
+                      context={selection}
+                      page={soloTitle}
+                      pageKind={soloFolder ? 'folder' : 'screen'}
+                      onClearPage={() => setArtifactPage(canvasChat.artifactId, null)}
+                    />
+                  ) : null
+                ) : canvas ? (
+                  <ContextChips
+                    context={canvas}
+                    onEnd={editingContext ? () => setEditing(main, null) : undefined}
+                    bot={canvasBot}
+                    others={canvasBot ? groupBots.filter((b) => b.id !== canvasBot.id) : []}
+                    onSwitch={(name) => change(`@${name} ${draft}`, name.length + 2)}
+                    onDismissBot={
+                      canvasBot && !canvasChat
+                        ? () => {
+                            setBypassCanvasBot(true)
+                            setVariations(null)
+                            input.current?.focus()
+                          }
+                        : undefined
+                    }
+                    bypassedBot={canvasBotBypassed ? rawCanvasBot : null}
+                    onRestoreBot={
+                      canvasBotBypassed
+                        ? () => {
+                            setBypassCanvasBot(false)
+                            input.current?.focus()
+                          }
+                        : undefined
+                    }
+                    variations={variations}
+                    onVariations={(v) => {
+                      setVariations(v)
+                      if (v !== null) setBypassCanvasBot(false)
+                    }}
+                  />
+                ) : null}
+                {foreground ? (
+                  <ForegroundChip
+                    title={foreground.title}
+                    onRemove={() => setNoFront(foreground.artifactId)}
+                  />
+                ) : null}
+                {quote ? <QuoteChip quote={quote} /> : null}
+                <AttachmentChips uploads={uploads} />
+              </div>
+            ) : null
+          }
+          mentionNames={names}
+          inputRef={input}
+          onKeyDown={onKeyDown}
+          textareaProps={{
+            role: 'combobox',
+            'aria-autocomplete': 'list',
+            'aria-expanded': open,
+            'aria-controls': listId,
+            'aria-activedescendant': open && current >= 0 ? `${listId}-${current}` : undefined,
+          }}
+          popover={
+            connectorMenu ? (
+              <ConnectorMenu
+                groupId={group.id}
+                onClose={() => setConnectorMenu(false)}
+                onPick={(c) => {
+                  setConnectorMenu(false)
+                  setConnectorId(c.id)
+                }}
               />
-            </div>
-          ) : null
-        }
-      />
+            ) : !emojiOpen && popPresence.mounted && lastPop.current ? (
+              <div
+                className="mention-pop-wrap"
+                data-state={popPresence.state}
+                aria-hidden={popPresence.state === 'closed' || undefined}
+                inert={popPresence.state === 'closed' || undefined}
+                onAnimationEnd={popPresence.onAnimationEnd}
+              >
+                <CandidatePopover
+                  id={listId}
+                  char={lastPop.current.char}
+                  sections={lastPop.current.sections}
+                  empty={lastPop.current.empty}
+                  active={lastPop.current.active}
+                  onPick={pick}
+                />
+              </div>
+            ) : null
+          }
+        />
+      </div>
       <Presence>
         {connectorId ? (
           <ConnectorDialog

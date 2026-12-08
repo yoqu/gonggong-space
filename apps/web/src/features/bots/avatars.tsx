@@ -1,12 +1,13 @@
 import type { AgentKind, BotDto, BotAvatar as BuiltInRole, BotRole as RoleKey } from '@gonggong/protocol'
 import { BOT_ROLES } from '@gonggong/protocol'
-import { useId } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { Avatar, type AvatarProps, type MascotCostume } from '../../ui'
 import { figureOfFace } from '../home/stage/looks'
 import { AGENT_FIGURES } from './agentFigures'
-import { renderIp2AvatarSvg } from './ip2Svg'
+import { IpFigure } from './IpFigure'
+import { type IpMood, renderIp2AvatarSvg } from './ip2Svg'
 import { presenceBadge } from './model'
 import { PERSONAS, type Persona, personaScene } from './personas'
 
@@ -76,6 +77,16 @@ export type PersonaRole = Exclude<FaceKey, 'role-gong'>
 
 const costumes = new Map<PersonaRole, MascotCostume>()
 
+/** Maps a bot's live presence to the IP 2.0 visual mood (offline bots sleep + desaturate even without dots). */
+export function botMood(bot: Pick<BotDto, 'presence'> | undefined): IpMood {
+  if (!bot) return 'online'
+  if (bot.presence === 'running') return 'running'
+  if (bot.presence === 'offline' || bot.presence === 'pending_bind' || bot.presence === 'pending_confirm')
+    return 'offline'
+  if (bot.presence === 'agent_missing') return 'error'
+  return 'online'
+}
+
 /** The chat mascot played by a personality or an agent figure: its own scene for every action or move. */
 export function roleCostume(key: PersonaRole): MascotCostume {
   let c = costumes.get(key)
@@ -83,6 +94,17 @@ export function roleCostume(key: PersonaRole): MascotCostume {
     const ip = FIGURES.get(key) as Persona
     c = {
       role: key.replace(/^role-/, ''),
+      figure: ip.figure,
+      head: (size, still) => (
+        <IpFigure
+          kind={ip.figure}
+          size={size}
+          lod="micro"
+          mood={still ? 'online' : 'running'}
+          still={still}
+          backdrop="none"
+        />
+      ),
       scene: (action, words, still) => personaScene(ip, action, words, still),
     }
     costumes.set(key, c)
@@ -108,16 +130,28 @@ export const DOT_MIN = 24
 
 /**
  * A bot's role looked up by id, else by (unique) name, moving while it runs, with its presence dot from 24px;
- * deleted bots fall back to initials.
+ * deleted bots fall back to initials. Uses inline `<IpFigure>` for theme-adaptive Velvet Gumdrop 2.0 + 4-tier LOD.
  */
 export function BotAvatar({ id, name, size = 32, ...rest }: BotAvatarProps) {
   const bot = useWorkspace((s) => s.bots.find((b) => (id ? b.id === id : b.name === name)))
+  const customSrc = bot?.avatarUrl ?? undefined
+  const inlineArt =
+    bot && !customSrc ? (
+      <IpFigure
+        kind={figureOfFace(faceOf(bot))}
+        size={size}
+        mood={botMood(bot)}
+        phaseSeed={bot.id}
+        backdrop="theme"
+      />
+    ) : undefined
   return (
     <Avatar
       name={name}
       shape="square"
       size={size}
-      src={bot ? botFace(bot, bot.presence === 'running') : undefined}
+      src={customSrc}
+      art={inlineArt}
       {...(size >= DOT_MIN ? presenceBadge(bot) : {})}
       {...rest}
     />
@@ -147,6 +181,23 @@ export function RolePicker({
   disabled?: boolean
 }) {
   const name = useId()
+  const [hopped, setHopped] = useState<RoleKey | null>(null)
+  const hopTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(
+    () => () => {
+      if (hopTimer.current) clearTimeout(hopTimer.current)
+    },
+    [],
+  )
+
+  const pick = (k: RoleKey) => {
+    setHopped(k)
+    if (hopTimer.current) clearTimeout(hopTimer.current)
+    hopTimer.current = setTimeout(() => setHopped(null), 540)
+    onChange(k)
+  }
+
   return (
     <div role="radiogroup" aria-label={t('角色')} className="role-picker">
       {BOT_ROLES.map((k) => {
@@ -160,11 +211,18 @@ export function RolePicker({
               aria-label={`${r.name} · ${r.mix}`}
               checked={value === k}
               disabled={disabled}
-              onChange={() => onChange(k)}
+              onChange={() => pick(k)}
             />
             <span className="role-card__art">
-              <img className="role-card__still" src={avatarSrc(face)} alt="" />
-              <img className="role-card__live" src={avatarSrc(face, true)} alt="" />
+              <IpFigure
+                kind={figureOfFace(face)}
+                size={40}
+                lod="full"
+                live={value === k}
+                reaction={hopped === k ? 'hop' : undefined}
+                phaseSeed={k}
+                backdrop="theme"
+              />
             </span>
             <span className="role-card__name">{r.name}</span>
             <span className="role-card__title">

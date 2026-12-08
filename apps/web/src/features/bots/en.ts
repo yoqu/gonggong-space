@@ -359,4 +359,5 @@ export default {
   '已提醒 {owner} 处理「{name}」': 'Notified {owner} about "{name}"',
   '已发送提醒，等待电脑主人处理「{name}」': 'Reminder sent to the computer owner for "{name}"',
   查看电脑: 'View computer',
+  点一下互动: 'Click to interact',
 } satisfies Record<string, string>
