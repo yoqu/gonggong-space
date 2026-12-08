@@ -89,6 +89,7 @@ test('daemon integration tests live in crates/gonggong/tests/it/ unless explicit
   const STANDALONE_ALLOWLIST = new Set([
     'artifact_screens.rs',
     'git_calls.rs',
+    'html_render.rs',
     'i18n.rs',
     'provider_logs.rs',
     'snapshot.rs',

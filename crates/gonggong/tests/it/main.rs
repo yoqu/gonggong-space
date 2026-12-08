@@ -22,7 +22,6 @@ mod git_ops4_r4;
 mod git_ops5;
 mod github_update;
 mod hosted;
-mod html_render;
 mod link;
 mod native_agents;
 mod net;
