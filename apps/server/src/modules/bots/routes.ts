@@ -361,12 +361,22 @@ export function botRoutes(ctx: Ctx) {
 
     app.patch<IdParams>('/api/bots/:id', async (req) => {
       const user = await requireUser(ctx, req)
-      const body = UpdateBotReq.parse(req.body)
+      const { provider, ...body } = UpdateBotReq.parse(req.body)
       const bot = await loadBot(ctx, req.params.id)
       assertCanManage(user, bot)
       // Plan J9: what runs unattended on the owner's machine is the owner's call alone.
       const agentChanged = body.agentKind !== undefined && body.agentKind !== bot.agentKind
       if (agentChanged && user.id !== bot.ownerId) fail('forbidden', 'Agent 类型只有 Bot 主人能修改')
+      if (provider !== undefined) {
+        if (user.id !== bot.ownerId) fail('forbidden', '只有 Bot 主人可以设置其供应商')
+        if (!bot.machineId) return fail('conflict', 'Bot 尚未绑定电脑')
+        const [m] = await ctx.db
+          .select({ ownerId: machines.ownerId })
+          .from(machines)
+          .where(and(eq(machines.id, bot.machineId), isNull(machines.revokedAt)))
+        if (!m) return fail('conflict', 'Bot 尚未绑定电脑')
+        if (m.ownerId !== user.id) fail('forbidden', '只能在自己的电脑上设置 Bot 的供应商')
+      }
       const nextAgent = (body.agentKind ?? bot.agentKind) as AgentKind
       if (
         agentChanged &&
@@ -397,7 +407,10 @@ export function botRoutes(ctx: Ctx) {
         await assertUsers(ctx, bot.teamId, body.triggerList)
       }
       if (body.model !== undefined || body.effort !== undefined) {
-        const catalog = await pickCatalog(ctx, { ...bot, agentKind: nextAgent })
+        const catalog =
+          provider !== undefined && bot.machineId
+            ? await choiceCatalog(ctx, { machineId: bot.machineId, agentKind: nextAgent }, provider)
+            : await pickCatalog(ctx, { ...bot, agentKind: nextAgent })
         const baseModel = agentChanged ? null : bot.model
         const baseEffort = agentChanged ? null : bot.effort
         assertPick(catalog, { model: body.model, effort: body.effort }, baseModel)
@@ -409,8 +422,36 @@ export function botRoutes(ctx: Ctx) {
         if (body.model === undefined) body.model = null
         if (body.effort === undefined) body.effort = null
       }
+      if (provider !== undefined && bot.machineId) {
+        await providersCmd(ctx, bot.machineId, {
+          action: 'use',
+          agent: nextAgent,
+          botId: bot.id,
+          choice: provider,
+        })
+      } else if (
+        agentChanged &&
+        bot.machineId &&
+        ctx.hub.isOnline(bot.machineId) &&
+        ctx.hub.features(bot.machineId).includes('providers')
+      ) {
+        // Switching agentKind without an explicit provider resets any stale per-bot provider override.
+        await providersCmd(ctx, bot.machineId, {
+          action: 'use',
+          agent: nextAgent,
+          botId: bot.id,
+          choice: INHERIT_PROVIDER,
+        })
+      }
       const values = { ...body, ...(name !== undefined && { name }) }
       if (Object.keys(values).length) await ctx.db.update(bots).set(values).where(eq(bots.id, bot.id))
+      if (provider !== undefined)
+        await audit(ctx, {
+          category: 'admin',
+          actorUserId: user.id,
+          action: 'bot.provider',
+          detail: { machineId: bot.machineId, botId: bot.id },
+        })
       if (agentChanged) {
         const resetGroups = await ctx.db
           .update(groupBots)

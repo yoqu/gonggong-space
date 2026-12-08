@@ -117,6 +117,14 @@ const bot = (o: Partial<BotDto>): BotDto => ({
   gitEmail: null,
   gitDefaultEmail: 'b1@bots.gonggong.local',
   sharedWith: [],
+  memoryMaintenanceEnabled: false,
+  memoryMaintenanceCron: '0 3 * * *',
+  memoryMaintenanceTz: 'Asia/Shanghai',
+  inactivityDays: 5,
+  memoryCount: 0,
+  connectorCount: 0,
+  mcpCount: 0,
+  skillCount: 0,
   agentSettings: {},
   ...o,
 })
@@ -170,23 +178,35 @@ function renderAt(path: string, user: UserDto) {
   )
 }
 
-/** Members open their bots from 电脑与 Bot: an overview in the main area, settings in a dialog. */
+/** Members open their bots from 电脑与 Bot: BotDetail settings are embedded directly on BotPage. */
 async function openMyBot(name = '小王的 Claude') {
   const rail = screen.getByRole('navigation', { name: '应用导航' })
   fireEvent.click(await within(rail).findByRole('button', { name: '电脑与 Bot' }))
   const nav = await screen.findByRole('navigation', { name: '电脑与 Bot' })
   fireEvent.click(await within(nav).findByRole('link', { name: new RegExp(name) }))
-  const page = await screen.findByRole('region', { name: 'Bot 概况' })
-  fireEvent.click(within(page).getByRole('button', { name: '编辑 Bot' }))
+  await screen.findByRole('region', { name: 'Bot 概况' })
   return screen.findByRole('complementary', { name: 'Bot 详情' })
 }
 
-/** Settings are grouped in tabs: 基本信息 / 运行配置 / 权限 / 高级 (+ 用量 in the admin panel). */
-function openTab(detail: HTMLElement, name: string) {
-  fireEvent.click(within(detail).getByRole('tab', { name }))
+const TAB_ROW_CLASS: Record<string, string> = {
+  基本信息: 'bot-settings-row--identity',
+  运行配置: 'bot-settings-row--engine',
+  权限: 'bot-settings-row--access',
+  高级: 'bot-settings-row--advanced',
+  飞书: 'bot-settings-row--feishu',
+  共享: 'bot-settings-row--share',
 }
 
-const MORE = '设置供应商、模型与默认工作区…'
+/** Drill into a BotDetail panel (returning to root first if already inside another panel). */
+function openTab(detail: HTMLElement, name: string) {
+  const back = within(detail).queryByRole('button', { name: '返回' })
+  if (back) fireEvent.click(back)
+  const cls = TAB_ROW_CLASS[name]
+  if (!cls) throw new Error(`Unknown panel: ${name}`)
+  const row = detail.querySelector<HTMLElement>(`.${cls}`)
+  if (!row) throw new Error(`Row .${cls} not found`)
+  fireEvent.click(row)
+}
 
 describe('workspace store', () => {
   it('loads bots, machines and unread notifications, then follows realtime events', async () => {
@@ -289,19 +309,13 @@ describe('新建 Bot', () => {
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
     const name = await within(dialog).findByLabelText('名称')
     expect((name as HTMLInputElement).value).toBe('王磊的 Claude Code')
-    expect(
-      within(dialog)
-        .getByRole('radio', { name: /Codex\s*未安装/ })
-        .hasAttribute('disabled'),
-    ).toBe(true)
     expect(within(dialog).getByText('创建后立即可用')).toBeTruthy()
     expect(within(dialog).queryByRole('button', { name: 'Bot 主人' })).toBeNull()
-    expect(within(dialog).queryByRole('button', { name: '模型' })).toBeNull()
     fireEvent.change(name, { target: { value: '小王的 Claude' } })
     const face = within(dialog).getByRole('img', { name: '小王的 Claude' }).querySelector('img')
     expect(face?.getAttribute('src')).toBe(avatarSrc('agent-claude'))
     expect(within(dialog).queryByRole('radiogroup', { name: '角色' })).toBeNull()
-    fireEvent.click(within(dialog).getByRole('button', { name: '换个角色…' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '换角色' }))
     const roles = within(dialog).getByRole('radiogroup', { name: '角色' })
     expect(within(roles).getAllByRole('radio')).toHaveLength(14)
     expect((within(roles).getByRole('radio', { name: /跟随 Agent/ }) as HTMLInputElement).checked).toBe(true)
@@ -371,14 +385,15 @@ describe('新建 Bot', () => {
     expect(within(dialog).getByRole('button', { name: '完成' }).className).toContain('ui-btn--primary')
   })
 
-  it('greys out an agent the machine client is too old for, instead of leaving it out', async () => {
+  it('dims unavailable agents in BotEnginePicker rail', async () => {
     routes['GET /api/bots/owners'] = () => [{ id: 'u1', name: '王磊', machines: [mbp] }]
     routes['GET /api/machines'] = () => [mbp]
     renderAt('/machines', wang)
     fireEvent.click((await screen.findAllByRole('button', { name: /上新建 Bot$/ }))[0]!)
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
-    const agy = await within(dialog).findByRole('radio', { name: /Antigravity CLI\s*客户端需升级/ })
-    expect(agy.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Claude Code · 自动/ }))
+    const codexTab = await within(dialog).findByRole('tab', { name: /Codex/ })
+    expect(codexTab.getAttribute('data-dimmed')).toBe('true')
   })
 
   it('keeps offering an agent the client reported while the machine is reconnecting', async () => {
@@ -406,8 +421,9 @@ describe('新建 Bot', () => {
     renderAt('/machines', wang)
     fireEvent.click((await screen.findAllByRole('button', { name: /上新建 Bot$/ }))[0]!)
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
-    const agy = await within(dialog).findByRole('radio', { name: /Antigravity CLI\s*1\.5\.9/ })
-    expect(agy.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Claude Code · 自动/ }))
+    const agyTab = await within(dialog).findByRole('tab', { name: /Antigravity CLI/ })
+    expect(agyTab.getAttribute('data-dimmed')).toBeNull()
   })
 
   it('leads with 完成 and says 待检测 when the machine is offline and never reported its agents', async () => {
@@ -418,15 +434,14 @@ describe('新建 Bot', () => {
     renderAt('/machines', wang)
     fireEvent.click((await screen.findAllByRole('button', { name: /上新建 Bot$/ }))[0]!)
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
-    const claude = await within(dialog).findByRole('radio', { name: /Claude Code\s*待检测/ })
-    expect(claude.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Claude Code · 自动/ }))
+    expect(await within(dialog).findByRole('tab', { name: /Claude Code.*待检测/ })).toBeTruthy()
     expect(dialog.textContent).not.toContain('未安装')
     expect(dialog.textContent).toContain('wanglei-mbp 还没上线检测 Claude Code，上线并检测到后自动可用。')
     fireEvent.click(within(dialog).getByRole('button', { name: '创建并绑定' }))
     expect(
       await within(dialog).findByText('wanglei-mbp 还没上线检测 Claude Code，上线并检测到后自动可用。'),
     ).toBeTruthy()
-    // Not usable yet: 完成 leads, chatting stays possible but secondary.
     expect(within(dialog).getByRole('button', { name: '完成' }).className).toContain('ui-btn--primary')
     expect(within(dialog).getByRole('button', { name: '和它聊一句' }).className).not.toContain(
       'ui-btn--primary',
@@ -480,7 +495,7 @@ describe('新建 Bot', () => {
     expect(within(dialog).queryByRole('link', { name: '在客户端中打开' })).toBeNull()
   })
 
-  it('picks the model and thought level the machine reports', async () => {
+  it('picks the model and thought level via BotEnginePicker', async () => {
     const withCatalog = { ...mbp, agents: [{ ...mbp.agents[0]!, catalog: CATALOG }, mbp.agents[1]!] }
     routes['GET /api/bots/owners'] = () => [{ id: 'u1', name: '王磊', machines: [withCatalog] }]
     routes['POST /api/bots'] = () => bot({})
@@ -488,21 +503,13 @@ describe('新建 Bot', () => {
     renderAt('/machines', wang)
     fireEvent.click((await screen.findAllByRole('button', { name: /上新建 Bot$/ }))[0]!)
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
-    fireEvent.click(await within(dialog).findByRole('button', { name: MORE }))
-    const model = await within(dialog).findByRole('button', { name: '模型' })
-    expect(model.textContent).toContain('默认（Sonnet）')
-    expect(within(dialog).getByRole('button', { name: '推理强度' }).textContent).toContain('默认（中）')
-    fireEvent.click(model)
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Opus' }))
-    fireEvent.click(within(dialog).getByRole('button', { name: '推理强度' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '最高' }))
-    fireEvent.click(within(dialog).getByRole('button', { name: '模型' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Haiku' }))
-    expect(within(dialog).queryByRole('button', { name: '推理强度' })).toBeNull()
-    fireEvent.click(within(dialog).getByRole('button', { name: '模型' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Opus' }))
-    fireEvent.click(within(dialog).getByRole('button', { name: '推理强度' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '最高' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Claude Code · 自动/ }))
+    fireEvent.click(await within(dialog).findByRole('option', { name: 'Opus' }))
+    fireEvent.click(await within(dialog).findByRole('radio', { name: '最高' }))
+    fireEvent.click(within(dialog).getByRole('option', { name: 'Haiku' }))
+    expect(within(dialog).queryByRole('radiogroup', { name: '推理强度' })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('option', { name: 'Opus' }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: '最高' }))
     fireEvent.click(within(dialog).getByRole('button', { name: '创建并绑定' }))
     await waitFor(() =>
       expect(calls.find((c) => c.key === 'POST /api/bots')?.body).toMatchObject({
@@ -512,7 +519,7 @@ describe('新建 Bot', () => {
     )
   })
 
-  it('picks provider and model in one, like editing does, greying out providers of another protocol', async () => {
+  it('picks provider and model via BotEnginePicker disclosure, greying out providers of another protocol', async () => {
     const withProviders = { ...mbp, features: ['tools', 'providers', 'protocolProviders'] }
     const endpoint = (protocol: 'anthropic' | 'openai', modelOptions: string[] = []) => ({
       protocol,
@@ -550,32 +557,31 @@ describe('新建 Bot', () => {
       sessions: [],
     })
     routes['GET /api/machines/m1/catalog?agent=claude&provider=official'] = () => ({ catalog: CATALOG })
-    routes['GET /api/machines/m1/catalog?agent=claude&provider=p1'] = () => ({ catalog: CATALOG })
+    routes['GET /api/machines/m1/catalog?agent=claude&provider=p1'] = () => ({
+      catalog: {
+        current: 'kimi-for-coding',
+        efforts: [],
+        effort: null,
+        models: [
+          { value: 'kimi-for-coding', name: 'kimi-for-coding' },
+          { value: 'kimi-k2', name: 'kimi-k2' },
+        ],
+      },
+    })
     routes['POST /api/bots'] = () => bot({})
     routes['GET /api/machines'] = () => [withProviders]
     renderAt('/machines', wang)
     fireEvent.click((await screen.findAllByRole('button', { name: /上新建 Bot$/ }))[0]!)
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
-    fireEvent.click(await within(dialog).findByRole('button', { name: MORE }))
-    const select = await within(dialog).findByRole('button', { name: '供应商/模型' })
-    await waitFor(() => expect(select.textContent).toContain('使用电脑默认（当前：官方登录）'))
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Claude Code · 自动/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /供应商与刷新/ }))
+    const select = await within(dialog).findByRole('button', { name: '供应商' })
     fireEvent.click(select)
     const items = screen.getAllByRole('menuitemcheckbox')
-    expect(items.map((i) => i.querySelector('[id$="-l"]')?.textContent ?? i.textContent)).toEqual([
-      '使用电脑默认（当前：官方登录）',
-      '官方登录 / 默认模型',
-      '官方登录 / Sonnet',
-      '官方登录 / Opus',
-      '官方登录 / Haiku',
-      'Kimi / 默认模型',
-      'Kimi / kimi-for-coding',
-      'Kimi / kimi-k2',
-      'Codex 中转',
-    ])
     const codex = items.at(-1) as HTMLElement
     expect(codex.getAttribute('aria-disabled')).toBe('true')
-    expect(codex.textContent).toContain('该供应商只提供 OpenAI 兼容 接口，Claude Code 需要 Anthropic 兼容')
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Kimi / kimi-k2' }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Kimi' }))
+    fireEvent.click(await within(dialog).findByRole('option', { name: 'kimi-k2' }))
     fireEvent.click(within(dialog).getByRole('button', { name: '创建并绑定' }))
     await waitFor(() =>
       expect(calls.find((c) => c.key === 'POST /api/bots')?.body).toMatchObject({
@@ -594,8 +600,7 @@ describe('新建 Bot', () => {
     renderAt('/machines', wang)
     fireEvent.click((await screen.findAllByRole('button', { name: /上新建 Bot$/ }))[0]!)
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
-    fireEvent.click(await within(dialog).findByRole('button', { name: MORE }))
-    fireEvent.click(within(dialog).getByRole('button', { name: '选择目录…' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: '选择目录…' }))
     const picker = await screen.findByRole('dialog', { name: '默认工作区' })
     await within(picker).findByText('没有子目录')
     fireEvent.click(within(picker).getByRole('button', { name: '选择此目录' }))
@@ -613,7 +618,7 @@ describe('新建 Bot', () => {
     renderAt('/admin/bots', admin)
     fireEvent.click((await screen.findAllByRole('button', { name: '新建 Bot…' }))[0]!)
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
-    await within(dialog).findByText('陈晨 还没有绑定电脑。Bot 会以「待绑定」状态创建，可先选择 Agent 种类。')
+    await within(dialog).findByText('尚未绑定电脑（创建后待绑定）')
     const owner = within(dialog).getByRole('button', { name: 'Bot 主人' })
     expect(owner.textContent).toContain('陈晨（我）')
     expect(within(dialog).getByRole('button', { name: '创建' })).toBeTruthy()
@@ -633,6 +638,7 @@ describe('bot detail', () => {
     routes['DELETE /api/bots/b1/avatar'] = () => bot({})
     renderAt('/', wang)
     const detail = await openMyBot()
+    openTab(detail, '基本信息')
     mockCrop()
     await uploadAvatar(detail)
     expect(calls.find((c) => c.key === 'PUT /api/bots/b1/avatar')?.body).toBeInstanceOf(FormData)
@@ -646,7 +652,6 @@ describe('bot detail', () => {
     routes['PATCH /api/bots/b1'] = (b) => bot(b as Partial<BotDto>)
     renderAt('/', wang)
     const detail = await openMyBot()
-    fireEvent.click(within(detail).getByRole('radio', { name: /算盘/ }))
     openTab(detail, '权限')
     expect(within(detail).getByText('李建国')).toBeTruthy()
     for (const t of ['每次问我', '帮我审批', '完全允许'])
@@ -667,7 +672,6 @@ describe('bot detail', () => {
     fireEvent.click(within(detail).getByRole('button', { name: '保存' }))
     await waitFor(() =>
       expect(calls.find((c) => c.key === 'PATCH /api/bots/b1')?.body).toEqual({
-        avatar: 'role-abacus',
         tier: 'full',
         triggerScope: 'all',
       }),
@@ -720,7 +724,7 @@ describe('bot detail', () => {
     )
   })
 
-  it('keeps the Feishu app on its own 飞书 tab, without the 保存 button', async () => {
+  it('keeps the Feishu app in its own drill-down panel without a 保存 button', async () => {
     routes['GET /api/bots'] = () => [bot({})]
     routes['GET /api/bots/b1/feishu'] = () => ({ app: null })
     renderAt('/', wang)
@@ -728,28 +732,21 @@ describe('bot detail', () => {
     openTab(detail, '高级')
     expect(within(detail).queryByText(/飞书应用/)).toBeNull()
     openTab(detail, '飞书')
-    expect(await within(detail).findByText(/飞书应用/)).toBeTruthy()
-    expect(within(detail).getByText('本页修改即时生效，无需点击底部「保存」。')).toBeTruthy()
+    expect(await within(detail).findByRole('heading', { name: '飞书应用' })).toBeTruthy()
     expect(within(detail).getByRole('button', { name: '扫码创建或接入' })).toBeTruthy()
     expect(within(detail).queryByRole('button', { name: '保存' })).toBeNull()
   })
 
-  it('keeps 保存 visible with an unsaved hint on 共享, 飞书 and 用量 tabs whenever dirty', async () => {
+  it('saves identity edits inside the identity drill-down panel', async () => {
     routes['GET /api/bots'] = () => [bot({})]
-    routes['GET /api/bots/b1/feishu'] = () => ({ app: null })
-    routes['GET /api/usage?by=user&days=7&botId=b1'] = () => []
     routes['PATCH /api/bots/b1'] = (b) => bot(b as Partial<BotDto>)
     renderAt('/admin/bots', admin)
     const detail = await screen.findByRole('complementary', { name: 'Bot 详情' })
+    openTab(detail, '基本信息')
     fireEvent.change(within(detail).getByRole('textbox', { name: '名称' }), { target: { value: '跨页修改' } })
-
-    for (const tabName of ['飞书', '共享', '用量']) {
-      openTab(detail, tabName)
-      expect(within(detail).getByText('其他标签页有未保存的更改')).toBeTruthy()
-      const saveBtn = within(detail).getByRole('button', { name: '保存' }) as HTMLButtonElement
-      expect(saveBtn.disabled).toBe(false)
-    }
-    fireEvent.click(within(detail).getByRole('button', { name: '保存' }))
+    const saveBtn = within(detail).getByRole('button', { name: '保存' }) as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(false)
+    fireEvent.click(saveBtn)
     await waitFor(() =>
       expect(calls.find((c) => c.key === 'PATCH /api/bots/b1')?.body).toEqual({ name: '跨页修改' }),
     )
@@ -763,6 +760,10 @@ describe('bot detail', () => {
     openTab(detail, '高级')
     expect((within(detail).getByRole('spinbutton', { name: '并发上限' }) as HTMLInputElement).value).toBe('2')
     fireEvent.click(within(detail).getByRole('button', { name: '增加' }))
+    fireEvent.click(within(detail).getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.key === 'PATCH /api/bots/b1')?.body).toEqual({ concurrency: 3 }),
+    )
     openTab(detail, '权限')
     expect(within(detail).getByRole('radio', { name: '每次问我' }).getAttribute('aria-checked')).toBe('true')
     expect(within(detail).getByText(/只读命令自动放行/)).toBeTruthy()
@@ -770,10 +771,7 @@ describe('bot detail', () => {
     expect(within(detail).getByText(/工作区和临时目录（\/tmp）里的读写直接放行/)).toBeTruthy()
     fireEvent.click(within(detail).getByRole('button', { name: '保存' }))
     await waitFor(() =>
-      expect(calls.find((c) => c.key === 'PATCH /api/bots/b1')?.body).toEqual({
-        concurrency: 3,
-        aiReview: true,
-      }),
+      expect(calls.filter((c) => c.key === 'PATCH /api/bots/b1').at(-1)?.body).toEqual({ aiReview: true }),
     )
     expect(screen.getByText(/下一轮运行起生效/)).toBeTruthy()
   })
@@ -987,21 +985,20 @@ describe('bot detail', () => {
     renderAt('/', wang)
     const detail = await openMyBot()
     openTab(detail, '运行配置')
-    fireEvent.click(within(detail).getByRole('button', { name: '模型' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Opus' }))
-    expect(within(detail).getByRole('button', { name: '推理强度' }).textContent).toContain('低')
+    fireEvent.click(await within(detail).findByRole('option', { name: 'Opus' }))
+    expect(within(detail).getByRole('radio', { name: '低' }).getAttribute('aria-checked')).toBe('true')
     fireEvent.click(within(detail).getByRole('button', { name: '保存' }))
     await waitFor(() =>
       expect(calls.find((c) => c.key === 'PATCH /api/bots/b1')?.body).toMatchObject({ model: 'opus' }),
     )
   })
 
-  it('says models become selectable once the machine reports them', async () => {
+  it('shows 自动 when machine has not reported models yet', async () => {
     routes['GET /api/bots'] = () => [bot({})]
     renderAt('/', wang)
     const detail = await openMyBot()
     openTab(detail, '运行配置')
-    expect(within(detail).getByText('跟随默认 · 电脑上报可选模型后可设置')).toBeTruthy()
+    expect(within(detail).getByRole('option', { name: '自动' })).toBeTruthy()
   })
 
   it('shows the default workspace to its owner only, who clears it on 保存', async () => {
@@ -1009,12 +1006,12 @@ describe('bot detail', () => {
     routes['PUT /api/bots/b1/default-workspace'] = () => bot({})
     const { unmount } = renderAt('/admin/bots', admin)
     const other = await screen.findByRole('complementary', { name: 'Bot 详情' })
-    openTab(other, '运行配置')
+    openTab(other, '高级')
     expect(within(other).queryByTestId('default-workspace')).toBeNull()
     unmount()
     renderAt('/', wang)
     const detail = await openMyBot()
-    openTab(detail, '运行配置')
+    openTab(detail, '高级')
     expect(within(detail).getByTestId('default-workspace').title).toBe('/src/pay')
     fireEvent.click(within(detail).getByRole('button', { name: '清除' }))
     expect(within(detail).getByTestId('default-workspace').textContent).toBe('未设置')
@@ -1031,7 +1028,7 @@ describe('bot detail', () => {
     routes['PATCH /api/bots/b1'] = (b) => bot(b as Partial<BotDto>)
     renderAt('/', wang)
     const detail = await openMyBot()
-    expect(within(detail).queryByRole('tab', { name: '用量' })).toBeNull()
+    openTab(detail, '基本信息')
     const save = within(detail).getByRole('button', { name: '保存' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
     const name = within(detail).getByRole('textbox', { name: '名称' })
@@ -1080,26 +1077,10 @@ describe('bot detail', () => {
     expect(within(detail).getByText('Claude Code 版本过低')).toBeTruthy()
     expect(within(detail).getByText(/claude-code 1.0.128 低于需要的 2.0.0/)).toBeTruthy()
   })
-
-  it('shows last-7-day usage and who used the bot in the admin panel', async () => {
-    routes['GET /api/bots'] = () => [bot({})]
-    routes['GET /api/usage?by=user&days=7&botId=b1'] = () => [
-      { key: 'u1', name: '王磊', runs: 3, totalTokens: 256_000, unreported: 0 },
-      { key: 'u2', name: '李建国', runs: 1, totalTokens: 0, unreported: 1 },
-    ]
-    renderAt('/admin/bots', admin)
-    const detail = await screen.findByRole('complementary', { name: 'Bot 详情' })
-    openTab(detail, '用量')
-    expect(await within(detail).findByText('256k tokens · 4 轮')).toBeTruthy()
-    const rows = within(detail)
-      .getAllByTestId('usage-row')
-      .map((r) => r.textContent)
-    expect(rows).toEqual(['王磊256k', '李建国未上报'])
-  })
 })
 
 describe('bot page', () => {
-  it('shows where the bot works, its live turn and token usage in the main area', async () => {
+  it('shows where the bot works, its live turn and token usage in the activity view', async () => {
     routes['GET /api/bots'] = () => [bot({ presence: 'running', groupCount: 2 })]
     routes['GET /api/bots/b1/activity'] = () => [
       {
@@ -1131,6 +1112,7 @@ describe('bot page', () => {
     renderAt('/bot/b1', wang)
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
     expect(within(page).getByRole('heading', { name: '小王的 Claude' })).toBeTruthy()
+    fireEvent.click(within(page).getByRole('radio', { name: '动态与用量' }))
 
     const live = await within(page).findByRole('list', { name: '正在工作' })
     expect(within(live).getByText('运行中')).toBeTruthy()
@@ -1184,6 +1166,8 @@ describe('bot page', () => {
     routes['GET /api/bots'] = () => [bot({ presence: 'running', groupCount: 1 })]
     routes['GET /api/bots/b1/activity'] = () => [place(step)]
     renderAt('/bot/b1', wang)
+    const page = await screen.findByRole('region', { name: 'Bot 概况' })
+    fireEvent.click(within(page).getByRole('radio', { name: '动态与用量' }))
     const live = await screen.findByRole('list', { name: '正在工作' })
     expect(within(live).getByText('编辑 src/pay.ts')).toBeTruthy()
     const fetched = () => calls.filter((c) => c.key === 'GET /api/bots/b1/activity').length
@@ -1243,6 +1227,7 @@ describe('bot page', () => {
     routes['GET /api/bots'] = () => [bot({})]
     renderAt('/bot/b1', wang)
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
+    fireEvent.click(within(page).getByRole('radio', { name: '动态与用量' }))
     expect(await within(page).findByText('空闲，在群里 @ 它即可开工')).toBeTruthy()
   })
 })
@@ -1265,11 +1250,8 @@ describe('bot page profile', () => {
     gitEmail: 'cc@corp.com',
     sharedWith: ['u2'],
   })
-  /** The text of the `label` row in the `name` section, label included. */
-  const row = (page: HTMLElement, name: string, label: string) =>
-    within(within(page).getByRole('region', { name })).getByText(label).closest('div')?.textContent
 
-  it('shows every setting of the editor, grouped like its tabs', async () => {
+  it('embeds unified grouped BotDetail settings on BotPage', async () => {
     routes['GET /api/bots'] = () => [full]
     routes['GET /api/machines'] = () => [mbp]
     routes['GET /api/bots/b1/feishu'] = () => ({
@@ -1284,38 +1266,26 @@ describe('bot page profile', () => {
     })
     renderAt('/bot/b1', wang)
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
-    expect(row(page, '基本信息', '角色')).toBe('角色说不 · 果断 × 本分 × 聚焦')
-    expect(row(page, '基本信息', '系统提示词')).toBe('系统提示词负责支付服务\n只改 src/pay')
-    expect(row(page, '运行配置', '运行电脑')).toBe('运行电脑wanglei-mbp')
-    // My own machine opens from here.
-    const machine = within(within(page).getByRole('region', { name: '运行配置' })).getByRole('link', {
-      name: 'wanglei-mbp',
-    })
-    expect(machine.getAttribute('href')).toBe('/machine/m1')
-    expect(row(page, '运行配置', 'Agent')).toBe('Agentclaude-code 2.1.4')
-    expect(row(page, '运行配置', '模型')).toBe('模型Opus · 高')
-    expect(row(page, '运行配置', '默认工作区')).toBe('默认工作区~/pay')
-    expect(row(page, '权限', '审批方式')).toBe('审批方式帮我审批 · 已允许 tail')
-    await waitFor(() => expect(row(page, '权限', '信任名单')).toBe('信任名单需要审批 · 李建国'))
-    expect(row(page, '权限', '其他成员')).toBe('其他成员不可触发')
-    expect(row(page, '高级', '并发上限')).toBe('并发上限3 个群并行')
-    expect(row(page, '高级', 'Git 提交身份')).toBe('Git 提交身份CC <cc@corp.com>')
-    await waitFor(() => expect(row(page, '高级', '飞书应用')).toBe('飞书应用已接通'))
-    expect(row(page, '共享', '共享给')).toBe('共享给李建国')
+    expect(within(page).getByText('Claude Code · Opus · 高')).toBeTruthy()
+    expect(within(page).getByText('信任名单（1）')).toBeTruthy()
+    await waitFor(() => expect(within(page).getByText('已绑定')).toBeTruthy())
+    expect(within(page).getByText('1 人')).toBeTruthy()
 
-    fireEvent.click(within(page).getByRole('button', { name: '管理共享' }))
-    const detail = await screen.findByRole('complementary', { name: 'Bot 详情' })
-    expect(within(detail).getByRole('tab', { name: '共享' }).getAttribute('aria-selected')).toBe('true')
+    const detail = within(page).getByRole('complementary', { name: 'Bot 详情' })
+    openTab(detail, '高级')
+    const machine = within(detail).getByRole('link', { name: 'wanglei-mbp' })
+    expect(machine.getAttribute('href')).toBe('/machine/m1')
+    openTab(detail, '共享')
+    expect(within(detail).getByRole('heading', { name: '共享' })).toBeTruthy()
   })
 
   it('keeps the owner’s directory, Feishu app and share list from other members', async () => {
     routes['GET /api/bots'] = () => [full]
     renderAt('/bot/b1', zhao)
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
-    expect(row(page, '运行配置', '模型')).toBe('模型Opus · 高')
-    expect(within(page).queryByText('默认工作区')).toBeNull()
+    expect(within(page).getByText('Claude Code · Opus · 高')).toBeTruthy()
     expect(within(page).queryByText('飞书应用')).toBeNull()
-    expect(within(page).queryByRole('region', { name: '共享' })).toBeNull()
+    expect(within(page).queryByText('共享')).toBeNull()
     expect(within(page).queryByRole('button', { name: '私聊' })).toBeNull()
     expect(within(page).queryByRole('heading', { name: /用量/ })).toBeNull()
     expect(calls.some((c) => c.key.startsWith('GET /api/bots/b1/feishu'))).toBe(false)
@@ -1349,6 +1319,7 @@ describe('bot page profile', () => {
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
     expect(within(page).getByText('王磊 共享给你')).toBeTruthy()
     expect(within(page).queryByRole('button', { name: '编辑 Bot' })).toBeNull()
+    fireEvent.click(within(page).getByRole('radio', { name: '动态与用量' }))
     expect(within(page).getByRole('heading', { name: '我的近 30 天用量' })).toBeTruthy()
     const tile = (label: string) => within(page).getByText(label).closest('.usage-stat')?.textContent
     await waitFor(() => expect(tile('Token 合计')).toBe('Token 合计12k'))
@@ -1487,6 +1458,7 @@ describe('bot page ux', () => {
     ]
     renderAt('/bot/b1', wang)
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
+    fireEvent.click(within(page).getByRole('radio', { name: '动态与用量' }))
     const places = await within(page).findByRole('list', { name: '工作位置' })
     const managed = within(places).getByText('托管工作区')
     expect(managed.getAttribute('title')).toBe('/Users/wang/.gonggong/workspaces/g1/b1/_empty')
@@ -1494,16 +1466,13 @@ describe('bot page ux', () => {
     expect(within(places).queryByText(/\.gonggong/)).toBeNull()
   })
 
-  it('labels the header button that opens the bot editor', async () => {
+  it('renders embedded BotDetail settings directly on BotPage', async () => {
     routes['GET /api/bots'] = () => [bot({})]
     renderAt('/bot/b1', wang)
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
-    const edit = within(page).getByRole('button', { name: '编辑 Bot' })
-    expect(edit.textContent).toBe('编辑')
-    fireEvent.click(edit)
-    const dialog = await screen.findByRole('dialog', { name: /Bot 详情/ })
-    expect(within(dialog).getByText(/作为 Bot 的角色说明/)).toBeTruthy()
-    expect(within(dialog).queryByText(/优先级/)).toBeNull()
+    expect(within(page).getByRole('complementary', { name: 'Bot 详情' })).toBeTruthy()
+    expect(within(page).getByRole('radio', { name: '设置' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(page).queryByText(/优先级/)).toBeNull()
   })
 
   it('lists the bots running on a machine on its page', async () => {
@@ -1538,15 +1507,15 @@ describe('slice W1: bot settings, permissions, admin and new bot fixes', () => {
       </MemoryRouter>,
     )
     const dialog = await screen.findByRole('dialog', { name: 'Bot 详情' })
-    expect(within(dialog).getByRole('tab', { name: '基本信息' }).getAttribute('aria-selected')).toBe('true')
+    expect(within(dialog).getByText('灵魂与记忆')).toBeTruthy()
 
-    // Reopening/switching initialTab updates active tab without remounting.
+    // Reopening/switching initialTab updates active drill-down panel without remounting.
     rerender(
       <MemoryRouter>
         <BotDialog bot={bot({})} me={wang} tab="access" onClose={onClose} />
       </MemoryRouter>,
     )
-    expect(within(dialog).getByRole('tab', { name: '权限' }).getAttribute('aria-selected')).toBe('true')
+    expect(within(dialog).getByRole('heading', { name: '谁可以提问' })).toBeTruthy()
 
     // Clean backdrop click closes directly.
     fireEvent.click(screen.getByTestId('dialog-overlay'))
@@ -1582,9 +1551,9 @@ describe('slice W1: bot settings, permissions, admin and new bot fixes', () => {
     )
     const { rerender } = render(renderDetail('basic'))
     const detail = screen.getByRole('complementary', { name: 'Bot 详情' })
-    expect(within(detail).getByRole('tab', { name: '基本信息' }).getAttribute('aria-selected')).toBe('true')
+    expect(within(detail).getByText('灵魂与记忆')).toBeTruthy()
     rerender(renderDetail('advanced'))
-    expect(within(detail).getByRole('tab', { name: '高级' }).getAttribute('aria-selected')).toBe('true')
+    expect(within(detail).getByRole('heading', { name: '高级' })).toBeTruthy()
   })
 
   it('keeps trusted in sync when opening others from triggerScope=self without escalating to dormant full', async () => {
@@ -1659,9 +1628,8 @@ describe('slice W1: bot settings, permissions, admin and new bot fixes', () => {
       routes['PATCH /api/bots/b1'] = (b) => bot(b as Partial<BotDto>)
       renderAt('/', wang)
       const detail = await openMyBot()
-      expect((within(detail).getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
-
       openTab(detail, '权限')
+      expect((within(detail).getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
       fireEvent.click(within(detail).getByRole('button', { name: '信任名单' }))
       fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /只读/ }))
       fireEvent.click(within(detail).getByRole('button', { name: '保存' }))
@@ -1737,6 +1705,7 @@ describe('slice W1: bot settings, permissions, admin and new bot fixes', () => {
       const detail = await screen.findByRole('complementary', { name: 'Bot 详情' })
       expect(calls.filter((c) => c.key === 'GET /api/admin/bots')).toHaveLength(1)
 
+      openTab(detail, '基本信息')
       fireEvent.change(within(detail).getByRole('textbox', { name: '名称' }), {
         target: { value: '跨团队新名' },
       })
@@ -1798,8 +1767,7 @@ describe('slice W1: bot settings, permissions, admin and new bot fixes', () => {
     renderAt('/machines', wang)
     fireEvent.click((await screen.findAllByRole('button', { name: /上新建 Bot$/ }))[0]!)
     const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
-    fireEvent.click(await within(dialog).findByRole('button', { name: MORE }))
-    fireEvent.click(within(dialog).getByRole('button', { name: '选择目录…' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: '选择目录…' }))
     const picker = await screen.findByRole('dialog', { name: '默认工作区' })
     await within(picker).findByText('没有子目录')
     fireEvent.click(within(picker).getByRole('button', { name: '选择此目录' }))

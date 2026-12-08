@@ -65,9 +65,10 @@ function checkName(name: string) {
 }
 
 export const layerOfRow = (r: SecretRow): Layer => ({
-  scope: r.scope as SecretScope,
+  scope: r.scope as Layer['scope'],
   teamId: r.teamId,
   groupId: r.groupId,
+  botId: r.botId,
 })
 
 export const inSecretLayer = (l: Layer) =>
@@ -75,6 +76,7 @@ export const inSecretLayer = (l: Layer) =>
     eq(secrets.scope, l.scope),
     l.teamId ? eq(secrets.teamId, l.teamId) : isNull(secrets.teamId),
     l.groupId ? eq(secrets.groupId, l.groupId) : isNull(secrets.groupId),
+    l.botId ? eq(secrets.botId, l.botId) : isNull(secrets.botId),
   )
 
 const sealed = (value: string, actorId: string | null, at: Date) => ({
@@ -216,6 +218,7 @@ export async function createSecret(
     .insert(secrets)
     .values({
       ...l,
+      botId: l.botId ?? null,
       name: body.name,
       description: body.description,
       mode: body.mode,

@@ -107,6 +107,7 @@ const sourceLabel = (source: MarketSource, team: string | null) =>
 const targetLabel = (t: InstalledTarget) =>
   ({
     user: '个人',
+    bot: `Bot「${t.label}」`,
     group: `群「${t.label}」`,
     team: `团队「${t.label}」`,
     repo: `仓库「${t.label}」`,

@@ -2,7 +2,7 @@ import { type CSSProperties, type ReactNode, useId, useState } from 'react'
 import { t } from '../i18n'
 import { cx } from '../lib/cx'
 import { Button, type Glyph, renderGlyph } from './controls'
-import { Icon } from './icon'
+import { ICON_NAMES, Icon, type IconName } from './icon'
 import { usePresence } from './presence'
 import { RollingNumber } from './rolling-number'
 import './display.css'
@@ -455,7 +455,11 @@ export function GroupBox({
   )
 }
 
+const ICON_NAME_SET = new Set<string>(ICON_NAMES)
+
 export interface GroupRowProps {
+  /** Optional leading 16px icon (Pane IconName or custom element like AgentIcon). */
+  icon?: IconName | ReactNode
   label: ReactNode
   description?: ReactNode
   /** Trailing `label-secondary` text, e.g. the current choice of a drill-in row. */
@@ -475,6 +479,7 @@ export interface GroupRowProps {
 
 /** Settings row: label (and optional description) on the left, the control or value on the right. */
 export function GroupRow({
+  icon,
   label,
   description,
   value,
@@ -486,9 +491,62 @@ export function GroupRow({
   className,
   children,
 }: GroupRowProps) {
+  const hasIcon = icon != null
+  const iconEl = hasIcon ? (
+    <span className="ui-group__icon">
+      {typeof icon === 'string' && ICON_NAME_SET.has(icon) ? (
+        <Icon name={icon as IconName} size={16} />
+      ) : (
+        icon
+      )}
+    </span>
+  ) : null
+  const valueEl =
+    value != null ? (
+      <span className={cx('ui-group__value', wideValue && 'ui-group__value--wide')}>{value}</span>
+    ) : null
+
+  // Dual-action row: row navigation and an inline control (Switch / PopUpButton) coexist without nested <button>.
+  if (onClick && children != null && !destructive) {
+    return (
+      <div
+        className={cx(
+          'ui-group__row',
+          'ui-group__row--dual',
+          hasIcon && 'ui-group__row--icon',
+          stacked && 'ui-group__row--stacked',
+          className,
+        )}
+      >
+        <button type="button" className="ui-group__main" onClick={onClick}>
+          {iconEl}
+          <div className="ui-group__text">
+            <div>{label}</div>
+            {description ? <div className="ui-group__desc">{description}</div> : null}
+          </div>
+          {valueEl}
+        </button>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: isolates inline control clicks/keys from row navigation */}
+        <div
+          className="ui-group__action"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          {children}
+        </div>
+        {chevron !== false ? (
+          <span className="ui-group__chevron" aria-hidden="true" onClick={onClick}>
+            <Icon name="chevron-right" weight={1.8} />
+          </span>
+        ) : null}
+      </div>
+    )
+  }
+
   const trail = value != null || chevron || onClick
   const inner = (
     <>
+      {iconEl}
       <div className="ui-group__text">
         <div className={destructive ? 'ui-group__danger' : undefined}>{label}</div>
         {description ? <div className="ui-group__desc">{description}</div> : null}
@@ -496,9 +554,7 @@ export function GroupRow({
       {trail ? (
         <div className="ui-group__trail">
           {children}
-          {value != null ? (
-            <span className={cx('ui-group__value', wideValue && 'ui-group__value--wide')}>{value}</span>
-          ) : null}
+          {valueEl}
           {(chevron || onClick) && !destructive ? <Icon name="chevron-right" weight={1.8} /> : null}
         </div>
       ) : (
@@ -512,6 +568,7 @@ export function GroupRow({
       className={cx(
         'ui-group__row',
         'ui-group__row--button',
+        hasIcon && 'ui-group__row--icon',
         destructive && 'ui-group__row--danger',
         stacked && 'ui-group__row--stacked',
         className,
@@ -521,7 +578,16 @@ export function GroupRow({
       {inner}
     </button>
   ) : (
-    <div className={cx('ui-group__row', stacked && 'ui-group__row--stacked', className)}>{inner}</div>
+    <div
+      className={cx(
+        'ui-group__row',
+        hasIcon && 'ui-group__row--icon',
+        stacked && 'ui-group__row--stacked',
+        className,
+      )}
+    >
+      {inner}
+    </div>
   )
 }
 

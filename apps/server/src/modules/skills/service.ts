@@ -16,7 +16,7 @@ import type { MessageKey } from '../../i18n/index.js'
 import { audit } from '../../lib/audit.js'
 import { fail } from '../../lib/errors.js'
 import { keptIn, turnedOff as offIn, setInherited as setOverride } from '../../lib/group-overrides.js'
-import { groupInstalls, personalInstalls, skillInstalled } from '../market/service.js'
+import { botInstalls, groupInstalls, personalInstalls, skillInstalled } from '../market/service.js'
 import type { Layer } from '../mcp/service.js'
 import { reservedName } from '../secrets/service.js'
 
@@ -314,7 +314,7 @@ export function visibleIn(db: Pick<Db, 'select'>, groupId: string) {
 }
 
 /** Precedence of the layers a group's skills and plugins come from (plan Skill市场 D8), lowest first. */
-export const LAYER_RANK: Record<string, number> = { platform: 0, team: 1, repo: 2, group: 3, user: 4 }
+export const LAYER_RANK: Record<string, number> = { platform: 0, team: 1, repo: 2, group: 3, bot: 4, user: 5 }
 
 /** One per name, sorted by name: a lower layer replaces a same-named skill above it. */
 export function mergeSkills<T extends { scope: string; name: string }>(rows: T[]) {
@@ -378,10 +378,16 @@ export async function inheritedInstalls(db: Pick<Db, 'select'>, groupId: string)
  * Enabled skills and skill installs for a run in the group, merged across layers (as `enabledMcpServers`), with the
  * personal layer of the run's `originUserId` on top; `personal` marks the skills it supplied.
  */
-export async function enabledSkills(db: Pick<Db, 'select'>, groupId: string, originUserId?: string) {
-  const [off, installed, personal] = await Promise.all([
+export async function enabledSkills(
+  db: Pick<Db, 'select'>,
+  groupId: string,
+  originUserId?: string,
+  botId?: string,
+) {
+  const [off, installed, botInstalled, personal] = await Promise.all([
     turnedOff(db, groupId),
     installedSkills(db, groupId),
+    botId ? botInstalls(db, botId, 'skill') : [],
     originUserId ? personalInstalls(db, groupId, originUserId) : [],
   ])
   const own = await db
@@ -407,6 +413,14 @@ export async function enabledSkills(db: Pick<Db, 'select'>, groupId: string, ori
       digest: version.digest,
       secretSpecs: specsOf(version.manifest),
     })),
+    ...botInstalled.map(({ name, version }) => ({
+      scope: 'bot',
+      name,
+      description: (version.manifest as unknown as SkillListingManifest).description,
+      versionId: version.id,
+      digest: version.digest,
+      secretSpecs: specsOf(version.manifest),
+    })),
     ...personal.map(({ name, version }) => ({
       scope: 'user',
       name,
@@ -416,16 +430,16 @@ export async function enabledSkills(db: Pick<Db, 'select'>, groupId: string, ori
       secretSpecs: specsOf(version.manifest),
     })),
   ]
-  // A group turning an inherited skill off does not reach into its members' personal layers.
+  // A group turning an inherited skill off does not reach into bot-level or personal layers.
   const kept = keptIn(off)
-  return mergeSkills(rows.filter((r) => r.scope === 'user' || kept(r))).map(
+  return mergeSkills(rows.filter((r) => r.scope === 'user' || r.scope === 'bot' || kept(r))).map(
     ({ scope, name, description, versionId, digest, secretSpecs }) => ({
       name,
       description,
       versionId,
       digest,
       personal: scope === 'user',
-      /** The layer it comes from: platform, team, repo, group or user (personal). */
+      /** The layer it comes from: platform, team, repo, group, bot or user (personal). */
       scope,
       secretSpecs,
     }),

@@ -587,4 +587,5 @@ export default {
   用默认图标: 'Use default icon',
   已更新名称和图标: 'Name and icon updated',
   '图标请用 SVG、PNG、WebP 或 JPEG，不超过 32 KB': 'Use an SVG, PNG, WebP or JPEG icon up to 32 KB',
+  '仅这个 Bot 可用': 'Available only to this Bot',
 }

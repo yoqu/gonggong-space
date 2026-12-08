@@ -9,7 +9,12 @@ import { requireTeam } from '../teams/service.js'
 
 export type Run = typeof runs.$inferSelect
 
-export const LAYER: Record<Scope, string> = { platform: '平台层', team: '团队层', group: '群层' }
+export const LAYER: Record<Scope, string> = {
+  platform: '平台层',
+  team: '团队层',
+  group: '群层',
+  bot: 'Bot 层',
+}
 
 export async function teamOf(ctx: Ctx, run: Run) {
   const [g] = await ctx.db.select({ teamId: groups.teamId }).from(groups).where(eq(groups.id, run.groupId))

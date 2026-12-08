@@ -22,18 +22,28 @@ import {
   machines,
   plugins,
   pluginVersions,
+  secrets,
   teamMembers,
   users,
 } from '../../db/schema.js'
 import { t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { idParam } from '../../lib/ids.js'
+import { sysParams } from '../admin/params.js'
 import { ownerProbe, probesOf, stateOf } from '../connectors/state.js'
 import { cliSpec } from '../connectors/sync.js'
 import { requireMember } from '../groups/service.js'
 import { deriveListingMeta } from '../market/meta.js'
-import { groupInstalls, inScope, ownedBy } from '../market/service.js'
-import { botStates, groupPluginList, pluginBlocker, pluginsOn } from '../plugins/service.js'
+import { botInstalls, groupInstalls, inScope, ownedBy } from '../market/service.js'
+import {
+  type BotState,
+  botPluginList,
+  botStates,
+  groupPluginList,
+  pluginBlocker,
+  pluginsOn,
+  trustedOn,
+} from '../plugins/service.js'
 import { nearest } from '../secrets/needs.js'
 import { type SecretRow, visibleSecrets } from '../secrets/resolve.js'
 import { LAYER_RANK, turnedOff } from '../skills/service.js'
@@ -184,6 +194,8 @@ function sourceLabelOf(source: BotCapabilitySource, isCreation = false): string 
       return t('仓库统一开启')
     case 'personal':
       return t('我的个人插件 · 仅你 @ 时生效')
+    case 'bot':
+      return t('Bot 内置能力')
     case 'group':
       return t('本群已开启')
   }
@@ -249,12 +261,12 @@ export async function botCapabilities(
   }
 
   const enabled = await pluginsOn(ctx.db)
-  if (!enabled || !targetGroups.length) {
+  if (!enabled) {
     return {
       botId: bot.id,
       groupId: selectedGroupId,
       groups: memberGroups,
-      pluginsEnabled: enabled,
+      pluginsEnabled: false,
       ready: [],
       unavailable: [],
     }
@@ -271,10 +283,26 @@ export async function botCapabilities(
 
   const readyMap = new Map<string, BotCapabilityItemDto>()
   const unavailMap = new Map<string, BotCapabilityItemDto>()
-  const loginStates = await ctx.db
-    .select()
-    .from(connectorStates)
-    .where(and(eq(connectorStates.userId, me.id), eq(connectorStates.teamId, bot.teamId)))
+  const [loginStates, botPlugins, botSkills, botDefs, trusted, params] = await Promise.all([
+    ctx.db
+      .select()
+      .from(connectorStates)
+      .where(and(eq(connectorStates.userId, me.id), eq(connectorStates.teamId, bot.teamId))),
+    botPluginList(ctx.db, bot.id),
+    botInstalls(ctx.db, bot.id, 'skill'),
+    ctx.db
+      .select()
+      .from(secrets)
+      .where(
+        or(
+          eq(secrets.scope, 'platform'),
+          and(eq(secrets.scope, 'team'), eq(secrets.teamId, bot.teamId)),
+          and(eq(secrets.scope, 'bot'), eq(secrets.botId, bot.id)),
+        ),
+      ),
+    machine.id ? trustedOn(ctx.db, [machine.id]) : Promise.resolve(() => [] as string[]),
+    sysParams(ctx.db),
+  ])
   const loginStateByName = new Map(loginStates.map((s) => [s.name, s]))
 
   const pushItem = (target: Map<string, BotCapabilityItemDto>, key: string, item: BotCapabilityItemDto) => {
@@ -285,6 +313,168 @@ export async function botCapabilities(
     }
     const first = item.groups[0]
     if (first && !prev.groups.some((g) => g.id === first.id)) prev.groups.push(first)
+  }
+
+  // 0. Bot-level built-in plugins & skills (travel with the bot even when it is in 0 groups)
+  if (botPlugins.length || botSkills.length) {
+    const botEnv: Record<string, string> = {}
+    for (const d of botDefs) if (d.enabled && d.value) botEnv[d.name] = '1'
+    const botOwnState: BotState = {
+      agentKind: bot.agentKind,
+      online: !!machine.id && ctx.hub.isOnline(machine.id),
+      features: machine.id ? ctx.hub.features(machine.id) : [],
+      daemonVersion: machine.daemonVersion,
+      env: botEnv,
+      codeEnabled: params.pluginCodeEnabled,
+      trusted: machine.id ? trusted(machine.id) : [],
+    }
+    for (const r of botPlugins) {
+      const m = r.version.manifest
+      const meta = deriveListingMeta(r.plugin, m)
+      let blocker: PluginBlocker | 'connector' | null = pluginBlocker(m, botOwnState, r.version.id)
+      let connectorAccount: string | null = null
+      if (!blocker && m.category === 'connector') {
+        const spec = cliSpec(r.plugin.name, m)
+        if (spec) {
+          if (!botOwnState.features.includes('connectors')) blocker = 'daemon'
+          else {
+            const probe = machine.id ? ownerProbe(probesOf(ctx, machine.id), spec.connector) : undefined
+            if (stateOf(probe) !== 'ready') blocker = 'connector'
+            else connectorAccount = probe?.account ?? null
+          }
+        } else if (m.connector?.login) {
+          const st = loginStateByName.get(r.plugin.name)
+          if (st?.status !== 'ok') blocker = 'connector'
+          else connectorAccount = st.account ?? null
+        }
+      }
+      const isCreation = createsArtifacts(m)
+      const firstChatCmd = m.contributes.commands.find((c) => c.where === 'chat')?.name ?? null
+      const base = {
+        pluginId: r.plugin.id,
+        name: r.plugin.name,
+        title: m.title,
+        description: m.description,
+        type: 'plugin' as const,
+        icon: m.icon ?? null,
+        versionId: r.version.id,
+        scene: meta.scene,
+        capabilities: meta.capabilities,
+        source: 'bot' as const,
+        createsArtifacts: isCreation,
+        chatCommand: firstChatCmd,
+        groups: [],
+        groupId: null,
+        ownMachine: machine.own,
+        machineId: machine.id,
+        machineName: machine.name,
+        machineOwnerName: machine.ownerName,
+        minDaemon: m.minDaemon,
+        daemonVersion: machine.daemonVersion,
+      }
+      if (!blocker) {
+        const sourceLabel =
+          m.category === 'connector' && (m.connector?.cli || m.connector?.login)
+            ? connectorAccount
+              ? t('使用 {account} 的{title}账号', { account: connectorAccount, title: m.title })
+              : t('使用 {owner} 的{title}账号', {
+                  owner: machine.ownerName ?? t('电脑主人'),
+                  title: m.title,
+                })
+            : sourceLabelOf('bot', isCreation)
+        const statusLabel =
+          m.category === 'connector' ? t('已连接') : meta.readiness === 'ready' ? t('开箱即用') : t('已就绪')
+        pushItem(readyMap, r.plugin.id, {
+          ...base,
+          sourceLabel,
+          statusLabel,
+          blocker: null,
+          reasonLabel: null,
+          reason: null,
+          action: 'none',
+          missingSecrets: [],
+        })
+      } else {
+        const missingSecrets = blocker === 'secret' ? m.secrets.filter((n) => !(n in botOwnState.env)) : []
+        const desc = describePluginBlocker(blocker, m, machine, missingSecrets, botDefs)
+        pushItem(unavailMap, `${r.plugin.id}:${blocker}`, {
+          ...base,
+          sourceLabel: sourceLabelOf('bot'),
+          statusLabel: '',
+          blocker,
+          reasonLabel: desc.reasonLabel,
+          reason: desc.reason,
+          action: desc.action,
+          missingSecrets,
+        })
+      }
+    }
+    for (const s of botSkills) {
+      const manifest = s.version.manifest as unknown as SkillListingManifest
+      const meta = deriveListingMeta({ type: 'skill', name: s.name, scope: 'bot' }, manifest)
+      const reqSpecs = (manifest.secretSpecs ?? []).filter((sp) => sp.required)
+      const missingSecrets = reqSpecs.filter((sp) => !(sp.name in botOwnState.env)).map((sp) => sp.name)
+      const base = {
+        pluginId: s.listingId,
+        name: s.name,
+        title: s.name,
+        description: manifest.description,
+        type: 'skill' as const,
+        icon: null,
+        versionId: s.version.id,
+        scene: meta.scene,
+        capabilities: meta.capabilities,
+        source: 'bot' as const,
+        createsArtifacts: false,
+        chatCommand: null,
+        groups: [],
+        groupId: null,
+        ownMachine: machine.own,
+        machineId: machine.id,
+        machineName: machine.name,
+        machineOwnerName: machine.ownerName,
+        minDaemon: null,
+        daemonVersion: machine.daemonVersion,
+      }
+      if (!botOwnState.online) {
+        const mName = machine.name ?? t('未知电脑')
+        pushItem(unavailMap, `${s.listingId}:offline`, {
+          ...base,
+          sourceLabel: sourceLabelOf('bot'),
+          statusLabel: '',
+          blocker: 'offline',
+          reasonLabel: t('电脑离线'),
+          reason: machine.id
+            ? t('运行电脑「{machine}」当前离线，上线后自动恢复', { machine: mName })
+            : t('该Bot尚未绑定运行电脑'),
+          action: 'none',
+          missingSecrets: [],
+        })
+      } else if (missingSecrets.length) {
+        const desc = describeSecretBlocker(missingSecrets, reqSpecs, botDefs)
+        pushItem(unavailMap, `${s.listingId}:secret`, {
+          ...base,
+          sourceLabel: sourceLabelOf('bot'),
+          statusLabel: '',
+          blocker: 'secret',
+          reasonLabel: desc.reasonLabel,
+          reason: desc.reason,
+          action: desc.action,
+          missingSecrets,
+        })
+      } else {
+        pushItem(readyMap, s.listingId, {
+          ...base,
+          sourceLabel: sourceLabelOf('bot'),
+          statusLabel: t('已就绪'),
+          blocker: null,
+          reasonLabel: null,
+          reason: null,
+          action: 'none',
+          missingSecrets: [],
+        })
+      }
+    }
   }
 
   for (const g of targetGroups) {

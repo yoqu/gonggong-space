@@ -327,7 +327,7 @@ describe('群设置 · 飞书', () => {
     render(<GroupFeishuTab group={group} />)
     fireEvent.click(await screen.findByRole('button', { name: '去接入' }))
     expect(await screen.findByRole('dialog', { name: 'Bot 详情' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: '飞书' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('heading', { name: '飞书应用' })).toBeTruthy()
   })
 
   it('explains that the main app must be configured first', async () => {

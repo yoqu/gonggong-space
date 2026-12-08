@@ -7,6 +7,8 @@ import { fail } from '../../lib/errors.js'
 import { idParam } from '../../lib/ids.js'
 import { isLayerAdmin } from '../agent-tools/layers.js'
 import { requireSysadmin, requireUser } from '../auth/session.js'
+import { publishBot } from '../bots/dto.js'
+import { loadBot } from '../bots/routes.js'
 import { requireAdmin, requireMember } from '../groups/service.js'
 import { requireTeam } from '../teams/service.js'
 import {
@@ -136,9 +138,63 @@ export function eachLayer(
   })
 }
 
+/** Bot-scoped MCP servers: team members read (non-owners get masked configs); only the bot owner may write. */
+function botMcpRoutes(ctx: Ctx, app: FastifyInstance) {
+  const authorize = async (req: FastifyRequest<Params>, read = false) => {
+    const me = await requireUser(ctx, req)
+    const bot = await loadBot(ctx, req.params.id ?? '')
+    await requireTeam(ctx, me.id, bot.teamId)
+    const own = me.id === bot.ownerId
+    if (!read && !own) fail('forbidden', '只有 Bot 主人可以管理 Bot 的工具配置')
+    return {
+      actorId: me.id,
+      bot,
+      layer: { scope: 'bot' as const, teamId: bot.teamId, groupId: null, botId: bot.id },
+      admin: own,
+    }
+  }
+
+  app.get<Params>('/api/bots/:id/mcp', async (req) => {
+    const { layer, admin } = await authorize(req, true)
+    const rows = await ctx.db.select().from(mcpServers).where(inLayer(layer)).orderBy(asc(mcpServers.name))
+    return rows.map((r) => readable(mcpDto(r), admin))
+  })
+
+  app.post<Params>('/api/bots/:id/mcp', async (req, reply) => {
+    const { actorId, bot, layer } = await authorize(req)
+    const body = SaveMcpReq.parse(req.body)
+    const row = await createMcp(ctx, layer, body, actorId, body.forceNewSession)
+    await publishBot(ctx, bot.id)
+    return reply.status(201).send(mcpDto(row))
+  })
+
+  const saveUpdate = async (req: FastifyRequest<Params>) => {
+    const { actorId, bot, layer } = await authorize(req)
+    const id = idParam(req.params.mcpId ?? '', 'MCP 不存在')
+    const body = SaveMcpReq.parse(req.body)
+    const row = await updateMcp(ctx, layer, id, body, actorId, body.forceNewSession)
+    await publishBot(ctx, bot.id)
+    return mcpDto(row)
+  }
+  app.put<Params>('/api/bots/:id/mcp/:mcpId', saveUpdate)
+  app.patch<Params>('/api/bots/:id/mcp/:mcpId', saveUpdate)
+
+  app.delete<Params & { Querystring: { forceNewSession?: string } }>(
+    '/api/bots/:id/mcp/:mcpId',
+    async (req, reply) => {
+      const { actorId, bot, layer } = await authorize(req)
+      const id = idParam(req.params.mcpId ?? '', 'MCP 不存在')
+      await deleteMcp(ctx, layer, id, actorId, req.query.forceNewSession === 'true')
+      await publishBot(ctx, bot.id)
+      return reply.status(204).send()
+    },
+  )
+}
+
 export function mcpRoutes(ctx: Ctx) {
   return async (app: FastifyInstance) => {
     eachLayer(ctx, 'mcp', (base, authorize) => layerRoutes(ctx, app, base, authorize))
+    botMcpRoutes(ctx, app)
     inheritedRoutes(ctx, app)
     // Cards from before secrets are read-only: the values now go into secret definitions (secret_request).
     app.post('/api/mcp-secrets/:id', async (req) => {

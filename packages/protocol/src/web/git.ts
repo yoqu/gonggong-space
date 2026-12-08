@@ -471,7 +471,7 @@ export const CreateBotReq = z.object({
   agentKind: AgentKind,
   /** Omit when the owner has no machine yet (bot becomes pending_bind). */
   machineId: z.string().nullable(),
-  systemPrompt: z.string().max(4000).default(''),
+  systemPrompt: z.string().max(16_000).default(''),
   avatar: BotRole.default('role-agent'),
   model: z.string().nullable().default(null),
   effort: z.string().nullable().default(null),
@@ -482,8 +482,10 @@ export const UpdateBotReq = z.object({
   name: z.string().min(1).max(40).optional(),
   /** Bot owner only; resets sessions, group overrides, and unprovided model/effort/agentSettings. */
   agentKind: AgentKind.optional(),
+  /** Bot owner only; a provider id of the target agent, `official` or `inherit`. */
+  provider: z.string().min(1).optional(),
   avatar: BotRole.optional(),
-  systemPrompt: z.string().max(4000).optional(),
+  systemPrompt: z.string().max(16_000).optional(),
   tier: Tier.optional(),
   triggerScope: TriggerScope.optional(),
   triggerList: z.array(z.string()).optional(),
@@ -499,6 +501,11 @@ export const UpdateBotReq = z.object({
   gitEmail: z.email().max(200).nullable().optional(),
   /** Bot owner only; replaces the overrides (only `botOverride` fields of the bot's agent kind). */
   agentSettings: AgentSettingValues.optional(),
+  /** Nightly/scheduled memory maintenance toggle, cron, timezone, and inactivity threshold (0 = never). */
+  memoryMaintenanceEnabled: z.boolean().optional(),
+  memoryMaintenanceCron: z.string().trim().min(1).max(100).optional(),
+  memoryMaintenanceTz: z.string().trim().min(1).max(64).optional(),
+  inactivityDays: z.number().int().min(0).max(365).optional(),
 })
 /** POST /api/bots/:id/share-requests: a member asks the owner to share the bot with them. */
 export const BotShareRequestReq = z.object({ reason: z.string().trim().max(200).default('') })

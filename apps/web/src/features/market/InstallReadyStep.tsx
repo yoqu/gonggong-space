@@ -40,6 +40,7 @@ function pendingStepsOf(data: MarketReadinessDto) {
 /** What adding here reaches, in the words Step 1 used for the same target. */
 const SCOPE_REACH: Record<InstallScope, string> = {
   user: t('随你进入所有群生效'),
+  bot: t('仅这个 Bot 可用'),
   group: t('群里所有 Bot 都能用'),
   team: t('团队所有群默认可用，群管理员可单独关闭'),
   repo: t('只在这个仓库里工作的群默认可用'),

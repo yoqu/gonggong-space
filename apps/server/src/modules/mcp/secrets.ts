@@ -77,6 +77,7 @@ const seenFrom = (l: Layer) =>
     eq(secrets.scope, 'platform'),
     l.teamId ? and(eq(secrets.scope, 'team'), eq(secrets.teamId, l.teamId)) : undefined,
     l.groupId ? and(eq(secrets.scope, 'group'), eq(secrets.groupId, l.groupId)) : undefined,
+    l.botId ? and(eq(secrets.scope, 'bot'), eq(secrets.botId, l.botId)) : undefined,
   )
 
 async function definedFrom(ctx: Ctx, l: Layer, name: string) {
@@ -97,6 +98,7 @@ async function inLayer(ctx: Ctx, l: Layer, name: string) {
         eq(secrets.scope, l.scope),
         l.teamId ? eq(secrets.teamId, l.teamId) : isNull(secrets.teamId),
         l.groupId ? eq(secrets.groupId, l.groupId) : isNull(secrets.groupId),
+        l.botId ? eq(secrets.botId, l.botId) : isNull(secrets.botId),
         eq(secrets.name, name),
       ),
     )

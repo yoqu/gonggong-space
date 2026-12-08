@@ -254,6 +254,7 @@
   background: var(--group-bg);
 }
 .ui-group__row {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -261,7 +262,23 @@
   min-height: 40px;
   padding: var(--space-8) var(--space-12);
 }
-.ui-group__row > :first-child {
+.ui-group__row--icon {
+  gap: var(--space-10);
+}
+.ui-group__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--label-secondary);
+}
+.ui-group__icon svg {
+  width: 16px;
+  height: 16px;
+}
+.ui-group__row > :first-child:not(.ui-group__icon) {
   flex: 1;
   min-width: 0;
 }
@@ -270,6 +287,7 @@
   min-width: 0;
 }
 .ui-group__row > .ui-group__text {
+  flex: 1;
   min-width: min-content;
 }
 .ui-group__text > :first-child {
@@ -282,7 +300,8 @@
   min-width: 0;
   color: var(--label-secondary);
 }
-.ui-group__trail svg {
+.ui-group__trail svg,
+.ui-group__chevron svg {
   flex: none;
   width: 12px;
   height: 12px;
@@ -306,20 +325,63 @@
   text-align: left;
   appearance: none;
 }
-.ui-group__row--button:first-child {
+.ui-group__row--button:first-child,
+.ui-group__row--dual:first-child {
   border-top-left-radius: var(--radius-menu);
   border-top-right-radius: var(--radius-menu);
 }
-.ui-group__row--button:last-child {
+.ui-group__row--button:last-child,
+.ui-group__row--dual:last-child {
   border-bottom-left-radius: var(--radius-menu);
   border-bottom-right-radius: var(--radius-menu);
 }
-.ui-group__row--button:hover {
+.ui-group__row--button:hover,
+.ui-group__row--dual:hover {
   background: var(--selection-fill);
 }
-.ui-group__row--button:focus-visible {
+.ui-group__row--button:focus-visible,
+.ui-group__main:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: -3px;
+}
+.ui-group__row--dual {
+  gap: var(--space-8);
+  padding: 0 var(--space-12) 0 0;
+}
+.ui-group__main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-10);
+  min-width: 0;
+  min-height: 40px;
+  padding: var(--space-8) 0 var(--space-8) var(--space-12);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  font: inherit;
+  color: var(--label);
+  text-align: left;
+  appearance: none;
+}
+.ui-group__main > .ui-group__text {
+  flex: 1;
+  min-width: min-content;
+}
+.ui-group__main > .ui-group__value {
+  color: var(--label-secondary);
+}
+.ui-group__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.ui-group__chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--label-secondary);
+  cursor: pointer;
 }
 .ui-group__row--danger {
   justify-content: center;
@@ -335,22 +397,35 @@
   flex-direction: column;
   align-items: stretch;
 }
-.ui-group__row + .ui-group__row {
-  border-top: 1px solid var(--separator);
+/* Inset hairlines: align with text start (38px when rows have leading 16px icons, 12px otherwise). */
+.ui-group__row + .ui-group__row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--space-12);
+  height: 1px;
+  background: var(--separator);
+  pointer-events: none;
+}
+.ui-group__row--icon + .ui-group__row--icon::before {
+  left: 38px;
 }
 @media (max-width: 640px) {
-  .ui-group__row:not(.ui-group__row--danger):not(.ui-group__row--stacked) {
+  .ui-group__row:not(.ui-group__row--danger):not(.ui-group__row--stacked):not(.ui-group__row--dual) {
     flex-wrap: wrap;
     row-gap: var(--space-8);
   }
-  .ui-group__row:not(.ui-group__row--danger):not(.ui-group__row--stacked) > .ui-group__text {
+  .ui-group__row:not(.ui-group__row--danger):not(.ui-group__row--stacked):not(.ui-group__row--dual)
+    > .ui-group__text {
     flex: 1 1 180px;
     min-width: 0;
   }
   .ui-group__row:not(.ui-group__row--danger):not(.ui-group__row--stacked) .ui-group__text > :first-child {
     white-space: normal;
   }
-  .ui-group__row:not(.ui-group__row--danger):not(.ui-group__row--stacked) > :not(:first-child) {
+  .ui-group__row:not(.ui-group__row--danger):not(.ui-group__row--stacked):not(.ui-group__row--dual)
+    > :not(:first-child):not(.ui-group__text) {
     max-width: 100%;
     margin-left: auto;
   }

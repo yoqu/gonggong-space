@@ -30,6 +30,7 @@ const DENIED: Record<Scope, string> = {
   group: '发起人不是本群管理员，不能修改群层 MCP',
   team: '发起人不是本群所属团队的管理员，不能修改团队层 MCP',
   platform: '发起人不是系统管理员，不能修改平台层 MCP',
+  bot: '只有 Bot 主人可以修改 Bot 层 MCP',
 }
 
 /** The originator's writable layer, refused with a correctable reason. */
@@ -87,7 +88,12 @@ export async function mcpList(ctx: Ctx, run: Run): Promise<ToolOutput> {
           : over && over !== r
             ? `被${LAYER[over.scope as Scope]}同名 MCP 覆盖`
             : '生效'
-      const right = edit[scope] ? '可修改' : scope !== 'group' && edit.group ? '本群可开关' : '发起人无权修改'
+      const right =
+        scope !== 'bot' && edit[scope]
+          ? '可修改'
+          : scope !== 'group' && scope !== 'bot' && edit.group
+            ? '本群可开关'
+            : '发起人无权修改'
       const c = r.config as McpServer
       const missing = missingRefs(c, env)
       const lack = missing.length ? ` · 缺密钥 ${missing.join('、')}（本轮不下发）` : ''

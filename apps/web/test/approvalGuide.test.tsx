@@ -48,6 +48,14 @@ const fullBot = (o: Partial<BotDto> = {}): BotDto => ({
   gitEmail: null,
   gitDefaultEmail: 'b1@bots.gonggong.local',
   sharedWith: [],
+  memoryMaintenanceEnabled: false,
+  memoryMaintenanceCron: '0 3 * * *',
+  memoryMaintenanceTz: 'Asia/Shanghai',
+  inactivityDays: 5,
+  memoryCount: 0,
+  connectorCount: 0,
+  mcpCount: 0,
+  skillCount: 0,
   agentSettings: {},
   ...o,
 })
@@ -137,7 +145,7 @@ describe('ApprovalBlock permission guide & shortcut', () => {
     fireEvent.click(pill)
 
     const dialog = await screen.findByRole('dialog', { name: 'Bot 详情' })
-    expect(within(dialog).getByRole('tab', { name: '权限' }).getAttribute('aria-selected')).toBe('true')
+    expect(within(dialog).getByRole('heading', { name: '谁可以提问' })).toBeTruthy()
     expect(dialog.querySelector('[data-focus-row="owner"]')).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }))
 
@@ -360,8 +368,10 @@ describe('ApprovalBlock permission guide & shortcut', () => {
     expect(screen.getByRole('button', { name: /当前：完全允许/ })).toBeTruthy()
 
     // Editing a session-level field keeps the next-session copy.
-    fireEvent.click(within(dialog).getByRole('tab', { name: '基本信息' }))
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '系统提示词' }), {
+    fireEvent.click(within(dialog).getByRole('button', { name: '返回' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /灵魂/ }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: '源码' }))
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '灵魂' }), {
       target: { value: '请用中文回答' },
     })
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))

@@ -19,8 +19,8 @@ export type ListingType = z.infer<typeof ListingType>
 /** `unlisted`: no new installs, existing ones keep their resolved version; `banned`: no longer delivered at all. */
 export const ListingStatus = z.enum(['listed', 'unlisted', 'banned'])
 export type ListingStatus = z.infer<typeof ListingStatus>
-/** Where an install applies; `user` (personal layer) arrives in M3. Precedence: user > group > repo > team. */
-export const InstallScope = z.enum(['user', 'group', 'repo', 'team'])
+/** Where an install applies; Precedence: user > bot > group > repo > team. */
+export const InstallScope = z.enum(['user', 'bot', 'group', 'repo', 'team'])
 export type InstallScope = z.infer<typeof InstallScope>
 
 /** The manifest stored for a `skill` listing: its SKILL.md frontmatter. */

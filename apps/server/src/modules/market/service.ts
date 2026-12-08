@@ -67,7 +67,7 @@ type GroupInstall = {
 
 /** Where installs go; `teamId` / `groupId` decide which listings it may install (a user's: what they can see). */
 export type Target =
-  | { scope: 'group' | 'repo' | 'team'; scopeId: string; teamId: string; groupId: string | null }
+  | { scope: 'bot' | 'group' | 'repo' | 'team'; scopeId: string; teamId: string; groupId: string | null }
   | { scope: 'user'; scopeId: string; teamId: null; groupId: null }
 
 export const ADMIN_ROLES = ['admin', 'owner']
@@ -243,7 +243,7 @@ async function takenSkillNames(db: Read, t: Target, exceptListingId?: string) {
       ),
     )
   const own =
-    t.scope === 'repo' || t.scope === 'user'
+    t.scope === 'repo' || t.scope === 'user' || t.scope === 'bot'
       ? []
       : await db
           .select({ name: skills.name })
@@ -283,7 +283,7 @@ export function ofMine(db: Read, userId: string, scope: Column, scopeId: SQL) {
   )
 }
 
-const SCOPE_ORDER = ['user', 'group', 'team', 'repo']
+const SCOPE_ORDER = ['user', 'bot', 'group', 'team', 'repo']
 export const byScope = (a: { scope: string }, b: { scope: string }) =>
   SCOPE_ORDER.indexOf(a.scope) - SCOPE_ORDER.indexOf(b.scope)
 
@@ -478,6 +478,31 @@ export async function groupsInstalls(
 export const groupInstalls = async (db: Read, groupId: string, type: ListingType) =>
   (await groupsInstalls(db, [groupId], type)).get(groupId) ?? []
 
+/** Enabled installs of `type` listings on a single bot (`scope = 'bot'`), banned ones left out. */
+export async function botInstalls(db: Read, botId: string, type: ListingType): Promise<GroupInstall[]> {
+  return db
+    .select({
+      layer: installs.scope,
+      scopeId: installs.scopeId,
+      listingId: installs.listingId,
+      name: plugins.name,
+      enabled: installs.enabled,
+      version: versionOf(resolved),
+    })
+    .from(installs)
+    .innerJoin(plugins, eq(plugins.id, installs.listingId))
+    .innerJoin(resolved, eq(resolved.id, installs.resolvedVersionId))
+    .where(
+      and(
+        eq(installs.scope, 'bot'),
+        eq(installs.scopeId, botId),
+        eq(installs.enabled, true),
+        eq(plugins.type, type),
+        ne(plugins.status, 'banned'),
+      ),
+    )
+}
+
 /**
  * `userId`'s enabled personal skill installs that apply in the group (plan Skill市场-M3): platform and public
  * listings anywhere, team-only ones in their team's groups while the user is still in it; banned ones left out, and
@@ -533,8 +558,25 @@ export async function hostedListingFiles(db: Read, machineId: string, versionId:
     .innerJoin(bots, and(eq(bots.id, groupBots.botId), eq(bots.machineId, machineId)))
     .where(and(eq(installs.resolvedVersionId, versionId), eq(installs.enabled, true)))
     .limit(1)
-  const [allowed] = hosted
+  const [botHosted] = hosted
     ? [hosted]
+    : await db
+        .select({ id: installs.id })
+        .from(installs)
+        .innerJoin(
+          bots,
+          and(eq(bots.id, installs.scopeId), eq(bots.machineId, machineId), isNull(bots.deletedAt)),
+        )
+        .where(
+          and(
+            eq(installs.scope, 'bot'),
+            eq(installs.resolvedVersionId, versionId),
+            eq(installs.enabled, true),
+          ),
+        )
+        .limit(1)
+  const [allowed] = botHosted
+    ? [botHosted]
     : await db
         .select({ id: installs.id })
         .from(installs)

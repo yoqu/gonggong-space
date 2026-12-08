@@ -173,7 +173,11 @@ export async function memberNeeds(ctx: Ctx, groupId: string, userId: string): Pr
         const mode = targetMode(skill, spec)
         const action =
           skill.scope === 'user' ? 'fill_new' : target && (await canAdmin(target)) ? 'create' : null
-        out.push({ ...base, status: 'missing_def', target: target && { ...target, mode }, def: null, action })
+        const targetDto =
+          target && target.scope !== 'bot'
+            ? { scope: target.scope, teamId: target.teamId, groupId: target.groupId, mode }
+            : null
+        out.push({ ...base, status: 'missing_def', target: targetDto, def: null, action })
         continue
       }
       const ref = defRef(def)

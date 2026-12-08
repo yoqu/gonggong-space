@@ -15,7 +15,7 @@ export const BotCapabilityActionKind = z.enum([
 export type BotCapabilityActionKind = z.infer<typeof BotCapabilityActionKind>
 
 /** Where the assembled plugin comes from. */
-export const BotCapabilitySource = z.enum(['official', 'team', 'group', 'repo', 'personal'])
+export const BotCapabilitySource = z.enum(['official', 'team', 'group', 'repo', 'bot', 'personal'])
 export type BotCapabilitySource = z.infer<typeof BotCapabilitySource>
 
 export const BotCapabilityGroupRef = z.object({

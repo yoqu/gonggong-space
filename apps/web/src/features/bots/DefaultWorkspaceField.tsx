@@ -25,7 +25,7 @@ export function DefaultWorkspaceRow({
 }: {
   machineId: string
   value: string | null
-  hint: string
+  hint?: string
   pickLabel?: string
   onChange: (path: string | null) => void
 }) {

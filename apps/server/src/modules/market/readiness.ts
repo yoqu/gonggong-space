@@ -52,10 +52,10 @@ type Me = { id: string; role: string; name?: string }
 async function resolveReadinessScope(
   ctx: Ctx,
   me: Me,
-  scope: 'user' | 'group' | 'team' | 'repo',
+  scope: 'user' | 'bot' | 'group' | 'team' | 'repo',
   scopeId: string,
 ): Promise<{
-  scope: 'user' | 'group' | 'team' | 'repo'
+  scope: 'user' | 'bot' | 'group' | 'team' | 'repo'
   scopeId: string
   teamId: string | null
   groupIds: string[]
@@ -69,6 +69,15 @@ async function resolveReadinessScope(
       .where(eq(teamMembers.userId, me.id))
       .limit(1)
     return { scope: 'user', scopeId: me.id, teamId: tm?.teamId ?? null, groupIds: [], targetLabel: '' }
+  }
+  if (scope === 'bot') {
+    const [bot] = await ctx.db
+      .select({ id: bots.id, teamId: bots.teamId, name: bots.name })
+      .from(bots)
+      .where(and(eq(bots.id, idParam(scopeId, 'Bot 不存在')), isNull(bots.deletedAt)))
+    if (!bot) return fail('not_found', 'Bot 不存在')
+    await requireTeam(ctx, me.id, bot.teamId)
+    return { scope: 'bot', scopeId: bot.id, teamId: bot.teamId, groupIds: [], targetLabel: bot.name }
   }
   if (scope === 'group') {
     const { group } = await requireMember(ctx, scopeId, me.id)
@@ -174,7 +183,7 @@ export async function marketReadiness(
   ctx: Ctx,
   me: Me,
   listingId: string,
-  q: { scope?: 'user' | 'group' | 'team' | 'repo'; scopeId?: string; versionId?: string },
+  q: { scope?: 'user' | 'bot' | 'group' | 'team' | 'repo'; scopeId?: string; versionId?: string },
 ): Promise<MarketReadinessDto> {
   const scope = q.scope ?? 'user'
   const scopeId = q.scopeId ?? me.id

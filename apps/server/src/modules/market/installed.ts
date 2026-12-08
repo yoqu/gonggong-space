@@ -592,7 +592,7 @@ export async function listingInstalledHealth(
   ctx: Ctx,
   userId: string,
   listing: typeof plugins.$inferSelect,
-  targets: { scope: 'user' | 'group' | 'team' | 'repo'; scopeId: string; label: string }[],
+  targets: { scope: 'user' | 'bot' | 'group' | 'team' | 'repo'; scopeId: string; label: string }[],
   latestRevision: number,
 ): Promise<InstalledTargetHealthDto[]> {
   if (!targets.length) return []

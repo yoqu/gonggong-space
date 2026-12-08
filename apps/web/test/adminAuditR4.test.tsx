@@ -80,6 +80,14 @@ const makeBot = (o: Partial<BotDto> = {}): BotDto => ({
   gitEmail: null,
   gitDefaultEmail: 'b1@bots.gonggong.local',
   sharedWith: [],
+  memoryMaintenanceEnabled: false,
+  memoryMaintenanceCron: '0 3 * * *',
+  memoryMaintenanceTz: 'Asia/Shanghai',
+  inactivityDays: 5,
+  memoryCount: 0,
+  connectorCount: 0,
+  mcpCount: 0,
+  skillCount: 0,
   agentSettings: {},
   approval: 'ask',
   allowlist: [],
@@ -372,6 +380,8 @@ describe('Round 4 UX Audit — TeamsPage, SchedulesPage, BotsAdminPage, UsersPag
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     await screen.findAllByText('Bot 甲')
 
+    const detail = screen.getByRole('complementary', { name: 'Bot 详情' })
+    fireEvent.click(within(detail).getByRole('button', { name: /Bot 甲/ }))
     const nameInput = await screen.findByLabelText('名称')
     fireEvent.change(nameInput, { target: { value: 'Bot 甲-已改' } })
 
@@ -386,7 +396,13 @@ describe('Round 4 UX Audit — TeamsPage, SchedulesPage, BotsAdminPage, UsersPag
     fireEvent.mouseDown(screen.getByText('Bot 乙'))
     const guard2 = await screen.findByRole('alertdialog')
     fireEvent.click(within(guard2).getByRole('button', { name: '放弃更改' }))
-    await waitFor(() => expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('Bot 乙'))
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('complementary', { name: 'Bot 详情' })).getByRole('button', {
+          name: /Bot 乙/,
+        }),
+      ).toBeTruthy(),
+    )
   })
 
   it('P1-8: UsersPage, TeamsPage, GroupsPage, and SchedulesPage expose Retry in load error Alert and recover', async () => {

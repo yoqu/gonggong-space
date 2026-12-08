@@ -16,12 +16,10 @@ import { toastError } from '../../lib/errors'
 import { ago } from '../../lib/time'
 import { useGet } from '../../lib/useGet'
 import {
-  AgentIcon,
   Alert,
   Avatar,
   Button,
   Dialog,
-  Divider,
   Form,
   FormRow,
   type ModalAction,
@@ -35,17 +33,11 @@ import {
 import { BindCodePanel, useBindCode } from '../machines/BindCodePanel'
 import { OS_LABEL } from '../machines/model'
 import { providerBlocked } from '../machines/providers'
-import type { AgentConfig } from './AgentConfig'
-import { avatarSrc, RolePicker, roleFace, roleHint } from './avatars'
-import {
-  choiceProvider,
-  type ProviderModel,
-  ProviderModelFields,
-  useMachineProviders,
-  useProviderCatalog,
-} from './BotProvider'
+import { avatarSrc, RolePicker, roleFace } from './avatars'
+import { BotEnginePicker, BotEngineTrigger, type BotEngineValue, buildAgentOptions } from './BotEnginePicker'
+import { choiceProvider, useMachineProviders, useProviderCatalog } from './BotProvider'
 import { DefaultWorkspaceRow } from './DefaultWorkspaceField'
-import { agentsUndetected, agentUnavailableText, botsApi, clientRuns, reportedAgent } from './model'
+import { agentUnavailableText, botsApi, reportedAgent } from './model'
 import { useDm } from './ShareRequest'
 import './bots.css'
 
@@ -60,19 +52,13 @@ interface Props {
 interface Draft {
   ownerId: string
   machineId: string | null
-  agent: AgentKind
+  engine: BotEngineValue
   name: string
   touched: boolean
   avatar: BotRole
   prompt: string
-  /** Default workspace; only the owner may browse their own online machine (plan W1). */
   workspace: string | null
-  /** Provider id, `official` or `inherit`; set on the machine with the bot. */
-  provider: string
-  config: AgentConfig
 }
-
-const NO_CONFIG: AgentConfig = { model: null, effort: null }
 
 const autoName = (owner: BotOwnerDto, agent: AgentKind) =>
   t('{owner}的 {agent}', { owner: owner.name, agent: AGENT_META[agent].name })
@@ -83,52 +69,61 @@ function draftFor(owner: BotOwnerDto, machines: MachineDto[], prompt = '', picke
   return {
     ownerId: owner.id,
     machineId: m?.id ?? null,
-    agent,
+    engine: { agent, provider: INHERIT_PROVIDER, model: null, effort: null },
     name: autoName(owner, agent),
     touched: false,
     avatar: 'role-agent',
     prompt,
     workspace: null,
-    provider: INHERIT_PROVIDER,
-    config: NO_CONFIG,
   }
 }
 
-/** 供应商/模型 of a new bot, offered as in its settings; others than the owner get what the machine reported. */
-function NewBotProviderFields({
+function NewBotEngineRow({
   machine,
   meId,
   ownerId,
-  agent,
-  provider,
-  config,
+  value,
   onChange,
 }: {
-  machine: MachineDto
+  machine?: MachineDto
   meId: string
   ownerId: string
-  agent: AgentKind
-  provider: string
-  config: AgentConfig
-  onChange: (next: ProviderModel) => void
+  value: BotEngineValue
+  onChange: (next: BotEngineValue) => void
 }) {
-  const reason = providerBlocked(meId, ownerId, machine)
-  const [view] = useMachineProviders(machine.id, !!reason)
-  const catalog = useProviderCatalog(
-    machine.id,
-    agent,
-    reason || !view ? null : choiceProvider(view, agent, provider),
+  const [expanded, setExpanded] = useState(false)
+  const reason = machine ? providerBlocked(meId, ownerId, machine) : null
+  const [view] = useMachineProviders(machine?.id ?? null, !machine || !!reason)
+  const pickedCatalog = useProviderCatalog(
+    machine?.id ?? null,
+    value.agent,
+    !machine || reason || !view ? null : choiceProvider(view, value.agent, value.provider),
   )
+  const catalog = pickedCatalog ?? (machine ? reportedAgent(machine, value.agent)?.catalog : null) ?? null
+  const agents = useMemo(() => buildAgentOptions(machine), [machine])
+
   return (
-    <ProviderModelFields
-      reason={reason}
-      view={view}
-      machine={machine}
-      agent={agent}
-      value={{ provider, config }}
-      catalog={reason ? (reportedAgent(machine, agent)?.catalog ?? null) : catalog}
-      onChange={onChange}
-    />
+    <div className="newbot__engine">
+      <BotEngineTrigger
+        agent={value.agent}
+        catalog={catalog}
+        model={value.model}
+        effort={value.effort}
+        expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      />
+      {expanded ? (
+        <BotEnginePicker
+          value={value}
+          onChange={onChange}
+          agents={agents}
+          catalog={catalog}
+          providerView={view}
+          providerDisabledReason={reason}
+          compact
+        />
+      ) : null}
+    </div>
   )
 }
 
@@ -153,7 +148,6 @@ function Shell({
       open
       width={540}
       title={t('新建 Bot')}
-      message={t('创建时直接绑定到 Bot 主人的电脑')}
       onClose={close}
       closeOnBackdrop={false}
       actions={
@@ -219,7 +213,7 @@ function NextStep({ bot, self }: { bot: BotDto; self: boolean }) {
   )
 }
 
-/** 新建 Bot (管理后台.dc.html): who and what it is, then where it runs, previewing the resulting binding. */
+/** 新建 Bot: simplified form powered by unified BotEnginePicker. */
 export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
   const ownersReq = useGet<BotOwnerDto[]>('/bots/owners')
   const owners = useMemo(
@@ -232,7 +226,6 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [created, setCreated] = useState<BotDto | null>(null)
-  const [more, setMore] = useState(false)
   const [roles, setRoles] = useState(false)
   const liveMachines = useWorkspace((s) => s.machines)
   const live = useWorkspace((s) => s.bots.find((b) => b.id === created?.id)) ?? created
@@ -244,13 +237,12 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
     (draft.touched ||
       !!draft.prompt.trim() ||
       !!draft.workspace ||
-      draft.provider !== INHERIT_PROVIDER ||
+      draft.engine.provider !== INHERIT_PROVIDER ||
       draft.avatar !== 'role-agent' ||
-      !!draft.config.model ||
-      !!draft.config.effort)
+      !!draft.engine.model ||
+      !!draft.engine.effort)
   const guard = useDiscardGuard(dirty, onClose)
 
-  // Own machines come from the live store, so a daemon that just connected shows its agents right away.
   const machinesOf = (o: BotOwnerDto) => {
     const byId = new Map(o.machines.map((m) => [m.id, m]))
     for (const m of liveMachines) if (m.ownerId === o.id) byId.set(m.id, m)
@@ -268,8 +260,6 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
     const self = created.ownerId === me.id
     const done: ModalAction = { label: t('完成'), onClick: onClose }
     const chat: ModalAction = { label: t('和它聊一句'), onClick: () => void openDm().then(onClose) }
-    // My own bot once ready leads straight into a DM with it: the shortest way to a first conversation. Not ready
-    // yet (machine offline, agent not reported), 完成 leads and a chat only waits.
     const ready = live.presence !== 'offline' && live.presence !== 'agent_missing'
     return (
       <Shell
@@ -312,8 +302,8 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
   const machines = machinesOf(owner)
   const m = machines.find((x) => x.id === draft.machineId)
   const self = owner.id === me.id
-  const ver = m && reportedAgent(m, draft.agent)
-  const agentName = AGENT_META[draft.agent].name
+  const ver = m && reportedAgent(m, draft.engine.agent)
+  const agentName = AGENT_META[draft.engine.agent].name
   const result: { tone: keyof typeof RESULT_VARIANT; title: string; desc: string } = !m
     ? {
         tone: 'pending',
@@ -356,12 +346,13 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
       const bot = await botsApi.create({
         name: draft.name.trim(),
         ownerId: owner.id,
-        agentKind: draft.agent,
+        agentKind: draft.engine.agent,
         machineId: m?.id ?? null,
         systemPrompt: draft.prompt,
         avatar: draft.avatar,
-        ...draft.config,
-        ...(draft.provider !== INHERIT_PROVIDER && { provider: draft.provider }),
+        model: draft.engine.model,
+        effort: draft.engine.effort,
+        ...(draft.engine.provider !== INHERIT_PROVIDER && { provider: draft.engine.provider }),
       })
       if (draft.workspace)
         await botsApi
@@ -392,9 +383,8 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
         }}
       >
         <Form id={formId} onSubmit={() => void create()}>
-          <Divider label={t('基本信息')} />
           {owners.length > 1 ? (
-            <FormRow label={t('Bot 主人')} hint={t('系统管理员可为任何人创建；成员本人只能为自己创建。')}>
+            <FormRow label={t('Bot 主人')}>
               <PopUpButton
                 aria-label={t('Bot 主人')}
                 value={owner.id}
@@ -419,42 +409,43 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
                 name={draft.name}
                 shape="square"
                 size={32}
-                src={avatarSrc(roleFace(draft.avatar, draft.agent))}
+                src={avatarSrc(roleFace(draft.avatar, draft.engine.agent))}
               />
               <TextField
                 aria-label={t('名称')}
                 value={draft.name}
                 onChange={(e) => set({ name: e.target.value, touched: true })}
               />
+              {!roles ? (
+                <Button size="small" variant="plain" onClick={() => setRoles(true)}>
+                  {t('换角色')}
+                </Button>
+              ) : null}
             </div>
           </FormRow>
 
           {roles ? (
-            <FormRow label={t('角色')} align="top" hint={roleHint(draft.avatar, draft.agent)}>
-              <RolePicker value={draft.avatar} agent={draft.agent} onChange={(avatar) => set({ avatar })} />
+            <FormRow label={t('角色')} align="top">
+              <RolePicker
+                value={draft.avatar}
+                agent={draft.engine.agent}
+                onChange={(avatar) => set({ avatar })}
+              />
             </FormRow>
-          ) : (
-            <FormRow hint={t('默认用 Agent 的形象，一眼看出是哪家')}>
-              <Button size="small" onClick={() => setRoles(true)}>
-                {t('换个角色…')}
-              </Button>
-            </FormRow>
-          )}
+          ) : null}
 
-          <FormRow label={t('系统提示词')} align="top" hint={t('同时作为群内简介。')}>
-            <TextField
-              multiline
-              aria-label={t('系统提示词')}
-              rows={3}
-              value={draft.prompt}
-              placeholder={t('后端接口开发，只改 server/ 目录')}
-              onChange={(e) => set({ prompt: e.target.value })}
+          <FormRow label={t('模型')} align="top">
+            <NewBotEngineRow
+              machine={m}
+              meId={me.id}
+              ownerId={owner.id}
+              value={draft.engine}
+              onChange={(engine) => set({ engine, ...named(engine.agent) })}
             />
           </FormRow>
 
-          <Divider label={t('运行配置')} />
-          <FormRow label={t('运行电脑')} align={machines.length ? 'top' : 'center'}>
-            {machines.length ? (
+          <FormRow label={t('运行电脑')} align={machines.length > 1 ? 'top' : 'center'}>
+            {machines.length > 1 ? (
               <RadioGroup
                 aria-label={t('运行电脑')}
                 value={m?.id}
@@ -485,88 +476,44 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
                 onChange={(id) => {
                   const x = machines.find((y) => y.id === id)
                   if (!x) return
-                  const agent = reportedAgent(x, draft.agent)
-                    ? draft.agent
-                    : (AGENT_KINDS.find((k) => reportedAgent(x, k)) ?? draft.agent)
+                  const agent = reportedAgent(x, draft.engine.agent)
+                    ? draft.engine.agent
+                    : (AGENT_KINDS.find((k) => reportedAgent(x, k)) ?? draft.engine.agent)
                   set({
                     machineId: x.id,
-                    agent,
+                    engine: { agent, provider: INHERIT_PROVIDER, model: null, effort: null },
                     workspace: null,
-                    provider: INHERIT_PROVIDER,
-                    config: NO_CONFIG,
                     ...named(agent),
                   })
                 }}
               />
-            ) : (
-              <span className="newbot__muted">
-                {t('{owner} 还没有绑定电脑。Bot 会以「待绑定」状态创建，可先选择 Agent 种类。', {
-                  owner: owner.name,
-                })}
+            ) : m ? (
+              <span className="newbot__machine">
+                <span>{m.name}</span>
+                <span className="newbot__muted">
+                  {OS_LABEL[m.os]} · {m.online ? t('在线') : t('离线')}
+                </span>
               </span>
+            ) : (
+              <span className="newbot__muted">{t('尚未绑定电脑（创建后待绑定）')}</span>
             )}
           </FormRow>
 
-          <FormRow label="Agent" align="top">
-            <RadioGroup
-              aria-label="Agent"
-              value={draft.agent}
-              // An online machine whose client is too old for an agent still lists it, greyed, saying why.
-              options={AGENT_KINDS.filter((k) => clientRuns(m, k) || m?.online).map((k) => {
-                const outdated = !clientRuns(m, k)
-                const v = m && reportedAgent(m, k)
-                const unknown = !!m && agentsUndetected(m)
-                const missing = outdated || (!!m && !v && !unknown)
-                return {
-                  value: k,
-                  disabled: missing,
-                  label: (
-                    <span className="newbot__machine">
-                      <AgentIcon kind={k} size={16} className="newbot__agent-face" />
-                      {AGENT_META[k].name}
-                      <span className={missing ? 'newbot__missing' : 'newbot__muted'}>
-                        {outdated
-                          ? t('客户端需升级')
-                          : !m
-                            ? ''
-                            : v
-                              ? (v.version ?? t('已安装'))
-                              : unknown
-                                ? t('待检测')
-                                : t('未安装')}
-                      </span>
-                    </span>
-                  ),
-                }
-              })}
-              onChange={(k) => set({ agent: k, provider: INHERIT_PROVIDER, config: NO_CONFIG, ...named(k) })}
+          <FormRow label={t('灵魂')} align="top">
+            <TextField
+              multiline
+              aria-label={t('灵魂')}
+              rows={3}
+              value={draft.prompt}
+              placeholder={t('后端接口开发，只改 server/ 目录')}
+              onChange={(e) => set({ prompt: e.target.value })}
             />
           </FormRow>
 
-          {m && !more ? (
-            <FormRow hint={t('都可以在创建后的 Bot 设置里修改')}>
-              <Button size="small" onClick={() => setMore(true)}>
-                {t('设置供应商、模型与默认工作区…')}
-              </Button>
-            </FormRow>
-          ) : null}
-          {m && more ? (
-            <NewBotProviderFields
-              machine={m}
-              meId={me.id}
-              ownerId={owner.id}
-              agent={draft.agent}
-              provider={draft.provider}
-              config={draft.config}
-              onChange={set}
-            />
-          ) : null}
-
-          {more && self && m?.online ? (
+          {self && m?.online ? (
             <DefaultWorkspaceRow
               machineId={m.id}
               value={draft.workspace}
-              hint={t('可选；未绑定仓库的群和私聊中自动使用，绑定仓库的群默认自动克隆。')}
               pickLabel={t('选择目录…')}
               onChange={(workspace) => set({ workspace })}
             />

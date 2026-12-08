@@ -1207,4 +1207,10 @@ export const en = {
   私聊: 'DM',
   群聊: 'Group',
   其他: 'Other',
+  'Bot 内置能力': 'Bot built-in capability',
+  记忆条目不存在: 'Memory entry not found',
+  '每个 Bot 最多 {n} 条记忆条目': 'Each bot can have at most {n} memory entries',
+  历史版本不存在: 'Version not found',
+  '只有 Bot 主人可以管理 Bot 的内置能力': 'Only the bot owner can manage built-in bot capabilities',
+  '只有 Bot 主人可以管理 Bot 的工具配置': 'Only the bot owner can manage bot tool settings',
 } satisfies Record<string, string>

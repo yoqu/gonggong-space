@@ -172,6 +172,22 @@ export type UpdateKnowledgeReq = z.infer<typeof UpdateKnowledgeReq>
 export const RollbackKnowledgeReq = z.object({ version: z.number().int() })
 export type RollbackKnowledgeReq = z.infer<typeof RollbackKnowledgeReq>
 
+// ── Bot memories (Bot 记忆): bot-level markdown entries traveling with the bot across all groups ────
+export const BotMemoryDto = KnowledgeEntryDto
+export type BotMemoryDto = z.infer<typeof BotMemoryDto>
+export const BotMemoryDetailDto = KnowledgeDetailDto
+export type BotMemoryDetailDto = z.infer<typeof BotMemoryDetailDto>
+export const BotMemoriesDto = z.object({ entries: z.array(BotMemoryDto), canManage: z.boolean() })
+export type BotMemoriesDto = z.infer<typeof BotMemoriesDto>
+export const BotMemoryVersionDto = KnowledgeVersionDto
+export type BotMemoryVersionDto = z.infer<typeof BotMemoryVersionDto>
+export const CreateBotMemoryReq = CreateKnowledgeReq
+export type CreateBotMemoryReq = z.infer<typeof CreateBotMemoryReq>
+export const UpdateBotMemoryReq = UpdateKnowledgeReq
+export type UpdateBotMemoryReq = z.infer<typeof UpdateBotMemoryReq>
+export const RollbackBotMemoryReq = RollbackKnowledgeReq
+export type RollbackBotMemoryReq = z.infer<typeof RollbackBotMemoryReq>
+
 // ── Search (⌘K, plan D9) ────────────────────────────────────────────────────
 export const SearchQuery = z.object({ q: z.string().min(1).max(200), tab: z.enum(['msg', 'file', 'run']) })
 export const SearchResultDto = z.object({

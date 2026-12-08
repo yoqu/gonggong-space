@@ -4,7 +4,7 @@ import type { Ctx } from '../../context.js'
 import type { Db } from '../../db/client.js'
 import { bots, groupBots, groups } from '../../db/schema.js'
 import { groupTitle, translateGroupTitle } from '../groups/title.js'
-import { groupPluginLists, pluginsOn } from '../plugins/service.js'
+import { botPluginList, groupPluginLists, pluginsOn } from '../plugins/service.js'
 import { syncChanged } from './state.js'
 
 type Read = Pick<Db, 'select'>
@@ -18,14 +18,23 @@ export const cliSpec = (name: string, m: PluginManifest): ConnectorSpec | null =
 /** The CLI connectors enabled in any group where the machine's bots run, with a title and one such group each. */
 export async function machineConnectors(db: Read, machineId: string) {
   if (!(await pluginsOn(db))) return []
-  const rows = await db
-    .select({ groupId: groupBots.groupId, title: groupTitle })
-    .from(groupBots)
-    .innerJoin(bots, eq(bots.id, groupBots.botId))
-    .innerJoin(groups, eq(groups.id, groupBots.groupId))
-    .where(and(eq(bots.machineId, machineId), isNull(bots.deletedAt)))
+  const [rows, machineBots] = await Promise.all([
+    db
+      .select({ groupId: groupBots.groupId, title: groupTitle })
+      .from(groupBots)
+      .innerJoin(bots, eq(bots.id, groupBots.botId))
+      .innerJoin(groups, eq(groups.id, groupBots.groupId))
+      .where(and(eq(bots.machineId, machineId), isNull(bots.deletedAt))),
+    db
+      .select({ id: bots.id, name: bots.name })
+      .from(bots)
+      .where(and(eq(bots.machineId, machineId), isNull(bots.deletedAt))),
+  ])
   const groupNames = new Map(rows.map((r) => [r.groupId, translateGroupTitle(r.title)]))
-  const lists = await groupPluginLists(db, [...groupNames.keys()])
+  const [lists, botLists] = await Promise.all([
+    groupPluginLists(db, [...groupNames.keys()]),
+    Promise.all(machineBots.map(async (b) => ({ bot: b, list: await botPluginList(db, b.id) }))),
+  ])
   const found = new Map<
     string,
     { spec: ConnectorSpec; title: string; pluginId: string; groupId: string; groupName: string }
@@ -40,6 +49,18 @@ export async function machineConnectors(db: Read, machineId: string) {
           pluginId: r.plugin.id,
           groupId,
           groupName: groupNames.get(groupId) ?? '',
+        })
+    }
+  for (const { bot, list } of botLists)
+    for (const r of list) {
+      const spec = cliSpec(r.plugin.name, r.version.manifest)
+      if (spec && !found.has(spec.connector))
+        found.set(spec.connector, {
+          spec,
+          title: r.version.manifest.title,
+          pluginId: r.plugin.id,
+          groupId: '',
+          groupName: bot.name,
         })
     }
   return [...found.values()].sort((a, b) => a.spec.connector.localeCompare(b.spec.connector))

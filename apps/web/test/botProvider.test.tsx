@@ -6,7 +6,7 @@ import type {
   ProviderView,
   UserDto,
 } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkspace } from '../src/app/workspace'
@@ -103,6 +103,14 @@ const bot = (o: Partial<BotDto> = {}): BotDto => ({
   gitEmail: null,
   gitDefaultEmail: 'b1@bots.gonggong.local',
   sharedWith: [],
+  memoryMaintenanceEnabled: false,
+  memoryMaintenanceCron: '0 3 * * *',
+  memoryMaintenanceTz: 'Asia/Shanghai',
+  inactivityDays: 5,
+  memoryCount: 0,
+  connectorCount: 0,
+  mcpCount: 0,
+  skillCount: 0,
   agentSettings: {},
   approval: 'ask',
   allowlist: [],
@@ -160,78 +168,64 @@ const VIEW: ProviderStoreView = {
   cli: {},
 }
 
-/** The labels of the open menu, without the second lines. */
-const menuLabels = () =>
-  screen
-    .getAllByRole('menuitemcheckbox')
-    .map((i) => i.querySelector('[id$="-l"]')?.textContent ?? i.textContent)
-
 beforeEach(() => {
   useWorkspace.setState({ machines: [mbp], groups: [], bots: [] })
 })
 afterEach(() => vi.unstubAllGlobals())
 
-/** Renders the settings on the 运行配置 tab, where the provider and models are. */
-const renderDetail = (b: BotDto = bot(), user: UserDto = me) => {
-  const out = render(
+/** Renders the settings on the engine or advanced drill-down panel. */
+const renderDetail = (b: BotDto = bot(), user: UserDto = me, tab: 'run' | 'advanced' = 'run') =>
+  render(
     <MemoryRouter>
-      <BotDetail bot={b} me={user} users={[]} />
+      <BotDetail bot={b} me={user} users={[]} tab={tab} />
     </MemoryRouter>,
   )
-  fireEvent.click(screen.getByRole('tab', { name: '运行配置' }))
-  return out
-}
 
-describe('bot provider and model', () => {
-  it('inherits the machine default, offering each provider with its models and greying out another protocol', async () => {
+describe('bot provider and model (BotEnginePanel)', () => {
+  it('hides provider plumbing behind 供应商与刷新 disclosure and disables incompatible protocol providers', async () => {
     mockApi({
       'GET /machines/m1/providers': VIEW,
       'GET /bots/b1/catalog': { catalog: KIMI },
     })
     renderDetail()
-    const select = await screen.findByRole('button', { name: '供应商/模型' })
-    await waitFor(() => expect(select.textContent).toContain('使用电脑默认（当前：Kimi / kimi-k2）'))
+    expect(await screen.findByRole('option', { name: /kimi-k2/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /供应商与刷新/ }))
+    const select = await screen.findByRole('button', { name: '供应商' })
+    await waitFor(() => expect(select.textContent).toContain('使用电脑默认'))
     fireEvent.click(select)
-    expect(menuLabels()).toEqual([
-      '使用电脑默认（当前：Kimi / kimi-k2）',
-      '官方登录 / 默认模型',
-      '官方登录 / Sonnet',
-      'Kimi / 默认模型',
-      'Kimi / kimi-for-coding',
-      'Kimi / kimi-k2',
-      'GLM / 默认（glm-4.6）',
-      'Codex 中转',
-    ])
     const codex = screen.getAllByRole('menuitemcheckbox').at(-1) as HTMLElement
     expect(codex.getAttribute('aria-disabled')).toBe('true')
     expect(codex.textContent).toContain('该供应商只提供 OpenAI 兼容 接口，Claude Code 需要 Anthropic 兼容')
-    fireEvent.click(codex)
-    expect(select.textContent).toContain('使用电脑默认')
   })
 
-  it('overrides provider, model and level in one PUT on 保存', async () => {
+  it('overrides provider, model and effort atomically in one PATCH on 保存', async () => {
     const calls = mockApi({
       'GET /machines/m1/providers': { ...VIEW, machine: {} },
       'GET /bots/b1/catalog': { catalog: OFFICIAL },
       'GET /machines/m1/catalog?agent=claude&provider=p1': { catalog: KIMI },
-      'PUT /bots/b1/provider': { ...VIEW, machine: {}, bots: { b1: 'p1' } },
+      'PATCH /bots/b1': bot({ model: 'kimi-k2', effort: 'high' }),
     })
     renderDetail()
     const save = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
-    fireEvent.click(await screen.findByRole('button', { name: '供应商/模型' }))
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Kimi / kimi-k2' }))
-    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
-    fireEvent.click(await screen.findByRole('button', { name: '推理强度' }))
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '高' }))
+
+    fireEvent.click(screen.getByRole('button', { name: /供应商与刷新/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '供应商' }))
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Kimi' }))
+
+    fireEvent.click(await screen.findByRole('option', { name: /kimi-k2/ }))
+    fireEvent.click(await screen.findByRole('radio', { name: '高' }))
     fireEvent.click(save)
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
-    expect(calls.filter((c) => c.method !== 'GET')).toEqual([
-      { method: 'PUT', path: '/bots/b1/provider', body: { choice: 'p1', model: 'kimi-k2', effort: 'high' } },
-    ])
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    expect(calls.find((c) => c.method === 'PATCH')).toEqual({
+      method: 'PATCH',
+      path: '/bots/b1',
+      body: { provider: 'p1', model: 'kimi-k2', effort: 'high' },
+    })
   })
 
-  it('changes only the model of its own provider without asking', async () => {
+  it('changes only the model of its own provider without confirmation', async () => {
     const view = {
       ...VIEW,
       bots: { b1: 'p1' },
@@ -240,95 +234,40 @@ describe('bot provider and model', () => {
     const calls = mockApi({
       'GET /machines/m1/providers': view,
       'GET /bots/b1/catalog': { catalog: KIMI },
-      'PUT /bots/b1/provider': view,
+      'PATCH /bots/b1': bot({ model: 'kimi-for-coding' }),
     })
     renderDetail(bot({ model: 'kimi-k2' }))
-    const select = await screen.findByRole('button', { name: '供应商/模型' })
-    await waitFor(() => expect(select.textContent).toBe('Kimi / kimi-k2'))
-    fireEvent.click(select)
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Kimi / kimi-for-coding' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'kimi-for-coding' }))
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() =>
-      expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ choice: 'p1', model: 'kimi-for-coding' }),
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ model: 'kimi-for-coding' }),
     )
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
-  it('confirms on 保存 when sessions of the bot keep the old provider; 取消 saves nothing', async () => {
-    const view = {
-      ...VIEW,
-      sessions: [{ groupId: 'g1', botId: 'b1', agent: 'claude' as const, provider: 'p1' }],
-    }
-    useWorkspace.setState({ groups: [{ id: 'g1', name: '前端组' } as never], bots: [bot()] })
-    const calls = mockApi({
-      'GET /machines/m1/providers': view,
-      'GET /bots/b1/catalog': { catalog: KIMI },
-      'GET /machines/m1/catalog?agent=claude&provider=official': { catalog: OFFICIAL },
-      'PUT /bots/b1/provider': { ...view, bots: { b1: 'official' } },
-    })
-    renderDetail()
-    fireEvent.click(await screen.findByRole('button', { name: '供应商/模型' }))
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '官方登录 / 默认模型' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    let alert = await screen.findByRole('alertdialog')
-    expect(alert.textContent).toContain('1 个群的会话仍在使用 Kimi，开启新会话后才会切换到 官方登录')
-    expect(within(alert).getByText('前端组（小王的 Claude）')).toBeTruthy()
-    fireEvent.click(within(alert).getByRole('button', { name: '取消' }))
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(calls.some((c) => c.method !== 'GET')).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    alert = await screen.findByRole('alertdialog')
-    fireEvent.click(within(alert).getByRole('button', { name: '切换' }))
-    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ choice: 'official' }))
-  })
-
-  it('offers providers only on an older client, the model picked apart', async () => {
-    useWorkspace.setState({ machines: [{ ...mbp, features: ['tools', 'providers', 'agentSettings'] }] })
-    const calls = mockApi({
-      'GET /machines/m1/providers': { ...VIEW, machine: { claude: { provider: 'p1', model: null } } },
-      'GET /bots/b1/catalog': { catalog: KIMI },
-      'PUT /bots/b1/provider': VIEW,
-    })
-    renderDetail()
-    const select = await screen.findByRole('button', { name: '供应商/模型' })
-    expect(screen.getByText('升级这台电脑的共工客户端后可同时选择模型')).toBeTruthy()
-    await waitFor(() => expect(select.textContent).toContain('使用电脑默认（当前：Kimi）'))
-    fireEvent.click(select)
-    expect(menuLabels()).toEqual(['使用电脑默认（当前：Kimi）', '官方登录', 'Kimi', 'GLM', 'Codex 中转'])
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '使用电脑默认（当前：Kimi）' }))
-    fireEvent.click(screen.getByRole('button', { name: '模型' }))
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'kimi-k2' }))
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() =>
-      expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ choice: 'inherit', model: 'kimi-k2' }),
-    )
-  })
-
-  it('is disabled with the reason when the machine is offline', async () => {
+  it('shows offline reason inside 供应商与刷新 and skips /providers when offline', async () => {
     const calls = mockApi({})
     useWorkspace.setState({ machines: [{ ...mbp, online: false }] })
     renderDetail()
-    const select = screen.getByRole('button', { name: '供应商/模型' }) as HTMLButtonElement
-    expect(select.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /供应商与刷新/ }))
     expect(screen.getByText(/电脑离线/)).toBeTruthy()
     expect(calls.some((c) => c.path.includes('/providers'))).toBe(false)
   })
 
-  it('is disabled for someone who does not own the bot', () => {
+  it('shows non-owner reason inside 供应商与刷新 for sysadmin', () => {
     mockApi({})
     renderDetail(bot(), { ...me, id: 'u9', role: 'sysadmin' })
-    expect((screen.getByRole('button', { name: '供应商/模型' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /供应商与刷新/ }))
     expect(screen.getByText('只有 Bot 主人可以设置其供应商')).toBeTruthy()
   })
 
   it("offers a sysadmin the models of the bot's provider though they cannot set it", async () => {
     mockApi({ 'GET /bots/b1/catalog': { catalog: KIMI } })
     renderDetail(bot(), { ...me, id: 'u9', role: 'sysadmin' })
-    fireEvent.click(await screen.findByRole('button', { name: '模型' }))
-    await waitFor(() => expect(screen.getByRole('menuitemcheckbox', { name: 'kimi-k2' })).toBeTruthy())
+    expect(await screen.findByRole('option', { name: /kimi-k2/ })).toBeTruthy()
   })
 
-  it('resets effort to null when switching to a model on the same provider that does not support it', async () => {
+  it('resets effort to null when switching to a model that does not support it', async () => {
     const richKimi: AgentCatalog = {
       current: 'kimi-for-coding',
       efforts: [],
@@ -349,29 +288,18 @@ describe('bot provider and model', () => {
     const calls = mockApi({
       'GET /machines/m1/providers': view,
       'GET /bots/b1/catalog': { catalog: richKimi },
-      'PUT /bots/b1/provider': view,
+      'PATCH /bots/b1': bot({ model: 'kimi-for-coding', effort: null }),
     })
     renderDetail(bot({ model: 'kimi-k2', effort: 'max' }))
-    const select = await screen.findByRole('button', { name: '供应商/模型' })
-    await waitFor(() => expect(select.textContent).toBe('Kimi / kimi-k2'))
-    expect((await screen.findByRole('button', { name: '推理强度' })).textContent).toBe('最高')
+    expect(await screen.findByRole('radio', { name: '最高' })).toBeTruthy()
 
-    // Switch to a model on the same provider that supports low/high but not max → effort resets to null.
-    fireEvent.click(select)
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Kimi / kimi-fast' }))
-    expect(screen.getByRole('button', { name: '推理强度' }).textContent).toBe('默认（低）')
-
-    // Pick high, switch to a model with no efforts → effort resets to null and saves as null.
-    fireEvent.click(screen.getByRole('button', { name: '推理强度' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '高' }))
-    fireEvent.click(select)
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Kimi / kimi-for-coding' }))
-    expect(screen.queryByRole('button', { name: '推理强度' })).toBeNull()
+    // Switch to a model with no efforts -> effort resets to null and saves as null.
+    fireEvent.click(screen.getByRole('option', { name: 'kimi-for-coding' }))
+    expect(screen.queryByRole('radiogroup', { name: '推理强度' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() =>
-      expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
-        choice: 'p1',
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
         model: 'kimi-for-coding',
         effort: null,
       }),
@@ -421,7 +349,7 @@ describe('botProviderText and BotPage provider row', () => {
     }
   })
 
-  it('shows botProviderText on BotPage and skips /providers for a non-owner sysadmin', async () => {
+  it('shows engine summary on BotPage and skips /providers for a non-owner sysadmin', async () => {
     const calls = mockApi({
       'GET /bots/b1/activity': [],
       'GET /users': [],
@@ -435,7 +363,7 @@ describe('botProviderText and BotPage provider row', () => {
         <BotPage bot={bot({ model: null })} me={me} onSettings={() => {}} />
       </MemoryRouter>,
     )
-    expect(await screen.findByText('使用电脑默认（Kimi / kimi-k2）')).toBeTruthy()
+    expect(await screen.findByText('Claude Code · 自动')).toBeTruthy()
     expect(calls.some((c) => c.path.includes('/providers'))).toBe(true)
 
     mockApi({
@@ -451,7 +379,7 @@ describe('botProviderText and BotPage provider row', () => {
         <BotPage key="own" bot={bot({ model: 'kimi-for-coding' })} me={me} onSettings={() => {}} />
       </MemoryRouter>,
     )
-    expect(await screen.findByText('Kimi / kimi-for-coding')).toBeTruthy()
+    expect(await screen.findByText('Claude Code · kimi-for-coding')).toBeTruthy()
 
     const adminCalls = mockApi({
       'GET /bots/b1/activity': [],
@@ -484,7 +412,7 @@ describe('bot agent settings', () => {
       'GET /bots/b1/catalog': { catalog: KIMI },
       'PATCH /bots/b1': bot(),
     })
-    renderDetail()
+    renderDetail(bot(), me, 'advanced')
     const thinking = await screen.findByRole('button', { name: '扩展思考' })
     await waitFor(() => expect(thinking.textContent).toContain('跟随电脑设置（当前：开）'))
     fireEvent.click(thinking)
@@ -506,7 +434,7 @@ describe('bot agent settings', () => {
       'GET /bots/b1/catalog': { catalog: KIMI },
       'PATCH /bots/b1': bot(),
     })
-    renderDetail(bot({ agentSettings: { thinking: 'false' } }))
+    renderDetail(bot({ agentSettings: { thinking: 'false' } }), me, 'advanced')
     const thinking = await screen.findByRole('button', { name: '扩展思考' })
     expect(thinking.textContent).toBe('关')
     fireEvent.click(thinking)
@@ -518,7 +446,7 @@ describe('bot agent settings', () => {
   it('caps the language override and warns when the daemon cannot apply overrides', async () => {
     mockApi({ 'GET /machines/m1/providers': view, 'GET /bots/b1/catalog': { catalog: KIMI } })
     useWorkspace.setState({ machines: [{ ...mbp, features: ['tools', 'providers', 'protocolProviders'] }] })
-    renderDetail()
+    renderDetail(bot(), me, 'advanced')
     const language = await screen.findByRole('textbox', { name: '语言' })
     expect(language.getAttribute('maxlength')).toBe('64')
     expect(screen.getByText('这台电脑的共工客户端版本过旧，覆盖不会生效')).toBeTruthy()
@@ -526,14 +454,18 @@ describe('bot agent settings', () => {
 
   it('does not warn on a daemon that applies the overrides', async () => {
     mockApi({ 'GET /machines/m1/providers': view, 'GET /bots/b1/catalog': { catalog: KIMI } })
-    renderDetail()
+    renderDetail(bot(), me, 'advanced')
     await screen.findByRole('textbox', { name: '语言' })
     expect(screen.queryByText('这台电脑的共工客户端版本过旧，覆盖不会生效')).toBeNull()
   })
 
   it("shows the overrides read-only to anyone but the bot's owner", () => {
     mockApi({})
-    renderDetail(bot({ agentSettings: { thinking: 'false' } }), { ...me, id: 'u9', role: 'sysadmin' })
+    renderDetail(
+      bot({ agentSettings: { thinking: 'false' } }),
+      { ...me, id: 'u9', role: 'sysadmin' },
+      'advanced',
+    )
     expect(screen.queryByRole('button', { name: '扩展思考' })).toBeNull()
     expect(screen.getByText('只有 Bot 主人可以修改 Agent 设置')).toBeTruthy()
     expect(screen.getByText('语言：跟随电脑设置 · 扩展思考：关 · 提交署名：跟随电脑设置')).toBeTruthy()

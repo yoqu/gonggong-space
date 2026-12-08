@@ -2,7 +2,7 @@ import type { McpServer, McpServerDto } from '@gonggong/protocol'
 import { and, eq, inArray, isNull, ne, or, type SQL } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import type { Db } from '../../db/client.js'
-import { groupBots, groupMcpOverrides, groups, mcpServers } from '../../db/schema.js'
+import { groupBots, groupMcpOverrides, groups, mcpServers, threadSessions } from '../../db/schema.js'
 import { audit } from '../../lib/audit.js'
 import { fail } from '../../lib/errors.js'
 import { keptIn, setInherited as setOverride, turnedOff } from '../../lib/group-overrides.js'
@@ -10,15 +10,15 @@ import { publishBotState, RESET_SESSION } from '../workspaces/state.js'
 import { externalize } from './secrets.js'
 
 export type McpRow = typeof mcpServers.$inferSelect
-export type Scope = 'platform' | 'team' | 'group'
-/** One layer's rows (plan D8): platform has neither id, team rows a team, group rows both. */
-export type Layer = { scope: Scope; teamId: string | null; groupId: string | null }
+export type Scope = 'platform' | 'team' | 'group' | 'bot'
+/** One layer's rows (plan D8): platform has no ids, team a team, group both, bot a team and bot. */
+export type Layer = { scope: Scope; teamId: string | null; groupId: string | null; botId?: string | null }
 /** Extra audit detail, e.g. the bot and run acting for the user. */
 type Extra = Record<string, unknown>
 
 /** The daemon injects the built-in ask server under this name (spec §8.8). */
 const RESERVED = 'gonggong'
-export const RANK: Record<Scope, number> = { platform: 0, team: 1, group: 2 }
+export const RANK: Record<Scope, number> = { platform: 0, team: 1, group: 2, bot: 3 }
 
 export const mcpDto = (r: McpRow): McpServerDto => ({
   id: r.id,
@@ -38,15 +38,17 @@ export const inLayer = (l: Layer) =>
     eq(mcpServers.scope, l.scope),
     l.teamId ? eq(mcpServers.teamId, l.teamId) : isNull(mcpServers.teamId),
     l.groupId ? eq(mcpServers.groupId, l.groupId) : isNull(mcpServers.groupId),
+    l.botId ? eq(mcpServers.botId, l.botId) : isNull(mcpServers.botId),
   )
 
-/** Servers applying to the group, enabled or not: platform, the group's team and the group itself. */
-export function visibleIn(db: Pick<Db, 'select'>, groupId: string) {
+/** Servers applying to the group (and optionally a bot), enabled or not. */
+export function visibleIn(db: Pick<Db, 'select'>, groupId: string, botId?: string) {
   const team = db.select({ id: groups.teamId }).from(groups).where(eq(groups.id, groupId))
   return or(
     eq(mcpServers.scope, 'platform'),
     and(eq(mcpServers.scope, 'team'), inArray(mcpServers.teamId, team)),
     and(eq(mcpServers.scope, 'group'), eq(mcpServers.groupId, groupId)),
+    botId ? and(eq(mcpServers.scope, 'bot'), eq(mcpServers.botId, botId)) : undefined,
   )
 }
 
@@ -65,13 +67,18 @@ export const mcpTurnedOff = (db: Pick<Db, 'select'>, groupId: string) =>
  * Enabled servers for a new session in the group (spec §7.2, §7.4): platform, the group's team and the group itself,
  * a lower layer replacing a same-named server above it; inherited ones the group turned off are left out.
  */
-export async function enabledMcpServers(db: Pick<Db, 'select'>, groupId: string): Promise<McpServer[]> {
+export async function enabledMcpServers(
+  db: Pick<Db, 'select'>,
+  groupId: string,
+  botId?: string,
+): Promise<McpServer[]> {
   const off = await mcpTurnedOff(db, groupId)
   const rows = await db
     .select()
     .from(mcpServers)
-    .where(and(eq(mcpServers.enabled, true), visibleIn(db, groupId)))
-  return mergeMcp(rows.filter(keptIn(off))).map((r) => r.config as McpServer)
+    .where(and(eq(mcpServers.enabled, true), visibleIn(db, groupId, botId)))
+  const kept = keptIn(off)
+  return mergeMcp(rows.filter((r) => r.scope === 'bot' || kept(r))).map((r) => r.config as McpServer)
 }
 
 /** Platform and team servers in effect above the group, merged, with whether the group keeps them on. */
@@ -103,20 +110,28 @@ function validConfig(config: McpServer): McpServer {
 
 /** Running turns are unaffected: they already hold their session; only the next dispatch opens a new one. */
 export async function forceNewSessions(ctx: Ctx, l: Layer) {
-  const affected = l.groupId
-    ? eq(groupBots.groupId, l.groupId)
-    : l.teamId
-      ? inArray(
-          groupBots.groupId,
-          ctx.db.select({ id: groups.id }).from(groups).where(eq(groups.teamId, l.teamId)),
-        )
-      : undefined
+  const affected = l.botId
+    ? eq(groupBots.botId, l.botId)
+    : l.groupId
+      ? eq(groupBots.groupId, l.groupId)
+      : l.teamId
+        ? inArray(
+            groupBots.groupId,
+            ctx.db.select({ id: groups.id }).from(groups).where(eq(groups.teamId, l.teamId)),
+          )
+        : undefined
   const rows = await ctx.db
     .update(groupBots)
     .set({ ...RESET_SESSION, newSessionReason: 'config_changed' })
     .where(and(isNull(groupBots.removedAt), affected))
     .returning()
   for (const row of rows) await publishBotState(ctx, row)
+  if (l.botId) {
+    await ctx.db
+      .update(threadSessions)
+      .set({ sessionId: null, newSessionReason: 'config_changed', updatedAt: ctx.now() })
+      .where(eq(threadSessions.botId, l.botId))
+  }
 }
 
 async function logMcp(
@@ -166,7 +181,14 @@ export async function createMcp(ctx: Ctx, l: Layer, s: Save, actorId: string, fo
   const config = await externalize(ctx, l, valid, actorId)
   const [row] = await ctx.db
     .insert(mcpServers)
-    .values({ ...l, name: config.name, enabled: s.enabled, config, updatedAt: ctx.now() })
+    .values({
+      ...l,
+      botId: l.botId ?? null,
+      name: config.name,
+      enabled: s.enabled,
+      config,
+      updatedAt: ctx.now(),
+    })
     .onConflictDoNothing()
     .returning()
   if (!row) return fail('conflict', 'MCP 名称已存在')

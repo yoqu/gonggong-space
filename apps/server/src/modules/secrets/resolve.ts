@@ -11,10 +11,10 @@ export type SecretRow = typeof secrets.$inferSelect
 type PersonalRow = typeof personalSecrets.$inferSelect
 type Read = Pick<Db, 'select'>
 
-export const RANK: Record<string, number> = { platform: 0, team: 1, group: 2 }
+export const RANK: Record<string, number> = { platform: 0, team: 1, group: 2, bot: 3 }
 
-/** Definitions applying to the group, in any state: platform, its team and itself. */
-export function visibleSecrets(db: Read, groupId: string) {
+/** Definitions applying to the group (and optionally a bot), in any state. */
+export function visibleSecrets(db: Read, groupId: string, botId?: string) {
   const team = db.select({ id: groups.teamId }).from(groups).where(eq(groups.id, groupId))
   return db
     .select()
@@ -24,6 +24,7 @@ export function visibleSecrets(db: Read, groupId: string) {
         eq(secrets.scope, 'platform'),
         and(eq(secrets.scope, 'team'), inArray(secrets.teamId, team)),
         and(eq(secrets.scope, 'group'), eq(secrets.groupId, groupId)),
+        botId ? and(eq(secrets.scope, 'bot'), eq(secrets.botId, botId)) : undefined,
       ),
     )
 }
@@ -62,7 +63,7 @@ type RunRef = { groupId: string; botId: string; originUserId: string }
  */
 export async function resolveSecrets(db: Read, run: RunRef, now: Date) {
   const [rows, [where]] = await Promise.all([
-    visibleSecrets(db, run.groupId),
+    visibleSecrets(db, run.groupId, run.botId),
     db
       .select({ teamId: groups.teamId, machineOwner: machines.ownerId })
       .from(groups)
@@ -91,7 +92,13 @@ export async function resolveSecrets(db: Read, run: RunRef, now: Date) {
     const mineUsable = !!p && (ownMachine || p.allowForeignMachines)
     if (p && mineUsable) return { def, mine: p, mineUsable, value: open(p.value), source: 'personal' }
     if (def.mode !== 'personal' && def.value)
-      return { def, mine: p, mineUsable, value: open(def.value), source: def.scope as SecretSource }
+      return {
+        def,
+        mine: p,
+        mineUsable,
+        value: open(def.value),
+        source: (def.scope === 'bot' ? 'group' : def.scope) as SecretSource,
+      }
     return { def, mine: p, mineUsable, value: null, source: null }
   })
   const injected = states.filter((s) => s.value !== null).sort((a, b) => (a.def.name < b.def.name ? -1 : 1))
@@ -106,16 +113,17 @@ export async function resolveSecrets(db: Read, run: RunRef, now: Date) {
 /** Shorter values would mask common words. */
 const maskable = (values: string[]) => values.filter((v) => v.length >= SECRET_MIN_LENGTH)
 
-/** Every shared value the group can see, in any state. */
-async function groupValues(db: Read, groupId: string) {
-  return (await visibleSecrets(db, groupId)).flatMap((r) => (r.value ? [open(r.value)] : []))
+/** Every shared value the group (and bot) can see, in any state. */
+async function groupValues(db: Read, groupId: string, botId?: string) {
+  return (await visibleSecrets(db, groupId, botId)).flatMap((r) => (r.value ? [open(r.value)] : []))
 }
 
-/** Known values of a run: what it was injected plus every shared value its group can see (plan §6). */
+/** Known values of a run: what it was injected plus every shared value its group/bot can see (plan §6). */
 async function runValues(db: Read, runId: string) {
   const [run] = await db
     .select({
       groupId: runs.groupId,
+      botId: runs.botId,
       originUserId: runs.originUserId,
       secrets: runs.secrets,
       teamId: groups.teamId,
@@ -137,7 +145,7 @@ async function runValues(db: Read, runId: string) {
           ),
         )
     : []
-  return maskable([...(await groupValues(db, run.groupId)), ...personal.map((p) => open(p.value))])
+  return maskable([...(await groupValues(db, run.groupId, run.botId)), ...personal.map((p) => open(p.value))])
 }
 
 type Redactors = { redact: (text: string) => string; mask: (text: string) => string }

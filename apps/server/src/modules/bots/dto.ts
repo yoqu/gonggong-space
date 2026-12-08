@@ -6,9 +6,22 @@ import {
   type MachineDto,
   type SystemInfo,
 } from '@gonggong/protocol'
-import { and, asc, count, eq, inArray, isNull, type SQL } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNull, ne, type SQL } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { botShares, bots, groupBots, groups, machines, runs, teamMembers, users } from '../../db/schema.js'
+import {
+  botMemories,
+  botShares,
+  bots,
+  groupBots,
+  groups,
+  installs,
+  machines,
+  mcpServers,
+  plugins,
+  runs,
+  teamMembers,
+  users,
+} from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { teamOfBot, teamUserIds } from '../teams/service.js'
 import { avatarUrl } from '../users/dto.js'
@@ -66,7 +79,7 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
     .orderBy(asc(bots.createdAt))
   if (!rows.length) return []
   const ids = rows.map((r) => r.bot.id)
-  const [busy, memberships, shares] = await Promise.all([
+  const [busy, memberships, shares, memCounts, mcpCounts, installCounts] = await Promise.all([
     ctx.db
       .selectDistinct({ botId: runs.botId })
       .from(runs)
@@ -89,9 +102,40 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
       .from(botShares)
       .where(inArray(botShares.botId, ids))
       .orderBy(asc(botShares.createdAt)),
+    ctx.db
+      .select({ botId: botMemories.botId, n: count() })
+      .from(botMemories)
+      .where(and(inArray(botMemories.botId, ids), isNull(botMemories.archivedAt)))
+      .groupBy(botMemories.botId),
+    ctx.db
+      .select({ botId: mcpServers.botId, n: count() })
+      .from(mcpServers)
+      .where(and(eq(mcpServers.scope, 'bot'), inArray(mcpServers.botId, ids), eq(mcpServers.enabled, true)))
+      .groupBy(mcpServers.botId),
+    ctx.db
+      .select({ botId: installs.scopeId, type: plugins.type, n: count() })
+      .from(installs)
+      .innerJoin(plugins, eq(plugins.id, installs.listingId))
+      .where(
+        and(
+          eq(installs.scope, 'bot'),
+          inArray(installs.scopeId, ids),
+          eq(installs.enabled, true),
+          ne(plugins.status, 'banned'),
+        ),
+      )
+      .groupBy(installs.scopeId, plugins.type),
   ])
   const running = new Set(busy.map((r) => r.botId))
   const groupCount = new Map(memberships.map((r) => [r.botId, r.n]))
+  const memoryCount = new Map(memCounts.map((r) => [r.botId, r.n]))
+  const mcpCount = new Map(mcpCounts.flatMap((r) => (r.botId ? [[r.botId, r.n] as const] : [])))
+  const connectorCount = new Map<string, number>()
+  const skillCount = new Map<string, number>()
+  for (const r of installCounts) {
+    if (r.type === 'skill') skillCount.set(r.botId, r.n)
+    else connectorCount.set(r.botId, r.n)
+  }
   return rows.map(({ bot, ownerName, machine }) => {
     const agent = machine
       ? machineAgents(machine).find((a) => a.kind === bot.agentKind && a.available)
@@ -133,6 +177,14 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
       gitDefaultEmail: defaultGitEmail(bot.id),
       agentSettings: bot.agentSettings,
       sharedWith: shares.filter((s) => s.botId === bot.id).map((s) => s.userId),
+      memoryMaintenanceEnabled: bot.memoryMaintenanceEnabled,
+      memoryMaintenanceCron: bot.memoryMaintenanceCron,
+      memoryMaintenanceTz: bot.memoryMaintenanceTz,
+      inactivityDays: bot.inactivityDays,
+      memoryCount: memoryCount.get(bot.id) ?? 0,
+      connectorCount: connectorCount.get(bot.id) ?? 0,
+      mcpCount: mcpCount.get(bot.id) ?? 0,
+      skillCount: skillCount.get(bot.id) ?? 0,
     }
   })
 }

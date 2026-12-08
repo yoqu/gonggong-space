@@ -103,6 +103,14 @@ const bot = (o: Partial<BotDto>): BotDto => ({
   gitEmail: null,
   gitDefaultEmail: 'b1@bots.gonggong.local',
   sharedWith: [],
+  memoryMaintenanceEnabled: false,
+  memoryMaintenanceCron: '0 3 * * *',
+  memoryMaintenanceTz: 'Asia/Shanghai',
+  inactivityDays: 5,
+  memoryCount: 0,
+  connectorCount: 0,
+  mcpCount: 0,
+  skillCount: 0,
   agentSettings: {},
   approval: 'ask',
   allowlist: [],
@@ -625,14 +633,13 @@ describe('my machines and bots', () => {
     const nav = screen.getByRole('navigation', { name: '电脑与 Bot' })
     fireEvent.click(await within(nav).findByRole('link', { name: /小王的 Claude/ }))
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
-    fireEvent.click(within(page).getByRole('button', { name: '编辑 Bot' }))
-    const detail = await screen.findByRole('dialog', { name: /Bot 详情/ })
-    expect(within(detail).getByRole('textbox', { name: '系统提示词' })).toBeTruthy()
+    const detail = await within(page).findByRole('complementary', { name: 'Bot 详情' })
+    expect(within(detail).getByText('灵魂与记忆')).toBeTruthy()
 
     fireEvent.click(within(detail).getByRole('button', { name: '删除 Bot' }))
     const confirm = await screen.findByRole('alertdialog', { name: /删除 小王的 Claude/ })
     fireEvent.click(within(confirm).getByRole('button', { name: '删除' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(within(nav).queryByRole('link', { name: /小王的 Claude/ })).toBeNull()
     expect(calls).toContainEqual(expect.objectContaining({ method: 'DELETE', path: '/bots/b1' }))
   })

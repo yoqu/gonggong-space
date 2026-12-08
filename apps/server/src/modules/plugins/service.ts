@@ -37,7 +37,7 @@ import { audit } from '../../lib/audit.js'
 import { fail } from '../../lib/errors.js'
 import { sysParams } from '../admin/params.js'
 import { commands as systemCommands } from '../commands/registry.js'
-import { groupsInstalls, listVersion } from '../market/service.js'
+import { botInstalls, groupsInstalls, listVersion } from '../market/service.js'
 import type { Layer } from '../mcp/service.js'
 import { mcpTurnedOff } from '../mcp/service.js'
 import { notify } from '../notifications/notify.js'
@@ -354,6 +354,37 @@ export async function groupPluginLists(db: Read, groupIds: string[]) {
 export const groupPluginList = async (db: Read, groupId: string) =>
   (await groupPluginLists(db, [groupId])).get(groupId) ?? []
 
+/** Enabled market plugins installed directly on a bot (`scope = 'bot'`). */
+export async function botPluginList(db: Read, botId: string) {
+  const installed = await botInstalls(db, botId, 'plugin')
+  if (!installed.length) return []
+  const rows = await listed(
+    db,
+    and(
+      eq(plugins.type, 'plugin'),
+      ne(plugins.status, 'banned'),
+      inArray(
+        plugins.id,
+        installed.map((i) => i.listingId),
+      ),
+    ),
+  )
+  const byId = new Map(installed.map((i) => [i.listingId, i]))
+  return rows
+    .filter((r) => pluginInGroups(r.version.manifest))
+    .map((r) => {
+      const install = byId.get(r.plugin.id)
+      return {
+        ...r,
+        scope: 'bot' as const,
+        name: r.plugin.name,
+        version: install?.version ?? r.version,
+        enabledInGroup: true,
+        installLayer: 'bot' as const,
+      }
+    })
+}
+
 export async function setGroupPlugin(
   ctx: Ctx,
   groupId: string,
@@ -454,7 +485,7 @@ export function commandPrompt(body: string, commands: ReturnType<typeof chatComm
 }
 
 /** Versions allowed to run code on each machine. */
-async function trustedOn(db: Read, machineIds: string[]) {
+export async function trustedOn(db: Read, machineIds: string[]) {
   const rows = machineIds.length
     ? await db
         .select({ machineId: pluginTrusts.machineId, versionId: pluginTrusts.versionId })
@@ -558,15 +589,16 @@ function pluginMcp(name: string, m: PluginManifest, env: Record<string, string>,
 export async function runPlugins(
   db: Read,
   groupId: string,
-  bot: { agentKind: string },
+  bot: { id?: string; agentKind: string },
   machineId: string,
   features: string[],
   env: Record<string, string>,
   codeEnabled: boolean,
   originUserId: string,
 ) {
-  const [list, [machine], trusted, off, [member]] = await Promise.all([
+  const [groupList, botList, [machine], trusted, off, [member]] = await Promise.all([
     groupPluginList(db, groupId),
+    bot.id ? botPluginList(db, bot.id) : Promise.resolve([]),
     db.select({ version: machines.daemonVersion }).from(machines).where(eq(machines.id, machineId)),
     trustedOn(db, [machineId]),
     mcpTurnedOff(db, groupId),
@@ -574,6 +606,11 @@ export async function runPlugins(
       .select({ connectorsOff: groupMembers.connectorsOff })
       .from(groupMembers)
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, originUserId))),
+  ])
+  // Bot-level plugins travel with the bot and take precedence over group/repo/team/platform layers.
+  const list = mergeSkills([
+    ...groupList.map((r) => ({ ...r, scope: r.installLayer ?? r.plugin.scope, name: r.plugin.name })),
+    ...botList,
   ])
   const state: BotState = {
     agentKind: bot.agentKind,

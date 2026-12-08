@@ -29,6 +29,9 @@ import { fail } from '../../lib/errors.js'
 import { idParam } from '../../lib/ids.js'
 import { mimeOf } from '../artifacts/serve.js'
 import { requireUser } from '../auth/session.js'
+import { publishBot } from '../bots/dto.js'
+import { loadBot } from '../bots/routes.js'
+import { resyncConnectors } from '../connectors/sync.js'
 import { requireAdmin, requireMember } from '../groups/service.js'
 import { searchRepos } from '../repos/service.js'
 import { requireTeam } from '../teams/service.js'
@@ -65,12 +68,21 @@ function scopeRoutes(ctx: Ctx, app: FastifyInstance, base: string, resolve: Reso
 
   app.put<P>(`${base}/installs/:listingId`, async (req) => {
     const { actorId, target } = await resolve(req, false)
-    return putInstall(ctx, target, req.params.listingId ?? '', InstallReq.parse(req.body), actorId)
+    const dto = await putInstall(ctx, target, req.params.listingId ?? '', InstallReq.parse(req.body), actorId)
+    if (target.scope === 'bot') {
+      await publishBot(ctx, target.scopeId)
+      await resyncConnectors(ctx)
+    }
+    return dto
   })
 
   app.delete<P>(`${base}/installs/:listingId`, async (req, reply) => {
     const { actorId, target } = await resolve(req, false)
     await deleteInstall(ctx, target, req.params.listingId ?? '', actorId)
+    if (target.scope === 'bot') {
+      await publishBot(ctx, target.scopeId)
+      await resyncConnectors(ctx)
+    }
     return reply.status(204).send()
   })
 }
@@ -90,6 +102,17 @@ export function marketRoutes(ctx: Ctx) {
     scopeRoutes(ctx, app, '/api/me', async (req) => {
       const me = await requireUser(ctx, req)
       return { actorId: me.id, target: { scope: 'user', scopeId: me.id, teamId: null, groupId: null } }
+    })
+
+    scopeRoutes(ctx, app, '/api/bots/:id', async (req, read) => {
+      const me = await requireUser(ctx, req)
+      const bot = await loadBot(ctx, req.params.id ?? '')
+      await requireTeam(ctx, me.id, bot.teamId)
+      if (!read && me.id !== bot.ownerId) fail('forbidden', '只有 Bot 主人可以管理 Bot 的内置能力')
+      return {
+        actorId: me.id,
+        target: { scope: 'bot', scopeId: bot.id, teamId: bot.teamId, groupId: null },
+      }
     })
 
     const teamOf = async (req: FastifyRequest<P>, read: boolean) => {

@@ -25,6 +25,7 @@ import { feishuAuthRoutes } from './modules/auth/feishu.js'
 import { authRoutes } from './modules/auth/routes.js'
 import { requireUser } from './modules/auth/session.js'
 import { avatarRoutes } from './modules/avatars/routes.js'
+import { botMemoryRoutes } from './modules/bots/memories.js'
 import { botRoutes } from './modules/bots/routes.js'
 import { shareRequestRoutes } from './modules/bots/share-requests.js'
 import { Mirrors } from './modules/candidates/mirror.js'
@@ -167,6 +168,7 @@ export async function buildApp(ctx: Ctx, opts: { https?: TlsOptions | null; logS
   await app.register(scheduleRoutes(ctx))
   await app.register(webhookRoutes(ctx))
   await app.register(knowledgeRoutes(ctx))
+  await app.register(botMemoryRoutes(ctx))
   await app.register(pinRoutes(ctx))
   await app.register(groupTabRoutes(ctx))
   app.addHook('onClose', startSyncEngine(ctx))

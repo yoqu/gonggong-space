@@ -129,7 +129,11 @@ export type BotPatch = Partial<
     | 'gitName'
     | 'gitEmail'
     | 'agentSettings'
-  > & { avatar: BotRole }
+    | 'memoryMaintenanceEnabled'
+    | 'memoryMaintenanceCron'
+    | 'memoryMaintenanceTz'
+    | 'inactivityDays'
+  > & { avatar: BotRole; provider: string }
 >
 
 export const botsApi = {

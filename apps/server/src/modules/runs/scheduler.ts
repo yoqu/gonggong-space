@@ -32,6 +32,7 @@ import { runAccess } from '../bots/access.js'
 import { botCatalog, resolveConfig } from '../bots/config.js'
 import { publishBots } from '../bots/dto.js'
 import { gitIdentity } from '../bots/git.js'
+import { botMemoryContext } from '../bots/memories.js'
 import { runTier } from '../bots/tier.js'
 import { probesOf } from '../connectors/state.js'
 import { syncConnectors } from '../connectors/sync.js'
@@ -247,12 +248,19 @@ export async function schedule(ctx: Ctx, botId: string) {
       if (thread && !detached)
         await ctx.db
           .insert(threadSessions)
-          .values({ rootMessageId: thread, botId, contextSeq: triggerSeq, updatedAt: ctx.now() })
+          .values({
+            rootMessageId: thread,
+            botId,
+            contextSeq: triggerSeq,
+            ...(knowledgeAt && { memoryAt: knowledgeAt }),
+            updatedAt: ctx.now(),
+          })
           .onConflictDoUpdate({
             target: [threadSessions.rootMessageId, threadSessions.botId],
             set: {
               contextSeq: sql`greatest(${threadSessions.contextSeq}, ${triggerSeq})`,
               newSessionReason: null,
+              ...(knowledgeAt && { memoryAt: knowledgeAt }),
               updatedAt: ctx.now(),
             },
           })
@@ -262,7 +270,7 @@ export async function schedule(ctx: Ctx, botId: string) {
           .set({
             contextSeq: sql`greatest(${groupBots.contextSeq}, ${triggerSeq})`,
             newSessionReason: null,
-            ...(knowledgeAt && { knowledgeAt }),
+            ...(knowledgeAt && { knowledgeAt, memoryAt: knowledgeAt }),
           })
           .where(and(eq(groupBots.groupId, run.groupId), eq(groupBots.botId, botId)))
     } else {
@@ -380,8 +388,8 @@ export async function buildRunStart(
       tx.select({ protocol: users.gitProtocol }).from(users).where(eq(users.id, bot.ownerId)),
       effectiveParams(tx, run.groupId),
       botCatalog(tx, bot),
-      enabledMcpServers(tx, run.groupId),
-      enabledSkills(tx, run.groupId, run.originUserId),
+      enabledMcpServers(tx, run.groupId, bot.id),
+      enabledSkills(tx, run.groupId, run.originUserId, bot.id),
       resolveSecrets(tx, { groupId: run.groupId, botId: bot.id, originUserId: run.originUserId }, now),
       originAdmin(tx, run),
     ])
@@ -437,7 +445,7 @@ export async function buildRunStart(
   // A /new request wins over any session id a still-running turn reported after the request.
   const resumeSessionId = detached || session.newReason ? null : session.id
   const access = runAccess(bot, gb.tier, run.audience as RunAudience | null)
-  const [recent, replay, interrupted, feishu, relay, scheduled, tier, sync, kb, granted, hosted] =
+  const [recent, replay, interrupted, feishu, relay, scheduled, tier, sync, kb, botMem, granted, hosted] =
     await Promise.all([
       // Older messages stay out of the prompt; the agent reads them with the gonggong tools (plan C1).
       command ? null : contextMessages(tx, since, params.contextInlineTokens),
@@ -464,6 +472,13 @@ export async function buildRunStart(
             run.groupId,
             bot.id,
             resumeSessionId ? (thread ? (ts?.updatedAt ?? null) : gb.knowledgeAt) : null,
+          ),
+      command
+        ? null
+        : botMemoryContext(
+            tx,
+            bot.id,
+            resumeSessionId ? (thread ? (ts?.memoryAt ?? null) : gb.memoryAt) : null,
           ),
       params.pluginsEnabled && bot.machineId
         ? runPlugins(
@@ -517,6 +532,9 @@ export async function buildRunStart(
   // A DM's single chat with the bot app is synced whole: nothing to read from Feishu.
   const feishuHinted = group.kind === 'group' && feishu
   const kbNow = kbNote(resumeSessionId && (thread ? ts : gb.knowledgeAt) ? kb?.changes : kb?.full)
+  const memNow = kbNote(
+    resumeSessionId && (thread ? ts?.memoryAt : gb.memoryAt) ? botMem?.changes : botMem?.full,
+  )
   const protectBase = group.protectBase && !!repo
   const msg: RunStart = {
     t: 'run.start',
@@ -580,9 +598,11 @@ export async function buildRunStart(
         ? `${trigger.body}\n\n${meta.artifactNote}`
         : ((granted && commandPrompt(trigger.body, granted.commands)) ?? trigger.body),
       triggeredBy: trigger.author ?? trigger.bot ?? '',
-      context: [...kbNow, ...context, ...note],
+      context: [...memNow, ...kbNow, ...context, ...note],
       omitted,
-      fallbackContext: resumeSessionId ? [...kbNote(kb?.full), ...fallbackContext, ...note] : [],
+      fallbackContext: resumeSessionId
+        ? [...kbNote(botMem?.full), ...kbNote(kb?.full), ...fallbackContext, ...note]
+        : [],
       attachments: meta.attachments ?? [],
       quote: quoteOf(meta),
     },

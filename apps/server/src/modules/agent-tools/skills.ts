@@ -79,7 +79,7 @@ export async function skillList(ctx: Ctx, run: Run): Promise<ToolOutput> {
             ? '生效'
             : `被${LAYER[over.scope as Scope]}同名 Skill 覆盖`
       const right =
-        scope !== 'platform' && edit[scope]
+        scope !== 'platform' && scope !== 'bot' && edit[scope]
           ? '可修改'
           : scope !== 'group' && edit.group
             ? '本群可开关'

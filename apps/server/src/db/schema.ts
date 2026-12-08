@@ -274,6 +274,12 @@ export const bots = pgTable('bots', {
   gitEmail: text('git_email'),
   /** Owner's overrides of `botOverride` agent settings (field id → value). */
   agentSettings: jsonb('agent_settings').$type<AgentSettingValues>().notNull().default({}),
+  /** Bot-level scheduled memory maintenance and inactivity threshold. */
+  memoryMaintenanceEnabled: boolean('memory_maintenance_enabled').notNull().default(false),
+  memoryMaintenanceCron: text('memory_maintenance_cron').notNull().default('0 3 * * *'),
+  memoryMaintenanceTz: text('memory_maintenance_tz').notNull().default('Asia/Shanghai'),
+  memoryLastMaintainedAt: ts('memory_last_maintained_at'),
+  inactivityDays: integer('inactivity_days').notNull().default(5),
   createdBy: uuid('created_by')
     .notNull()
     .references(() => users.id),
@@ -658,6 +664,8 @@ export const groupBots = pgTable(
     repoPaths: jsonb('repo_paths').$type<Record<string, string>>().notNull().default({}),
     /** When this bot last got the group knowledge base in a run.start; later changes go to its resumed session. */
     knowledgeAt: ts('knowledge_at'),
+    /** When this bot last got its bot-level memories in a run.start; later changes go to its resumed session. */
+    memoryAt: ts('memory_at'),
     /** Joined only to run in the group's 画布 AI 对话 (ARTIFACT_BOT_NAMES): not listed or @-able in the group. */
     guest: boolean('guest').notNull().default(false),
     removedAt: ts('removed_at'),
@@ -734,6 +742,8 @@ export const threadSessions = pgTable(
     contextSeq: bigint('context_seq', { mode: 'number' }).notNull().default(0),
     /** A /new in the thread: its next turn starts a fresh session. */
     newSessionReason: text('new_session_reason'),
+    /** When this bot last got its bot-level memories in a thread run.start. */
+    memoryAt: ts('memory_at'),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.rootMessageId, t.botId] })],
@@ -1179,16 +1189,17 @@ export const mcpServers = pgTable(
   'mcp_servers',
   {
     id: id(),
-    /** 'platform' | 'team' | 'group' */
+    /** 'platform' | 'team' | 'group' | 'bot' */
     scope: text('scope').notNull().default('platform'),
     teamId: uuid('team_id').references(() => teams.id),
     groupId: uuid('group_id').references(() => groups.id),
+    botId: uuid('bot_id').references(() => bots.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     enabled: boolean('enabled').notNull().default(true),
     config: jsonb('config').notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique().on(t.scope, t.teamId, t.groupId, t.name).nullsNotDistinct()],
+  (t) => [unique().on(t.scope, t.teamId, t.groupId, t.botId, t.name).nullsNotDistinct()],
 )
 
 /** Inherited (platform / team) MCP servers a group's admins turned off for that group alone. */
@@ -1236,10 +1247,11 @@ export const secrets = pgTable(
   'secrets',
   {
     id: id(),
-    /** 'platform' | 'team' | 'group' */
+    /** 'platform' | 'team' | 'group' | 'bot' */
     scope: text('scope').notNull(),
     teamId: uuid('team_id').references(() => teams.id),
     groupId: uuid('group_id').references(() => groups.id, { onDelete: 'cascade' }),
+    botId: uuid('bot_id').references(() => bots.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
     /** 'shared' | 'shared_overridable' | 'personal' */
@@ -1256,7 +1268,7 @@ export const secrets = pgTable(
     updatedBy: uuid('updated_by').references(() => users.id),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique().on(t.scope, t.teamId, t.groupId, t.name).nullsNotDistinct()],
+  (t) => [unique().on(t.scope, t.teamId, t.groupId, t.botId, t.name).nullsNotDistinct()],
 )
 
 /** A member's own value of a secret name within a team: used by every same-named definition the team's groups see. */
@@ -1654,6 +1666,51 @@ export const groupKnowledgeVersions = pgTable(
     entryId: uuid('entry_id')
       .notNull()
       .references(() => groupKnowledge.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    tags: jsonb('tags').$type<string[]>().notNull(),
+    /** 'create' | 'update' | 'rollback' */
+    action: text('action').notNull(),
+    byUserId: uuid('by_user_id').references(() => users.id),
+    byBotId: uuid('by_bot_id').references(() => bots.id),
+    createdAt: createdAt(),
+  },
+  (t) => [unique().on(t.entryId, t.version)],
+)
+
+/** Bot-level memories (Bot 记忆): markdown entries traveling with the bot across all groups and DMs. */
+export const botMemories = pgTable(
+  'bot_memories',
+  {
+    id: id(),
+    botId: uuid('bot_id')
+      .notNull()
+      .references(() => bots.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    tags: jsonb('tags').$type<string[]>().notNull().default([]),
+    pinned: boolean('pinned').notNull().default(false),
+    /** Bumped by content changes only (title / body / tags), not by pinning. */
+    version: integer('version').notNull().default(1),
+    updatedByUserId: uuid('updated_by_user_id').references(() => users.id),
+    updatedByBotId: uuid('updated_by_bot_id').references(() => bots.id),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Deleted: kept with its versions, out of every list. */
+    archivedAt: ts('archived_at'),
+  },
+  (t) => [index('bot_memories_bot').on(t.botId, t.updatedAt)],
+)
+
+/** Every content version of a bot memory entry; rolling back copies an old one into a new version. */
+export const botMemoryVersions = pgTable(
+  'bot_memory_versions',
+  {
+    id: id(),
+    entryId: uuid('entry_id')
+      .notNull()
+      .references(() => botMemories.id, { onDelete: 'cascade' }),
     version: integer('version').notNull(),
     title: text('title').notNull(),
     body: text('body').notNull(),

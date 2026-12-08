@@ -281,6 +281,16 @@ export const BotDto = z.object({
   agentSettings: AgentSettingValues,
   /** Members the owner shared the bot with: each may DM it (in a managed workspace of its own) and see its details. */
   sharedWith: z.array(z.string()),
+  /** Bot-level memory maintenance schedule and inactivity threshold (0 = never). */
+  memoryMaintenanceEnabled: z.boolean().default(false),
+  memoryMaintenanceCron: z.string().default('0 3 * * *'),
+  memoryMaintenanceTz: z.string().default('Asia/Shanghai'),
+  inactivityDays: z.number().int().default(5),
+  /** Summary counts for Bot-level built-in capabilities. */
+  memoryCount: z.number().int().default(0),
+  connectorCount: z.number().int().default(0),
+  mcpCount: z.number().int().default(0),
+  skillCount: z.number().int().default(0),
 })
 export type BotDto = z.infer<typeof BotDto>
 /** GET /api/daemon/bots (machine token): a machine serves bots of several teams, so each names its own (plan D20). */

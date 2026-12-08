@@ -236,6 +236,14 @@ describe('动态', () => {
           gitEmail: null,
           gitDefaultEmail: 'b1@bots.gonggong.local',
           sharedWith: [],
+          memoryMaintenanceEnabled: false,
+          memoryMaintenanceCron: '0 3 * * *',
+          memoryMaintenanceTz: 'Asia/Shanghai',
+          inactivityDays: 5,
+          memoryCount: 0,
+          connectorCount: 0,
+          mcpCount: 0,
+          skillCount: 0,
           agentSettings: {},
         },
       ],
@@ -252,7 +260,7 @@ describe('动态', () => {
     const btn = await within(list).findByRole('button', { name: '调整权限设置' })
     fireEvent.click(btn)
     const dialog = await screen.findByRole('dialog', { name: 'Bot 详情' })
-    expect(within(dialog).getByRole('tab', { name: '权限' }).getAttribute('aria-selected')).toBe('true')
+    expect(within(dialog).getByRole('heading', { name: '谁可以提问' })).toBeTruthy()
     expect(useBotDialog.getState().target?.focus).toBe('others')
     act(() => useBotDialog.getState().close())
   })
