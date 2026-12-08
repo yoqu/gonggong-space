@@ -453,5 +453,8 @@ export default {
   换角色: 'Role',
   '尚未绑定电脑（创建后待绑定）': 'No computer bound yet (will stay pending)',
   'Bot 设置导航': 'Bot settings navigation',
+  '已就绪 {n}': 'Ready {n}',
+  '待处理 {n}': 'Needs you {n}',
+  '加载中…': 'Loading…',
   点一下互动: 'Click to interact',
 } satisfies Record<string, string>

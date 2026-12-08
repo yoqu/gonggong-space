@@ -707,6 +707,9 @@ describe('Workspace Concept Consolidation · Bot Details 已装配能力', () =>
     )
 
     const panel = await screen.findByRole('region', { name: '已装配能力' })
+    expect(await within(panel).findByText('已就绪 1')).toBeTruthy()
+    expect(within(panel).getByText('待处理 2')).toBeTruthy()
+    fireEvent.click(within(panel).getByRole('button', { name: /已装配能力/ }))
     expect(await within(panel).findByText('已就绪 · 现在就能用（1）')).toBeTruthy()
     expect(within(panel).getByText('待处理 / 暂不可用（2）')).toBeTruthy()
     expect(within(panel).getByText('飞书')).toBeTruthy()
@@ -785,6 +788,8 @@ describe('Workspace Concept Consolidation · Bot Details 已装配能力', () =>
       </MemoryRouter>,
     )
     const panel = await screen.findByRole('region', { name: '已装配能力' })
+    expect(await within(panel).findByText('待处理 1')).toBeTruthy()
+    fireEvent.click(within(panel).getByRole('button', { name: /已装配能力/ }))
     expect(await within(panel).findByRole('button', { name: '提醒电脑主人' })).toBeTruthy()
     expect(within(panel).queryByRole('button', { name: '去授权' })).toBeNull()
   })

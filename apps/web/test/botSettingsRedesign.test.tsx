@@ -419,10 +419,70 @@ describe('BotToolsPanel & BotSkillsPanel', () => {
 })
 
 describe('BotPage & NewBotDialog', () => {
-  it('embeds unified BotDetail settings on BotPage and toggles to Activity & Usage', async () => {
+  it('embeds unified BotDetail settings on BotPage and toggles to Activity & Usage with UsageWorkspace', async () => {
+    const paths: string[] = []
     mockFetch((_method, path) => {
+      paths.push(path)
       if (path.endsWith('/feishu')) return { app: null }
       if (path.endsWith('/providers')) return EMPTY_PROVIDERS
+      if (path.startsWith('/api/usage/facets')) {
+        return {
+          agentKinds: [],
+          models: [],
+          providers: [],
+          bots: [{ value: 'b1', label: '架构助手' }],
+          users: [],
+          groups: [],
+          capabilities: {
+            hasInputOutput: false,
+            hasCost: false,
+            hasCache: false,
+            hasProvider: false,
+            hasModels: false,
+            hasTools: false,
+            hasPlugins: false,
+            retentionDays: 30,
+          },
+        }
+      }
+      if (path.startsWith('/api/usage/overview')) {
+        return {
+          kpi: {
+            totalRuns: 0,
+            completedRuns: 0,
+            failedRuns: 0,
+            cancelledRuns: 0,
+            liveRuns: 0,
+            totalTokens: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            totalCostUsd: 0,
+            costReportedRuns: 0,
+            avgDurationMs: 0,
+            p95DurationMs: 0,
+            activeUsers: 0,
+            activeBots: 0,
+            activeGroups: 0,
+            deltas: {},
+          },
+          capabilities: {
+            hasInputOutput: false,
+            hasCost: false,
+            hasCache: false,
+            hasProvider: false,
+            hasModels: false,
+            hasTools: false,
+            hasPlugins: false,
+            retentionDays: 30,
+          },
+          pricing: null,
+        }
+      }
+      if (path.startsWith('/api/usage/timeseries')) return { buckets: [], series: [] }
+      if (path.startsWith('/api/usage/breakdown')) return { rows: [], total: 0 }
+      if (path.startsWith('/api/usage/heatmap')) return { cells: [], max: 0 }
       return []
     })
 
@@ -435,6 +495,10 @@ describe('BotPage & NewBotDialog', () => {
     expect(screen.getByText('灵魂与记忆')).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: '动态与用量' }))
     expect(await screen.findByText('正在工作')).toBeTruthy()
+    expect(await screen.findByTestId('usage-workspace')).toBeTruthy()
+    await waitFor(() => {
+      expect(paths.some((p) => p.startsWith('/api/usage/overview') && p.includes('botId=b1'))).toBe(true)
+    })
   })
 
   it('uses BotEngineTrigger in NewBotDialog and collapses single machine to summary row', async () => {

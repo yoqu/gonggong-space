@@ -1,18 +1,17 @@
-import type { BotDto, BotPlaceDto, UsageDayDto, UsageRowDto, UserBriefDto, UserDto } from '@gonggong/protocol'
+import type { BotDto, BotPlaceDto, UserBriefDto, UserDto } from '@gonggong/protocol'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
-import { fmtTokens } from '../../lib/format'
 import { realtime } from '../../lib/realtime'
-import { ago, browserTimeZone } from '../../lib/time'
+import { ago } from '../../lib/time'
 import { useGet } from '../../lib/useGet'
 import { ChatHeader, SegmentedControl, Tag } from '../../ui'
 import { RUN_STATUS } from '../chat/TimelineItems'
 import { figureOfFace } from '../home/stage/looks'
 import { stepText } from '../runs/mcp'
-import { Trend, UsageBars, WINDOW } from '../usage/UsagePage'
+import { UsageWorkspace } from '../usage/UsageWorkspace'
 import { BotAvatar, botMood, botRole, faceOf, roleOf } from './avatars'
 import { BotCapabilitiesPanel } from './BotCapabilitiesPanel'
 import { BotDetail, type BotTab, BotWarning } from './BotSettings'
@@ -148,43 +147,6 @@ function Places({ places }: { places: BotPlaceDto[] }) {
   )
 }
 
-function Usage({ botId, groupCount, mine }: { botId: string; groupCount: number; mine: boolean }) {
-  const q = `days=${WINDOW}&botId=${botId}`
-  const byUser = useGet<UsageRowDto[]>(`/usage?by=user&${q}`).data
-  const byGroup = useGet<UsageRowDto[]>(mine ? null : `/usage?by=group&${q}`).data
-  const daily = useGet<UsageDayDto[]>(`/usage/daily?${q}&tz=${encodeURIComponent(browserTimeZone)}`).data
-  const sum = (k: 'runs' | 'totalTokens' | 'unreported') => (byUser ?? []).reduce((n, r) => n + r[k], 0)
-  const tiles = [
-    { label: t('Token 合计'), value: byUser ? fmtTokens(sum('totalTokens')) : '--' },
-    { label: t('运行轮次'), value: byUser ? String(sum('runs')) : '--' },
-    { label: t('未上报轮次'), value: byUser ? String(sum('unreported')) : '--' },
-    ...(mine ? [] : [{ label: t('所在群'), value: String(groupCount) }]),
-  ]
-  return (
-    <>
-      <div className="usage-stats">
-        {tiles.map((tile) => (
-          <div key={tile.label} className="usage-stat">
-            <span className="usage-stat__label">{tile.label}</span>
-            <span className="usage-stat__value">{tile.value}</span>
-          </div>
-        ))}
-      </div>
-      {daily && sum('runs') ? <Trend daily={daily} /> : null}
-      {!mine && byUser?.length ? (
-        <div className="bot-page__pair">
-          <Card title={t('谁用了')}>
-            <UsageBars rows={byUser} />
-          </Card>
-          <Card title={t('按群')}>
-            <UsageBars rows={byGroup ?? []} />
-          </Card>
-        </div>
-      ) : null}
-    </>
-  )
-}
-
 type BotPageMode = 'settings' | 'activity'
 
 /**
@@ -300,10 +262,7 @@ export function BotPage({
                 ) : null}
               </>
             ) : null}
-            <h2 className="bot-page__heading">
-              {canView ? t('近 {n} 天用量', { n: WINDOW }) : t('我的近 {n} 天用量', { n: WINDOW })}
-            </h2>
-            <Usage botId={bot.id} groupCount={bot.groupCount} mine={!canView} />
+            <UsageWorkspace key={bot.id} base="/usage" botId={bot.id} showTeamFilter={false} />
           </div>
         )}
       </div>

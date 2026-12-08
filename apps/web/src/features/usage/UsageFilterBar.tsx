@@ -79,6 +79,7 @@ export interface UsageFilterBarProps {
   refreshing: boolean
   onExport: (format: UsageExportFormat) => void
   showTeamFilter?: boolean
+  showBotFilter?: boolean
 }
 
 function isoToday(): string {
@@ -113,6 +114,7 @@ export function UsageFilterBar({
   refreshing,
   onExport,
   showTeamFilter = true,
+  showBotFilter = true,
 }: UsageFilterBarProps) {
   const [searchDraft, setSearchDraft] = useState(filters.q)
   const [customOpen, setCustomOpen] = useState(false)
@@ -156,10 +158,10 @@ export function UsageFilterBar({
   const showAgents = (facets?.agentKinds.length ?? 0) > 1 || !!filters.agentKind
   const showModels = (facets?.models.length ?? 0) > 1 || !!filters.model
   const showProviders = (facets?.providers.length ?? 0) > 1 || !!filters.provider
-  const showBots = (facets?.bots.length ?? 0) > 1 || !!filters.botId
+  const showBots = showBotFilter && ((facets?.bots.length ?? 0) > 1 || !!filters.botId)
   const showUsers = (facets?.users.length ?? 0) > 1 || !!filters.userId
   const showGroups = (facets?.groups.length ?? 0) > 1 || !!filters.groupId
-  const hasSecondary = hasActiveSecondaryFilters(filters)
+  const hasSecondary = hasActiveSecondaryFilters(filters, { ignoreBotId: !showBotFilter })
   const partialCost = kpi ? kpi.costReportedRuns < kpi.totalRuns : false
 
   return (

@@ -57,12 +57,18 @@ const WORKSPACE_TABS: { value: UsageWorkspaceTab; label: string }[] = [
 export function UsageWorkspace({
   base = '/admin/usage',
   showTeamFilter = true,
+  botId,
 }: {
   base?: string
   showTeamFilter?: boolean
+  /** Lock analytics to a single bot (e.g. embedded on BotPage). */
+  botId?: string
 }) {
   const [tab, setTab] = useState<UsageWorkspaceTab>('overview')
-  const [filters, setFilters] = useState<UsageFilterState>(DEFAULT_USAGE_FILTERS)
+  const [filters, setFilters] = useState<UsageFilterState>(() => ({
+    ...DEFAULT_USAGE_FILTERS,
+    botId: botId ?? '',
+  }))
   const [currency, setCurrency] = useState<UsageCurrency>(() => readStoredCurrency())
   const [syncedPricing, setSyncedPricing] = useState<UsagePricingStatusDto | null>(null)
   const [syncingPricing, setSyncingPricing] = useState(false)
@@ -103,10 +109,18 @@ export function UsageWorkspace({
   const teamsReq = useGet<AdminTeamDto[]>(showTeamFilter ? '/admin/teams' : null)
   const teams = teamsReq.data ?? []
 
-  const updateFilters = useCallback((patch: Partial<UsageFilterState>) => {
-    setFilters((prev) => ({ ...prev, ...patch }))
-    setRunsOpt((prev) => ({ ...prev, page: 1 }))
-  }, [])
+  useEffect(() => {
+    if (botId === undefined) return
+    setFilters((prev) => (prev.botId === botId ? prev : { ...prev, botId }))
+  }, [botId])
+
+  const updateFilters = useCallback(
+    (patch: Partial<UsageFilterState>) => {
+      setFilters((prev) => ({ ...prev, ...patch, ...(botId !== undefined ? { botId } : {}) }))
+      setRunsOpt((prev) => ({ ...prev, page: 1 }))
+    },
+    [botId],
+  )
 
   const resetFilters = useCallback(() => {
     setFilters((prev) => ({
@@ -114,20 +128,22 @@ export function UsageWorkspace({
       preset: prev.preset,
       from: prev.from,
       to: prev.to,
+      botId: botId ?? '',
     }))
     setRunsOpt((prev) => ({ ...prev, page: 1, onlySlow: false, onlyError: false }))
-  }, [])
+  }, [botId])
 
   const triggerRefresh = useCallback(() => setRefreshKey((n) => n + 1), [])
   useAutoRefresh(refreshSec, triggerRefresh)
 
-  // Core shared queries — `/facets` depends only on time + team scope so dim/status/search filters don't refetch it.
+  // Core shared queries — `/facets` depends only on time + team/bot scope so dim/status/search filters don't refetch it.
   const facetsPath = usageEndpoint(base, 'facets', {
     ...DEFAULT_USAGE_FILTERS,
     preset: filters.preset,
     from: filters.from,
     to: filters.to,
     teamId: filters.teamId,
+    botId: botId ?? '',
   })
   const overviewPath = usageEndpoint(base, 'overview', filters)
   const facetsQ = useUsageQuery<UsageFacetsDto>(facetsPath, refreshKey)
@@ -319,7 +335,7 @@ export function UsageWorkspace({
     }
   }
 
-  const filtered = hasActiveSecondaryFilters(filters)
+  const filtered = hasActiveSecondaryFilters(filters, { ignoreBotId: !!botId })
   const runsFiltered = filtered || runsOpt.onlySlow || runsOpt.onlyError
 
   const initialSkeleton =
@@ -356,6 +372,7 @@ export function UsageWorkspace({
           refreshing={activeLoading}
           onExport={handleExport}
           showTeamFilter={showTeamFilter}
+          showBotFilter={!botId}
         />
 
         {activeError ? (

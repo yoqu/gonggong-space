@@ -62,13 +62,13 @@ export const EMPTY_CAPABILITIES: UsageCapabilitiesDto = {
   retentionDays: 30,
 }
 
-export function hasActiveSecondaryFilters(f: UsageFilterState): boolean {
+export function hasActiveSecondaryFilters(f: UsageFilterState, opts?: { ignoreBotId?: boolean }): boolean {
   return !!(
     f.teamId ||
     f.agentKind ||
     f.model ||
     f.provider ||
-    f.botId ||
+    (!opts?.ignoreBotId && f.botId) ||
     f.userId ||
     f.groupId ||
     f.groupKind ||

@@ -10,6 +10,7 @@ import { Link, useInRouterContext, useNavigate, useSearchParams } from 'react-ro
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
+import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { useGet } from '../../lib/useGet'
 import {
@@ -21,7 +22,6 @@ import {
   Presence,
   SegmentedControl,
   Select,
-  Skeleton,
   Tag,
   toast,
 } from '../../ui'
@@ -90,6 +90,7 @@ function BotCapabilitiesPanelInner({
   nav: (to: string) => void
 }) {
   const storeGroups = useWorkspace((s) => s.groups)
+  const [expanded, setExpanded] = useState(false)
   const [mode, setMode] = useState<'group' | 'all'>(initialGroup ? 'group' : 'all')
   const [pickedGroupId, setPickedGroupId] = useState<string | null>(initialGroup)
   const [fillTarget, setFillTarget] = useState<{ groupId: string; missing: string[] } | null>(null)
@@ -254,149 +255,196 @@ function BotCapabilitiesPanelInner({
 
   const ready = data?.ready ?? []
   const unavailable = data?.unavailable ?? []
+  const hasItems = ready.length > 0 || unavailable.length > 0
   const marketPath =
     mode === 'group' && activeGroup ? `/market?fromGroup=${encodeURIComponent(activeGroup.id)}` : '/market'
+  const previewNames = ready
+    .slice(0, 3)
+    .map((item) => item.title)
+    .join(' · ')
+  const extraCount = ready.length > 3 ? ready.length - 3 : 0
 
   return (
-    <section className="usage-card bot-cap" aria-label={t('已装配能力')}>
-      <div className="bot-cap__head">
-        <div className="bot-cap__titles">
-          <span className="usage-card__title">{t('已装配能力')}</span>
-          <span className="bot-cap__sub">{t('这个 Bot 在所选范围内已经装好并可调用的插件与能力')}</span>
-        </div>
-        {groups.length > 0 ? (
-          <div className="bot-cap__scope">
-            <SegmentedControl<'group' | 'all'>
-              size="small"
-              aria-label={t('查看范围')}
-              value={mode}
-              onChange={(next) => {
-                if (next === 'group' && !pickedGroupId && groups[0]) setPickedGroupId(groups[0].id)
-                setMode(next)
-              }}
-              items={[
-                { value: 'group', label: activeGroup?.name ?? groups[0]?.name ?? '' },
-                { value: 'all', label: t('全部所在群（{n}）', { n: groups.length }) },
-              ]}
-            />
-            {mode === 'group' && groups.length > 1 ? (
-              <Select
-                label={t('切换所在群')}
-                value={activeGroup?.id ?? ''}
-                onChange={(v) => setPickedGroupId(v)}
-                options={groups.map((g) => ({ value: g.id, label: g.name }))}
-              />
-            ) : null}
-          </div>
+    <section className={cx('bot-cap-bar', expanded && 'bot-cap-bar--open')} aria-label={t('已装配能力')}>
+      <div className="bot-cap-bar__head">
+        <button
+          type="button"
+          className="bot-cap-bar__toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <Icon
+            name="chevron-right"
+            size={12}
+            className={cx('bot-cap-bar__chev', expanded && 'bot-cap-bar__chev--open')}
+          />
+          <span className="bot-cap-bar__title">{t('已装配能力')}</span>
+          {error ? (
+            <Tag tone="red">{t('加载失败')}</Tag>
+          ) : !data ? (
+            <span className="bot-cap-bar__muted">{t('加载中…')}</span>
+          ) : !hasItems ? (
+            <span className="bot-cap-bar__muted">{t('当前范围还没有启用插件')}</span>
+          ) : (
+            <span className="bot-cap-bar__summary">
+              {ready.length > 0 ? <Tag tone="green">{t('已就绪 {n}', { n: ready.length })}</Tag> : null}
+              {unavailable.length > 0 ? (
+                <Tag tone="orange">{t('待处理 {n}', { n: unavailable.length })}</Tag>
+              ) : null}
+              {!expanded && previewNames ? (
+                <span className="bot-cap-bar__names">
+                  {previewNames}
+                  {extraCount > 0 ? ` +${extraCount}` : ''}
+                </span>
+              ) : null}
+            </span>
+          )}
+        </button>
+        {!expanded && data && !hasItems ? (
+          <Link to={marketPath} className="bot-cap__link bot-cap-bar__market">
+            {t('去插件市场看看')}
+          </Link>
         ) : null}
       </div>
 
-      {error ? (
-        <Alert variant="error" description={error} retrying={loading} onRetry={reload} />
-      ) : !data ? (
-        <Skeleton />
-      ) : !ready.length && !unavailable.length ? (
-        <div className="bot-cap__empty ui-panel-swap">
-          <span className="bot-page__muted">{t('当前范围还没有启用插件')}</span>
-          <Link to={marketPath} className="bot-cap__link">
-            {t('去插件市场看看')}
-          </Link>
-        </div>
-      ) : (
-        <div className="bot-cap__sections ui-panel-swap">
-          {ready.length ? (
-            <div className="bot-cap__sec">
-              <div className="bot-cap__sec-head">
-                <span className="bot-cap__sec-title">
-                  {t('已就绪 · 现在就能用（{n}）', { n: ready.length })}
-                </span>
-              </div>
-              <div className="bot-cap__grid">
-                {ready.map((item) => {
-                  const target = targetGroupOf(item)
-                  return (
-                    <article key={item.pluginId} className="bot-cap-card">
-                      <div className="bot-cap-card__head">
-                        <CapIcon item={item} />
-                        <div className="bot-cap-card__meta">
-                          <span className="bot-cap-card__title">{item.title}</span>
-                          <span className="bot-cap-card__source">
-                            {[
-                              item.sourceLabel,
-                              mode === 'all' && item.groups.length
-                                ? item.groups.map((g) => g.name).join(t('、'))
-                                : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        </div>
-                        <Tag tone="green">{item.statusLabel || t('已就绪')}</Tag>
-                      </div>
-                      {item.description ? <p className="bot-cap-card__desc">{item.description}</p> : null}
-                      {item.chatCommand || target ? (
-                        <div className="bot-cap-card__foot">
-                          {item.chatCommand ? (
-                            <span className="bot-cap-card__cmd">
-                              {item.chatCommand.startsWith('/') ? item.chatCommand : `/${item.chatCommand}`}
-                            </span>
-                          ) : (
-                            <span />
-                          )}
-                          {target ? (
-                            <Link to={`/g/${target.id}`} className="bot-cap__link">
-                              {t('去群里试试')}
-                            </Link>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </article>
-                  )
-                })}
-              </div>
+      {expanded ? (
+        <div className="bot-cap-bar__body ui-panel-swap">
+          {groups.length > 0 ? (
+            <div className="bot-cap__scope">
+              <SegmentedControl<'group' | 'all'>
+                size="small"
+                aria-label={t('查看范围')}
+                value={mode}
+                onChange={(next) => {
+                  if (next === 'group' && !pickedGroupId && groups[0]) setPickedGroupId(groups[0].id)
+                  setMode(next)
+                }}
+                items={[
+                  { value: 'group', label: activeGroup?.name ?? groups[0]?.name ?? '' },
+                  { value: 'all', label: t('全部所在群（{n}）', { n: groups.length }) },
+                ]}
+              />
+              {mode === 'group' && groups.length > 1 ? (
+                <Select
+                  label={t('切换所在群')}
+                  value={activeGroup?.id ?? ''}
+                  onChange={(v) => setPickedGroupId(v)}
+                  options={groups.map((g) => ({ value: g.id, label: g.name }))}
+                />
+              ) : null}
             </div>
           ) : null}
 
-          {unavailable.length ? (
-            <div className="bot-cap__sec">
-              <div className="bot-cap__sec-head">
-                <span className="bot-cap__sec-title">
-                  {t('待处理 / 暂不可用（{n}）', { n: unavailable.length })}
-                </span>
-              </div>
-              <GroupBox>
-                {unavailable.map((item) => (
-                  <div key={itemKeyOf(item)} className="bot-cap-row">
-                    <CapIcon item={item} />
-                    <div className="bot-cap-row__main">
-                      <div className="bot-cap-row__title">
-                        <span className="bot-cap-card__title">{item.title}</span>
-                        <Tag tone={item.action === 'none' ? 'gray' : 'orange'}>
-                          {item.reasonLabel || item.statusLabel || t('待处理')}
-                        </Tag>
-                        {item.sourceLabel || (mode === 'all' && item.groups.length) ? (
-                          <span className="bot-cap-card__source">
-                            {[
-                              item.sourceLabel,
-                              mode === 'all' && item.groups.length
-                                ? item.groups.map((g) => g.name).join(t('、'))
-                                : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        ) : null}
-                      </div>
-                      {item.reason ? <span className="bot-cap-row__reason">{item.reason}</span> : null}
-                    </div>
-                    <div className="bot-cap-row__action">{renderAction(item)}</div>
-                  </div>
-                ))}
-              </GroupBox>
+          {error ? (
+            <Alert variant="error" description={error} retrying={loading} onRetry={reload} />
+          ) : !data ? (
+            <span className="bot-cap-bar__muted">{t('加载中…')}</span>
+          ) : !hasItems ? (
+            <div className="bot-cap__empty">
+              <span className="bot-page__muted">{t('当前范围还没有启用插件')}</span>
+              <Link to={marketPath} className="bot-cap__link">
+                {t('去插件市场看看')}
+              </Link>
             </div>
-          ) : null}
+          ) : (
+            <div className="bot-cap__sections">
+              {ready.length ? (
+                <div className="bot-cap__sec">
+                  <div className="bot-cap__sec-head">
+                    <span className="bot-cap__sec-title">
+                      {t('已就绪 · 现在就能用（{n}）', { n: ready.length })}
+                    </span>
+                  </div>
+                  <div className="bot-cap__grid">
+                    {ready.map((item) => {
+                      const target = targetGroupOf(item)
+                      return (
+                        <article key={item.pluginId} className="bot-cap-card">
+                          <div className="bot-cap-card__head">
+                            <CapIcon item={item} />
+                            <div className="bot-cap-card__meta">
+                              <span className="bot-cap-card__title">{item.title}</span>
+                              <span className="bot-cap-card__source">
+                                {[
+                                  item.sourceLabel,
+                                  mode === 'all' && item.groups.length
+                                    ? item.groups.map((g) => g.name).join(t('、'))
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            </div>
+                            <Tag tone="green">{item.statusLabel || t('已就绪')}</Tag>
+                          </div>
+                          {item.description ? <p className="bot-cap-card__desc">{item.description}</p> : null}
+                          {item.chatCommand || target ? (
+                            <div className="bot-cap-card__foot">
+                              {item.chatCommand ? (
+                                <span className="bot-cap-card__cmd">
+                                  {item.chatCommand.startsWith('/')
+                                    ? item.chatCommand
+                                    : `/${item.chatCommand}`}
+                                </span>
+                              ) : (
+                                <span />
+                              )}
+                              {target ? (
+                                <Link to={`/g/${target.id}`} className="bot-cap__link">
+                                  {t('去群里试试')}
+                                </Link>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </article>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {unavailable.length ? (
+                <div className="bot-cap__sec">
+                  <div className="bot-cap__sec-head">
+                    <span className="bot-cap__sec-title">
+                      {t('待处理 / 暂不可用（{n}）', { n: unavailable.length })}
+                    </span>
+                  </div>
+                  <GroupBox>
+                    {unavailable.map((item) => (
+                      <div key={itemKeyOf(item)} className="bot-cap-row">
+                        <CapIcon item={item} />
+                        <div className="bot-cap-row__main">
+                          <div className="bot-cap-row__title">
+                            <span className="bot-cap-card__title">{item.title}</span>
+                            <Tag tone={item.action === 'none' ? 'gray' : 'orange'}>
+                              {item.reasonLabel || item.statusLabel || t('待处理')}
+                            </Tag>
+                            {item.sourceLabel || (mode === 'all' && item.groups.length) ? (
+                              <span className="bot-cap-card__source">
+                                {[
+                                  item.sourceLabel,
+                                  mode === 'all' && item.groups.length
+                                    ? item.groups.map((g) => g.name).join(t('、'))
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            ) : null}
+                          </div>
+                          {item.reason ? <span className="bot-cap-row__reason">{item.reason}</span> : null}
+                        </div>
+                        <div className="bot-cap-row__action">{renderAction(item)}</div>
+                      </div>
+                    ))}
+                  </GroupBox>
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
-      )}
+      ) : null}
 
       <Presence>
         {fillTarget && fillNeeds ? (

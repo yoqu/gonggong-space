@@ -503,7 +503,86 @@ a.bot-page__group:hover {
   margin-top: var(--space-8);
 }
 
-/* Bot details: 已装配能力 */
+/* Bot details: 已装配能力 (compact collapsible summary strip) */
+.bot-cap-bar {
+  width: 100%;
+  max-width: 1040px;
+  border-radius: var(--radius-field);
+  background: var(--group-bg);
+  box-shadow: var(--shadow-outline);
+  overflow: hidden;
+}
+.bot-cap-bar__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.bot-cap-bar__toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  min-height: 38px;
+  padding: var(--space-6) var(--space-12);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--label);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--fade-fast);
+}
+.bot-cap-bar__toggle:hover {
+  background: var(--selection-fill);
+}
+.bot-cap-bar__toggle:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+.bot-cap-bar__chev {
+  flex: none;
+  color: var(--label-secondary);
+  transition: transform var(--fade-fast);
+}
+.bot-cap-bar__chev--open {
+  transform: rotate(90deg);
+}
+.bot-cap-bar__title {
+  flex: none;
+  font-size: var(--text-callout-size);
+  font-weight: 600;
+  color: var(--label);
+}
+.bot-cap-bar__summary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+.bot-cap-bar__names {
+  overflow: hidden;
+  font-size: var(--text-subheadline-size);
+  color: var(--label-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bot-cap-bar__muted {
+  font-size: var(--text-subheadline-size);
+  color: var(--label-secondary);
+}
+.bot-cap-bar__market {
+  flex: none;
+  padding-right: var(--space-12);
+}
+.bot-cap-bar__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border-top: 1px solid var(--separator);
+}
 .bot-cap {
   display: flex;
   flex-direction: column;
