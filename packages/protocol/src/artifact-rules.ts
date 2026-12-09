@@ -85,12 +85,7 @@ export function formatRules(title: string | null, rules: readonly PageRule[]) {
   return `${title ? `# ${title}\n\n` : ''}${items.join('\n')}\n`
 }
 
-/**
- * One rule rewritten where it stands (its number as written), the rest of the file untouched: editing a rule on its
- * own must not reformat what an agent or a member wrote around it. Blank lines would end the item, so they go.
- */
-export function replaceRule(md: string, index: number, rule: PageRule) {
-  const lines = md.split('\n')
+function ruleSpans(lines: string[]) {
   const spans: { start: number; end: number }[] = []
   let open = false
   let titled = false
@@ -105,6 +100,16 @@ export function replaceRule(md: string, index: number, rule: PageRule) {
     } else if (open && /^\s+\S/.test(line)) (spans.at(-1) as { end: number }).end = i
     else if (line.trim()) open = false
   }
+  return spans
+}
+
+/**
+ * One rule rewritten where it stands (its number as written), the rest of the file untouched: editing a rule on its
+ * own must not reformat what an agent or a member wrote around it. Blank lines would end the item, so they go.
+ */
+export function replaceRule(md: string, index: number, rule: PageRule) {
+  const lines = md.split('\n')
+  const spans = ruleSpans(lines)
   const span = spans[index]
   if (!span) return md
   const num = /^\d+[.)]/.exec(lines[span.start] ?? '')?.[0] ?? `${index + 1}.`
@@ -114,6 +119,29 @@ export function replaceRule(md: string, index: number, rule: PageRule) {
     .filter(Boolean)
     .join('\n')
   lines.splice(span.start, span.end - span.start + 1, formatRule({ ...rule, text }, num))
+  return lines.join('\n')
+}
+
+/**
+ * Removes one rule and renumbers the remaining rules from 1 in order, keeping their delimiters, formatting and any
+ * surrounding notes untouched. Returns `''` when no rules or notes remain so an empty rule file can be deleted.
+ */
+export function deleteRule(md: string, index: number) {
+  const lines = md.split('\n')
+  const spans = ruleSpans(lines)
+  const span = spans[index]
+  if (!span) return md
+  const removed = span.end - span.start + 1
+  lines.splice(span.start, removed)
+  const remaining = spans.filter((_, i) => i !== index)
+  if (!remaining.length) {
+    const rest = lines.filter((l) => l.trim() && !/^#\s+(.+)$/.test(l.replace(/\r$/, '')))
+    if (!rest.length) return ''
+  }
+  for (const [n, s] of remaining.entries()) {
+    const at = s.start > span.start ? s.start - removed : s.start
+    lines[at] = (lines[at] ?? '').replace(/^\d+([.)])/, `${n + 1}$1`)
+  }
   return lines.join('\n')
 }
 

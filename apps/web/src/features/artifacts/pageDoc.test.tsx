@@ -282,3 +282,49 @@ it('keeps PageDocEditor open during image file picking and inserts the uploaded 
     ),
   )
 })
+
+it('deletes a single rule from inline editing and renumbers the remaining rules in order', async () => {
+  const md = '# 首页\n\n1. **第一项** `#a`：规则一\n2. **第二项** `#b`：规则二\n3. 整页规则三\n'
+  const saveMd = vi.fn(async () => true)
+  function ThreeRules() {
+    const [editing, edit] = useState<number | null>(null)
+    const rules = {
+      page: {
+        md,
+        rules: [
+          { label: '第一项', anchor: 'a', pending: false, text: '规则一' },
+          { label: '第二项', anchor: 'b', pending: false, text: '规则二' },
+          { label: null, anchor: null, pending: false, text: '整页规则三' },
+        ],
+      },
+      selected: null,
+      select: () => {},
+      editing,
+      edit,
+      adding: null,
+      add: () => {},
+      create: async () => true,
+      cancelAdd: () => {},
+      saveMd,
+      complete: () => {},
+      ai: null,
+      gone: () => false,
+      openShared: () => {},
+    } as unknown as PageRulesProps
+    return <PageRulesSection rules={rules} canEdit />
+  }
+  render(<ThreeRules />)
+  fireEvent.click(screen.getByText('规则二'))
+  expect(screen.getByRole('textbox', { name: '规则说明' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '删除' }))
+
+  await waitFor(() =>
+    expect(saveMd).toHaveBeenCalledWith('# 首页\n\n1. **第一项** `#a`：规则一\n2. 整页规则三\n'),
+  )
+  expect(saveMd).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: '规则说明' })).toBeNull())
+  expect(screen.queryByText('规则二')).toBeNull()
+  expect(screen.getByTestId('art-pagedoc-rule-1').textContent).toContain('规则一')
+  expect(screen.getByTestId('art-pagedoc-rule-2').textContent).toContain('整页规则三')
+  expect(screen.queryByTestId('art-pagedoc-rule-3')).toBeNull()
+})

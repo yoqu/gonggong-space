@@ -1,4 +1,4 @@
-import { type PageRule, parseRules, replaceRule } from '@gonggong/protocol'
+import { deleteRule, type PageRule, parseRules, replaceRule } from '@gonggong/protocol'
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
@@ -120,6 +120,7 @@ export function PageRulesSection({ rules, canEdit }: { rules: PageRulesProps; ca
                 <RuleEditor
                   rule={r}
                   save={(next) => put(replaceRule(text, i, next))}
+                  remove={() => put(deleteRule(text, i))}
                   close={() => rules.edit((cur) => (cur === i ? null : cur))}
                 />
               ) : (
@@ -191,19 +192,22 @@ export function useSavedText(md: string, startEditing: boolean, save: (text: str
   return { editing, draft, setDraft, text, edit, done, put }
 }
 
-/** One rule written in place: its name, its text and 待确认; saved when the focus leaves it, Esc drops the change. */
+/** One rule written in place: its name, its text, 待确认 and 删除; saved when the focus leaves it, Esc drops the change. */
 function RuleEditor({
   rule,
   save,
+  remove,
   close,
 }: {
   rule: PageRule
   save: (rule: PageRule) => Promise<boolean>
+  remove: () => Promise<boolean>
   close: () => void
 }) {
   const [label, setLabel] = useState(rule.label ?? '')
   const [text, setText] = useState(rule.text)
   const [pending, setPending] = useState(rule.pending)
+  const [deleting, setDeleting] = useState(false)
   const busy = useRef(false)
   const dropped = useRef(false)
   const commit = async () => {
@@ -215,6 +219,17 @@ function RuleEditor({
     const ok = await save(next)
     busy.current = false
     if (ok) close()
+  }
+  const onDelete = async () => {
+    if (busy.current) return
+    busy.current = true
+    dropped.current = true
+    setDeleting(true)
+    const ok = await remove()
+    busy.current = false
+    setDeleting(false)
+    if (ok) close()
+    else dropped.current = false
   }
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: listens for focus leaving the rule's own fields
@@ -244,7 +259,20 @@ function RuleEditor({
         />
       ) : null}
       <RuleTextEditor label={t('规则说明')} value={rule.text} autoFocus onChange={setText} />
-      <Checkbox label={t('待确认')} checked={pending} onChange={setPending} />
+      <div className="art-pagedoc__rule-foot">
+        <Checkbox label={t('待确认')} checked={pending} onChange={setPending} />
+        <Button
+          size="small"
+          variant="plain"
+          icon="trash"
+          className="art-pagedoc__rule-del"
+          loading={deleting}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void onDelete()}
+        >
+          {t('删除')}
+        </Button>
+      </div>
     </div>
   )
 }

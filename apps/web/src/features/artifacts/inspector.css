@@ -805,6 +805,15 @@ fieldset.art-el {
   flex-direction: column;
   gap: 6px;
 }
+.art-pagedoc__rule-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+.art-pagedoc__rule-del:hover {
+  color: var(--destructive, #e5484d);
+}
 .art-rich {
   border-radius: var(--radius-field);
   background: var(--content-bg);

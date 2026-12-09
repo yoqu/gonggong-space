@@ -3,6 +3,7 @@ import {
   ArtifactEditOp,
   ArtifactRuleFile,
   BridgeFromShell,
+  deleteRule,
   formatRules,
   GgArtifactManifest,
   parseRules,
@@ -67,6 +68,32 @@ describe('page rules', () => {
     expect(replaceRule('5) 原文', 0, { label: null, anchor: null, pending: true, text: '新' })).toBe(
       '5) [待确认]：新',
     )
+  })
+
+  it('deletes one rule and renumbers subsequent rules in order, keeping surrounding notes intact', () => {
+    const md = `${PAGE}\n备注：别处的说明\n`
+    const next = deleteRule(md, 1)
+    expect(next).toBe(
+      `# 退款申请 · 页面规则
+
+1. **退款原因** \`#reason\`：未选择时「提交申请」置灰
+2. **整页** [待确认]：家庭成员能否申请退款？
+3. 成功后进入「退款审核中」（见 S1、S3）
+
+备注：别处的说明
+`,
+    )
+    expect(parseRules(next).rules.map((r) => r.text)).toEqual([
+      '未选择时「提交申请」置灰',
+      '家庭成员能否申请退款？',
+      '成功后进入「退款审核中」（见 S1、S3）',
+    ])
+    // Preserves ')' delimiter and renumbers from 1.
+    expect(deleteRule('1) 一\n2) 二\n3) 三\n', 0)).toBe('1) 二\n2) 三\n')
+    // Deleting the sole rule with only a title clears the file so the empty rule file is removed.
+    expect(deleteRule('# 首页\n\n1. 唯一规则\n', 0)).toBe('')
+    // Out-of-range index leaves the file unchanged.
+    expect(deleteRule(PAGE, 99)).toBe(PAGE)
   })
 
   it('finds shared rule references', () => {
