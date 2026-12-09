@@ -699,7 +699,7 @@
   const SAFE_TAGS = new Set(['H1','H2','H3','H4','H5','H6','P','DIV','BR','HR','BLOCKQUOTE','UL','OL','LI','PRE','CODE','STRONG','B','EM','I','U','S','DEL','STRIKE','SPAN','FONT','A','IMG','TABLE','THEAD','TBODY','TR','TH','TD'])
   const rewriteMediaSrc = (src) => {
     const s = (src || '').trim()
-    const blob = /^\/?api\/artifacts\/[^/]+\/files\/_blob\/([0-9a-f]{32})$/.exec(s)
+    const blob = /^\/?api\/artifacts\/[^/]+\/(?:files\/_blob|assets)\/([0-9a-f]{32})$/.exec(s)
     if (blob) return `_blob/${blob[1]}`
     if (/^(?:https?:\/\/|data:image\/|_blob\/|assets\/|\.?\.?\/|[a-zA-Z0-9_-])/.test(s) && !/^javascript:/i.test(s)) return s
     return ''

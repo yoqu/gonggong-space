@@ -31,7 +31,9 @@ export function PageDocEditor({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const file = useRef<HTMLInputElement>(null)
-  const localImages = useRef(new Map<string, string>())
+  const savedRange = useRef<Range | null>(null)
+  const pickingImage = useRef(false)
+  const busyRef = useRef(false)
   const [on, setOn] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: fill the editing surface once; afterwards the DOM is the source
@@ -51,23 +53,36 @@ export function PageDocEditor({
   useEffect(() => {
     const look = () => {
       const el = box.current
-      if (!el?.contains(document.activeElement) && document.activeElement !== el) return
+      if (!el || (!el.contains(document.activeElement) && document.activeElement !== el)) return
+      const sel = window.getSelection()
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0)
+        if (el.contains(range.commonAncestorContainer)) savedRange.current = range.cloneRange()
+      }
       setOn(Object.fromEntries(STYLES.map((s) => [s.cmd, document.queryCommandState?.(s.cmd) ?? false])))
     }
     document.addEventListener('selectionchange', look)
     return () => document.removeEventListener('selectionchange', look)
   }, [])
-  useEffect(
-    () => () => {
-      for (const url of localImages.current.keys()) URL.revokeObjectURL(url)
-    },
-    [],
-  )
+  const restoreSelection = () => {
+    const el = box.current
+    if (!el) return
+    el.focus()
+    const sel = window.getSelection()
+    if (!sel) return
+    sel.removeAllRanges()
+    if (savedRange.current && el.contains(savedRange.current.commonAncestorContainer)) {
+      sel.addRange(savedRange.current)
+      return
+    }
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    range.collapse(false)
+    sel.addRange(range)
+  }
   const sync = () => {
     if (!box.current) return
-    let html = box.current.innerHTML
-    for (const [local, remote] of localImages.current) html = html.split(local).join(remote)
-    onChange(html)
+    onChange(normalizeRichHtml(box.current.innerHTML))
   }
   const run = (cmd: string, arg?: string) => {
     document.execCommand('styleWithCSS', false, 'false')
@@ -76,28 +91,50 @@ export function PageDocEditor({
     setOn((cur) => ({ ...cur, [cmd]: document.queryCommandState?.(cmd) ?? false }))
   }
   const hold = (e: MouseEvent) => e.preventDefault()
+  const openFilePicker = () => {
+    // Opening the native OS file picker blurs the window; hold the editor open until the dialog returns.
+    pickingImage.current = true
+    const release = () => {
+      window.setTimeout(() => {
+        if (!busyRef.current) pickingImage.current = false
+      }, 300)
+    }
+    window.addEventListener('focus', release, { once: true })
+    file.current?.click()
+  }
   const insertImage = async (picked: File) => {
-    if (!onUploadImage) return
+    if (!onUploadImage) {
+      pickingImage.current = false
+      return
+    }
+    busyRef.current = true
     setBusy(true)
     try {
       const src = await onUploadImage(picked)
-      box.current?.focus()
-      const local = URL.createObjectURL(picked)
-      localImages.current.set(local, src)
+      restoreSelection()
       document.execCommand(
         'insertHTML',
         false,
-        `<img src="${escapeAttr(local)}" alt="${escapeAttr(picked.name)}">`,
+        `<img src="${escapeAttr(src)}" alt="${escapeAttr(picked.name)}">`,
       )
       sync()
     } catch (e) {
       toastError(e)
     } finally {
+      busyRef.current = false
+      pickingImage.current = false
       setBusy(false)
     }
   }
   return (
-    <div className="art-rich art-pagedoc__editor">
+    // biome-ignore lint/a11y/noStaticElementInteractions: listens for focus leaving the editor and its toolbar
+    <div
+      className="art-rich art-pagedoc__editor"
+      onBlur={(e) => {
+        if (pickingImage.current || busyRef.current) return
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onBlur?.()
+      }}
+    >
       <div className="art-rich__bar" role="toolbar" aria-label={t('文字格式')}>
         <span className="mk-toggles">
           {STYLES.map((s) => (
@@ -119,7 +156,11 @@ export function PageDocEditor({
         <select
           aria-label={t('文字层级')}
           defaultValue="p"
-          onChange={(e) => run('formatBlock', `<${e.target.value}>`)}
+          onChange={(e) => {
+            const tag = e.target.value
+            restoreSelection()
+            run('formatBlock', `<${tag}>`)
+          }}
         >
           <option value="p">{t('正文')}</option>
           <option value="h2">{t('标题#inspector')}</option>
@@ -133,7 +174,7 @@ export function PageDocEditor({
           title={t('插入图片')}
           disabled={!onUploadImage || busy}
           onMouseDown={hold}
-          onClick={() => file.current?.click()}
+          onClick={openFilePicker}
         >
           <Icon name="image" size={14} />
         </button>
@@ -146,6 +187,7 @@ export function PageDocEditor({
             const picked = e.target.files?.[0]
             e.target.value = ''
             if (picked) void insertImage(picked)
+            else pickingImage.current = false
           }}
         />
         <button
@@ -181,9 +223,6 @@ export function PageDocEditor({
         className={cx('art-rich__text', !value && 'art-rich__text--empty')}
         data-placeholder={t('写下页面目标、内容、交互和边界')}
         onInput={sync}
-        onBlur={(e) => {
-          if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) onBlur?.()
-        }}
         onPaste={(e) => {
           e.preventDefault()
           document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
@@ -197,6 +236,25 @@ export function PageDocEditor({
       />
     </div>
   )
+}
+
+/** Converts legacy `<font color="...">` emitted by execCommand into `<span style="color:...">` so Markdown keeps it. */
+function normalizeRichHtml(html: string) {
+  if (!html.includes('<font')) return html
+  const host = document.createElement('div')
+  host.innerHTML = html
+  for (const font of [...host.querySelectorAll('font')]) {
+    const color = font.getAttribute('color')?.trim()
+    if (!color || color === 'inherit') {
+      font.replaceWith(...font.childNodes)
+      continue
+    }
+    const span = document.createElement('span')
+    span.setAttribute('style', `color:${color}`)
+    span.append(...font.childNodes)
+    font.replaceWith(span)
+  }
+  return host.innerHTML
 }
 
 function richHtml(value: string) {

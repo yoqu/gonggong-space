@@ -5,7 +5,7 @@ import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { Button, IconButton, useLeaving } from '../../ui'
 import { Markdown } from '../chat/Markdown'
-import { uploadImage } from './actions'
+import { uploadAsset } from './actions'
 import type { PageDocBox } from './geometry'
 import { PageDocEditor } from './PageDocEditor'
 import { type PageRulesProps, PageRulesSection, useSavedText } from './pageRules'
@@ -180,9 +180,8 @@ export function PageDocNode({
             onUploadImage={
               artifactId
                 ? async (file) => {
-                    const { uploadId } = await uploadImage(artifactId, file)
-                    const hash = (uploadId.split('.')[0] ?? '').slice(0, 32)
-                    return `/api/artifacts/${artifactId}/files/_blob/${hash}`
+                    const { id } = await uploadAsset(artifactId, file)
+                    return `/api/artifacts/${artifactId}/assets/${id}`
                   }
                 : undefined
             }

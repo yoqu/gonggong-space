@@ -489,4 +489,60 @@ describe('artifact details', () => {
     const got = await t.app.inject({ url: `/api/artifacts/${s.a.id}`, headers: { cookie: s.cookie } })
     expect((got.json() as ArtifactDto).favorites).toEqual(['done', 'home'])
   })
+
+  it('serves uploaded doc image assets with image mime type and promotes referenced blobs on file edits', async () => {
+    const s = await setup()
+    const up = await t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${s.a.id}/assets`,
+      headers: { cookie: s.cookie, 'content-type': 'image/png' },
+      payload: PNG,
+    })
+    expect(up.statusCode).toBe(200)
+    const { id } = up.json() as { id: string; url: string }
+    expect(id).toMatch(/^[0-9a-f]{32}$/)
+
+    // Staged asset is immediately readable as an image (not text/plain).
+    const stagedRes = await t.app.inject({
+      method: 'GET',
+      url: `/api/artifacts/${s.a.id}/assets/${id}`,
+      headers: { cookie: s.cookie },
+    })
+    expect(stagedRes.statusCode).toBe(200)
+    expect(stagedRes.headers['content-type']).toBe('image/png')
+    expect(stagedRes.rawPayload.equals(PNG)).toBe(true)
+
+    // Saving a page doc referencing the asset promotes `_blob/<id>` into the new version's files.
+    const edit = await t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${s.a.id}/edits`,
+      headers: { cookie: s.cookie },
+      payload: {
+        baseVersionId: s.v1.versionId,
+        ops: [
+          {
+            kind: 'file',
+            path: 'docs/home.md',
+            content: `<p>插图：<img src="/api/artifacts/${s.a.id}/assets/${id}" alt="demo"></p>`,
+          },
+        ],
+      },
+    })
+    expect(edit.statusCode).toBe(200)
+    const detail = edit.json() as ArtifactDto
+    const [v2] = await t.db
+      .select()
+      .from(artifactVersions)
+      .where(eq(artifactVersions.id, detail.headVersionId!))
+    expect(v2?.files.some((f) => f.path === `_blob/${id}`)).toBe(true)
+
+    // Still readable via GET /api/artifacts/:id/assets/:assetId from the committed version.
+    const committedRes = await t.app.inject({
+      method: 'GET',
+      url: `/api/artifacts/${s.a.id}/assets/${id}`,
+      headers: { cookie: s.cookie },
+    })
+    expect(committedRes.statusCode).toBe(200)
+    expect(committedRes.headers['content-type']).toBe('image/png')
+  })
 })

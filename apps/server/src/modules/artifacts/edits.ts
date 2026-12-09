@@ -27,7 +27,10 @@ import { addHotspot, type ElementEdit, editHtml, editToken } from './html.js'
 import { readableImage } from './images.js'
 import { designSystemFiles } from './kit.js'
 import { parseManifest } from './lint.js'
+import { readStagedBlob } from './publish.js'
 import { type Artifact, requireVersion, submitVersion } from './service.js'
+
+const DOC_ASSET_REF_RE = /(?:\/api\/artifacts\/[^/]+\/assets\/|\/_blob\/)([0-9a-f]{32})/g
 
 const TOKENS = 'tokens.css'
 /** `<sha256>.<ext>`: the upload's blob in the group's artifact store; an image's name under `assets/`. */
@@ -220,6 +223,15 @@ export async function applyEdits(ctx: Ctx, a: Artifact, userId: string, req: Art
         } else {
           changed.set(op.path, Buffer.from(op.content))
           removed.delete(op.path)
+          if (op.path.startsWith('docs/') || op.path.startsWith('rules/')) {
+            for (const m of op.content.matchAll(DOC_ASSET_REF_RE)) {
+              const id32 = m[1]
+              if (!id32 || files.has(`_blob/${id32}`)) continue
+              const staged = await readStagedBlob(a.groupId, a.id, id32)
+              if (staged && (await artifactBlobs.size(a.groupId, staged.hash)) === staged.size)
+                files.set(`_blob/${id32}`, { path: `_blob/${id32}`, hash: staged.hash, size: staged.size })
+            }
+          }
         }
         break
       case 'design-system': {

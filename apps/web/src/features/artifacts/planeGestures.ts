@@ -9,6 +9,21 @@ import {
 import { onPinch, pinchView, wheelZoomFactor } from './canvasZoom'
 import { type View, zoomAt } from './geometry'
 
+/** Whether `target` sits inside an overflowed scrollable element of a page document card (lets native wheel scroll work). */
+function scrollableInPageDoc(target: EventTarget | null, stopAt: HTMLElement) {
+  let el = target instanceof HTMLElement ? target : null
+  if (!el?.closest('.art-pagedoc')) return false
+  while (el && el !== stopAt) {
+    const st = getComputedStyle(el)
+    const ovY = st.overflowY === 'auto' || st.overflowY === 'scroll'
+    const ovX = st.overflowX === 'auto' || st.overflowX === 'scroll'
+    if ((ovY && el.scrollHeight > el.clientHeight + 1) || (ovX && el.scrollWidth > el.clientWidth + 1))
+      return true
+    el = el.parentElement
+  }
+  return false
+}
+
 /**
  * Wheel, trackpad and touch gestures on the canvas plane: they pan and zoom the view (and mark it as moved by the
  * member). Returns the capture-phase pointer handlers that turn two fingers into a pinch; `onPinchStart` lets go of
@@ -33,6 +48,7 @@ export function usePlaneGestures(
     const el = plane.current
     if (!el) return
     const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey && scrollableInPageDoc(e.target, el)) return
       e.preventDefault()
       const box = el.getBoundingClientRect()
       auto.current = false

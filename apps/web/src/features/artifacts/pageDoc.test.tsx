@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useRef, useState } from 'react'
 import { expect, it, vi } from 'vitest'
+import { PageDocEditor } from './PageDocEditor'
 import { PageDocNode } from './pageDoc'
 import { type PageRulesProps, PageRulesSection } from './pageRules'
+import { usePlaneGestures } from './planeGestures'
 
 const doc = (onSave: (md: string) => Promise<boolean>) => (
   <PageDocNode
@@ -171,4 +173,112 @@ it('gives rule and page-doc editing scroll areas a wider, clearly visible vertic
   expect(css).toContain('::-webkit-scrollbar-track')
   expect(css).toContain('::-webkit-scrollbar-thumb')
   expect(css).toContain('@supports not selector(::-webkit-scrollbar)')
+})
+
+it('lets mouse wheel scroll overflowed page-doc areas instead of panning the canvas', () => {
+  const views: { x: number; y: number; z: number }[] = []
+  function Harness() {
+    const plane = useRef<HTMLDivElement>(null)
+    const auto = useRef(true)
+    const [view, setView] = useState({ x: 0, y: 0, z: 1 })
+    views.push(view)
+    usePlaneGestures(plane, setView, auto, () => {})
+    return (
+      <div ref={plane} data-testid="plane">
+        <div className="art-pagedoc">
+          <div className="art-pagedoc__body" data-testid="doc-body" style={{ overflowY: 'auto' }}>
+            <div className="art-rich__text" data-testid="rich-text" style={{ overflowY: 'auto' }}>
+              长文档
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+  render(<Harness />)
+  const plane = screen.getByTestId('plane')
+  const rich = screen.getByTestId('rich-text')
+  Object.defineProperty(rich, 'scrollHeight', { value: 600, configurable: true })
+  Object.defineProperty(rich, 'clientHeight', { value: 200, configurable: true })
+
+  // Scrolling inside an overflowed page-doc editor must NOT preventDefault or pan the canvas.
+  const inside = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })
+  rich.dispatchEvent(inside)
+  expect(inside.defaultPrevented).toBe(false)
+  expect(views.at(-1)).toEqual({ x: 0, y: 0, z: 1 })
+
+  // Ctrl+wheel still zooms the canvas even over the page doc.
+  const zoom = new WheelEvent('wheel', { deltaY: -60, ctrlKey: true, bubbles: true, cancelable: true })
+  act(() => {
+    rich.dispatchEvent(zoom)
+  })
+  expect(zoom.defaultPrevented).toBe(true)
+  expect(views.at(-1)?.z).toBeGreaterThan(1)
+
+  // Scrolling outside the page doc still pans the canvas.
+  const outside = new WheelEvent('wheel', { deltaY: 80, bubbles: true, cancelable: true })
+  act(() => {
+    plane.dispatchEvent(outside)
+  })
+  expect(outside.defaultPrevented).toBe(true)
+  expect(views.at(-1)?.y).toBe(-80)
+})
+
+it('preserves rich colors and underline after saving page docs', async () => {
+  const onSave = vi.fn(async () => true)
+  render(doc(onSave))
+  fireEvent.click(screen.getByRole('button', { name: '编辑文档' }))
+  const box = screen.getByRole('textbox', { name: '页面文档' })
+  box.innerHTML = '<h2>区块标题</h2><p><font color="#e5484d">红色重点</font>与<u>下划线</u></p>'
+  fireEvent.input(box)
+  fireEvent.click(screen.getByRole('button', { name: '完成' }))
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith(
+      '<h2>区块标题</h2><p><span style="color:#e5484d">红色重点</span>与<u>下划线</u></p>',
+    ),
+  )
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: '页面文档' })).toBeNull())
+  const card = screen.getByTestId('art-pagedoc-home')
+  expect(card.querySelector('h2')?.textContent).toBe('区块标题')
+  expect(card.querySelector('.md')?.innerHTML).toContain('color')
+  expect((card.querySelector('span[style]') as HTMLElement | null)?.style.color).toBe('rgb(229, 72, 77)')
+  expect(card.querySelector('u')?.textContent).toBe('下划线')
+})
+
+it('keeps PageDocEditor open during image file picking and inserts the uploaded image URL', async () => {
+  const onChange = vi.fn()
+  const onBlur = vi.fn()
+  const onUploadImage = vi.fn(async () => '/api/artifacts/a1/assets/0123456789abcdef0123456789abcdef')
+  const exec = vi.fn(() => true)
+  Object.defineProperty(document, 'execCommand', { value: exec, configurable: true })
+
+  const { container } = render(
+    <PageDocEditor
+      label="页面文档"
+      value="<p>原文</p>"
+      autoFocus
+      onChange={onChange}
+      onUploadImage={onUploadImage}
+      onBlur={onBlur}
+    />,
+  )
+  const box = screen.getByRole('textbox', { name: '页面文档' })
+  const imgBtn = screen.getByRole('button', { name: '插入图片' })
+  const input = container.querySelector('input[type="file"]') as HTMLInputElement
+
+  // Opening the OS file picker blurs the editor; it must NOT fire onBlur and unmount before the file is chosen.
+  fireEvent.click(imgBtn)
+  fireEvent.blur(box, { relatedTarget: null })
+  expect(onBlur).not.toHaveBeenCalled()
+
+  const png = new File([new Uint8Array([137, 80, 78, 71])], 'demo.png', { type: 'image/png' })
+  fireEvent.change(input, { target: { files: [png] } })
+  await waitFor(() => expect(onUploadImage).toHaveBeenCalledWith(png))
+  await waitFor(() =>
+    expect(exec).toHaveBeenCalledWith(
+      'insertHTML',
+      false,
+      expect.stringContaining('/api/artifacts/a1/assets/0123456789abcdef0123456789abcdef'),
+    ),
+  )
 })

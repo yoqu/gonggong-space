@@ -113,6 +113,13 @@ export const REF_ACCEPT = Object.keys(REF_TYPES)
 export const uploadImage = (artifactId: string, file: Blob) =>
   api.post<ArtifactUploadRes>(`/artifacts/${artifactId}/uploads`, file)
 
+/** POST /api/artifacts/:id/assets: uploads an image blob for page docs, served from `/api/artifacts/:id/assets/:id`. */
+export const uploadAsset = (artifactId: string, file: Blob) =>
+  api.post<{ id: string; url: string; sizeBytes: number; contentType: string }>(
+    `/artifacts/${artifactId}/assets`,
+    file,
+  )
+
 /**
  * A file dropped or picked for the canvas as the uploads route takes it (typed by its extension), or the reason it
  * cannot go: not an image, PDF or text file, or over the size limit.

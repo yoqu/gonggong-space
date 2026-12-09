@@ -273,17 +273,20 @@ const rehypeSlugs = () => (tree: HNode) => {
   visit(tree)
 }
 
+const SAFE_COLOR_STYLE =
+  /^color:\s*(?:#[0-9a-fA-F]{3,8}|rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*[\d.]+)?\s*\)|inherit);?$/i
+
 /** GitHub's README sanitizing, plus what our own plugins add (closed fences, file refs, mentions). */
 const docSchema = {
   ...defaultSchema,
-  tagNames: [...(defaultSchema.tagNames ?? []), 'file-ref'],
+  tagNames: [...(defaultSchema.tagNames ?? []), 'file-ref', 'u'],
   attributes: {
     ...defaultSchema.attributes,
     code: [...(defaultSchema.attributes?.code ?? []), 'dataClosed'],
     span: [
       ...(defaultSchema.attributes?.span ?? []),
       ['className', 'pn-mention', 'pn-mention--bot', 'pn-mention--me'],
-      'style',
+      ['style', SAFE_COLOR_STYLE],
     ],
     'file-ref': ['path', 'from', 'to'],
   },
@@ -327,6 +330,16 @@ const unhash = (href: string) => {
 
 function docComponents(doc: MdDoc): Components {
   return {
+    span: ({ node, style, ...props }) => {
+      const raw = typeof node?.properties?.style === 'string' ? node.properties.style.trim() : ''
+      const color = SAFE_COLOR_STYLE.test(raw)
+        ? raw
+            .replace(/^color:\s*/i, '')
+            .replace(/;$/, '')
+            .trim()
+        : ''
+      return <span {...props} style={color ? { ...style, color } : style} />
+    },
     img: ({ node: _node, src, alt, ...props }) => {
       const path = typeof src === 'string' ? docPath(doc.path, src) : undefined
       if (path === null)

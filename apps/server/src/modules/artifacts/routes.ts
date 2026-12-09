@@ -73,7 +73,7 @@ import { publishRun } from '../runs/dto.js'
 import { machineRun } from '../runs/machine-run.js'
 import { currentTeam } from '../teams/service.js'
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from './annotations.js'
-import { artifactBlobs, artifactQuota } from './blobs.js'
+import { artifactBlobs, artifactQuota, readBlob } from './blobs.js'
 import { artifactChatRoot } from './chat.js'
 import { sendAgentMessage, sendCommand, sendThreads } from './commands.js'
 import { applyEdits, UPLOAD_READ_MAX, uploadFile } from './edits.js'
@@ -89,7 +89,9 @@ import {
   listHistoryVersions,
   PublishConflictError,
   publishFiles,
+  readStagedBlob,
   restoreVersionFiles,
+  sniffMediaMime,
   uploadArtifactAsset,
   versionFilesByNumber,
 } from './publish.js'
@@ -670,6 +672,33 @@ export function artifactRoutes(ctx: Ctx) {
         body?.resume?.()
       }
     })
+
+    // Image assets embedded in page docs (staged before save or promoted into `_blob/<32hex>` on save).
+    app.get<{ Params: { id: string; assetId: string }; Querystring: { version?: string } }>(
+      '/api/artifacts/:id/assets/:assetId',
+      async (req, reply) => {
+        const me = await requireUser(ctx, req)
+        const { a } = await viewArtifact(ctx, req.params.id, me.id)
+        const id32 = req.params.assetId
+        if (!/^[0-9a-f]{32}$/.test(id32)) return fail('not_found', '文件不存在')
+        const v =
+          a.headVersionId || req.query.version ? await requireVersion(ctx.db, a, req.query.version) : null
+        const fromVersion = v?.files.find((f) => f.path === `_blob/${id32}` || f.hash.startsWith(id32))
+        const staged = !fromVersion && !req.query.version ? await readStagedBlob(a.groupId, a.id, id32) : null
+        const hash = fromVersion?.hash ?? staged?.hash
+        if (!hash) return fail('not_found', '文件不存在')
+        const buf = await readBlob(a.groupId, hash)
+        const contentType = sniffMediaMime(buf)
+        if (!contentType.startsWith('image/')) return fail('not_found', '文件不存在')
+        return reply
+          .headers({
+            'content-type': contentType,
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'private, max-age=31536000, immutable',
+          })
+          .send(buf)
+      },
+    )
 
     app.post<{ Params: { id: string } }>(
       '/api/artifacts/:id/agent-send',

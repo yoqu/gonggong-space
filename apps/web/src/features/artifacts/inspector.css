@@ -655,6 +655,13 @@ fieldset.art-el {
   overflow: auto;
   padding: var(--space-12) var(--space-16);
 }
+.art-pagedoc__body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: var(--space-8) 0;
+  border-radius: var(--radius-field);
+}
 .art-pagedoc__input {
   width: 100%;
   min-height: 320px;
