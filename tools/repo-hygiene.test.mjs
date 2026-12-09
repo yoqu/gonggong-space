@@ -91,6 +91,7 @@ test('daemon integration tests live in crates/gonggong/tests/it/ unless explicit
     'git_calls.rs',
     'html_render.rs',
     'i18n.rs',
+    'nofile.rs',
     'provider_logs.rs',
     'snapshot.rs',
     'terminal.rs',

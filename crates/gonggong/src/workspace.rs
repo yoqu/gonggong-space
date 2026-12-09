@@ -572,7 +572,7 @@ async fn prepare(
         let io = |e: std::io::Error| t!("无法创建工作区 {path}: {e}", path = dir.display(), e = e);
         return Ok(tokio::fs::create_dir_all(dir).await.map_err(io)?);
     };
-    if is_clone_root(dir).await {
+    if is_clone_root(dir).await? {
         // Clones made before autocrlf was enforced get it too (spec §12 risk 1). Every turn passes here: only an
         // actual change rewrites .git/config, which the agent's own git commands may be reading or locking.
         let current = git(dir, &["config", "--local", "--get", "core.autocrlf"]).await.unwrap_or_default();
@@ -607,9 +607,36 @@ async fn init_submodules(dir: &Path, cancel: &mut watch::Receiver<bool>) -> Resu
     Ok(())
 }
 
-async fn is_clone_root(dir: &Path) -> bool {
-    let Ok(top) = git(dir, &["rev-parse", "--show-toplevel"]).await else { return false };
-    matches!((Path::new(top.trim()).canonicalize(), dir.canonicalize()), (Ok(a), Ok(b)) if a == b)
+/// `Ok(true)` if `dir` is the root of a git work tree, `Ok(false)` only when `dir` is absent or confirmed not to be a
+/// repo. Any I/O or git error fails loudly so `prepare` never wipes an existing workspace on a transient failure (e.g.
+/// `EMFILE`).
+async fn is_clone_root(dir: &Path) -> Result<bool, String> {
+    let inspect = |e: std::io::Error| t!("无法检查工作区 {path}: {e}", path = dir.display(), e = e);
+    match tokio::fs::metadata(dir).await {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(inspect(e)),
+    }
+    // Force English stderr so "not a git repository" matches regardless of locale.
+    let out = git::git_output(dir, &["rev-parse", "--show-toplevel"], &[("LC_ALL", "C")], None).await?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("not a git repository") {
+            // git also reports "not a git repository" when `.git/HEAD` cannot be opened (e.g. EMFILE or EACCES).
+            match tokio::fs::symlink_metadata(dir.join(".git")).await {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(inspect(e)),
+                Ok(_) => {}
+            }
+        }
+        let detail = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or(t!("git 执行失败")).trim();
+        return Err(t!("无法检查工作区 {path}: {e}", path = dir.display(), e = detail));
+    }
+    let top = String::from_utf8_lossy(&out.stdout);
+    let a = Path::new(top.trim()).canonicalize().map_err(&inspect)?;
+    let b = dir.canonicalize().map_err(&inspect)?;
+    Ok(a == b)
 }
 
 /// Clones next to the target and renames, so an interrupted clone never looks like a valid workspace. Tries the
@@ -621,7 +648,7 @@ async fn clone(dir: &Path, repo: &RepoSpec, cancel: &mut watch::Receiver<bool>) 
     let partial = PathBuf::from(partial);
     let io = |e: std::io::Error| t!("无法创建工作区 {path}: {e}", path = dir.display(), e = e);
     tokio::fs::create_dir_all(parent).await.map_err(io)?;
-    if dir.exists() {
+    if tokio::fs::try_exists(dir).await.map_err(io)? {
         tokio::fs::remove_dir_all(dir).await.map_err(io)?;
     }
     let target = partial.to_string_lossy();
@@ -989,366 +1016,4 @@ impl Workspaces {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn clone_at(dir: &Path, origin: &str) {
-        std::fs::create_dir_all(dir.join(".git")).unwrap();
-        std::fs::write(
-            dir.join(".git/config"),
-            format!("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = {origin}\n\tfetch = +refs/heads/*\n"),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn finds_local_clones_of_the_repo_by_origin() {
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        clone_at(&h.join("code/pay-server"), "git@git.corp:pay/pay-server.git");
-        clone_at(&h.join("Documents/work/pay"), "https://git.corp/pay/pay-server");
-        clone_at(&h.join("code/other"), "git@git.corp:pay/other.git");
-        clone_at(&h.join("code/node_modules/pay-server"), "git@git.corp:pay/pay-server.git");
-        clone_at(&h.join(".gonggong/workspaces/g/b/r"), "git@git.corp:pay/pay-server.git");
-        clone_at(&h.join("a/b/c/d/e/too-deep"), "git@git.corp:pay/pay-server.git");
-        // Not descended into: a clone nested in another work tree is that tree's business.
-        clone_at(&h.join("code/other/vendor/pay"), "git@git.corp:pay/pay-server.git");
-        // The managed workspaces are not the owner's own clones.
-        clone_at(&h.join("gonggong/workspaces/g/pay"), "git@git.corp:pay/pay-server.git");
-        let skip = h.join("gonggong/workspaces");
-        let mut found = find_clones(h, &normalize_remote("git@git.corp:pay/pay-server.git"), &skip);
-        found.sort();
-        assert_eq!(found, vec![h.join("Documents/work/pay"), h.join("code/pay-server")]);
-    }
-
-    fn pair(group: &str, kind: WorkspaceKind, repo: Option<&str>) -> Pair {
-        Pair {
-            group_id: group.into(),
-            group_name: format!("群 {group}"),
-            group_kind: "group".into(),
-            bot_id: "bw".into(),
-            bot_name: "小王的 Claude".into(),
-            kind,
-            cd_path: None,
-            repo_id: repo.map(Into::into),
-            extra_repo_ids: vec![],
-            removed: false,
-            running: false,
-        }
-    }
-
-    fn file(path: &Path, bytes: usize) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, vec![b'x'; bytes]).unwrap();
-    }
-
-    /// pay: managed + running, with an extra repo r9; data: /cd bound with its old managed clone left; old: removed; dm: repo-less, never
-    /// run; gx: a dir the server no longer knows.
-    fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Vec<Pair>) {
-        let home = tempfile::tempdir().unwrap();
-        let cd = tempfile::tempdir().unwrap();
-        let ws = home.path().join("workspaces");
-        file(&ws.join("pay/bw/r1/src/main.go"), 1000);
-        file(&ws.join("pay/bw/r1.partial/x"), 5);
-        file(&ws.join("pay/bw/r9/web/x"), 40);
-        file(&ws.join("data/bw/r2/a"), 300);
-        file(&ws.join("old/bw/r3/a"), 2000);
-        file(&ws.join("old/bw/r3/b/c"), 500);
-        file(&ws.join("gx/by/_empty/notes.md"), 7);
-        file(&cd.path().join("mine.go"), 10);
-        let mut pay = pair("pay", WorkspaceKind::Managed, Some("r1"));
-        pay.running = true;
-        pay.extra_repo_ids = vec!["r9".into()];
-        let mut data = pair("data", WorkspaceKind::Cd, Some("r2"));
-        data.cd_path = Some(cd.path().to_string_lossy().into_owned());
-        let mut old = pair("old", WorkspaceKind::Managed, None);
-        old.removed = true;
-        let mut dm = pair("dm", WorkspaceKind::Managed, None);
-        dm.group_kind = "dm".into();
-        (home, cd, vec![pay, data, old, dm])
-    }
-
-    #[test]
-    fn lists_active_pairs_and_leftover_dirs_with_sizes() {
-        let (home, cd, pairs) = fixture();
-        let ws = home.path().join("workspaces");
-        let rows: Vec<_> = list(home.path(), &pairs)
-            .into_iter()
-            .map(|e| (e.group_id.clone(), e.kind, e.path.clone(), e.size, e.state, e.deletable()))
-            .collect();
-        use EntryKind::*;
-        use EntryState::*;
-        assert_eq!(
-            rows,
-            vec![
-                ("pay".into(), Managed, ws.join("pay/bw/r1"), Some(1000), Running, false),
-                ("pay".into(), Managed, ws.join("pay/bw/r9"), Some(40), Running, false),
-                ("data".into(), Cd, cd.path().to_path_buf(), None, Idle, false),
-                ("dm".into(), Empty, ws.join("dm/bw/_empty"), Some(0), Idle, false),
-                ("data".into(), Managed, ws.join("data/bw/r2"), Some(300), Unused, true),
-                ("gx".into(), Empty, ws.join("gx/by/_empty"), Some(7), Removed, true),
-                ("old".into(), Managed, ws.join("old/bw/r3"), Some(2500), Removed, true),
-            ]
-        );
-        let entries = list(home.path(), &pairs);
-        let old = entries.iter().find(|e| e.group_id == "old").unwrap();
-        assert_eq!((old.group_name.as_deref(), old.state_label()), (Some("群 old"), "已移出 · 2.5 KB".into()));
-        assert_eq!(entries.iter().find(|e| e.group_id == "gx").unwrap().bot_name, None);
-        assert!(entries.iter().find(|e| e.group_id == "dm").unwrap().dm);
-        assert_eq!(entries[2].kind_label(), "本机目录");
-        assert!(old.matches("old/bw") && old.matches("群 old/小王的 Claude") && !old.matches("old"));
-        let gx = entries.iter().find(|e| e.group_id == "gx").unwrap();
-        assert_eq!((gx.group_label(), gx.bot_label()), ("gx".into(), "by"));
-        assert_eq!(entries[3].group_label(), "私聊");
-    }
-
-    #[test]
-    fn deletes_only_removed_or_unused_managed_dirs_and_never_cd_dirs() {
-        let (home, cd, pairs) = fixture();
-        let h = home.path();
-        let entries = list(h, &pairs);
-        let get = |g: &str, kind| entries.iter().find(|e| e.group_id == g && e.kind == kind).unwrap().clone();
-
-        delete(h, &get("old", EntryKind::Managed)).unwrap();
-        assert!(!h.join("workspaces/old").exists(), "emptied group/bot dirs are removed too");
-        delete(h, &get("data", EntryKind::Managed)).unwrap();
-        assert!(!h.join("workspaces/data").exists());
-
-        assert!(delete(h, &get("pay", EntryKind::Managed)).is_err());
-        let cd_entry = get("data", EntryKind::Cd);
-        assert!(delete(h, &cd_entry).is_err());
-        let forged = Entry { state: EntryState::Removed, kind: EntryKind::Managed, ..cd_entry };
-        assert!(delete(h, &forged).unwrap_err().starts_with("不是托管工作区目录"));
-        let escape = Entry { path: h.join("workspaces/pay/bw/../../../backups"), ..forged.clone() };
-        assert!(delete(h, &escape).is_err());
-        assert!(cd.path().join("mine.go").exists());
-        assert!(h.join("workspaces/pay/bw/r1/src/main.go").exists());
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(cd.path(), h.join("workspaces/gx/by/link")).unwrap();
-            let link = Entry { path: h.join("workspaces/gx/by/link"), ..forged };
-            assert!(delete(h, &link).is_err());
-            assert!(cd.path().join("mine.go").exists());
-        }
-    }
-
-    #[test]
-    fn lists_and_deletes_both_layouts_and_finds_the_clone_by_repo_id() {
-        let home = tempfile::tempdir().unwrap();
-        let (h, ws) = (home.path(), home.path().join("workspaces"));
-        file(&ws.join("old/bw/r1/.git/HEAD"), 10);
-        file(&ws.join("new/bw/r2/pay-server/.git/HEAD"), 20);
-        file(&ws.join("new/bw/r2/pay-server/a"), 30);
-        file(&ws.join("new/bw/r2/pay-server.partial/x"), 5);
-        file(&ws.join("mid/bw/r3.moving/.git/HEAD"), 7);
-        let rows: Vec<_> = list(h, &[]).into_iter().map(|e| (e.path.clone(), e.size, e.deletable())).collect();
-        assert_eq!(rows, vec![(ws.join("new/bw/r2"), Some(55), true), (ws.join("old/bw/r1"), Some(10), true)]);
-
-        assert_eq!(managed_clone(h, "old", "bw", Some("r1")), ws.join("old/bw/r1"));
-        assert_eq!(managed_clone(h, "new", "bw", Some("r2")), ws.join("new/bw/r2/pay-server"));
-        assert_eq!(managed_clone(h, "none", "bw", Some("r9")), ws.join("none/bw/r9"));
-        assert_eq!(managed_clone(h, "new", "bw", None), ws.join("new/bw/_empty"));
-
-        for e in list(h, &[]) {
-            delete(h, &e).unwrap();
-        }
-        assert!(!ws.join("new").exists() && !ws.join("old").exists());
-        assert!(ws.join("mid/bw/r3.moving/.git/HEAD").exists(), "an interrupted move is never offered for deletion");
-    }
-
-    #[test]
-    fn lists_and_deletes_workspaces_in_the_named_layout() {
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        let names = WorkspaceNames { group: "支付组".into(), bot: "小码".into() };
-        let place = |key: &str, leaf: &str| layout::assign(h, key, &names, leaf).unwrap();
-        // pay: active on r1 (still in the id layout too, left over), r2 dropped since; gone: a group the Bot left.
-        let r1 = place("pay/bw/r1", "pay-server");
-        let r2 = place("pay/bw/r2", "web");
-        let gone = place("gone/bw/_empty", "_empty");
-        file(&r1.join("main.go"), 100);
-        file(&r2.join("index.ts"), 20);
-        file(&gone.join("notes.md"), 7);
-        file(&h.join("workspaces/pay/bw/r1/pay-server/old.go"), 5);
-        touch_used(h, &r1);
-        let rows: Vec<_> = list(h, &[pair("pay", WorkspaceKind::Managed, Some("r1"))])
-            .into_iter()
-            .map(|e| (e.group_id.clone(), e.path.clone(), e.size, e.state, e.last_used_at.is_some()))
-            .collect();
-        use EntryState::*;
-        assert_eq!(
-            rows,
-            vec![
-                ("pay".into(), r1.clone(), Some(100), Idle, true),
-                ("pay".into(), h.join("workspaces/pay/bw/r1"), Some(5), Unused, false),
-                ("gone".into(), gone.clone(), Some(7), Removed, false),
-                ("pay".into(), r2.clone(), Some(20), Unused, false),
-            ]
-        );
-
-        for e in list(h, &[pair("pay", WorkspaceKind::Managed, Some("r1"))]).iter().filter(|e| e.deletable()) {
-            delete(h, e).unwrap();
-        }
-        assert!(r1.join("main.go").exists() && !r2.exists() && !h.join("workspaces/pay").exists());
-        assert!(!gone.parent().unwrap().parent().unwrap().exists(), "the emptied group dir goes too");
-        assert_eq!(layout::read(h).into_keys().collect::<Vec<_>>(), ["pay/bw/r1"]);
-        let outside = Entry { path: layout::root(h).join("支付组"), state: Removed, ..list(h, &[]).remove(0) };
-        assert!(delete(h, &outside).is_err(), "only a workspace, never its group dir");
-    }
-
-    #[test]
-    fn sizes_do_not_follow_symlinks_and_stop_at_the_cap() {
-        let dir = tempfile::tempdir().unwrap();
-        let big = tempfile::tempdir().unwrap();
-        file(&big.path().join("huge"), 50_000);
-        for i in 0..5 {
-            file(&dir.path().join(format!("f{i}")), 10);
-        }
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(big.path(), dir.path().join("link")).unwrap();
-        assert_eq!(dir_size(dir.path(), 1000), 50);
-        assert!(dir_size(dir.path(), 2) <= 20);
-        assert_eq!(dir_size(&dir.path().join("missing"), 10), 0);
-    }
-
-    #[test]
-    fn lists_local_backups_newest_first() {
-        let home = tempfile::tempdir().unwrap();
-        assert!(backups(home.path()).is_empty());
-        file(&home.path().join("backups/web-site/0921-1540/a.tsx"), 40);
-        file(&home.path().join("backups/g1/old.patch"), 12);
-        let names: Vec<_> = backups(home.path()).into_iter().map(|b| (b.name, b.size)).collect();
-        assert_eq!(names, vec![("g1/old.patch".into(), 12), ("web-site/0921-1540".into(), 40)]);
-    }
-
-    fn git_in(dir: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.success();
-        assert!(ok, "git {args:?}");
-    }
-
-    /// A clone at `<root>/app` with one local-only commit and one changed file.
-    fn repo_at(root: &Path) -> PathBuf {
-        let dir = root.join("app");
-        std::fs::create_dir_all(&dir).unwrap();
-        git_in(&dir, &["init", "-q"]);
-        file(&dir.join("a.txt"), 10);
-        git_in(&dir, &["add", "."]);
-        git_in(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"]);
-        file(&dir.join("b.txt"), 10);
-        dir
-    }
-
-    #[test]
-    fn records_when_a_turn_last_used_a_managed_workspace() {
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        file(&h.join("workspaces/g/b/r1/pay/a"), 10);
-        file(&h.join("workspaces/g/b/r2/pay/a"), 10);
-        touch_used(h, &h.join("workspaces/g/b/r1/pay"));
-        touch_used(h, Path::new("/elsewhere/mine"));
-        let entries = list(h, &[]);
-        assert_eq!(entries.len(), 2, "the marker is not a workspace");
-        let used = entries[0].last_used_at.unwrap();
-        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
-        assert!(now.abs_diff(used) < 60_000);
-        assert_eq!(entries[1].last_used_at, None);
-        delete(h, &entries[0]).unwrap();
-        assert!(!h.join("workspaces/g/b/.r1.used").exists());
-    }
-
-    #[tokio::test]
-    async fn counts_uncommitted_files_and_commits_on_no_remote() {
-        let home = tempfile::tempdir().unwrap();
-        let root = home.path().join("workspaces/g/b/r1");
-        repo_at(&root);
-        let mut entry = list(home.path(), &[]).remove(0);
-        assert_eq!(changes(&entry).await, Ok(Some(Changes { uncommitted: 1, unpushed: 1 })));
-        entry.kind = EntryKind::Empty;
-        assert_eq!(changes(&entry).await, Ok(None));
-    }
-
-    #[tokio::test]
-    async fn deletes_and_gcs_only_workspaces_nothing_is_in() {
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        let clone = repo_at(&h.join("workspaces/g/b/r1"));
-        let ws = Workspaces::new(h.to_path_buf());
-        let services = crate::hosted::Services::new(h);
-        let entry = list(h, &[]).remove(0);
-
-        let busy = ws.hold(&clone, "manual").unwrap();
-        assert!(ws.gc_entry(&entry).await.unwrap_err().contains("正在使用"));
-        assert!(ws.delete_entry(entry.clone(), &services).await.unwrap_err().contains("正在使用"));
-        drop(busy);
-
-        let (before, after) = ws.gc_entry(&entry).await.unwrap();
-        assert!(before > 0 && after > 0);
-        let running = Entry { state: EntryState::Running, ..entry.clone() };
-        assert!(ws.gc_entry(&running).await.is_err());
-        ws.delete_entry(entry, &services).await.unwrap();
-        assert!(!h.join("workspaces/g").exists());
-    }
-
-    #[test]
-    fn lists_subdirectories_with_their_modified_time() {
-        let dir = tempfile::tempdir().unwrap();
-        file(&dir.path().join("app/a"), 1);
-        let entries = picker_entries(dir.path(), false);
-        assert_eq!(entries.len(), 1);
-        let now = ms(SystemTime::now()).unwrap();
-        assert!(now.abs_diff(entries[0].modified.unwrap()) < 60_000);
-    }
-
-    #[test]
-    fn offers_the_user_folders_that_exist() {
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        std::fs::create_dir_all(h.join("Desktop")).unwrap();
-        std::fs::create_dir_all(h.join("OneDrive/Documents")).unwrap();
-        let got: Vec<_> = user_places(h).into_iter().map(|p| (p.kind, p.path)).collect();
-        let s = |p: PathBuf| p.to_string_lossy().into_owned();
-        assert_eq!(
-            got,
-            vec![
-                (DirPlaceKind::Home, s(h.to_path_buf())),
-                (DirPlaceKind::Desktop, s(h.join("Desktop"))),
-                (DirPlaceKind::Documents, s(h.join("OneDrive/Documents"))),
-            ]
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn lists_mounted_volumes_but_not_links_to_the_boot_volume() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("Backup")).unwrap();
-        std::fs::create_dir_all(root.path().join(".hidden")).unwrap();
-        std::fs::create_dir_all(root.path().join("com.apple.TimeMachine.localsnapshots")).unwrap();
-        std::os::unix::fs::symlink("/", root.path().join("Macintosh HD")).unwrap();
-        let names: Vec<_> = volumes(root.path()).into_iter().map(|p| (p.kind, p.name)).collect();
-        assert_eq!(names, vec![(DirPlaceKind::Volume, "Backup".to_string())]);
-    }
-
-    #[test]
-    fn creates_one_plain_folder_in_an_existing_parent() {
-        let dir = tempfile::tempdir().unwrap();
-        let parent = dir.path().to_string_lossy().into_owned();
-        let made = create_dir(parent.clone(), " 新项目 ").unwrap();
-        assert_eq!(PathBuf::from(&made), dir.path().join("新项目"));
-        assert!(dir.path().join("新项目").is_dir());
-        assert_eq!(create_dir(parent.clone(), "新项目").unwrap_err(), "已有同名文件或文件夹");
-        for bad in ["", "..", "a/b", "a\\b"] {
-            assert_eq!(create_dir(parent.clone(), bad).unwrap_err(), "文件夹名称不合法", "{bad:?}");
-        }
-        assert!(create_dir(dir.path().join("missing").to_string_lossy().into_owned(), "x").is_err());
-        assert!(create_dir("relative".into(), "x").is_err());
-    }
-
-    #[test]
-    fn human_sizes() {
-        assert_eq!(human_size(0), "0 B");
-        assert_eq!(human_size(2500), "2.5 KB");
-        assert_eq!(human_size(412_000_000), "412 MB");
-        assert_eq!(human_size(1_800_000_000), "1.8 GB");
-    }
-}
+mod tests;

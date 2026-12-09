@@ -234,6 +234,7 @@ fn explain_double_click() {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let nofile = gonggong::proc::raise_nofile_limit();
     #[cfg(windows)]
     explain_double_click();
     let cli = Cli::parse();
@@ -248,6 +249,9 @@ async fn main() -> anyhow::Result<()> {
             None
         }
     };
+    if let Err(e) = nofile {
+        tracing::warn!("failed to raise open-file limit: {e}");
+    }
     match cli.cmd {
         Cmd::Agents { cmd } => gonggong::tools::cli(&config::home(), cmd).await?,
         Cmd::Login { link, server, code, fingerprint, ca_file, create_bot, code_only } => {

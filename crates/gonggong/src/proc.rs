@@ -8,6 +8,41 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Target soft open-file limit (`RLIMIT_NOFILE`). macOS GUI apps launched by launchd inherit a soft limit of 256,
+/// which concurrent bot sessions and git scans exhaust; 10240 matches macOS `OPEN_MAX` and avoids slowing down child
+/// processes that iterate up to `rlim_cur` when `rlim_max` is huge on Linux.
+pub const NOFILE_TARGET: u64 = 10_240;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn nofile_target(cur: u64, max: libc::rlim_t) -> Option<u64> {
+    let ceiling = if max == libc::RLIM_INFINITY { NOFILE_TARGET } else { (max as u64).min(NOFILE_TARGET) };
+    (cur < ceiling).then_some(ceiling)
+}
+
+/// Raises the process soft `RLIMIT_NOFILE` to at least `min(hard, NOFILE_TARGET)` without lowering a higher limit.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn raise_nofile_limit() -> std::io::Result<u64> {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `limit` is a valid mutable pointer for `getrlimit`.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let Some(target) = nofile_target(limit.rlim_cur as u64, limit.rlim_max) else {
+        return Ok(limit.rlim_cur as u64);
+    };
+    limit.rlim_cur = target as libc::rlim_t;
+    // SAFETY: `limit` is valid and `target <= rlim_max`.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(target)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn raise_nofile_limit() -> std::io::Result<u64> {
+    Ok(0)
+}
+
 pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
     let mut cmd = std::process::Command::new(program);
@@ -70,5 +105,15 @@ mod tests {
         hung.arg("30");
         assert_eq!(stdout_within(&mut hung, Duration::from_millis(200)), None);
         assert!(at.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn nofile_target_raises_low_limits_and_respects_ceiling() {
+        assert_eq!(nofile_target(256, libc::RLIM_INFINITY), Some(NOFILE_TARGET));
+        assert_eq!(nofile_target(256, 4096), Some(4096));
+        assert_eq!(nofile_target(NOFILE_TARGET, libc::RLIM_INFINITY), None);
+        assert_eq!(nofile_target(NOFILE_TARGET + 1, libc::RLIM_INFINITY), None);
+        assert_eq!(nofile_target(256, 256), None);
     }
 }

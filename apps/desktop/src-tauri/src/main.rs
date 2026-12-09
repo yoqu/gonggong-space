@@ -68,6 +68,7 @@ fn localize(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    let nofile = gonggong::proc::raise_nofile_limit();
     #[cfg(unix)]
     if let Some(path) = gonggong::agents::login_shell_path() {
         // SAFETY: first thing in main, before any other thread exists.
@@ -76,6 +77,9 @@ fn main() {
     let home = gonggong::config::home();
     // Same log setup as `gg run`: <home>/logs plus the in-memory recent lines (`Logs`, managed for the Logs page).
     let (logs, _log_guard) = gonggong::logs::init(&home).expect("cannot set up logging");
+    if let Err(e) = nofile {
+        tracing::warn!("failed to raise open-file limit: {e}");
+    }
     tauri::Builder::default()
         // First, so a second launch (a 接入链接 on Windows / Linux) is handed to this instance's deep-link plugin.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show_window(app)))
