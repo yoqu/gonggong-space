@@ -75,7 +75,7 @@ daemon 为每个会话在本机回环地址上开一个名为 `gonggong` 的 MCP
 | 类别 | 示例 | 由谁应答 |
 | --- | --- | --- |
 | 向群成员提问 | `ask_group_members` | daemon 转成提问卡片，等群成员回答或超时 |
-| 服务器工具（`gonggong-tools.json`） | 聊天记录（`list_messages`、`search_messages`）、群与运行（`get_group_info`、`get_run`）、预览（`preview_expose`）、协作（`hand_off`、`thread_create`、`progress_card`）、定时任务（`schedule_*`）、Skill（`skill_*`）、市场（`market_*`）、知识库（`kb_*`）、群标签页（`tab_*`）、MCP 配置（`mcp_*`）、密钥（`secret_*`）、插件与创作（`plugin_catalog`、`creation_propose`）、产物（`artifact_checkout`）等 | daemon 带机器令牌转发到 `POST /api/daemon/runs/:runId/tools/:name`，由服务器查询、鉴权并返回文本 |
+| 服务器工具（`gonggong-tools.json`） | 聊天记录（`list_messages`、`search_messages`）、群与运行（`get_group_info`、`get_run`）、预览（`preview_expose`）、协作（`hand_off`、`thread_create`、`progress_card`）、定时任务（`schedule_*`）、Skill（`skill_*`）、市场（`market_*`）、知识库（`kb_*`）、群标签页（`tab_*`）、MCP 配置（`mcp_*`）、密钥（`secret_*`）、插件与创作（`plugin_catalog`、`creation_propose`）、产物（`artifact_list`、`artifact_get`、`artifact_checkout`）等 | daemon 带机器令牌转发到 `POST /api/daemon/runs/:runId/tools/:name`，由服务器查询、鉴权并返回文本 |
 | daemon 工具（`gonggong-daemon-tools.json`） | `send_attachments`、`service_*`、`preview_static`、`html_preview`、`html_render`、`feishu_send_card`、`client_release_publish`、`client_release_notes` | daemon 自己应答（附件、托管服务、静态站点、HTML 渲染等） |
 
 要点：

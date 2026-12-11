@@ -33,7 +33,7 @@ async function setup() {
   const zhao = await t.seed.user({ name: '赵六' })
   await t.db.insert(groupMembers).values({ groupId: w.g.id, userId: zhao.id })
   const a = await w.artifact({ pluginId: p!.id, pluginVersionId: p!.versionId, createdBy: w.li.id })
-  const run = await w.run([a.id])
+  const run = await w.run([a.id], { originUserId: w.li.id })
   const v1 = (await w.submit(run.id, a.id, L1)).json() as ArtifactSubmitRes
   const [card] = await t.db
     .insert(messages)
@@ -64,19 +64,31 @@ async function setup() {
 }
 
 describe('artifact visibility', () => {
-  it('starts at group: members edit, the rest of the team cannot see it', async () => {
+  it('starts at group: owner edits, other group members view, the rest of the team cannot see it', async () => {
     const s = await setup()
     const mine = (await s.req('zhao', 'GET', `/api/artifacts/${s.a.id}`)).json() as ArtifactDto
     expect(mine).toMatchObject({
       visibility: 'group',
       createdBy: s.li.id,
+      access: 'view',
+      canManage: false,
+      teamId: s.g.teamId,
+    })
+    const ownerView = (await s.req('li', 'GET', `/api/artifacts/${s.a.id}`)).json() as ArtifactDto
+    expect(ownerView).toMatchObject({
+      visibility: 'group',
+      createdBy: s.li.id,
       access: 'edit',
+      canManage: true,
       teamId: s.g.teamId,
     })
     expect((await s.req('outsider', 'GET', `/api/artifacts/${s.a.id}`)).statusCode).toBe(404)
     expect(await s.works('outsider')).toEqual([])
     expect((await s.works('zhao')).map((x) => [x.title, x.access, x.groupTitle, x.creatorName])).toEqual([
-      ['活动报名', 'edit', '设计群', '李建国'],
+      ['活动报名', 'view', '设计群', '李建国'],
+    ])
+    expect((await s.works('li')).map((x) => [x.title, x.access, x.canManage])).toEqual([
+      ['活动报名', 'edit', true],
     ])
   })
 
@@ -158,22 +170,23 @@ describe('artifact visibility', () => {
     ).toBe(403)
   })
 
-  it('private: only the creator, the bot owner and group admins open it; the card says so', async () => {
+  it('private: only the owner opens it; the card says so', async () => {
     const s = await setup()
     expect((await s.setVisibility('li', 'private')).statusCode).toBe(200)
     expect((await s.req('li', 'GET', `/api/artifacts/${s.a.id}`)).statusCode).toBe(200)
-    expect((await s.req('wang', 'GET', `/api/artifacts/${s.a.id}`)).statusCode).toBe(200)
+    expect((await s.req('wang', 'GET', `/api/artifacts/${s.a.id}`)).statusCode).toBe(403)
     const denied = await s.req('zhao', 'GET', `/api/artifacts/${s.a.id}`)
     expect(denied.statusCode).toBe(403)
-    expect(denied.json().message).toContain('仅创建人可见')
+    expect(denied.json().message).toContain('仅所有者可见')
     expect(
       (await s.req('zhao', 'GET', `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/thumbnail`))
         .statusCode,
     ).toBe(403)
     expect(await s.works('zhao')).toEqual([])
     expect((await s.req('zhao', 'GET', `/api/groups/${s.g.id}/artifacts`)).json()).toEqual([])
+    expect((await s.req('wang', 'GET', `/api/groups/${s.g.id}/artifacts`)).json()).toEqual([])
     expect(
-      ((await s.req('wang', 'GET', `/api/groups/${s.g.id}/artifacts`)).json() as ArtifactDto[]).length,
+      ((await s.req('li', 'GET', `/api/groups/${s.g.id}/artifacts`)).json() as ArtifactDto[]).length,
     ).toBe(1)
     expect((await s.works('outsider')).length).toBe(0)
 
@@ -183,15 +196,16 @@ describe('artifact visibility', () => {
       createdBy: s.li.id,
     })
     const events = await t.db.select().from(messages).where(eq(messages.groupId, s.g.id))
-    expect(events.map((m) => m.body)).toContain('李建国 把「活动报名」设为仅创建人可见')
+    expect(events.map((m) => m.body)).toContain('李建国 把「活动报名」设为仅所有者可见')
   })
 
-  it('only the creator, the bot owner or a group admin changes it', async () => {
+  it('only the owner changes it', async () => {
     const s = await setup()
     const res = await s.setVisibility('zhao', 'team')
     expect(res.statusCode).toBe(403)
-    expect(res.json().message).toContain('只有创建人、Bot 主人或群管理员能修改可见范围')
-    expect((await s.setVisibility('wang', 'team')).statusCode).toBe(200)
+    expect(res.json().message).toContain('只有作品所有者能修改可见范围')
+    expect((await s.setVisibility('wang', 'team')).statusCode).toBe(403)
+    expect((await s.setVisibility('li', 'team')).statusCode).toBe(200)
     expect((await s.setVisibility('li', 'nobody')).statusCode).toBe(400)
   })
 })

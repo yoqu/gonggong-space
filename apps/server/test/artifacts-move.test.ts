@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { ArtifactCard, ArtifactDto, ArtifactShareDto, ArtifactSubmitRes } from '@gonggong/protocol'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { artifacts, messages, previews, runs } from '../src/db/schema.js'
+import { artifacts, groups, messages, previews, runs } from '../src/db/schema.js'
 import { artifactBlobs, artifactQuota } from '../src/modules/artifacts/blobs.js'
 import type { MessageMeta } from '../src/modules/messages/service.js'
 import { createTestApp, type TestApp } from './support/app.js'
@@ -60,7 +60,7 @@ async function setup() {
     t.app.inject({ method, url, headers: { cookie }, payload })
   const move = (cookie: string, groupId: string, id = a.id) =>
     req(cookie, 'POST', `/api/artifacts/${id}/move`, { groupId })
-  return { ...w, a, v1, v2, target, wang, li, req, move }
+  return { ...w, wangUser: w.wang, liUser: w.li, a, v1, v2, target, wang, li, req, move }
 }
 
 const eventsOf = (groupId: string) =>
@@ -198,5 +198,69 @@ describe('moving an artifact to another group', () => {
     expect(res.json().message).toContain('不能跨团队移动')
     const [row] = await t.db.select().from(artifacts).where(eq(artifacts.id, s.a.id))
     expect(row!.groupId).toBe(s.g.id)
+  })
+
+  it('lets the owner bind a standalone work to a group and unbind it back', async () => {
+    const s = await setup()
+    const [space] = await t.db
+      .insert(groups)
+      .values({
+        teamId: s.g.teamId,
+        createdBy: s.liUser.id,
+        kind: 'works',
+        visibility: 'private',
+        name: '作品空间',
+      })
+      .returning()
+    // Standalone works spaces have no group_members rows.
+    const solo = await s.artifact({
+      groupId: space!.id,
+      title: '独立原型',
+      visibility: 'private',
+      createdBy: s.liUser.id,
+    })
+    const done = await s.run([solo.id], {
+      groupId: space!.id,
+      status: 'succeeded',
+      originUserId: s.liUser.id,
+    })
+    await s.submit(done.id, solo.id, L1)
+
+    // Bind standalone work to target group: succeeds, auto-opens visibility to group, posts card.
+    const bound = await s.req(s.li, 'POST', `/api/artifacts/${solo.id}/move`, { groupId: s.target.id })
+    expect(bound.statusCode).toBe(200)
+    expect(bound.json()).toMatchObject({
+      id: solo.id,
+      groupId: s.target.id,
+      groupTitle: '目标群',
+      groupKind: 'group',
+      visibility: 'group',
+      canManage: true,
+    })
+    expect((await eventsOf(s.target.id)).map((m) => m.body)).toContain('产物「独立原型」已关联到本群')
+    // Non-owner group admin wang can see it in the target group as view-only, and cannot move it.
+    const inGroup = (
+      await s.req(s.wang, 'GET', `/api/groups/${s.target.id}/artifacts`)
+    ).json() as ArtifactDto[]
+    expect(inGroup.find((x) => x.id === solo.id)).toMatchObject({ access: 'view', canManage: false })
+    expect(
+      (await s.req(s.wang, 'POST', `/api/artifacts/${solo.id}/move`, { groupId: s.g.id })).statusCode,
+    ).toBe(403)
+
+    // Unbind back to personal works space.
+    const unbound = await s.req(s.li, 'POST', `/api/artifacts/${solo.id}/move`, { groupId: null })
+    expect(unbound.statusCode).toBe(200)
+    expect(unbound.json()).toMatchObject({
+      id: solo.id,
+      groupKind: 'works',
+      groupTitle: '',
+      visibility: 'private',
+      canManage: true,
+    })
+    expect((await eventsOf(s.target.id)).map((m) => m.body)).toContain('产物「独立原型」已取消关联本群')
+    // Already unbound -> 409.
+    expect((await s.req(s.li, 'POST', `/api/artifacts/${solo.id}/move`, { groupId: null })).statusCode).toBe(
+      409,
+    )
   })
 })

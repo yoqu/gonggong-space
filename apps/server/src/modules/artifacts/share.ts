@@ -114,12 +114,7 @@ export async function setShare(
 ): Promise<ArtifactShareDto> {
   const m = await findMember(ctx, a.groupId, me.id)
   if (!(await isArtifactManager(ctx, a, me.id, !!m?.member.isAdmin)))
-    fail(
-      'forbidden',
-      enabled
-        ? '只有创建人、Bot 主人或群管理员能管理公开链接'
-        : '只有创建人、Bot 主人或群管理员能关闭公开链接',
-    )
+    fail('forbidden', enabled ? '只有作品所有者能管理公开链接' : '只有作品所有者能关闭公开链接')
   if (!enabled) {
     const live = await liveShare(ctx, a)
     if (live) {

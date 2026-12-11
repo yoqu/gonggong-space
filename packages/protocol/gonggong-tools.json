@@ -1928,17 +1928,78 @@
     }
   },
   {
-    "name": "artifact_checkout",
-    "title": "检出产物",
-    "description": "Check out a hosted artifact of this group (design/<slug>/, the server copy wins) that this turn did not get and you need to read or change. It arrives in the workspace before the next turn, not this one; returns its dir, version and screens.",
+    "name": "artifact_list",
+    "title": "作品列表",
+    "description": "Works (artifacts: prototypes, slides, docs, sites…) the turn initiator may view in this team (this group, other groups and standalone works): title, type, source group, access, updated time and id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Keyword in title"
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["team", "group"],
+          "description": "team: every work the turn initiator may view in this team (default) / group: this group only"
+        }
+      }
+    }
+  },
+  {
+    "name": "artifact_get",
+    "title": "读取作品",
+    "description": "Read a work (artifact) the turn initiator may view in this team right away — by id, /works/<id> URL, or title: overview (version, screens, file list) or one file's content with path. Works across groups in the same turn without checkout.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "artifact": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80,
-          "description": "Artifact id, or its title in this group"
+          "maxLength": 300,
+          "description": "Work / artifact id, /works/<id> URL, or exact title (see artifact_list)"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Read this file's content instead of the overview (e.g. tokens.css, DESIGN.md, screens/home.html)"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Version number (e.g. 3 for v3); default current head"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Start line (0-based) when reading a file with path"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "Max lines to return when reading a file with path"
+        }
+      },
+      "required": ["artifact"]
+    }
+  },
+  {
+    "name": "artifact_checkout",
+    "title": "检出产物",
+    "description": "Check out a hosted artifact (design/<slug>/, the server copy wins) into the workspace for the next turn (cross-group works are checked out as read-only reference). For reading files right now, use artifact_get instead.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Work / artifact id, /works/<id> URL, or exact title (see artifact_list)"
         }
       },
       "required": ["artifact"]

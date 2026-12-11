@@ -202,8 +202,14 @@ export const ArtifactDto = z.object({
   /** The bot it was created for: the canvas hands AI instructions to it by default. */
   botId: z.string().nullable(),
   visibility: ArtifactVisibility,
-  /** The member who started its creation. */
+  /** The work owner (`createdBy` user id); owns full view/edit/share/manage permissions. */
   createdBy: z.string().nullable(),
+  /** Owner display name; sent by GET /api/artifacts/:id and mutation responses. */
+  creatorName: z.string().nullable().optional(),
+  /** Bound group title (empty when unbound in personal works space); sent by artifact detail endpoints. */
+  groupTitle: z.string().optional(),
+  /** Kind of the artifact's home space (`group` when bound to a group, `works` when unbound, `dm` for DM). */
+  groupKind: z.enum(['group', 'dm', 'works']).optional(),
   /** Hosted static site (uploaded built dir, not an editable design artifact). */
   site: z.boolean().optional(),
   kind: ArtifactKind,
@@ -211,7 +217,7 @@ export const ArtifactDto = z.object({
   editorVersion: z.string().nullable().optional(),
   /** The caller's access; sent by GET /api/artifacts/:id. */
   access: ArtifactAccess.optional(),
-  /** The caller may set who may open it (visibility, members): its creator, its bot's owner or a group admin. */
+  /** The caller may manage permissions, visibility, bound group and share link (owner, or legacy fallback). */
   canManage: z.boolean().optional(),
   /** The team of the artifact's group; sent by GET /api/artifacts/:id so deep links can switch teams. */
   teamId: z.string().optional(),
@@ -222,11 +228,14 @@ export type ArtifactDto = z.infer<typeof ArtifactDto>
 export const ArtifactPatchReq = z.object({ title: z.string().trim().min(1).max(80) })
 export type ArtifactPatchReq = z.infer<typeof ArtifactPatchReq>
 /**
- * POST /api/artifacts/:id/move — moves it to another group the caller is in (managers only), with its versions,
- * previews and share link; a new card is posted there. Answers its ArtifactDto.
+ * POST /api/artifacts/:id/move — binds/moves it to a group the caller is in, or `null` to unbind into the owner's
+ * standalone works space (owner only), keeping its versions, previews and share link. Answers its ArtifactDto.
  */
-export const ArtifactMoveReq = z.object({ groupId: z.uuid() })
+export const ArtifactMoveReq = z.object({ groupId: z.uuid().nullable() })
 export type ArtifactMoveReq = z.infer<typeof ArtifactMoveReq>
+/** PUT /api/artifacts/:id/owner — transfers ownership to another member of the same team (owner only). */
+export const ArtifactOwnerReq = z.object({ userId: z.uuid() })
+export type ArtifactOwnerReq = z.infer<typeof ArtifactOwnerReq>
 /**
  * POST /api/artifacts/:id/post — shares the work into a group chat the caller is in, as a card for discussion: its own
  * group, or another of its team's groups once it is visible to the team. Answers 204.

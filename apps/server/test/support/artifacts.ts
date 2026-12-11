@@ -32,11 +32,15 @@ export async function artifactWorld(t: TestApp) {
     )[0]!
 
   /** A run of `botId` in `groupId` that was sent `ids`. */
-  const run = async (ids: string[], o: { botId?: string; groupId?: string; status?: string } = {}) => {
+  const run = async (
+    ids: string[],
+    o: { botId?: string; groupId?: string; status?: string; originUserId?: string } = {},
+  ) => {
     const groupId = o.groupId ?? g.id
+    const who = o.originUserId ?? wang.id
     const [m] = await t.db
       .insert(messages)
-      .values({ groupId, kind: 'user', authorUserId: wang.id, body: '@bot go' })
+      .values({ groupId, kind: 'user', authorUserId: who, body: '@bot go' })
       .returning()
     const [r] = await t.db
       .insert(runs)
@@ -44,8 +48,8 @@ export async function artifactWorld(t: TestApp) {
         groupId,
         botId: o.botId ?? bot.id,
         triggerMessageId: m!.id,
-        triggerUserId: wang.id,
-        originUserId: wang.id,
+        triggerUserId: who,
+        originUserId: who,
         status: o.status ?? 'running',
         artifacts: ids,
       })

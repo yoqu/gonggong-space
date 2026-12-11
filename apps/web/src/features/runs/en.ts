@@ -286,6 +286,8 @@ export default {
   请求填写密钥: 'Request secrets',
   插件目录: 'Plugin catalog',
   发起创作确认: 'Propose a creation',
+  作品列表: 'List works',
+  读取作品: 'Read a work',
   检出产物: 'Check out an artifact',
   'Skill 版本历史': 'Skill version history',
   '回滚 Skill': 'Roll back skill',

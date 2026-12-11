@@ -476,13 +476,17 @@ export const protocolEn = {
   '托管网页「{title}」': 'Hosted site "{title}"',
   '产物「{title}」从群「{group}」移入': 'Artifact "{title}", moved here from "{group}"',
   '产物「{title}」已移到群「{group}」': 'Artifact "{title}" moved to "{group}"',
+  '产物「{title}」已关联到本群': 'Artifact "{title}" linked to this group',
+  '产物「{title}」已取消关联本群': 'Artifact "{title}" unlinked from this group',
   '{user} 分享了作品「{title}」': '{user} shared the work "{title}"',
   '{bot} 提议用「{plugin}」创作，等群成员确认':
     '{bot} proposes a {plugin} creation, waiting for a member to confirm',
   '{user} 置顶了一条消息：{text}': '{user} pinned a message: {text}',
   '{user} 把「{title}」设为仅创建人可见': '{user} made "{title}" visible to its creator only',
+  '{user} 把「{title}」设为仅所有者可见': '{user} made "{title}" visible to its owner only',
   '{user} 把「{title}」设为本群可见': '{user} made "{title}" visible to this group',
   '{user} 把「{title}」设为团队可见': '{user} made "{title}" visible to the team',
+  '{user} 把「{title}」的所有者转让给 {owner}': '{user} transferred ownership of "{title}" to {owner}',
   // Historical events written before cross-team `all` visibility was retired.
   '{user} 把「{title}」设为全员可见': '{user} made "{title}" visible to everyone',
   '{user} 取消置顶了一条消息：{text}': '{user} unpinned a message: {text}',

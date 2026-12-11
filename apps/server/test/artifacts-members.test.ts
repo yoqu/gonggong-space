@@ -28,8 +28,12 @@ async function setup() {
     zhang: await t.seed.cookie(zhang.id),
   }
   type Who = keyof typeof cookies
-  const req = (who: Who, method: 'GET' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) =>
-    t.app.inject({ method, url, headers: { cookie: cookies[who] }, payload })
+  const req = (
+    who: Who,
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    url: string,
+    payload?: object,
+  ) => t.app.inject({ method, url, headers: { cookie: cookies[who] }, payload })
   const open = async (who: Who) => {
     const res = await req(who, 'GET', `/api/artifacts/${a.id}`)
     return res.statusCode === 200 ? (res.json() as ArtifactDto) : res.statusCode
@@ -82,10 +86,36 @@ describe('who may open and change a work', () => {
     expect(await s.open('zhang')).toBe(404)
   })
 
-  it('lets only its managers grant, and only to people in its team', async () => {
+  it('gives bound group members view-only access by default until the owner designates them as editors', async () => {
+    const s = await setup()
+    // wang is group admin + bot owner, but li is the work owner: wang gets view-only by default.
+    expect(await s.open('li')).toMatchObject({ access: 'edit', canManage: true, creatorName: '李建国' })
+    expect(await s.open('wang')).toMatchObject({ access: 'view', canManage: false })
+    expect(await s.work('li')).toMatchObject({ access: 'edit', canManage: true })
+    expect(await s.work('wang')).toMatchObject({ access: 'view', canManage: false })
+    expect((await s.req('wang', 'PATCH', `/api/artifacts/${s.a.id}`, { title: 'x' })).statusCode).toBe(403)
+    expect((await s.grant('wang', s.zhang.id, 'view')).statusCode).toBe(403)
+
+    // Owner designates wang as collaborator -> wang can edit (but still not manage).
+    expect((await s.grant('li', s.wang.id, 'edit')).statusCode).toBe(200)
+    expect(await s.open('wang')).toMatchObject({ access: 'edit', canManage: false })
+    expect(
+      (await s.req('wang', 'PATCH', `/api/artifacts/${s.a.id}`, { title: '协作者改名' })).statusCode,
+    ).toBe(200)
+
+    // Removing the grant returns wang to bound-group default: view-only.
+    expect((await s.req('li', 'DELETE', `/api/artifacts/${s.a.id}/members/${s.wang.id}`)).statusCode).toBe(
+      200,
+    )
+    expect(await s.open('wang')).toMatchObject({ access: 'view', canManage: false })
+    expect((await s.req('wang', 'PATCH', `/api/artifacts/${s.a.id}`, { title: 'y' })).statusCode).toBe(403)
+  })
+
+  it('lets only its owner grant, and only to people in its team', async () => {
     const s = await setup()
     expect((await s.grant('zhang', s.zhang.id, 'edit')).statusCode).toBe(404)
-    expect((await s.grant('wang', s.zhang.id, 'view')).statusCode).toBe(200)
+    expect((await s.grant('wang', s.zhang.id, 'view')).statusCode).toBe(403)
+    expect((await s.grant('li', s.zhang.id, 'view')).statusCode).toBe(200)
     expect((await s.grant('zhang', s.zhang.id, 'edit')).statusCode).toBe(403)
     const stranger = await t.seed.user({
       name: '外人',
@@ -93,7 +123,49 @@ describe('who may open and change a work', () => {
     })
     expect((await s.grant('li', stranger.id, 'view')).statusCode).toBe(404)
     expect((await s.grant('li', s.li.id, 'view')).statusCode).toBe(409)
-    expect(await s.open('wang')).toMatchObject({ canManage: true })
+    expect(await s.open('wang')).toMatchObject({ canManage: false })
+  })
+
+  it('lets the owner transfer ownership and keeps the previous owner as an editor', async () => {
+    const s = await setup()
+    expect(
+      (await s.req('wang', 'PUT', `/api/artifacts/${s.a.id}/owner`, { userId: s.wang.id })).statusCode,
+    ).toBe(403)
+    const transferred = await s.req('li', 'PUT', `/api/artifacts/${s.a.id}/owner`, { userId: s.wang.id })
+    expect(transferred.statusCode).toBe(200)
+    expect(transferred.json()).toMatchObject({
+      createdBy: s.wang.id,
+      creatorName: '王磊',
+      access: 'edit',
+      canManage: false,
+    })
+    expect(await s.open('wang')).toMatchObject({ access: 'edit', canManage: true, createdBy: s.wang.id })
+    expect(await s.open('li')).toMatchObject({ access: 'edit', canManage: false })
+  })
+
+  it('lets view-only group members reference the bound work in group chat, while blocking bot edits', async () => {
+    const s = await setup()
+    const run = await s.run([s.a.id], { status: 'succeeded', originUserId: s.li.id })
+    await s.submit(run.id, s.a.id, {
+      'gg-artifact.json': JSON.stringify({
+        title: '活动报名',
+        device: 'miniprogram',
+        entry: 'home',
+        screens: [{ id: 'home', title: '首页', file: 'screens/home.html' }],
+      }),
+      'screens/home.html': '<p>v1</p>',
+    })
+    // wang is a view-only group member: can reference the bound work via # in group chat.
+    const msg = await s.req('wang', 'POST', `/api/groups/${s.g.id}/messages`, {
+      body: '@小王的 Claude 按这个原型写接口',
+      clientId: 'ref-msg-1',
+      artifactContext: { artifactId: s.a.id },
+    })
+    expect(msg.statusCode).toBe(200)
+    // A run started by view-only wang cannot upload a new version to modify the owner's artifact.
+    const viewRun = await s.run([s.a.id])
+    const rejected = await s.submit(viewRun.id, s.a.id, { 'screens/home.html': '<p>hacked</p>' })
+    expect(rejected.statusCode).toBe(403)
   })
 
   it('shows a private work to those given access', async () => {

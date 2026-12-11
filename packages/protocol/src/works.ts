@@ -28,6 +28,8 @@ export const WorkDto = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   access: ArtifactAccess,
+  /** Whether the caller owns/manages this work (may change bound group, visibility, collaborators, share link). */
+  canManage: z.boolean().optional(),
 })
 export type WorkDto = z.infer<typeof WorkDto>
 /** What 作品 新建 can start from the page itself; hosted sites are uploaded with `gg`, other types made in a group. */

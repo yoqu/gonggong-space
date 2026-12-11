@@ -16,7 +16,7 @@ import { groupMembers, groups, messages } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { artifactGuestBot } from '../artifacts/chat.js'
 import { artifactContextNote } from '../artifacts/commands.js'
-import { foregroundArtifact, requireArtifact } from '../artifacts/service.js'
+import { foregroundArtifact, requireArtifact, viewArtifact } from '../artifacts/service.js'
 import { claimAttachments } from '../attachments/service.js'
 import { requireUser } from '../auth/session.js'
 import { checkPicks } from '../bots/config.js'
@@ -65,10 +65,23 @@ async function requireSender(
 }
 
 /** The artifact a composer message is about, in this group, with the selection as the agent reads it. */
-async function canvasContext(ctx: Ctx, groupId: string, userId: string, c: ArtifactContext) {
-  const a = await requireArtifact(ctx, c.artifactId, userId)
+async function canvasContext(
+  ctx: Ctx,
+  groupId: string,
+  userId: string,
+  c: ArtifactContext,
+  allowViewOnly: boolean,
+) {
+  const { a, access } = allowViewOnly
+    ? await viewArtifact(ctx, c.artifactId, userId)
+    : { a: await requireArtifact(ctx, c.artifactId, userId), access: 'edit' as const }
   if (a.groupId !== groupId) return fail('not_found', '产物不存在')
-  return { id: a.id, botId: a.botId, ...(await artifactContextNote(ctx, a, c)) }
+  const built = await artifactContextNote(ctx, a, c)
+  const note =
+    access === 'view'
+      ? `[只读参考：发起人对该产物只有查看权限，只读取内容作参考，不要修改产物文件]\n${built.note}`
+      : built.note
+  return { id: a.id, botId: a.botId, canvas: built.canvas, note }
 }
 
 /** 全部未读 shows a group's first unread messages up to this many; the rest are read in the group. */
@@ -134,7 +147,7 @@ export function messageRoutes(ctx: Ctx) {
       const chat = root && isArtifactChat(root) ? (root.meta as MessageMeta).artifactChat : undefined
       // In an artifact's 画布 AI 对话 every message is about the artifact and goes to its bot.
       const context = artifactContext ?? (chat ? { artifactId: chat } : undefined)
-      const canvas = context ? await canvasContext(ctx, group.id, me.id, context) : null
+      const canvas = context ? await canvasContext(ctx, group.id, me.id, context, !chat) : null
       const [inGroup, quoted, userMentions] = await Promise.all([
         bots,
         quote ? resolveQuote(ctx, group.id, quote) : null,

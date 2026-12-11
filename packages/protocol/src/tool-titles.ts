@@ -60,6 +60,8 @@ export const GONGGONG_TOOL_TITLES = {
   connector_request: '请求连接',
   plugin_catalog: '插件目录',
   creation_propose: '发起创作确认',
+  artifact_list: '作品列表',
+  artifact_get: '读取作品',
   artifact_checkout: '检出产物',
   service_start: '启动托管服务',
   client_release_publish: '发布客户端到当前空间',

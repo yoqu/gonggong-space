@@ -19,7 +19,7 @@ import { pluginKit } from './kit.js'
 import { type Artifact, newArtifactDir } from './service.js'
 
 /** The caller's hidden 作品空间 in `teamId` (group kind `works`, no members), made on first use. */
-async function worksSpace(ctx: Ctx, userId: string, teamId: string) {
+export async function worksSpace(ctx: Ctx, userId: string, teamId: string) {
   return ctx.db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`works-space:${teamId}:${userId}`}))`)
     const mine = and(

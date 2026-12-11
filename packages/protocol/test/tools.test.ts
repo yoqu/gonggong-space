@@ -2,6 +2,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  ArtifactCheckoutArgs,
+  ArtifactGetArgs,
+  ArtifactListArgs,
   ClientReleaseNotesArgs,
   ClientReleasePublishArgs,
   daemonToolList,
@@ -78,5 +81,26 @@ describe('gonggong tools', () => {
     expect(ClientReleasePublishArgs.safeParse({ file: 'dist/0.3.7/gg', kind: 'daemon' }).success).toBe(false)
     expect(ClientReleasePublishArgs.safeParse({}).success).toBe(false)
     expect(ClientReleasePublishArgs.safeParse({ file: 'a', dir: 'dist' }).success).toBe(false)
+  })
+
+  it('artifact read tools accept ids, /works/<id> URLs, titles and optional file reads', () => {
+    expect(ArtifactListArgs.safeParse({}).success).toBe(true)
+    expect(ArtifactListArgs.safeParse({ q: '评价', scope: 'group' }).success).toBe(true)
+    expect(ArtifactListArgs.safeParse({ scope: 'all' }).success).toBe(false)
+    expect(
+      ArtifactGetArgs.safeParse({
+        artifact: 'https://example.com/works/1b185a3a-6fde-4d79-a99f-ed5f179a2910',
+      }).success,
+    ).toBe(true)
+    expect(
+      ArtifactGetArgs.safeParse({ artifact: '评价小程序原型', path: 'tokens.css', offset: 0, limit: 200 })
+        .success,
+    ).toBe(true)
+    expect(ArtifactGetArgs.safeParse({ artifact: '' }).success).toBe(false)
+    expect(
+      ArtifactCheckoutArgs.safeParse({
+        artifact: 'https://example.com/works/1b185a3a-6fde-4d79-a99f-ed5f179a2910',
+      }).success,
+    ).toBe(true)
   })
 })

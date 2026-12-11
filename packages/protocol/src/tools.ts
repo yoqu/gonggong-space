@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ARTIFACT_TOOLS } from './artifact-tools.js'
 import { ConnectorRequestArgs, ConnectorStatusArgs } from './connector-tools.js'
 import { SkillFile } from './daemon.js'
 import {
@@ -444,9 +445,6 @@ export const SecretRequestArgs = z.object({
     .describe('Secrets to fill, defined and visible here (see secret_list)'),
   forceNewSession,
 })
-export const ArtifactCheckoutArgs = z.object({
-  artifact: z.string().min(1).max(80).describe('Artifact id, or its title in this group'),
-})
 export const PluginCatalogArgs = z.object({
   plugin: z.string().max(40).describe('Plugin name; omit to list the enabled plugins').optional(),
 })
@@ -785,13 +783,7 @@ export const GONGGONG_TOOLS = {
       '(or 「改参数」 / 「不用了」). Returns at once; do not start before the formal request arrives.',
     input: CreationProposeArgs,
   },
-  artifact_checkout: {
-    title: GONGGONG_TOOL_TITLES.artifact_checkout,
-    description:
-      'Check out a hosted artifact of this group (design/<slug>/, the server copy wins) that this turn did not get and you need to read or change. ' +
-      'It arrives in the workspace before the next turn, not this one; returns its dir, version and screens.',
-    input: ArtifactCheckoutArgs,
-  },
+  ...ARTIFACT_TOOLS,
 } as const
 
 export type GonggongToolName = keyof typeof GONGGONG_TOOLS

@@ -35,19 +35,19 @@ import { avatarUrl } from '../users/dto.js'
 import { type Artifact, cardOf, refreshCard, thumbnailUrl } from './service.js'
 
 const EVENT: Record<ArtifactVisibility, ProtocolKey> = {
-  private: '{user} 把「{title}」设为仅创建人可见',
+  private: '{user} 把「{title}」设为仅所有者可见',
   group: '{user} 把「{title}」设为本群可见',
   team: '{user} 把「{title}」设为团队可见',
 }
 
-/** Its creator, its bot's owner or a group admin sets who may open it; the group hears of it. */
+/** Its owner sets who may open it; the bound group hears of it. */
 export async function setVisibility(
   ctx: Ctx,
   me: { id: string; name: string },
   { a, manager }: { a: Artifact; manager: boolean },
   visibility: ArtifactVisibility,
 ) {
-  if (!manager) return fail('forbidden', '只有创建人、Bot 主人或群管理员能修改可见范围')
+  if (!manager) return fail('forbidden', '只有作品所有者能修改可见范围')
   if (a.visibility === visibility) return a
   const [updated] = await ctx.db
     .update(artifacts)
@@ -55,7 +55,9 @@ export async function setVisibility(
     .where(eq(artifacts.id, a.id))
     .returning()
   await refreshCard(ctx, a.id)
-  await postEvent(ctx, a.groupId, EVENT[visibility], { user: me.name, title: a.title })
+  const [g] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
+  if (g?.kind === 'group')
+    await postEvent(ctx, a.groupId, EVENT[visibility], { user: me.name, title: a.title })
   return updated as Artifact
 }
 
@@ -70,7 +72,7 @@ export async function listArtifactMembers(ctx: Ctx, a: Artifact): Promise<Artifa
   return rows.map((r) => ({ ...r, avatar: avatarUrl(r.avatar), role: r.role as ArtifactAccess }))
 }
 
-/** Its managers give someone of its team 可看 or 可协作 (`null` takes it back); answers the new list. */
+/** Its owner gives someone of its team 可看 or 可协作 (`null` takes it back); answers the new list. */
 export async function setArtifactMember(
   ctx: Ctx,
   meId: string,
@@ -78,10 +80,10 @@ export async function setArtifactMember(
   userId: string,
   role: ArtifactAccess | null,
 ) {
-  if (!manager) return fail('forbidden', '只有创建人、Bot 主人或群管理员能设置权限')
+  if (!manager) return fail('forbidden', '只有作品所有者能设置权限')
   if (!isUuid(userId) || !(await inTeamOfGroup(ctx, a.groupId, userId)))
     return fail('not_found', '成员不在本团队')
-  if (userId === a.createdBy) return fail('conflict', '创建人始终可以编辑')
+  if (userId === a.createdBy) return fail('conflict', '所有者始终拥有全部权限')
   if (role)
     await ctx.db
       .insert(artifactMembers)
@@ -96,6 +98,50 @@ export async function setArtifactMember(
       .where(and(eq(artifactMembers.artifactId, a.id), eq(artifactMembers.userId, userId)))
   forgetGuests()
   return listArtifactMembers(ctx, a)
+}
+
+/** Transfers work ownership (`createdBy`) to another member of its team; previous owner stays as collaborator. */
+export async function setArtifactOwner(
+  ctx: Ctx,
+  me: { id: string; name: string },
+  { a, manager }: { a: Artifact; manager: boolean },
+  userId: string,
+) {
+  if (!manager) return fail('forbidden', '只有作品所有者能转让所有权')
+  if (!isUuid(userId) || !(await inTeamOfGroup(ctx, a.groupId, userId)))
+    return fail('not_found', '成员不在本团队')
+  if (userId === a.createdBy) return fail('conflict', '该成员已是所有者')
+  const [nextOwner] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, userId))
+  if (!nextOwner) return fail('not_found', '成员不在本团队')
+  const updated = await ctx.db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(artifacts)
+      .set({ createdBy: userId, updatedAt: ctx.now() })
+      .where(eq(artifacts.id, a.id))
+      .returning()
+    await tx
+      .delete(artifactMembers)
+      .where(and(eq(artifactMembers.artifactId, a.id), eq(artifactMembers.userId, userId)))
+    if (a.createdBy)
+      await tx
+        .insert(artifactMembers)
+        .values({ artifactId: a.id, userId: a.createdBy, role: 'edit', grantedBy: me.id })
+        .onConflictDoUpdate({
+          target: [artifactMembers.artifactId, artifactMembers.userId],
+          set: { role: 'edit', grantedBy: me.id },
+        })
+    return row as Artifact
+  })
+  forgetGuests()
+  await refreshCard(ctx, a.id)
+  const [g] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
+  if (g?.kind === 'group')
+    await postEvent(ctx, a.groupId, '{user} 把「{title}」的所有者转让给 {owner}', {
+      user: me.name,
+      title: a.title,
+      owner: nextOwner.name,
+    })
+  return updated
 }
 
 /**
@@ -174,13 +220,16 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
       ),
     )
     .orderBy(desc(artifacts.updatedAt))
-  // As artifactAccess: its creator and its group's members it is not hidden from change it, others get what they
-  // were given, or a look when it is visible to the team.
+  // As artifactAccess: owner edits & manages; designated collaborators get their role; bound group members get view.
   return rows.flatMap((r) => {
-    const manager = r.isAdmin || r.a.createdBy === userId || r.owner === userId
-    const member = !!r.member && (r.a.visibility !== 'private' || manager)
-    const access: ArtifactAccess | null =
-      member || r.a.createdBy === userId
+    const owned = !!r.a.createdBy
+    const manager = owned ? r.a.createdBy === userId : Boolean(r.isAdmin || r.owner === userId)
+    const access: ArtifactAccess | null = owned
+      ? r.a.createdBy === userId
+        ? 'edit'
+        : ((r.grant as ArtifactAccess | null) ??
+          (r.member && r.a.visibility !== 'private' ? 'view' : r.a.visibility === 'team' ? 'view' : null))
+      : r.member && (r.a.visibility !== 'private' || manager)
         ? 'edit'
         : ((r.grant as ArtifactAccess | null) ?? (r.a.visibility === 'team' ? 'view' : null))
     if (!access) return []
@@ -206,6 +255,7 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
         createdAt: r.a.createdAt.toISOString(),
         updatedAt: r.a.updatedAt.toISOString(),
         access,
+        canManage: manager,
       },
     ]
   })

@@ -19,7 +19,7 @@ import {
   type RunStatus,
   TERMINAL_RUN_STATUS,
 } from '@gonggong/protocol'
-import { and, count, desc, eq, inArray, isNull, ne, notInArray, or, type SQL, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import type { Db } from '../../db/client.js'
 import {
@@ -27,7 +27,6 @@ import {
   artifacts,
   artifactVersions,
   bots,
-  groupMembers,
   groups,
   messages,
   plugins,
@@ -37,7 +36,7 @@ import {
 import { t, zh } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
-import { findMember, inTeamOfGroup } from '../groups/service.js'
+import { groupTitle, translateGroupTitle } from '../groups/title.js'
 import {
   authorName,
   type MessageMeta,
@@ -46,6 +45,7 @@ import {
   messageDto,
   postEvent,
 } from '../messages/service.js'
+import { type Artifact, findArtifact, readableBy, readableInTeam } from './access.js'
 import { artifactActivity, endRunActivity } from './activity.js'
 import { artifactBlobs, readBlob } from './blobs.js'
 import { diffFileLists, publishArtifactFiles } from './events.js'
@@ -56,7 +56,19 @@ import { lintVersion, parseManifest } from './lint.js'
 import { clearBurst } from './publish.js'
 import { snapshotPending } from './snapshots.js'
 
-export type Artifact = typeof artifacts.$inferSelect
+export {
+  type Artifact,
+  artifactAccess,
+  artifactGrantees,
+  changeableBy,
+  findArtifact,
+  foregroundArtifact,
+  isArtifactManager,
+  readableBy,
+  readableInTeam,
+  requireArtifact,
+  viewArtifact,
+} from './access.js'
 export type Version = typeof artifactVersions.$inferSelect
 type Read = Pick<Db, 'select'>
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
@@ -246,18 +258,28 @@ export async function listArtifacts(
   viewer: { userId: string; isAdmin: boolean },
 ): Promise<ArtifactDto[]> {
   const all = await ctx.db
-    .select({ a: artifacts, owner: bots.ownerId })
+    .select({ a: artifacts, owner: bots.ownerId, grant: artifactMembers.role })
     .from(artifacts)
     .leftJoin(bots, eq(bots.id, artifacts.botId))
+    .leftJoin(
+      artifactMembers,
+      and(eq(artifactMembers.artifactId, artifacts.id), eq(artifactMembers.userId, viewer.userId)),
+    )
     .where(and(eq(artifacts.groupId, groupId), isNull(artifacts.archivedAt)))
     .orderBy(desc(artifacts.updatedAt))
-  const list = all
-    .filter(
-      (r) =>
-        r.a.visibility !== 'private' || viewer.isAdmin || [r.a.createdBy, r.owner].includes(viewer.userId),
-    )
-    .map((r) => r.a)
-  const heads = list.flatMap((a) => (a.headVersionId ? [a.headVersionId] : []))
+  const list = all.flatMap((r) => {
+    const owned = !!r.a.createdBy
+    const manager = owned ? r.a.createdBy === viewer.userId : viewer.isAdmin || r.owner === viewer.userId
+    const access: ArtifactAccess | null = owned
+      ? r.a.createdBy === viewer.userId
+        ? 'edit'
+        : ((r.grant as ArtifactAccess | null) ?? (r.a.visibility !== 'private' ? 'view' : null))
+      : r.a.visibility !== 'private' || manager
+        ? 'edit'
+        : ((r.grant as ArtifactAccess | null) ?? null)
+    return access ? [{ a: r.a, access, canManage: manager }] : []
+  })
+  const heads = list.flatMap(({ a }) => (a.headVersionId ? [a.headVersionId] : []))
   const [rows, running, waits] = await Promise.all([
     heads.length ? versionRows(ctx.db, inArray(artifactVersions.id, heads)) : [],
     runners(ctx.db, groupId),
@@ -268,9 +290,13 @@ export async function listArtifacts(
     ctx.db,
     rows.map((r) => r.v),
   )
-  return list.map((a) => {
+  return list.map(({ a, access, canManage }) => {
     const head = a.headVersionId ? byId.get(a.headVersionId) : undefined
-    return dto(a, head, { runner: running.get(a.id) ?? null, waits, fb: head && fb.get(head.v.id) })
+    return {
+      ...dto(a, head, { runner: running.get(a.id) ?? null, waits, fb: head && fb.get(head.v.id) }),
+      access,
+      canManage,
+    }
   })
 }
 
@@ -290,11 +316,20 @@ export async function artifactDetail(ctx: Ctx, a: Artifact): Promise<ArtifactDto
         .orderBy(desc(artifactVersions.n))
         .limit(1)
     : []
-  const fb = head ? (await fallbacks(ctx.db, [head.v])).get(head.v.id) : undefined
-  const runner = (await runners(ctx.db, a.groupId)).get(a.id) ?? null
-  const live = { runner, waits: await offlineWaits(ctx.db, a.groupId), fb }
+  const [[creator], [home], fb, runnerMap, waits] = await Promise.all([
+    a.createdBy ? ctx.db.select({ name: users.name }).from(users).where(eq(users.id, a.createdBy)) : [],
+    ctx.db.select({ title: groupTitle, kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId)),
+    head ? fallbacks(ctx.db, [head.v]) : Promise.resolve(new Map<string, Fallback>()),
+    runners(ctx.db, a.groupId),
+    offlineWaits(ctx.db, a.groupId),
+  ])
+  const live = { runner: runnerMap.get(a.id) ?? null, waits, fb: head ? fb.get(head.v.id) : undefined }
+  const groupKind = home?.kind as ArtifactDto['groupKind']
   return {
     ...dto(a, head, live),
+    creatorName: creator?.name ?? null,
+    groupTitle: groupKind === 'works' ? '' : home ? translateGroupTitle(home.title) : '',
+    ...(groupKind && { groupKind }),
     manifest: await manifestOf(a, head?.v),
     undoVersionId: head?.v.parentVersionId ?? null,
     redoVersionId: redo?.id ?? null,
@@ -310,83 +345,6 @@ export async function listVersions(ctx: Ctx, a: Artifact) {
     rows.map((r) => r.v),
   )
   return rows.map((r) => summary(r, fb.get(r.v.id)))
-}
-
-export async function findArtifact(db: Read, id: string) {
-  if (!isUuid(id)) return undefined
-  const [a] = await db.select().from(artifacts).where(eq(artifacts.id, id))
-  return a
-}
-
-/** Who may open a private artifact or change an artifact's visibility: its creator, its bot's owner, a group admin. */
-export async function isArtifactManager(ctx: Ctx, a: Artifact, userId: string, isAdmin: boolean) {
-  if (isAdmin || a.createdBy === userId) return true
-  if (!a.botId) return false
-  const [bot] = await ctx.db.select({ ownerId: bots.ownerId }).from(bots).where(eq(bots.id, a.botId))
-  return bot?.ownerId === userId
-}
-
-/** What `userId` was given on `a` beyond its group (作品权限). */
-async function grantOf(db: Read, artifactId: string, userId: string) {
-  const [g] = await db
-    .select({ role: artifactMembers.role })
-    .from(artifactMembers)
-    .where(and(eq(artifactMembers.artifactId, artifactId), eq(artifactMembers.userId, userId)))
-  return g?.role as ArtifactAccess | undefined
-}
-
-/** The people `a` reaches beyond its group: its creator and those given access, for realtime. */
-export async function artifactGrantees(db: Read, a: Artifact): Promise<string[]> {
-  const rows = await db
-    .select({ userId: artifactMembers.userId })
-    .from(artifactMembers)
-    .where(eq(artifactMembers.artifactId, a.id))
-  return [...(a.createdBy ? [a.createdBy] : []), ...rows.map((r) => r.userId)]
-}
-
-type Access = { access: ArtifactAccess; teamId: string; manager: boolean }
-
-/**
- * The caller's access to `a` (ArtifactDto.visibility); `private`: a member it is hidden from. Its creator may always
- * change it while still in its team, and those given access (作品权限) get theirs whether in its group or not.
- */
-async function artifactAccess(ctx: Ctx, a: Artifact, userId: string): Promise<Access | 'private' | null> {
-  const m = await findMember(ctx, a.groupId, userId)
-  const manager = await isArtifactManager(ctx, a, userId, !!m?.member.isAdmin)
-  if (m && (a.visibility !== 'private' || manager)) return { access: 'edit', teamId: m.group.teamId, manager }
-  const teamId = m?.group.teamId ?? (await inTeamOfGroup(ctx, a.groupId, userId))
-  if (!teamId) return null
-  if (a.createdBy === userId) return { access: 'edit', teamId, manager }
-  const grant = await grantOf(ctx.db, a.id, userId)
-  if (grant) return { access: grant, teamId, manager }
-  if (m) return 'private'
-  return a.visibility === 'team' ? { access: 'view', teamId, manager } : null
-}
-
-/**
- * SendMessageReq.foregroundArtifactId kept only for a live artifact of the group the sender may change: a hint left
- * behind by a stale tab is dropped rather than refusing the message.
- */
-export async function foregroundArtifact(ctx: Ctx, groupId: string, userId: string, id: string) {
-  const a = await findArtifact(ctx.db, id)
-  if (!a || a.groupId !== groupId || a.archivedAt) return null
-  const res = await artifactAccess(ctx, a, userId)
-  return res && res !== 'private' && res.access === 'edit' ? a.id : null
-}
-
-/** An artifact `userId` may look at and present. */
-export async function viewArtifact(ctx: Ctx, id: string, userId: string) {
-  const a = (await findArtifact(ctx.db, id)) ?? fail('not_found', '产物不存在')
-  const res = await artifactAccess(ctx, a, userId)
-  if (res === 'private') return fail('forbidden', '仅创建人可见')
-  if (!res) return fail('not_found', '群不存在或你已不在群内')
-  return { a, access: res.access, teamId: res.teamId, manager: res.manager }
-}
-
-/** An artifact `userId` may change (and annotate, export, hand to a bot): a member of its group it is not hidden from. */
-export async function requireArtifact(ctx: Ctx, id: string, userId: string) {
-  const { a, access } = await viewArtifact(ctx, id, userId)
-  return access === 'edit' ? a : fail('forbidden', '只能查看，进群后才能修改')
 }
 
 export async function requireVersion(db: Read, a: Artifact, versionId: string | null | undefined) {
@@ -738,21 +696,6 @@ export async function runTargets(ctx: Ctx, run: { triggerMessageId: string | nul
 export const checkoutable = and(isNull(artifacts.archivedAt), isNull(artifacts.siteDir))
 
 /**
- * The artifacts a run started by `userId` may check out, as artifactAccess gives that member edit: all but private
- * ones, which only their creator, their bot's owner, a group admin or those given edit reach.
- */
-export const changeableBy = (userId: string) =>
-  or(
-    ne(artifacts.visibility, 'private'),
-    eq(artifacts.createdBy, userId),
-    sql`exists (select 1 from ${bots} where ${bots.id} = ${artifacts.botId} and ${bots.ownerId} = ${userId})`,
-    sql`exists (select 1 from ${groupMembers} where ${groupMembers.groupId} = ${artifacts.groupId}
-      and ${groupMembers.userId} = ${userId} and ${groupMembers.isAdmin})`,
-    sql`exists (select 1 from ${artifactMembers} where ${artifactMembers.artifactId} = ${artifacts.id}
-      and ${artifactMembers.userId} = ${userId} and ${artifactMembers.role} = 'edit')`,
-  )
-
-/**
  * RunStart.artifacts (§3.2): the ones the trigger points at or the bot asked for (artifact_checkout) always, then the bot's own (made for it or changed by
  * its runs), most recently updated first, up to RUN_ARTIFACTS_MAX; `exclude` is every artifact directory of the group.
  */
@@ -763,33 +706,53 @@ export async function runArtifacts(
   meta: MessageMeta,
   userId: string,
 ) {
-  const wanted = sql`${artifacts.checkoutBotIds} @> ${JSON.stringify([botId])}::jsonb`
-  const asked = await tx
-    .update(artifacts)
-    .set({ checkoutBotIds: sql`${artifacts.checkoutBotIds} - ${botId}::text` })
-    .where(and(eq(artifacts.groupId, groupId), wanted))
-    .returning({ id: artifacts.id })
+  const [group] = await tx.select({ teamId: groups.teamId }).from(groups).where(eq(groups.id, groupId))
+  const teamId = group?.teamId
+  const crossKey = `${groupId}:${botId}`
+  const wantedOwn = sql`${artifacts.checkoutBotIds} @> ${JSON.stringify([botId])}::jsonb`
+  const wantedCross = sql`${artifacts.checkoutBotIds} @> ${JSON.stringify([crossKey])}::jsonb`
+  const [askedOwn, askedCross] = await Promise.all([
+    tx
+      .update(artifacts)
+      .set({ checkoutBotIds: sql`${artifacts.checkoutBotIds} - ${botId}::text` })
+      .where(and(eq(artifacts.groupId, groupId), wantedOwn))
+      .returning({ id: artifacts.id }),
+    tx
+      .update(artifacts)
+      .set({ checkoutBotIds: sql`${artifacts.checkoutBotIds} - ${crossKey}::text` })
+      .where(wantedCross)
+      .returning({ id: artifacts.id }),
+  ])
   const strong = await referenced(tx, meta)
   const foreground = meta.artifactForeground && !strong.length ? meta.artifactForeground : null
-  const targets = [...new Set([...strong, ...asked.map((r) => r.id), ...(foreground ? [foreground] : [])])]
+  const targets = [
+    ...new Set([
+      ...strong,
+      ...askedOwn.map((r) => r.id),
+      ...askedCross.map((r) => r.id),
+      ...(foreground ? [foreground] : []),
+    ]),
+  ]
   const cols = { a: artifacts, head: artifactVersions }
   const base = () =>
     tx
       .select(cols)
       .from(artifacts)
       .leftJoin(artifactVersions, eq(artifactVersions.id, artifacts.headVersionId))
+  const targetAccess = teamId
+    ? or(and(eq(artifacts.groupId, groupId), readableBy(userId)), readableInTeam(userId, teamId))
+    : and(eq(artifacts.groupId, groupId), readableBy(userId))
+  const pastRunArtifacts = sql`${artifacts.id}::text in (
+    select jsonb_array_elements_text(${runs.artifacts}) from ${runs} where ${runs.groupId} = ${groupId}
+  )`
   const [first, all] = await Promise.all([
     targets.length
-      ? base().where(
-          and(
-            eq(artifacts.groupId, groupId),
-            inArray(artifacts.id, targets),
-            checkoutable,
-            changeableBy(userId),
-          ),
-        )
+      ? base().where(and(inArray(artifacts.id, targets), checkoutable, targetAccess))
       : Promise.resolve([]),
-    tx.select({ dir: artifacts.dir }).from(artifacts).where(eq(artifacts.groupId, groupId)),
+    tx
+      .select({ dir: artifacts.dir })
+      .from(artifacts)
+      .where(or(eq(artifacts.groupId, groupId), pastRunArtifacts)),
   ])
   const touched = sql`exists (select 1 from ${artifactVersions} v join ${runs} r on r.id = v.run_id
     where v.artifact_id = ${artifacts.id} and r.bot_id = ${botId})`
@@ -800,7 +763,7 @@ export async function runArtifacts(
             and(
               eq(artifacts.groupId, groupId),
               checkoutable,
-              changeableBy(userId),
+              readableBy(userId),
               first.length
                 ? notInArray(
                     artifacts.id,
@@ -813,9 +776,20 @@ export async function runArtifacts(
           .orderBy(desc(artifacts.updatedAt))
           .limit(RUN_ARTIFACTS_MAX - first.length)
       : []
+  const seenDirs = new Set<string>()
   const picked = [...first, ...rest]
+    // Same-group artifacts take precedence on the rare chance of a directory collision.
+    .sort(
+      (x, y) =>
+        Number(y.a.id === foreground) - Number(x.a.id === foreground) ||
+        Number(y.a.groupId === groupId) - Number(x.a.groupId === groupId),
+    )
+    .filter(({ a }) => {
+      if (seenDirs.has(a.dir)) return false
+      seenDirs.add(a.dir)
+      return true
+    })
     .slice(0, RUN_ARTIFACTS_MAX)
-    .sort((x, y) => Number(y.a.id === foreground) - Number(x.a.id === foreground))
   const pluginIds = [...new Set(picked.flatMap(({ a }) => (a.pluginId ? [a.pluginId] : [])))]
   const names = new Map(
     pluginIds.length
@@ -835,23 +809,54 @@ export async function runArtifacts(
     plugin: (a.pluginId && names.get(a.pluginId)) || null,
     kind: a.kind,
   }))
+  const pickedIds = picked.map(({ a }) => a.id)
+  const editGrants = new Set(
+    pickedIds.length
+      ? (
+          await tx
+            .select({ artifactId: artifactMembers.artifactId })
+            .from(artifactMembers)
+            .where(
+              and(
+                inArray(artifactMembers.artifactId, pickedIds),
+                eq(artifactMembers.userId, userId),
+                eq(artifactMembers.role, 'edit'),
+              ),
+            )
+        ).map((r) => r.artifactId)
+      : [],
+  )
+  const readOnlyIds = picked
+    .filter(
+      ({ a }) => a.groupId !== groupId || (a.createdBy && a.createdBy !== userId && !editGrants.has(a.id)),
+    )
+    .map(({ a }) => a.id)
   const named = (ids: string[]) =>
     picked
       .filter(({ a }) => ids.includes(a.id))
       .map(({ a }) => `「${a.title}」（${a.dir}/）`)
       .join('、')
   const focus = strong.length ? strong : foreground ? [foreground] : null
+  const editableStrong = strong.filter((id) => !readOnlyIds.includes(id))
   const note = [
-    named(strong)
-      ? `本轮只改产物${named(strong)}；其余检出的产物只作参考，改了也不会成为当前版本（只存为候选）。`
+    named(editableStrong)
+      ? `本轮只改产物${named(editableStrong)}；其余检出的产物只作参考，改了也不会成为当前版本（只存为候选）。`
       : foreground
         ? `用户正在工作台看着产物${named([foreground])}；消息没指明改哪个产物时，说的就是它。`
         : null,
-    issuesNote(focus ? picked.filter(({ a }) => focus.includes(a.id)) : picked),
+    readOnlyIds.length
+      ? `以下产物来自其他群或当前发起人只有查看权限，只作参考，请勿修改（改动不会保存）：${named(readOnlyIds)}`
+      : null,
+    issuesNote(
+      (focus ? picked.filter(({ a }) => focus.includes(a.id)) : picked).filter(
+        ({ a }) => !readOnlyIds.includes(a.id),
+      ),
+    ),
   ].filter(Boolean)
+  const exclude = [...new Set([...all.map((r) => r.dir), ...picked.map(({ a }) => a.dir)])]
   return {
     refs,
-    exclude: all.map((r) => r.dir) as DaemonArtifactRef['dir'][],
+    exclude: exclude as DaemonArtifactRef['dir'][],
     note: note.join('\n\n') || null,
   }
 }

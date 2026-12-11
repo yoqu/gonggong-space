@@ -198,8 +198,13 @@ describe('RunStart.artifacts', () => {
           payload: { arguments: { artifact } },
         })
       ).json() as { text: string; isError: boolean }
-    for (const key of ['已删除', deleted.id, '官网', site.id])
-      expect(await call(key)).toMatchObject({ isError: true, text: `本群没有产物「${key}」` })
+    for (const key of ['已删除', deleted.id])
+      expect(await call(key)).toMatchObject({
+        isError: true,
+        text: `找不到可检出的产物「${key}」（本群及发起人有权限查看的作品中均无此产物）`,
+      })
+    for (const key of ['官网', site.id])
+      expect(await call(key)).toMatchObject({ isError: true, text: expect.stringContaining('托管站点') })
     const res = await call('同名')
     expect(res).toMatchObject({ isError: false })
     expect(res.text).toContain(`目录 ${kept.dir}/`)
@@ -225,7 +230,10 @@ describe('RunStart.artifacts', () => {
           payload: { arguments: { artifact } },
         })
       ).json() as { text: string; isError: boolean }
-    expect(await call('私密稿')).toMatchObject({ isError: true, text: '本群没有产物「私密稿」' })
+    expect(await call('私密稿')).toMatchObject({
+      isError: true,
+      text: '找不到可检出的产物「私密稿」（本群及发起人有权限查看的作品中均无此产物）',
+    })
     await t.db.update(runs).set({ status: 'succeeded' }).where(eq(runs.id, live.id))
 
     const { start } = await dispatch(

@@ -484,15 +484,28 @@ export const en = {
   预览不存在或已关闭: "The preview doesn't exist or was closed",
   '仅 Bot 主人或群管理员可操作': "Only the Bot's owner or a group admin can do this",
   仅创建人可见: 'Only its creator can open this',
+  仅所有者可见: 'Only its owner can open this',
   '只能查看，进群后才能修改': 'View only: join the group to change it',
+  '只能查看，仅所有者和指定协作者可修改': 'View only: only the owner and designated collaborators can edit',
+  '发起人只有该产物的查看权限，不能修改':
+    'The requester only has view access to this artifact and cannot modify it',
+  '跨群检出的产物仅作参考，不能修改':
+    'Cross-group checked-out artifacts are read-only reference and cannot be modified',
   '只有创建人、Bot 主人或群管理员能设置权限':
     'Only the creator, the Bot owner, or a group admin can set access',
+  只有作品所有者能设置权限: 'Only the work owner can manage permissions',
+  只有作品所有者能转让所有权: 'Only the work owner can transfer ownership',
+  该成员已是所有者: 'This person is already the owner',
   成员不在本团队: 'This person is not in the team',
   创建人始终可以编辑: 'The creator can always edit',
+  所有者始终拥有全部权限: 'The owner always has full permissions',
   '只有创建人、Bot 主人或群管理员能修改可见范围':
     "Only its creator, the Bot's owner or a group admin can change who sees it",
+  只有作品所有者能修改可见范围: 'Only the work owner can change visibility',
   '只有创建人、Bot 主人或群管理员能关闭公开链接':
     "Only its creator, the Bot's owner or a group admin can turn the public link off",
+  只有作品所有者能管理公开链接: 'Only the work owner can manage the public link',
+  只有作品所有者能关闭公开链接: 'Only the work owner can turn off the public link',
 
   // Computers, tools and providers
   电脑不存在: 'Computer not found',
@@ -1099,6 +1112,8 @@ export const en = {
   'Bot 正在修改这个产物，等本轮结束后再移动': 'A Bot is working on this artifact; move it once its turn ends',
   '只有产物创建人、Bot 主人或群管理员能移动产物':
     "Only the artifact's creator, its Bot's owner or a group admin can move it",
+  只有作品所有者能更改关联群: 'Only the work owner can change the linked group',
+  作品未关联群: 'This work is not linked to a group',
   '文件不存在：{path}': 'File not found: {path}',
   '元素在源码里找不到：{ggId}': 'Element not found in the source: {ggId}',
   '元素包含子元素，不能直接改文字，请交给 AI':

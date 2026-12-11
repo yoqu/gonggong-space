@@ -19,6 +19,7 @@ import {
   type ArtifactMemberDto,
   ArtifactMemberReq,
   ArtifactMoveReq,
+  ArtifactOwnerReq,
   ArtifactPatchReq,
   type ArtifactPluginCommandDto,
   ArtifactPostReq,
@@ -97,6 +98,7 @@ import {
 } from './publish.js'
 import {
   type Artifact,
+  artifactAccess,
   artifactDetail,
   duplicateArtifact,
   findArtifact,
@@ -130,6 +132,7 @@ import {
   listWorks,
   postWork,
   setArtifactMember,
+  setArtifactOwner,
   setVisibility,
   workGroups,
 } from './works.js'
@@ -140,17 +143,27 @@ type RunArtifactReq = FastifyRequest<{
   Params: { runId: string; id: string; hash?: string; vid?: string; screenId?: string }
 }>
 
-/** The run is of a bot on this machine and its run.start sent the artifact. */
-async function requireRunArtifact(ctx: Ctx, req: RunArtifactReq) {
+/** The run is of a bot on this machine and its run.start sent the artifact; cross-group reads still check live access. */
+async function requireRunArtifact(ctx: Ctx, req: RunArtifactReq, opts?: { write?: boolean }) {
   const run = await machineRun(ctx, req)
   const a = await findArtifact(ctx.db, req.params.id)
-  if (!a || a.groupId !== run.groupId || !run.artifacts.includes(a.id))
-    return fail('forbidden', '本轮没有下发这个产物')
+  if (!a || !run.artifacts.includes(a.id)) return fail('forbidden', '本轮没有下发这个产物')
+  if (a.groupId !== run.groupId) {
+    if (opts?.write) return fail('forbidden', '跨群检出的产物仅作参考，不能修改')
+    const member = await findMember(ctx, run.groupId, run.originUserId)
+    const acc = member ? await artifactAccess(ctx, a, run.originUserId) : null
+    if (!member || !acc || acc === 'private' || acc.teamId !== member.group.teamId)
+      return fail('forbidden', '本轮没有下发这个产物')
+  }
   return { run, a }
 }
 
 /** The artifact's bot runs on this machine, or a run of a bot on it was sent the artifact. */
-async function requireMachineArtifact(ctx: Ctx, req: FastifyRequest<{ Params: { id: string } }>) {
+async function requireMachineArtifact(
+  ctx: Ctx,
+  req: FastifyRequest<{ Params: { id: string } }>,
+  opts?: { write?: boolean },
+) {
   const machine = await requireMachine(ctx, req)
   const a = (await findArtifact(ctx.db, req.params.id)) ?? fail('not_found', '产物不存在')
   const [own] = a.botId
@@ -167,7 +180,7 @@ async function requireMachineArtifact(ctx: Ctx, req: FastifyRequest<{ Params: { 
     .where(
       and(
         eq(bots.machineId, machine.id),
-        eq(runs.groupId, a.groupId),
+        opts?.write ? eq(runs.groupId, a.groupId) : undefined,
         sql`${runs.artifacts} @> ${JSON.stringify([a.id])}::jsonb`,
       ),
     )
@@ -282,7 +295,7 @@ export function artifactRoutes(ctx: Ctx) {
     app.put('/api/daemon/runs/:runId/artifacts/:id/blobs/:hash', async (req: RunArtifactReq, reply) => {
       const body = req.body as Readable
       try {
-        const { a } = await requireRunArtifact(ctx, req)
+        const { a } = await requireRunArtifact(ctx, req, { write: true })
         const hash = hashParam(req.params.hash)
         if ((await artifactBlobs.touch(a.groupId, hash)) === null)
           await artifactBlobs.write(a.groupId, hash, body, req.headers['content-encoding'] === 'gzip')
@@ -312,7 +325,7 @@ export function artifactRoutes(ctx: Ctx) {
     app.post(
       '/api/daemon/runs/:runId/artifacts/:id/blobs/missing',
       async (req: RunArtifactReq): Promise<SyncMissingRes> => {
-        const { a } = await requireRunArtifact(ctx, req)
+        const { a } = await requireRunArtifact(ctx, req, { write: true })
         const { hashes } = SyncMissingReq.parse(req.body)
         const sizes = await Promise.all(hashes.map((h) => artifactBlobs.touch(a.groupId, h)))
         return { missing: hashes.filter((_, i) => sizes[i] === null) }
@@ -322,7 +335,10 @@ export function artifactRoutes(ctx: Ctx) {
     app.post(
       '/api/daemon/runs/:runId/artifacts/:id/versions',
       async (req: RunArtifactReq): Promise<ArtifactSubmitRes> => {
-        const { run, a } = await requireRunArtifact(ctx, req)
+        const { run, a } = await requireRunArtifact(ctx, req, { write: true })
+        const access = await artifactAccess(ctx, a, run.originUserId)
+        if (!access || access === 'private' || access.access !== 'edit')
+          return fail('forbidden', '发起人只有该产物的查看权限，不能修改')
         const body = ArtifactSubmitReq.parse(req.body)
         const targets = body.source === 'run' ? await runTargets(ctx, run) : []
         const out = await submitVersion(ctx, a, {
@@ -381,8 +397,9 @@ export function artifactRoutes(ctx: Ctx) {
       await ctx.db.update(artifactVersions).set({ thumbnailHash: hash }).where(eq(artifactVersions.id, v.id))
       if (v.id === a.headVersionId) await refreshCard(ctx, a.id)
     }
-    const byRun = async (req: ShotReq) => (await requireRunArtifact(ctx, req as RunArtifactReq)).a
-    const byMachine = (req: ShotReq) => requireMachineArtifact(ctx, req)
+    const byRun = async (req: ShotReq) =>
+      (await requireRunArtifact(ctx, req as RunArtifactReq, { write: true })).a
+    const byMachine = (req: ShotReq) => requireMachineArtifact(ctx, req, { write: true })
     const runBase = '/api/daemon/runs/:runId/artifacts/:id/versions/:vid'
     const machineBase = '/api/daemon/artifacts/:id/versions/:vid'
     app.put(`${runBase}/screens/:screenId/thumbnail`, shot(byRun, saveScreen))
@@ -462,12 +479,30 @@ export function artifactRoutes(ctx: Ctx) {
       async (req): Promise<ArtifactDto> => {
         const me = await requireUser(ctx, req)
         const { visibility } = ArtifactVisibilityReq.parse(req.body)
-        return artifactDetail(
-          ctx,
-          await setVisibility(ctx, me, await viewArtifact(ctx, req.params.id, me.id), visibility),
-        )
+        const view = await viewArtifact(ctx, req.params.id, me.id)
+        const updated = await setVisibility(ctx, me, view, visibility)
+        return {
+          ...(await artifactDetail(ctx, updated)),
+          access: view.access,
+          canManage: view.manager,
+          teamId: view.teamId,
+        }
       },
     )
+
+    app.put<{ Params: { id: string } }>('/api/artifacts/:id/owner', async (req): Promise<ArtifactDto> => {
+      const me = await requireUser(ctx, req)
+      const { userId } = ArtifactOwnerReq.parse(req.body)
+      const view = await viewArtifact(ctx, req.params.id, me.id)
+      const updated = await setArtifactOwner(ctx, me, view, userId)
+      const after = await viewArtifact(ctx, updated.id, me.id)
+      return {
+        ...(await artifactDetail(ctx, after.a)),
+        access: after.access,
+        canManage: after.manager,
+        teamId: after.teamId,
+      }
+    })
 
     app.get<{ Params: { id: string } }>(
       '/api/artifacts/:id/versions',
@@ -617,7 +652,7 @@ export function artifactRoutes(ctx: Ctx) {
       '/api/artifacts/:id/share',
       async (req): Promise<ArtifactShareDto> => {
         const me = await requireUser(ctx, req)
-        return shareState(ctx, await requireArtifact(ctx, req.params.id, me.id), req)
+        return shareState(ctx, (await viewArtifact(ctx, req.params.id, me.id)).a, req)
       },
     )
 
@@ -787,10 +822,16 @@ export function artifactRoutes(ctx: Ctx) {
 
     app.post<{ Params: { id: string } }>('/api/artifacts/:id/move', async (req, reply) => {
       const me = await requireUser(ctx, req)
-      const a = await requireArtifact(ctx, req.params.id, me.id)
+      const view = await viewArtifact(ctx, req.params.id, me.id)
       const { groupId } = ArtifactMoveReq.parse(req.body)
       try {
-        return await artifactDetail(ctx, await moveArtifact(ctx, a, me.id, groupId))
+        const moved = await moveArtifact(ctx, view.a, me.id, groupId)
+        return {
+          ...(await artifactDetail(ctx, moved)),
+          access: view.access,
+          canManage: view.manager,
+          teamId: view.teamId,
+        }
       } catch (e) {
         if (!(e instanceof QuotaExceeded)) throw e
         return quotaFull(reply)
