@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.36 — 2026-12-11
+
+- 提高 daemon 的文件描述符上限，避免工作区检查失败时误删目录并重新克隆。合并重复的 Git 读取并加上超时，并行列举工作区，限制工作区快照中暂存的未跟踪文件数量。 / The daemon raises its open-file limit and preserves workspace directories when a check fails. It combines duplicate Git reads, applies timeouts, lists workspaces in parallel, and limits how many untracked files it stages for workspace snapshots.
+- 兼容旧版 lark-cli，扫码授权成功后及时更新飞书连接状态。gg 请求被拒时会说明原因，并在需要绑定时给出绑定入口。 / Feishu works with older lark-cli versions and updates its connection status after authorization. When a gg request is denied, it explains why and shows where to link your account when needed.
+- 已创建的 Bot 可以切换 Agent 框架，供应商编辑页可以拉取并保存模型列表。 / Switch the agent framework on an existing bot, and fetch and save model lists from the provider editor.
+- 通知和话题收件箱合并为「动态」，仅「消息」和「动态」显示未读角标。左侧消息区整合常用入口，新建群流程更简洁。 / Notifications and the thread inbox are now grouped under Activity, with unread badges on Messages and Activity. The message sidebar groups common entry points, and creating a group takes fewer steps.
+- 内置阿里云连接器，授权后可让 Bot 查询日志和监控。插件列表已整合，共工角色形象更新至 IP 2.0。 / The built-in Alibaba Cloud connector lets authorized bots query logs and monitoring data. The plugin lists are consolidated, and Gonggong's characters have a refreshed look.
+- 获得访问权限的 Bot 可以跨群直接读取作品，并可按需只读检出到工作区。 / Bots with access can read works across groups and check out read-only copies into their workspaces.
+
 ## v0.4.35 — 2026-11-27
 
 - Codex Bot 在「工作区」和「帮我审批」模式下可以访问数仓等联网服务，不放宽文件沙箱；越界写入仍走原有审批。「只读」模式不变 / Codex bots can reach network services in Workspace and Approve-for-me modes without relaxing filesystem sandboxing. Writes outside permitted paths still follow the existing approval flow; Read-only is unchanged
