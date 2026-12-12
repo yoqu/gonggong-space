@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "gonggong"
-version = "0.4.36"
+version = "0.4.37"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "gonggong-desktop"
-version = "0.4.36"
+version = "0.4.37"
 dependencies = [
  "anyhow",
  "gonggong",

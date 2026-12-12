@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.37 — 2026-12-12
+
+- 群聊绑定仓库支持共享 bare 缓存与独立 Git Worktree，减少重复克隆并隔离多群、多 Bot 的分支现场。 / Group-bound repositories support shared bare caches and independent Git worktrees, reducing duplicate clones and isolating branches across groups and bots.
+- 支持群级工作分支、工作区损坏修复、独立克隆迁移为工作树，以及跨协议仓库缓存访问。 / Add group work branches, workspace repair, clone-to-worktree migration, and cross-protocol repository cache access.
+- 完善工作区状态提示、缓存安全清理和客户端工作树管理。 / Improve workspace state reporting, safe cache cleanup, and client worktree management.
+
 ## v0.4.36 — 2026-12-11
 
 - 提高 daemon 的文件描述符上限，避免工作区检查失败时误删目录并重新克隆。合并重复的 Git 读取并加上超时，并行列举工作区，限制工作区快照中暂存的未跟踪文件数量。 / The daemon raises its open-file limit and preserves workspace directories when a check fails. It combines duplicate Git reads, applies timeouts, lists workspaces in parallel, and limits how many untracked files it stages for workspace snapshots.
