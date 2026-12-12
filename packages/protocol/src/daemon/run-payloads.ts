@@ -73,10 +73,13 @@ export const RepoSpec = z.object({
   url: z.string(),
   branch: z.string(),
   protocol: GitProtocol.default('auto'),
+  /** Group-level fixed work branch (primary repo only); omitted or null when unset. */
+  workBranch: z.string().nullable().optional(),
 })
+export type RepoSpec = z.infer<typeof RepoSpec>
 
 /** Why the machine cannot use the repo; git cannot tell "no access" from "no such repo", both are `denied`. */
-export const RepoAccessReason = z.enum(['denied', 'branch_missing', 'network', 'timeout'])
+export const RepoAccessReason = z.enum(['denied', 'branch_missing', 'network', 'timeout', 'worktree_broken'])
 export type RepoAccessReason = z.infer<typeof RepoAccessReason>
 
 /** A group message replayed to a bot as context ("since you were last @-ed"). */
@@ -110,7 +113,10 @@ export const WorkspaceSpec = z.object({
    * session like `extraDirs`. Older daemons ignore them.
    */
   extraRepos: z.array(RepoSpec).optional(),
+  /** Whether this workspace may use a shared bare cache + linked worktree (decided by the server per D1). */
+  allowWorktree: z.boolean().optional(),
 })
+export type WorkspaceSpec = z.infer<typeof WorkspaceSpec>
 
 export const RunStart = z.object({
   t: z.literal('run.start'),

@@ -145,6 +145,7 @@ export interface WorkspaceRow {
   bot: string
   kind: 'managed' | 'empty' | 'cd'
   kindLabel: string
+  backing?: 'clone' | 'worktree' | null
   path: string
   state: WorkspaceState
   stateLabel: string
@@ -167,8 +168,19 @@ interface BackupRow {
   modifiedMs: number | null
 }
 
+export interface CacheRow {
+  key: string
+  name: string
+  path: string
+  size: string
+  linkedCount: number
+  unpushedBranches: string[]
+  hasStashes: boolean
+}
+
 export interface Workspaces {
   rows: WorkspaceRow[]
+  caches: CacheRow[]
   backups: BackupRow[]
   /** The server was unreachable: rows come from disk only, without names or /cd bindings. */
   offline: boolean
@@ -281,6 +293,10 @@ export const ipc = {
     invoke<void>('delete_workspace', { groupId, botId, path, seen }),
   /** Zero without a repo; fails once the dir is no longer listed. */
   workspaceChanges: (path: string) => invoke<WorkspaceChanges>('workspace_changes', { path }),
+  inspectRepoCache: (path: string) => invoke<CacheRow>('inspect_repo_cache', { path }),
+  gcRepoCache: (path: string) => invoke<void>('gc_repo_cache', { path }),
+  deleteRepoCache: (path: string, seenUnpushed: string[], seenStashes: boolean) =>
+    invoke<void>('delete_repo_cache', { path, seenUnpushed, seenStashes }),
   diagnostics: () => invoke<Check[]>('diagnostics'),
   measureNet: () => invoke<NetResult>('measure_net'),
   /** Asks where to save; resolves with the written path, or null when cancelled. */

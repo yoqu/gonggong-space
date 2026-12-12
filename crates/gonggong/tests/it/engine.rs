@@ -86,6 +86,7 @@ pub(super) fn start(run_id: &str, text: &str) -> RunStart {
             protect_base: false,
             extra_dirs: vec![],
             extra_repos: vec![],
+            allow_worktree: None,
         },
         resume_session_id: None,
         new_session_reason: None,
@@ -297,6 +298,7 @@ async fn session_fork_copies_a_turns_session_into_a_new_one() {
             protect_base: false,
             extra_dirs: vec![],
             extra_repos: vec![],
+            allow_worktree: None,
         },
         session_id: parent.clone(),
     }));
@@ -573,6 +575,7 @@ async fn repo_workspace_is_left_alone_before_the_turn_and_reports_git_changes() 
         ongoing: None,
         conflicts: Some(0),
         stashes: Some(0),
+        backing: Some("clone".into()),
     };
     let unstamped = |git: Option<GitStatus>| git.map(|g| GitStatus { checked_at: None, head: None, ..g });
     assert_eq!(unstamped(done.git.clone()), Some(clean.clone()));
@@ -634,7 +637,7 @@ async fn extra_repos_are_cloned_before_the_turn_and_reach_the_session_as_additio
     let mut r = rig(Duration::from_secs(60));
     let remote = repo_workspace(&r);
     let url = format!("file://{}", remote.path().join("remote.git").display());
-    let web = RepoSpec { id: "rw".into(), url, branch: "main".into(), protocol: GitProtocol::Auto };
+    let web = RepoSpec { id: "rw".into(), url, branch: "main".into(), protocol: GitProtocol::Auto, work_branch: None };
     let mut s = start("r1", "mock:echo");
     s.workspace.extra_repos = vec![web.clone()];
     r.run(s);
@@ -660,6 +663,7 @@ async fn reports_the_live_turns_diff_and_the_workspaces_uncommitted_changes() {
                 protect_base: false,
                 extra_dirs: vec![],
                 extra_repos: vec![],
+                allow_worktree: None,
             },
             scope,
             run_id: run_id.map(String::from),
@@ -1031,6 +1035,7 @@ async fn lists_files_of_the_bot_workspace() {
                 protect_base: false,
                 extra_dirs: vec![],
                 extra_repos: vec![],
+                allow_worktree: None,
             },
             query: "".into(),
             limit: 10,
@@ -1061,7 +1066,7 @@ async fn browses_and_reads_the_bot_workspace_read_only() {
     let _remote = repo_workspace(&r);
     std::fs::write(r.workspace().join("notes.md"), "# 笔记\n").unwrap();
     let workspace =
-        WorkspaceSpec { repo: None, cd_path: None, protect_base: false, extra_dirs: vec![], extra_repos: vec![] };
+        WorkspaceSpec { repo: None, cd_path: None, protect_base: false, extra_dirs: vec![], extra_repos: vec![], allow_worktree: None };
     r.send(ServerToDaemon::FilesTree(FilesTree {
         request_id: "t1".into(),
         group_id: "g1".into(),

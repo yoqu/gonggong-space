@@ -95,7 +95,7 @@ impl Daemon {
             tokio::spawn(probe_catalogs(opts.home.clone(), engine.clone(), agents.clone())),
             tokio::spawn(probe_profiles(opts.home.clone(), engine.clone(), agents.clone())),
             tokio::spawn(tunnel),
-            tokio::spawn(crate::janitor::run(opts.home.clone(), opts.config.clone())),
+            tokio::spawn(crate::janitor::run_with_store(opts.home.clone(), opts.config.clone(), engine.store())),
         ];
         if let Some(up) = &upgrader
             && let Some(source) = GithubSource::from_env()
@@ -113,6 +113,9 @@ impl Daemon {
         };
         let (home, m) = (opts.home, monitor.clone());
         let task = tokio::spawn(async move {
+            // Complete startup turn-pin sweep and git version probe BEFORE connecting so live turns cannot race.
+            crate::janitor::sweep_all_turn_pins(&home).await;
+            let _ = crate::git::supports_worktree().await;
             let fatal = service.run().await;
             let Fatal::Rejected { reason, message, .. } = &fatal;
             let wiped = if *reason == RejectReason::Revoked { crate::revoke::wipe(&home) } else { vec![] };

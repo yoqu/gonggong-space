@@ -44,6 +44,7 @@ const DATA: Workspaces = {
       deletable: true,
     }),
   ],
+  caches: [],
   backups: [
     {
       name: 'g1/0923-100233-b1-2',
@@ -217,7 +218,7 @@ describe('工作区', () => {
   })
 
   it('shows empty states and plain-language offline warning when the server was unreachable', async () => {
-    m.workspaces.mockResolvedValue({ rows: [], backups: [], offline: true })
+    m.workspaces.mockResolvedValue({ rows: [], caches: [], backups: [], offline: true })
     render(<WorkspacesPage go={() => {}} />)
     expect(await screen.findByText('本机还没有工作区')).toBeTruthy()
     expect(screen.getByText('暂无本机备份')).toBeTruthy()
@@ -225,5 +226,54 @@ describe('工作区', () => {
     expect(alert.textContent).toContain('无法连接服务器')
     expect(alert.textContent).toContain('暂时连不上服务器，以下仅列出本机目录，群和 Bot 名称恢复连接后显示。')
     expect(alert.textContent).not.toContain('/cd')
+  })
+
+  it('shows Worktree tag and shared repository cache section with gc and guarded delete', async () => {
+    const activeCache = {
+      key: '1111111111111111',
+      name: 'pay-server',
+      path: '/Users/wl/.gonggong/repos/1111111111111111-pay-server.git',
+      size: '320 MB',
+      linkedCount: 2,
+      unpushedBranches: [],
+      hasStashes: false,
+    }
+    const idleCache = {
+      key: '2222222222222222',
+      name: 'old-app',
+      path: '/Users/wl/.gonggong/repos/2222222222222222-old-app.git',
+      size: '128 MB',
+      linkedCount: 0,
+      unpushedBranches: ['gg/demo-bot'],
+      hasStashes: true,
+    }
+    m.workspaces.mockResolvedValue({
+      rows: [row({ backing: 'worktree' })],
+      caches: [activeCache, idleCache],
+      backups: [],
+      offline: false,
+    })
+    m.gcRepoCache.mockResolvedValue(undefined)
+    m.inspectRepoCache.mockResolvedValue(idleCache)
+    m.deleteRepoCache.mockResolvedValue(undefined)
+
+    render(<WorkspacesPage go={() => {}} />)
+    expect(await screen.findByText('工作树')).toBeTruthy()
+    expect(screen.getByText('共享仓库缓存')).toBeTruthy()
+
+    const cleanButtons = screen.getAllByRole('button', { name: '清理…' })
+    expect((cleanButtons[0] as HTMLButtonElement).disabled).toBe(true)
+    expect((cleanButtons[1] as HTMLButtonElement).disabled).toBe(false)
+
+    fireEvent.click(screen.getAllByRole('button', { name: '压缩' })[0]!)
+    await waitFor(() => expect(m.gcRepoCache).toHaveBeenCalledWith(activeCache.path))
+
+    fireEvent.click(cleanButtons[1]!)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.textContent).toContain('gg/demo-bot')
+    expect(dialog.textContent).toContain('缓存中仍有未清理的暂存记录')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '清理' }))
+    await waitFor(() => expect(m.deleteRepoCache).toHaveBeenCalledWith(idleCache.path, ['gg/demo-bot'], true))
   })
 })

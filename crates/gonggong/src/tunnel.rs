@@ -627,6 +627,7 @@ mod terminal_tests {
                     protect_base: false,
                     extra_dirs: vec![],
                     extra_repos: vec![],
+                    allow_worktree: None,
                 },
                 cols: 80,
                 rows: 24,

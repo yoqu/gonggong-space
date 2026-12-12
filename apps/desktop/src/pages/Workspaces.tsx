@@ -16,7 +16,7 @@ import {
 import { useState } from 'react'
 import logo from '../assets/logo.svg'
 import { t } from '../i18n'
-import { ipc, type WorkspaceChanges, type WorkspaceRow, type WorkspaceState } from '../ipc'
+import { type CacheRow, ipc, type WorkspaceChanges, type WorkspaceRow, type WorkspaceState } from '../ipc'
 import { ContextBadge } from '../lib/ContextBadge'
 import { revealLabel, tildify } from '../lib/labels'
 import { fail, Section } from '../lib/ui'
@@ -67,6 +67,12 @@ export function WorkspacesPage(_: PageProps) {
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const [resettingKey, setResettingKey] = useState<string | null>(null)
+  const [gcCachePath, setGcCachePath] = useState<string | null>(null)
+  const [checkingCachePath, setCheckingCachePath] = useState<string | null>(null)
+  const [doomedCache, setDoomedCache] = useState<CacheRow | null>(null)
+  const [confirmingCache, setConfirmingCache] = useState(false)
+  const [deletingCache, setDeletingCache] = useState(false)
+  const [deleteCacheError, setDeleteCacheError] = useState('')
 
   const resetCd = async (w: WorkspaceRow) => {
     const key = `${w.groupId}:${w.botId}`
@@ -128,6 +134,59 @@ export function WorkspacesPage(_: PageProps) {
     }
   }
 
+  const gcCache = async (c: CacheRow) => {
+    if (gcCachePath) return
+    setGcCachePath(c.path)
+    try {
+      await ipc.gcRepoCache(c.path)
+      toast({ type: 'success', message: t('已压缩缓存 {name}', { name: c.name }) })
+      await load()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setGcCachePath(null)
+    }
+  }
+
+  const requestDeleteCache = async (c: CacheRow) => {
+    if (checkingCachePath) return
+    setCheckingCachePath(c.path)
+    try {
+      const fresh = await ipc.inspectRepoCache(c.path)
+      setDoomedCache(fresh)
+      setDeleteCacheError('')
+      setConfirmingCache(true)
+    } catch (e) {
+      fail(e)
+    } finally {
+      setCheckingCachePath(null)
+    }
+  }
+
+  const closeConfirmCache = () => {
+    if (!deletingCache) {
+      setConfirmingCache(false)
+      setDeleteCacheError('')
+    }
+  }
+
+  const removeCache = async (c: CacheRow) => {
+    if (deletingCache) return
+    setDeletingCache(true)
+    setDeleteCacheError('')
+    try {
+      await ipc.deleteRepoCache(c.path, c.unpushedBranches, c.hasStashes)
+      toast({ type: 'success', message: t('已清理缓存 {name}', { name: c.name }) })
+      await load()
+      setConfirmingCache(false)
+    } catch (e) {
+      setDeleteCacheError(e instanceof Error ? e.message : String(e))
+      await ipc.inspectRepoCache(c.path).then(setDoomedCache, () => {})
+    } finally {
+      setDeletingCache(false)
+    }
+  }
+
   if (!data) {
     if (error)
       return <Alert variant="error" description={error} retrying={loading} onRetry={() => void load()} />
@@ -137,7 +196,21 @@ export function WorkspacesPage(_: PageProps) {
   const columns: TableColumn<Row>[] = [
     { key: 'group', title: t('群'), width: '1.2fr' },
     { key: 'bot', title: 'Bot', width: '1fr', secondary: true },
-    { key: 'kindLabel', title: t('类型'), width: 84 },
+    {
+      key: 'kindLabel',
+      title: t('类型'),
+      width: 136,
+      render: (w) => (
+        <span className="dk-inline">
+          <span>{w.kindLabel}</span>
+          {w.backing === 'worktree' ? (
+            <Tag tone="blue">{t('工作树')}</Tag>
+          ) : w.kind === 'managed' && w.backing === 'clone' ? (
+            <Tag tone="gray">{t('独立克隆')}</Tag>
+          ) : null}
+        </span>
+      ),
+    },
     {
       key: 'path',
       title: t('路径'),
@@ -211,6 +284,38 @@ export function WorkspacesPage(_: PageProps) {
         onOpen={(w) => ipc.reveal(w.path).catch(fail)}
         emptyText={<EmptyState compact icon="folder" title={t('本机还没有工作区')} />}
       />
+      {data.caches.length > 0 ? (
+        <Section title={t('共享仓库缓存')}>
+          <GroupBox>
+            {data.caches.map((c) => (
+              <div key={c.path} className="dk-row">
+                <Icon name="git-branch" size={16} color="var(--system-blue)" />
+                <div className="dk-row__main">
+                  <span className="dk-ellipsis">
+                    {c.name} · {c.size} · {t('{n} 个工作区', { n: c.linkedCount })}
+                  </span>
+                  <span className="dk-mono dk-sub dk-ellipsis" title={c.path}>
+                    {tildify(c.path)}
+                  </span>
+                </div>
+                <span className="dk-inline">
+                  <Button size="small" loading={gcCachePath === c.path} onClick={() => void gcCache(c)}>
+                    {t('压缩')}
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={c.linkedCount > 0}
+                    loading={checkingCachePath === c.path}
+                    onClick={() => void requestDeleteCache(c)}
+                  >
+                    {t('清理…')}
+                  </Button>
+                </span>
+              </div>
+            ))}
+          </GroupBox>
+        </Section>
+      ) : null}
       <Section
         title={t('本机备份 · 不上传')}
         aside={<HelpButton help={t('被覆盖的本地修改、中断的半成品保存在这里，不上传服务器。')} />}
@@ -265,6 +370,48 @@ export function WorkspacesPage(_: PageProps) {
             <>
               {loss ? <Alert variant="warning" title={loss} /> : null}
               {deleteError ? <Alert variant="error" description={deleteError} /> : null}
+            </>
+          ) : null
+        }
+      />
+      <AlertDialog
+        open={confirmingCache}
+        onClose={closeConfirmCache}
+        icon={<img src={logo} alt="" width={48} height={48} />}
+        title={doomedCache ? t('要清理共享仓库缓存「{name}」吗？', { name: doomedCache.name }) : ''}
+        message={
+          doomedCache
+            ? t('将删除 {path}（{size}），此操作不可撤销。', {
+                path: tildify(doomedCache.path),
+                size: doomedCache.size,
+              })
+            : null
+        }
+        actions={[
+          { label: t('取消'), disabled: deletingCache, onClick: closeConfirmCache },
+          {
+            label: t('清理'),
+            variant: 'destructive',
+            disabled: deletingCache || (doomedCache?.linkedCount ?? 0) > 0,
+            loading: deletingCache,
+            onClick: () => doomedCache && void removeCache(doomedCache),
+          },
+        ]}
+        detail={
+          doomedCache?.unpushedBranches.length || doomedCache?.hasStashes || deleteCacheError ? (
+            <>
+              {doomedCache?.unpushedBranches.length ? (
+                <Alert
+                  variant="warning"
+                  title={t('以下本地分支仍有未推送提交：{branches}', {
+                    branches: doomedCache.unpushedBranches.join(t('、')),
+                  })}
+                />
+              ) : null}
+              {doomedCache?.hasStashes ? (
+                <Alert variant="warning" title={t('缓存中仍有未清理的暂存记录')} />
+              ) : null}
+              {deleteCacheError ? <Alert variant="error" description={deleteCacheError} /> : null}
             </>
           ) : null
         }

@@ -1,0 +1,15 @@
+{
+  "t": "git.action.result",
+  "requestId": "q-wt-act",
+  "ok": false,
+  "busy": false,
+  "output": null,
+  "error": "分支已被其他工作区占用：fatal: 'feat/other' is already used by worktree at '/Users/w/.gonggong/workspaces/g2'",
+  "detail": {
+    "code": "branch_in_use_by_worktree",
+    "paths": [],
+    "ahead": null,
+    "behind": null,
+    "updated": null
+  }
+}

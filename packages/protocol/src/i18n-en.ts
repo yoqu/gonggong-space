@@ -20,6 +20,8 @@ export const protocolEn = {
     'Group bound to repo {url} · base branch {branch} · partition mode',
   '群更换仓库 {url} · 基准分支 {branch} · 各 Bot 重建托管工作区':
     'Group switched to repo {url} · base branch {branch} · Bots are rebuilding managed workspaces',
+  '群将工作分支设为 {workBranch}': 'Group work branch set to {workBranch}',
+  群取消了固定工作分支: 'Group fixed work branch cleared',
   '{user} 添加了附加仓库 {url} · 默认分支 {branch}':
     '{user} added the extra repo {url} · default branch {branch}',
   '{user} 将附加仓库 {url} 的默认分支改为 {branch}':
@@ -324,6 +326,7 @@ export const protocolEn = {
   分支不存在: 'branch does not exist',
   网络或证书问题: 'network or certificate problem',
   连接超时: 'connection timed out',
+  工作区元数据损坏: 'workspace metadata is broken',
 
   // Notifications
   审批请求: 'Approval request',
@@ -400,6 +403,9 @@ export const protocolEn = {
   填写分区名称: 'Enter a section name',
   'sha256 需为 64 位十六进制': 'sha256 must be 64 hex characters',
   '版本号需为 x.y.z': 'Version must be x.y.z',
+  工作分支名格式无效: 'Invalid work branch name',
+  工作分支不能与基准分支相同: 'Work branch cannot be the same as the base branch',
+  '工作分支不能使用保留前缀 gg/': 'Work branch cannot use the reserved prefix gg/',
 
   // System parameters
   '会话恢复失败时补送的群聊上下文（token 上限）':

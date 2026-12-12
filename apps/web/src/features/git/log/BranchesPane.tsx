@@ -4,7 +4,7 @@ import { useWorkspace } from '../../../app/workspace'
 import { t } from '../../../i18n'
 import { cx } from '../../../lib/cx'
 import { toastError } from '../../../lib/errors'
-import { Button, ContextMenu, Icon, SearchField, Spinner } from '../../../ui'
+import { Button, ContextMenu, Icon, SearchField, Spinner, Tag } from '../../../ui'
 import { type GitTarget, refreshGit } from '../api'
 import { actionItems, type PickedRef, refActions, runAction } from '../branchActions'
 import { gitCommands } from '../commands'
@@ -287,6 +287,7 @@ export function BranchesPane({
           <span className="glb-row__name">
             <Highlight text={r.label} q={q} />
           </span>
+          {b?.checkedOutElsewhere ? <Tag tone="orange">{t('其他工作区占用')}</Tag> : null}
           {b?.upstream && (b.ahead || b.behind) ? (
             <span className="gb__track">
               {b.behind ? <span className="gb__in">↓{b.behind}</span> : null}

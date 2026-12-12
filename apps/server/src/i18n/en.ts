@@ -1228,4 +1228,18 @@ export const en = {
   历史版本不存在: 'Version not found',
   '只有 Bot 主人可以管理 Bot 的内置能力': 'Only the bot owner can manage built-in bot capabilities',
   '只有 Bot 主人可以管理 Bot 的工具配置': 'Only the bot owner can manage bot tool settings',
+  '只有 Bot 主人或群管理员可以修复工作区': 'Only the Bot owner or a group admin can repair the workspace',
+  仅托管工作区支持修复: 'Only managed workspaces can be repaired',
+  '该工作区未损坏，无需修复': 'This workspace is not broken and does not need repair',
+  '{bot} 离线，无法修复工作区': '{bot} is offline and its workspace cannot be repaired',
+  '{bot} 所在电脑的共工客户端版本过旧，升级后才能修复工作区':
+    "{bot}'s computer is running an outdated Gonggong client; upgrade it to repair the workspace",
+  '将工作分支设为 {workBranch}': 'Set work branch to {workBranch}',
+  取消固定工作分支: 'Cleared fixed work branch',
+  '{bot} 离线，无法转为工作树': '{bot} is offline and cannot be converted to a worktree',
+  '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用工作树':
+    "{bot}'s computer is running an outdated Gonggong client; upgrade it to use worktrees",
+  当前群聊不支持共享工作树缓存: 'This chat does not support shared worktree caches',
+  仅托管工作区支持转为工作树: 'Only managed workspaces can be converted to a worktree',
+  '工作区未就绪，暂不能转为工作树': 'Workspace is not ready and cannot be converted to a worktree yet',
 } satisfies Record<string, string>

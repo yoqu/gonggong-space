@@ -295,11 +295,7 @@ impl Rules {
     }
 }
 
-/// The branch checked out in `cwd`, from `.git/HEAD` (cheap enough to read on every request).
-fn current_branch(cwd: &Path) -> Option<String> {
-    let head = std::fs::read_to_string(cwd.join(".git/HEAD")).ok()?;
-    head.trim().strip_prefix("ref: refs/heads/").map(String::from)
-}
+use trust::current_branch;
 
 /// What the bot's 审批方式 trusts besides the owner's rules (帮我审批 only).
 #[derive(Clone, Copy, Default)]
@@ -478,11 +474,10 @@ fn harmless_in(line: &str, words: &[String], roots: &[&Path], outside: bool) -> 
     (read_only(line, words) && reads()) || cd_within(words, roots) || words.iter().all(|w| assignment(w))
 }
 
-/// A file a command may write into: inside the workspace, not git's own.
+/// A file a command may write into: inside the workspace, not git's own or daemon bare caches.
 fn writable(path: &str, roots: &[&Path]) -> bool {
-    let home = path.starts_with('~') || path.starts_with("$HOME");
-    let path = Path::new(path);
-    !home && within_root(path, roots[0], roots) && !path.components().any(|c| c.as_os_str() == ".git")
+    let p = Path::new(path);
+    !path.starts_with('~') && !path.starts_with("$HOME") && within_root(p, roots[0], roots) && !p.components().any(|c| c.as_os_str() == ".git") && !trust::in_repo_cache(p, roots[0])
 }
 
 /// The words of a command naming a path outside `roots` (the first is the workspace): absolute or `..` paths that
@@ -1758,6 +1753,7 @@ mod catalogs;
 pub use catalogs::*;
 mod shell;
 pub(crate) mod trust;
+pub use trust::cache_security_fingerprint;
 
 #[cfg(test)]
 mod tests;

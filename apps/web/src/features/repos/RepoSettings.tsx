@@ -41,7 +41,14 @@ export function RepoSettings({ group, isAdmin }: { group: GroupDto; isAdmin: boo
                   <Tag tone="blue">{t('主#repo')}</Tag>
                 </span>
               }
-              description={t('基准分支 {branch}', { branch: group.repo.branch })}
+              description={
+                group.repo.workBranch
+                  ? t('基准分支 {branch} · 工作分支 {workBranch}', {
+                      branch: group.repo.branch,
+                      workBranch: group.repo.workBranch,
+                    })
+                  : t('基准分支 {branch}', { branch: group.repo.branch })
+              }
             >
               {isAdmin ? (
                 <span className="gs-value-line">

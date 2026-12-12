@@ -109,6 +109,8 @@ export const DaemonFeature = z.enum([
   'providerModels',
   /** Separate ACP sessions per (group, bot, thread): RunStart.threadRootId runs concurrently across threads. */
   'threadSessions',
+  /** Shared bare cache + linked Git worktree support (requires local git >= 2.30). */
+  'worktree',
 ])
 export type DaemonFeature = z.infer<typeof DaemonFeature>
 

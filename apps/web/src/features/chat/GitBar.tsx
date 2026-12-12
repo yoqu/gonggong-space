@@ -6,7 +6,7 @@ import { t } from '../../i18n'
 import { copyWithToast } from '../../lib/clipboard'
 import { toastError } from '../../lib/errors'
 import { realtime } from '../../lib/realtime'
-import { Icon, type IconName, Popover, Presence } from '../../ui'
+import { Icon, type IconName, Popover, Presence, Tag } from '../../ui'
 import { PRESENCE } from '../bots/model'
 import { refreshGitQuietly } from '../git/api'
 import { ongoingLabel } from '../git/commands'
@@ -229,7 +229,14 @@ function Where({
   machine: string | null
 }) {
   const current = s.git?.branch ?? null
+  const isWorktree = s.git?.backing === 'worktree'
   const defaultManaged = !repo && s.workspace === 'managed'
+  const expectedBranch = repo?.workBranch ?? repo?.branch ?? null
+  const offTarget =
+    !!current &&
+    !!expectedBranch &&
+    current !== expectedBranch &&
+    !(isWorktree && !repo?.workBranch && current.startsWith('gg/'))
   return (
     <>
       {defaultManaged ? <div className="git-loc__ws">{t('工作区：托管工作区')}</div> : null}
@@ -241,6 +248,7 @@ function Where({
           <span className="git-loc__mono">
             {s.path ?? '—'}
             <span className="git-loc__kind">{WORKSPACE_LABEL[s.workspace]}</span>
+            {isWorktree ? <Tag tone="blue">{t('工作树')}</Tag> : null}
           </span>
           {s.path ? (
             <button
@@ -260,10 +268,21 @@ function Where({
             <dt>{t('基准')}</dt>
             <dd>
               <span className="git-loc__mono">{repo.branch}</span>
-              {current && current !== repo.branch ? (
+              {!repo.workBranch && offTarget ? (
                 <span className="git-loc__warn">{t('当前在 {branch}', { branch: current })}</span>
               ) : null}
             </dd>
+            {repo.workBranch ? (
+              <>
+                <dt>{t('工作分支')}</dt>
+                <dd>
+                  <span className="git-loc__mono">{repo.workBranch}</span>
+                  {offTarget ? (
+                    <span className="git-loc__warn">{t('当前在 {branch}', { branch: current })}</span>
+                  ) : null}
+                </dd>
+              </>
+            ) : null}
           </>
         ) : null}
         {s.extraDirs.length ? (

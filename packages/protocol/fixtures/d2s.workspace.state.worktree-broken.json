@@ -1,0 +1,11 @@
+{
+  "t": "workspace.state",
+  "groupId": "g1",
+  "botId": "b1",
+  "requestId": "q-wt-2",
+  "state": "failed",
+  "path": "/Users/w/.gonggong/workspaces/g1/b1/r_pay",
+  "git": null,
+  "error": "工作区关联元数据缺失",
+  "reason": "worktree_broken"
+}

@@ -12,6 +12,20 @@ export type ReplyStyle = z.infer<typeof ReplyStyle>
 /** 公开 channels can be found in 浏览频道 and joined by anyone in the team; 私有 ones only by invitation. */
 export const GroupVisibility = z.enum(['public', 'private'])
 export type GroupVisibility = z.infer<typeof GroupVisibility>
+/** Primary repo bound to a group, with an optional fixed work branch. */
+export const GroupRepoDto = z.object({
+  url: z.string(),
+  branch: z.string(),
+  /** Group-level fixed work branch (primary repo only); omitted or null when unset. */
+  workBranch: z.string().nullable().optional(),
+})
+export type GroupRepoDto = z.infer<typeof GroupRepoDto>
+/** Another active group using the same repository and work branch. */
+export const WorkBranchConflict = z.object({
+  groupId: z.string(),
+  groupName: z.string(),
+})
+export type WorkBranchConflict = z.infer<typeof WorkBranchConflict>
 export const GroupDto = z.object({
   id: z.string(),
   teamId: z.string(),
@@ -34,7 +48,9 @@ export const GroupDto = z.object({
   /** The caller closed the current notice for themselves; a newer notice shows again. */
   noticeHidden: z.boolean(),
   /** The main repo: the bots work in it. */
-  repo: z.object({ url: z.string(), branch: z.string() }).nullable(),
+  repo: GroupRepoDto.nullable(),
+  /** Active groups sharing the same repo and workBranch (set on group-create / repo-set responses when non-empty). */
+  workBranchConflicts: z.array(WorkBranchConflict).optional(),
   /** Extra repos, cloned beside the main one and added to each bot's session (partition groups only). */
   extraRepos: z.array(z.object({ id: z.string(), url: z.string(), branch: z.string() })).optional(),
   members: z.array(
@@ -87,7 +103,7 @@ export const CreateGroupReq = z.object({
   kind: z.enum(['group', 'dm']),
   memberIds: z.array(z.string()).default([]),
   botIds: z.array(z.string()).default([]),
-  repo: z.object({ url: z.string(), branch: z.string() }).nullable().default(null),
+  repo: GroupRepoDto.nullable().default(null),
   visibility: GroupVisibility.optional(),
   /**
    * The creator's choice of working directory for each of their own bots: an absolute path on the bot's machine, or
@@ -103,7 +119,11 @@ export const GroupBotReq = z.object({ botId: z.string() })
 export const MarkReadReq = z.object({ seq: z.number().int().min(0).optional() })
 /** PUT /api/groups/:id/unread: 从这里标为未读, the read cursor moves back to just before `seq`. */
 export const MarkUnreadReq = z.object({ seq: z.number().int().min(1) })
-export const RepoReq = z.object({ url: z.string(), branch: z.string() })
+export const RepoReq = z.object({
+  url: z.string(),
+  branch: z.string(),
+  workBranch: z.string().nullable().optional(),
+})
 /**
  * POST /api/groups/:id/repos adds an extra repo (RepoReq); PATCH …/repos/:repoId changes its branch, or its URL to
  * another one of the same repo (ssh ↔ http).

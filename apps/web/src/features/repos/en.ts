@@ -43,6 +43,7 @@ export default {
   '网络或证书 · 进群后暂停': 'Network or certificate · Paused after joining',
   '超时 · 进群后暂停': 'Timed out · Paused after joining',
   '分支不存在#status': 'Branch not found',
+  '工作区元数据损坏#status': 'Workspace metadata broken',
   '离线 · 上线后验证': 'Offline · Checked once online',
   '没有可检查的 Bot · 进群后由各 Bot 的电脑验证':
     "No Bots to check · Each Bot's computer checks after joining",
@@ -97,4 +98,17 @@ export default {
   '自动克隆保留在各自电脑上，不会删除': 'Automatic clones stay on their computers and are not deleted',
   '自动克隆的 Bot 改用默认工作区；没有默认工作区的需主人重新选择':
     'Bots on an automatic clone switch to their default workspace; without one their owner picks a new one',
+  工作分支: 'Work branch',
+  自动分配: 'Auto-assigned',
+  已更新工作分支: 'Work branch updated',
+  '工作分支与其他群重名：{groups}': 'Work branch also used by: {groups}',
+  '基准分支 {branch} · 工作分支 {workBranch}': 'Base branch {branch} · Work branch {workBranch}',
+  修复工作区: 'Repair workspace',
+  '已修复 {name} 的工作区': 'Repaired workspace for {name}',
+  '托管工作树 · 就绪': 'Managed worktree · Ready',
+  '独立克隆 · 就绪': 'Standalone clone · Ready',
+  独立克隆: 'Standalone clone',
+  转为工作树: 'Convert to worktree',
+  '已将 {name} 转为工作树': 'Converted {name} to a worktree',
+  '正在重新检查 {name} 的工作区…': "Rechecking {name}'s workspace…",
 } satisfies Record<string, string>

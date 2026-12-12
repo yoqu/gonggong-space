@@ -7,7 +7,7 @@ import { fail } from '../../lib/errors.js'
 import { createGroup } from '../groups/create.js'
 import { requireMember } from '../groups/service.js'
 import { requestCd } from '../workspaces/cd.js'
-import { currentRepo, onlineMachine } from '../workspaces/provision.js'
+import { canUseWorktree, currentRepo, onlineMachine } from '../workspaces/provision.js'
 import { updateBotState } from '../workspaces/state.js'
 import { postEvent, requireMessage } from './service.js'
 
@@ -65,6 +65,14 @@ export async function branchMessage(ctx: Ctx, me: { id: string; name: string }, 
     return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，请升级后再分支', { bot: row.name })
 
   // The session lives in the bot's workspace on its owner's machine: fork it before any chat is opened.
+  const repo = await currentRepo(ctx, group.id)
+  const allowWorktree = repo
+    ? await canUseWorktree(ctx, group.id, row.id, {
+        groupKind: group.kind,
+        machineId,
+        botOwnerId: row.ownerId,
+      })
+    : undefined
   const forked = await ctx.hub.request(
     machineId,
     {
@@ -73,7 +81,7 @@ export async function branchMessage(ctx: Ctx, me: { id: string; name: string }, 
       agent: row.agentKind as AgentKind,
       groupId: group.id,
       botId: row.id,
-      workspace: { repo: await currentRepo(ctx, group.id), cdPath: row.cdPath },
+      workspace: { repo, cdPath: row.cdPath, ...(allowWorktree !== undefined && { allowWorktree }) },
       sessionId: run.sessionAfter,
     },
     'session.fork.result',

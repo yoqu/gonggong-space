@@ -486,4 +486,9 @@ export default {
   '要中止{op}吗？': 'Abort {op}?',
   '要放弃解决冲突吗？': 'Abandon conflict resolution?',
   '要从该版本取回文件吗？': 'Get files from this revision?',
+  其他工作区占用: 'Used in another worktree',
+  '处理占用…': 'Resolve…',
+  '分支「{branch}」已被其他工作区占用': 'Branch "{branch}" is already checked out in another worktree',
+  '游离 HEAD 查看': 'Checkout detached HEAD',
+  基于此分支新建: 'New branch from here',
 } satisfies Record<string, string>

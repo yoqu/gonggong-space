@@ -126,6 +126,30 @@ pub struct WorkspaceEnsure {
     pub extra_repos: Vec<RepoSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<WorkspaceNames>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_worktree: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceRepair {
+    pub request_id: String,
+    pub group_id: String,
+    pub bot_id: String,
+    pub repo: RepoSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<WorkspaceNames>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceMigrate {
+    pub request_id: String,
+    pub group_id: String,
+    pub bot_id: String,
+    pub repo: RepoSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<WorkspaceNames>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -179,6 +203,10 @@ pub enum ServerToDaemon {
     RunTier { run_id: String, tier: Tier },
     #[serde(rename = "workspace.ensure")]
     WorkspaceEnsure(WorkspaceEnsure),
+    #[serde(rename = "workspace.repair")]
+    WorkspaceRepair(WorkspaceRepair),
+    #[serde(rename = "workspace.migrate")]
+    WorkspaceMigrate(WorkspaceMigrate),
     #[serde(rename = "workspace.cd")]
     WorkspaceCd(WorkspaceCd),
     #[serde(rename = "approval.decision", rename_all = "camelCase")]

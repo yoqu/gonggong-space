@@ -25,6 +25,7 @@ const REASON: Record<RepoAccessReason, string> = {
   branch_missing: t('分支不存在'),
   network: t('网络或证书问题'),
   timeout: t('连接超时'),
+  worktree_broken: t('工作区元数据损坏'),
 }
 
 const isHttps = (url: string) => /^https?:\/\//i.test(url.trim())

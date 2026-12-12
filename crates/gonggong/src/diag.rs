@@ -330,6 +330,8 @@ mod tests {
             state,
             last_used_at: None,
             changes: None,
+            backing: None,
+            cache_key: None,
         }
     }
 

@@ -165,6 +165,10 @@ export type DiffRepo = z.infer<typeof DiffRepo>
 export const GitOngoingKind = z.enum(['merge', 'rebase', 'cherry-pick', 'revert'])
 export type GitOngoingKind = z.infer<typeof GitOngoingKind>
 
+/** How a managed git workspace is backed on disk: standalone clone or linked worktree of a shared bare cache. */
+export const WorkspaceBacking = z.enum(['clone', 'worktree'])
+export type WorkspaceBacking = z.infer<typeof WorkspaceBacking>
+
 /** Partition-mode git state of one (group, bot) workspace, refreshed after every turn (spec §5.3). */
 export const GitStatus = z.object({
   /** null when detached (see `head`) or when the root is not a repo. */
@@ -191,6 +195,8 @@ export const GitStatus = z.object({
   /** Unmerged paths. */
   conflicts: z.number().int().optional(),
   stashes: z.number().int().optional(),
+  /** 'clone' or 'worktree' when the root is a git repo; absent from older daemons. */
+  backing: WorkspaceBacking.optional(),
 })
 export type GitStatus = z.infer<typeof GitStatus>
 

@@ -41,7 +41,7 @@ impl Remote {
         format!("file://{}", self.bare().display())
     }
     fn spec(&self, id: &str) -> RepoSpec {
-        RepoSpec { id: id.into(), url: self.url(), branch: "main".into(), protocol: GitProtocol::Auto }
+        RepoSpec { id: id.into(), url: self.url(), branch: "main".into(), protocol: GitProtocol::Auto, work_branch: None }
     }
     fn commit(&self, file: &str, content: &str) {
         let seed = self.root.path().join("seed");
@@ -100,7 +100,7 @@ impl Rig {
         extra_repos: Vec<RepoSpec>,
     ) {
         let (request_id, group_id, bot_id) = (id.into(), group.into(), "b1".into());
-        let msg = WorkspaceEnsure { request_id, group_id, bot_id, repo, extra_repos, names };
+        let msg = WorkspaceEnsure { request_id, group_id, bot_id, repo, extra_repos, names, allow_worktree: None };
         self.engine.handle(ServerToDaemon::WorkspaceEnsure(msg), &self.out);
     }
 
@@ -173,6 +173,7 @@ fn clean(branch: &str, workspace: WorkspaceKind) -> Option<GitStatus> {
         ongoing: None,
         conflicts: Some(0),
         stashes: Some(0),
+        backing: Some("clone".into()),
     })
 }
 
@@ -189,6 +190,7 @@ fn managed_paths_are_isolated_per_group_bot_and_repo_and_named_after_the_repo() 
         url: url.into(),
         branch: "main".into(),
         protocol: GitProtocol::Auto,
+        work_branch: None,
     };
     let pay = spec("r", "https://git.corp/pay/pay-server.git");
     assert_eq!(managed_path(h, "g", "b", Some(&pay)), Path::new("/h/workspaces/g/b/r/pay-server"));
@@ -242,6 +244,7 @@ async fn ensure_clones_the_extra_repos_beside_the_repo_and_reports_them_as_extra
         protect_base: false,
         extra_dirs: vec![],
         extra_repos: vec![web.spec("rw")],
+        allow_worktree: None,
     };
     let msg =
         GitRefresh { request_id: "f1".into(), group_id: "g1".into(), bot_id: "b1".into(), workspace, fetch: false };
@@ -314,6 +317,7 @@ async fn ensure_replaces_a_broken_leftover_and_reports_clone_failures() {
         url: "file:///nonexistent/gonggong.git".into(),
         branch: "main".into(),
         protocol: GitProtocol::Auto,
+        work_branch: None,
     };
     r.ensure("e2", Some(missing));
     let (s, cloned) = r.settled("e2").await;
@@ -634,6 +638,7 @@ async fn git_status_tracks_ahead_behind_dirty_and_missing_upstream() {
             ongoing: None,
             conflicts: Some(0),
             stashes: Some(0),
+            backing: Some("clone".into()),
         }
     );
 
@@ -672,6 +677,7 @@ async fn runs_use_the_managed_clone_recreating_it_if_deleted_or_the_cd_directory
             protect_base: false,
             extra_dirs: vec![],
             extra_repos: vec![],
+            allow_worktree: None,
         },
         resume_session_id: None,
         new_session_reason: Some("requested".into()),
@@ -752,6 +758,7 @@ async fn a_run_moves_the_old_workspace_and_its_extra_repos_before_starting() {
         protect_base: false,
         extra_dirs: vec![],
         extra_repos: vec![web.spec("rw")],
+        allow_worktree: None,
     };
     r.engine.handle(ServerToDaemon::RunStart(Box::new(s)), &r.out);
     let v = echoed(&done(&mut r.rx).await);
@@ -808,6 +815,7 @@ fn run_start(run_id: &str, group: &str, cd: &Path) -> RunStart {
             protect_base: false,
             extra_dirs: vec![],
             extra_repos: vec![],
+            allow_worktree: None,
         },
         resume_session_id: None,
         new_session_reason: None,

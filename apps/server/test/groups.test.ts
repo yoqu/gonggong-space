@@ -59,7 +59,7 @@ describe('create group', () => {
     expect(res.status).toBe(200)
     const g = res.body
     expect(g).toMatchObject({ name: '退款 v2 迁移', kind: 'group', mode: 'partition', unread: 0 })
-    expect(g.repo).toEqual({ url: 'git@git.corp:team/refund.git', branch: 'main' })
+    expect(g.repo).toEqual({ url: 'git@git.corp:team/refund.git', branch: 'main', workBranch: null })
     expect(new Set(g.botIds)).toEqual(new Set([p.wangBot.id, p.liBot.id]))
     expect(g.members).toEqual(
       expect.arrayContaining([

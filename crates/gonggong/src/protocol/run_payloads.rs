@@ -346,15 +346,19 @@ pub enum RepoAccessReason {
     BranchMissing,
     Network,
     Timeout,
+    WorktreeBroken,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RepoSpec {
     pub id: String,
     pub url: String,
     pub branch: String,
     #[serde(default)]
     pub protocol: GitProtocol,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -394,4 +398,7 @@ pub struct WorkspaceSpec {
     /// The group's extra repos: each cloned to its own managed path, and added to the session like `extra_dirs`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_repos: Vec<RepoSpec>,
+    /// Whether this workspace may use a shared bare cache + linked worktree (decided by the server per D1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_worktree: Option<bool>,
 }

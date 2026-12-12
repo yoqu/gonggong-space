@@ -31,3 +31,37 @@ export function publicRepoUrl(url: string): string {
   const u = url.trim()
   return u.replace(/^(https?:\/\/)[^@/\s]*@/, '$1').replace(/^(ssh:\/\/[^:@/\s]+):[^@/\s]*@/, '$1@')
 }
+
+const hasControl = (s: string) => [...s].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
+
+/**
+ * A short branch or tag name as `git check-ref-format --branch` takes it, never `HEAD` nor `refs/…`: nothing a refspec
+ * would read as more (`+a:b`, `:b`, `HEAD`), so a push or delete only ever names the branch it says.
+ */
+export function isGitRefName(s: string): boolean {
+  return (
+    s !== 'HEAD' &&
+    s !== '@' &&
+    !s.startsWith('refs/') &&
+    !/^[-+/]/.test(s) &&
+    !/[/.]$/.test(s) &&
+    !/[ ~^:?*[\\]/.test(s) &&
+    !hasControl(s) &&
+    !s.includes('..') &&
+    !s.includes('@{') &&
+    s.split('/').every((p) => p !== '' && !p.startsWith('.') && !p.endsWith('.lock'))
+  )
+}
+
+/**
+ * Validates a group's configured work branch (primary repo only): must be a valid short git branch ref, distinct from
+ * `baseBranch` (prevents base monopoly and `protectBase` bypass), and outside the daemon-reserved `gg/` namespace.
+ * Returns a localized Chinese error key (present in `protocolEn`) or `null` when valid.
+ */
+export function validateWorkBranch(workBranch: string, baseBranch: string): string | null {
+  if (workBranch.length > 255 || /\s/.test(workBranch) || !isGitRefName(workBranch))
+    return '工作分支名格式无效'
+  if (workBranch === baseBranch.trim()) return '工作分支不能与基准分支相同'
+  if (workBranch === 'gg' || workBranch.startsWith('gg/')) return '工作分支不能使用保留前缀 gg/'
+  return null
+}

@@ -502,6 +502,11 @@ export function WorkspacesPanel({ machine }: { machine: MachineDto }) {
                     >
                       <span className="machine-admin__row">
                         <Tag tone="gray">{KIND[w.kind]}</Tag>
+                        {w.backing === 'worktree' ? (
+                          <Tag tone="blue">{t('工作树')}</Tag>
+                        ) : w.kind === 'managed' && w.backing === 'clone' ? (
+                          <Tag tone="gray">{t('独立克隆')}</Tag>
+                        ) : null}
                         <Tag tone={w.state === 'running' ? 'blue' : w.state === 'idle' ? 'green' : 'orange'}>
                           {STATE[w.state]}
                         </Tag>

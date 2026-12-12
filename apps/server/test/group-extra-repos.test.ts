@@ -90,7 +90,7 @@ describe('extra repos of a group', () => {
     const res = await w.add(w.admins, WEB, 'develop')
     expect(res.status).toBe(200)
     const [extra] = res.body.extraRepos ?? []
-    expect(res.body.repo).toEqual({ url: MAIN, branch: 'main' })
+    expect(res.body.repo).toEqual({ url: MAIN, branch: 'main', workBranch: null })
     expect(extra).toEqual({ id: expect.any(String), url: WEB, branch: 'develop' })
 
     const ensure = await w.next('workspace.ensure')
@@ -144,7 +144,7 @@ describe('extra repos of a group', () => {
     const removed = await w.admins.del<GroupDto>(`/api/groups/${w.group.id}/repos/${now!.id}`)
     expect(removed.status).toBe(200)
     expect(removed.body.extraRepos).toEqual([])
-    expect(removed.body.repo).toEqual({ url: MAIN, branch: 'main' })
+    expect(removed.body.repo).toEqual({ url: MAIN, branch: 'main', workBranch: null })
     expect((await w.next('workspace.ensure')).extraRepos).toEqual([])
   })
 

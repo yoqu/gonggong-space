@@ -5,7 +5,7 @@ import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { ago } from '../../lib/time'
-import { Icon, type IconName, Menu, Popover, SearchField, Spinner, useEscape } from '../../ui'
+import { Icon, type IconName, Menu, Popover, SearchField, Spinner, Tag, useEscape } from '../../ui'
 import { useGitStamp } from '../diff/useWorkspaceDiff'
 import { openTab } from '../workbench/open'
 import { type GitTarget, refreshGit, refreshGitQuietly, repoStatus, useGitRefs } from './api'
@@ -629,6 +629,9 @@ function RefsPanel({
           <span className="gb__name">
             <Highlight text={r.label} q={q} />
           </span>
+          {r.ref.kind === 'local' && r.ref.branch.checkedOutElsewhere ? (
+            <Tag tone="orange">{t('其他工作区占用')}</Tag>
+          ) : null}
           {r.ref.kind === 'local' ? <Track b={r.ref.branch} /> : null}
           <Icon name="chevron-right" size={10} className="gb__more" />
         </button>

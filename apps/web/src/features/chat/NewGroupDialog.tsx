@@ -43,6 +43,7 @@ import {
   repoBody,
   repoUnavailable,
   repoValidated,
+  workBranchError,
 } from '../repos/repo-access'
 import { useSettings } from '../settings/store'
 import { TerminalFormBody, useTerminalForm } from '../terminal/NewTerminalDialog'
@@ -72,6 +73,8 @@ function repoResults(repo: RepoDraft) {
 
 function repoMissingReason(repo: RepoDraft) {
   if (!repo.url.trim()) return ''
+  const wbErr = workBranchError(repo)
+  if (wbErr) return t(wbErr as Parameters<typeof t>[0])
   if (repo.check === 'checking') return t('正在检查仓库访问权限…')
   if (branchMissing(repo)) return t('分支 {branch} 不存在', { branch: repo.branch.trim() || 'main' })
   if (!repoValidated(repo)) return t('请等待仓库访问检查完成')
@@ -350,12 +353,19 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
         kind: isDm ? 'dm' : 'group',
         memberIds: isDm ? [] : manual,
         botIds: isDm ? (dmBot ? [dmBot.id] : []) : botIds,
-        repo: isDm ? (dmBound ? repoBody(dmRepo) : null) : groupBound ? repoBody(repo) : null,
+        repo: isDm ? (dmBound ? repoBody(dmRepo, true) : null) : groupBound ? repoBody(repo, true) : null,
         workspaces: workspacesFor(isDm ? (dmBot ? [dmBot.id] : []) : botIds),
         ...((isDm ? dmBound : groupBound) && { protectBase }),
         ...(!isDm && { visibility: isPublic ? 'public' : 'private' }),
       })
       useWorkspace.getState().applyEvent({ t: 'group.updated', group })
+      if (group.workBranchConflicts?.length)
+        toast({
+          type: 'warning',
+          message: t('工作分支与其他群重名：{groups}', {
+            groups: group.workBranchConflicts.map((c) => c.groupName).join(t('、')),
+          }),
+        })
       if (!isDm && withFeishu)
         await api.post(`/groups/${group.id}/feishu/chat`, {}).catch((e) =>
           toast({
@@ -392,7 +402,7 @@ export function NewGroupDialog({ me, onClose, onFromFeishu }: NewProps) {
     >
       <GroupBox>
         {extra}
-        <RepoPicker draft={draft} set={set} botIds={ids} clearable />
+        <RepoPicker draft={draft} set={set} botIds={ids} clearable showWorkBranch />
         {draft.url.trim() ? (
           <GroupRow label={t('禁止直推基准分支')}>
             <Switch aria-label={t('禁止直推基准分支')} checked={protectBase} onChange={setProtectBase} />

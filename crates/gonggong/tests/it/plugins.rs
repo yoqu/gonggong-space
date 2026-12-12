@@ -178,6 +178,7 @@ fn start(t: Turn) -> RunStart {
             protect_base: false,
             extra_dirs: vec![],
             extra_repos: vec![],
+            allow_worktree: None,
         },
         resume_session_id: t.resume.and_then(|d| d.session_id.clone()),
         new_session_reason: None,

@@ -371,6 +371,7 @@ async fn prepare_refuses_to_wipe_existing_repo_when_git_check_fails() {
         url: "file:///nonexistent/repo.git".into(),
         branch: "main".into(),
         protocol: crate::protocol::GitProtocol::Auto,
+        work_branch: None,
     };
     let (_tx, mut cancel) = watch::channel(false);
     let mut cloned = false;
@@ -404,4 +405,86 @@ async fn is_clone_root_distinguishes_repo_roots_from_absent_or_non_repo_dirs() {
     let nested = repo.join("sub");
     std::fs::create_dir_all(&nested).unwrap();
     assert_eq!(is_clone_root(&nested).await, Ok(false));
+}
+
+#[test]
+fn find_clones_and_origin_of_detect_linked_worktrees_via_git_file() {
+    let root = tempfile::tempdir().unwrap();
+    let h = root.path();
+    let bare = h.join(".gonggong/repos/abc-pay.git");
+    std::fs::create_dir_all(bare.join("worktrees/wt1")).unwrap();
+    std::fs::write(
+        bare.join("config"),
+        "[core]\n\tbare = true\n[remote \"origin\"]\n\turl = git@git.corp:pay/pay-server.git\n",
+    )
+    .unwrap();
+    std::fs::write(bare.join("worktrees/wt1/commondir"), "../..\n").unwrap();
+    let wt = h.join("code/pay-wt");
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::write(wt.join(".git"), format!("gitdir: {}\n", bare.join("worktrees/wt1").display())).unwrap();
+
+    let found = find_clones(h, &normalize_remote("https://git.corp/pay/pay-server"), &h.join("gonggong/workspaces"));
+    assert_eq!(found, vec![wt]);
+}
+
+#[tokio::test]
+async fn prepare_reports_worktree_broken_for_dangling_git_file_without_wiping() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("wt");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".git"), "gitdir: /nonexistent/cache.git/worktrees/wt\n").unwrap();
+    std::fs::write(dir.join("dirty.txt"), "keep\n").unwrap();
+    let repo = RepoSpec {
+        id: "r1".into(),
+        url: "file:///nonexistent/repo.git".into(),
+        branch: "main".into(),
+        protocol: crate::protocol::GitProtocol::Auto,
+        work_branch: None,
+    };
+    let (_tx, mut cancel) = watch::channel(false);
+    let mut cloned = false;
+    let err = prepare(&dir, Some(&repo), || cloned = true, &mut cancel).await.unwrap_err();
+    assert!(!cloned);
+    assert_eq!(err.reason, Some(RepoAccessReason::WorktreeBroken));
+    assert_eq!(std::fs::read_to_string(dir.join("dirty.txt")).unwrap(), "keep\n");
+}
+
+#[tokio::test]
+async fn gc_entry_on_linked_worktree_allows_busy_sibling_under_repo_lock_and_blocks_self() {
+    let remote_root = tempfile::tempdir().unwrap();
+    git_in(remote_root.path(), &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+    git_in(remote_root.path(), &["clone", "-q", "remote.git", "seed"]);
+    let seed = remote_root.path().join("seed");
+    file(&seed.join("README.md"), 10);
+    git_in(&seed, &["add", "."]);
+    git_in(&seed, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]);
+    git_in(&seed, &["push", "-q", "origin", "main"]);
+
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let ws = Workspaces::new(h.to_path_buf());
+    let repo = RepoSpec {
+        id: "r1".into(),
+        url: format!("file://{}", remote_root.path().join("remote.git").display()),
+        branch: "main".into(),
+        protocol: crate::protocol::GitProtocol::Auto,
+        work_branch: None,
+    };
+    let names1 = WorkspaceNames { group: "G1".into(), bot: "B1".into() };
+    let names2 = WorkspaceNames { group: "G2".into(), bot: "B1".into() };
+    let d1 = layout::assign(h, "g1/b1/r1", &names1, "remote").unwrap();
+    let d2 = layout::assign(h, "g2/b1/r2", &names2, "remote").unwrap();
+    let (_tx, mut cancel) = watch::channel(false);
+    worktree::provision_worktree(h, ws.store(), "g1", "b1", &names1, &repo, &d1, &mut cancel).await.unwrap();
+    worktree::provision_worktree(h, ws.store(), "g2", "b1", &names2, &repo, &d2, &mut cancel).await.unwrap();
+
+    let e1 = list(h, &[]).into_iter().find(|e| e.group_id == "g1").unwrap();
+    let self_hold = ws.hold(&d1, "turn").unwrap();
+    assert!(ws.gc_entry(&e1).await.unwrap_err().contains("正在使用"));
+    drop(self_hold);
+
+    // With --prune=1.hour.ago + refs/gonggong turn pins, a busy sibling must not block gc_entry.
+    let _sibling_hold = ws.hold(&d2, "turn").unwrap();
+    let (before, after) = ws.gc_entry(&e1).await.unwrap();
+    assert!(before > 0 && after > 0);
 }

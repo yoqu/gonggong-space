@@ -23,8 +23,10 @@ export const groupsApi = {
   removeAvatar: (id: string) => api.del<GroupDto>(`/groups/${id}/avatar`).then(apply),
   removeNotice: (id: string) => api.del<GroupDto>(`/groups/${id}/notice`).then(apply),
   notices: (id: string) => api.get<GroupNoticeDto[]>(`/groups/${id}/notices`),
-  setRepo: (id: string, body: { url: string; branch: string }) =>
+  setRepo: (id: string, body: { url: string; branch: string; workBranch?: string | null }) =>
     api.patch<GroupDto>(`/groups/${id}/repo`, body).then(apply),
+  repairBot: (id: string, botId: string) => api.post(`/groups/${id}/bots/${botId}/repair`),
+  migrateBotWorktree: (id: string, botId: string) => api.post(`/groups/${id}/bots/${botId}/migrate-worktree`),
   addExtraRepo: (id: string, body: { url: string; branch: string }) =>
     api.post<GroupDto>(`/groups/${id}/repos`, body).then(apply),
   /** The branch, or another URL of the same repo. */

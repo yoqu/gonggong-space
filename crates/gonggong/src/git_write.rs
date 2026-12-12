@@ -9,9 +9,18 @@ use crate::protocol::{
 };
 use crate::repo::{self, remote_output, remote_output_with};
 use crate::t;
-use std::collections::HashSet;
+use crate::workspace::worktree::{self, RepoStore};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Output;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "git_write_wt.rs"]
+mod wt;
+pub use wt::drop_stash_expecting_oid;
+use wt::{branch_in_use, expect_stash, find_stash_oid_by_token, unique_token};
 
 /// Messages git prepares (merges, reverts, picks and rebases continued) are taken as they are; git speaks English, so
 /// what stopped it can be read from what it says.
@@ -57,7 +66,22 @@ impl From<&str> for Failed {
 
 /// Runs one git.action in `dir`, the repo it is for.
 pub async fn act(dir: &Path, req: &GitAction) -> Result<Done, Failed> {
-    let (result, commands) = crate::git_console::capture(act_inner(dir, req)).await;
+    act_captured(dir, req, None, None).await
+}
+
+/// Like [`act`], providing daemon `home` and shared `store` so linked-worktree stash/checkout ops acquire
+/// `repo_lock_for_dir` around local git metadata updates.
+pub async fn act_with(dir: &Path, req: &GitAction, home: &Path, store: &Arc<RepoStore>) -> Result<Done, Failed> {
+    act_captured(dir, req, Some(home), Some(store)).await
+}
+
+async fn act_captured(
+    dir: &Path,
+    req: &GitAction,
+    home: Option<&Path>,
+    store: Option<&Arc<RepoStore>>,
+) -> Result<Done, Failed> {
+    let (result, commands) = crate::git_console::capture(act_inner(dir, req, home, store)).await;
     match result {
         Ok(mut done) => {
             done.detail.get_or_insert_with(Default::default).commands = Some(commands);
@@ -70,9 +94,15 @@ pub async fn act(dir: &Path, req: &GitAction) -> Result<Done, Failed> {
     }
 }
 
-async fn act_inner(dir: &Path, req: &GitAction) -> Result<Done, Failed> {
+async fn act_inner(
+    dir: &Path,
+    req: &GitAction,
+    home: Option<&Path>,
+    store: Option<&Arc<RepoStore>>,
+) -> Result<Done, Failed> {
     repo_dir(dir)?;
-    let w = Writer::new(dir, req.identity.as_ref());
+    let base_branch = req.repo.is_none().then(|| req.workspace.repo.as_ref().map(|r| r.branch.as_str())).flatten();
+    let w = Writer::new(dir, req.identity.as_ref(), home, store, base_branch);
     let a = req.args.clone().unwrap_or_default();
     let on = |flag: Option<bool>| flag == Some(true);
     let (branch, remote, message) = (req.branch.as_deref(), req.remote.as_deref(), req.message.as_deref());
@@ -126,17 +156,20 @@ async fn act_inner(dir: &Path, req: &GitAction) -> Result<Done, Failed> {
         GitActionKind::Stash => w.stash(message, on(a.untracked), req.paths.as_deref()).await?,
         GitActionKind::Unstash => {
             let stash = a.stash.ok_or_else(|| missing("args.stash"))?;
-            expect_stash(dir, stash, a.expect.as_deref()).await?;
-            w.unstash(stash, on(a.pop), on(a.index), branch).await?
+            if w.daemon_wt_id().is_none() {
+                expect_stash(dir, stash, a.expect.as_deref()).await?;
+            }
+            w.unstash(stash, on(a.pop), on(a.index), branch, a.expect.as_deref()).await?
         }
         GitActionKind::StashDrop => {
             match (a.stash, a.expect.as_deref()) {
-                (Some(n), expect) => expect_stash(dir, n, expect).await?,
+                (Some(n), expect) if w.daemon_wt_id().is_none() => expect_stash(dir, n, expect).await?,
+                (Some(_), _) => {}
                 // A guard naming one stash never clears them all.
                 (None, Some(_)) => return Err(missing("args.stash").into()),
                 (None, None) => {}
             }
-            w.stash_drop(a.stash).await?
+            w.stash_drop(a.stash, a.expect.as_deref()).await?
         }
         GitActionKind::TagCreate => {
             w.tag_create(need(a.name.as_deref(), "args.name")?, a.from.as_deref(), message).await?
@@ -174,17 +207,25 @@ struct Writer<'a> {
     identity: Option<&'a GitIdentity>,
     /// `-c user.name=… -c user.email=…`: everything that commits, tags or stashes does it as the bot.
     who: Vec<String>,
+    home: Option<&'a Path>,
+    store: Option<&'a Arc<RepoStore>>,
+    base_branch: Option<&'a str>,
 }
 
 impl Writer<'_> {
-    fn new<'a>(dir: &'a Path, identity: Option<&'a GitIdentity>) -> Writer<'a> {
+    fn new<'a>(
+        dir: &'a Path,
+        identity: Option<&'a GitIdentity>,
+        home: Option<&'a Path>,
+        store: Option<&'a Arc<RepoStore>>,
+        base_branch: Option<&'a str>,
+    ) -> Writer<'a> {
         let who = identity.map_or(vec![], |i| {
             vec!["-c".into(), format!("user.name={}", i.name), "-c".into(), format!("user.email={}", i.email)]
         });
-        Writer { dir, identity, who }
+        Writer { dir, identity, who, home, store, base_branch }
     }
 
-    /// `args` after the identity.
     fn with<'s>(&'s self, args: &[&'s str]) -> Vec<&'s str> {
         self.who.iter().map(String::as_str).chain(args.iter().copied()).collect()
     }
@@ -251,6 +292,8 @@ impl Writer<'_> {
             m => return Err(unsupported(m).into()),
         }
         let remote = format!("refs/remotes/{target}");
+        let origin_target = format!("origin/{target}");
+        let daemon_wt = self.daemon_wt_id();
         let mut rebase = false;
         if detach {
             switch.extend(["--detach", target]);
@@ -260,7 +303,11 @@ impl Writer<'_> {
             let (_, local) = remote_of(dir, target).await?;
             let ours = format!("refs/heads/{local}");
             if !has_ref(dir, &ours).await {
-                switch.extend(["-c", local, "--track", target]);
+                if daemon_wt.is_some() && self.is_base_branch(local).await {
+                    switch.extend(["--detach", target]);
+                } else {
+                    switch.extend(["-c", local, "--track", target]);
+                }
             } else if is_ancestor(dir, &remote, &ours).await {
                 switch.push(local);
             } else if local_commits == Some(GitLocalCommits::Drop) || is_ancestor(dir, &ours, &remote).await {
@@ -271,28 +318,68 @@ impl Writer<'_> {
             } else {
                 return Err(diverged(dir, local, target).await?);
             }
+        } else if daemon_wt.is_some()
+            && self.is_base_branch(target).await
+            && has_ref(dir, &format!("refs/remotes/origin/{target}")).await
+        {
+            // Detach at `origin/<base>` so no daemon worktree creates a local `<base>` branch and monopolizes it.
+            switch.extend(["--detach", &origin_target]);
         } else {
             return Err(t!("分支不存在：{branch}", branch = target).into());
         }
         let stash = mode == "smart" && !git::porcelain(dir).await?.is_empty();
+        let mut smart_oid: Option<String> = None;
         if stash {
             let spec = git::everything(dir).await;
-            self.run(&[&["stash", "push", "-u", "-m", SMART_STASH, "--"][..], spec].concat()).await?;
+            if let Some(wt_id) = daemon_wt.as_deref() {
+                let _lock = self.acquire_repo_lock().await;
+                let token = unique_token();
+                let msg = format!("[gg:{wt_id}] {SMART_STASH} ({token})");
+                self.run(&[&["stash", "push", "-u", "-m", &msg, "--"][..], spec].concat()).await?;
+                smart_oid = find_stash_oid_by_token(dir, &token).await?;
+            } else {
+                self.run(&[&["stash", "push", "-u", "-m", SMART_STASH, "--"][..], spec].concat()).await?;
+            }
         }
         if let Err(e) = self.run(&switch).await {
             if stash {
                 // Nothing moved: the changes go back where they were.
-                let _ = self.run(&["stash", "pop"]).await;
+                match &smart_oid {
+                    Some(oid) => {
+                        if self.run(&["stash", "apply", oid]).await.is_ok() {
+                            let _ = self.drop_stash_by_oid(oid, true).await;
+                        }
+                    }
+                    None => {
+                        let _ = self.run(&["stash", "pop"]).await;
+                    }
+                }
             }
             return Err(e);
         }
         // Changes that clash with the new branch stay in conflict, their stash kept: switched all the same, but no
         // rebase starts on top of them.
-        if stash && let Err(e) = self.run(&["stash", "pop"]).await {
-            match stopped(dir).await {
-                Some(conflicts) if rebase => return Err(conflicts),
-                Some(_) => {}
-                None => return Err(e),
+        if stash {
+            match &smart_oid {
+                Some(oid) => match self.run(&["stash", "apply", oid]).await {
+                    Ok(_) => {
+                        let _ = self.drop_stash_by_oid(oid, true).await;
+                    }
+                    Err(e) => match stopped(dir).await {
+                        Some(conflicts) if rebase => return Err(conflicts),
+                        Some(_) => {}
+                        None => return Err(e),
+                    },
+                },
+                None => {
+                    if let Err(e) = self.run(&["stash", "pop"]).await {
+                        match stopped(dir).await {
+                            Some(conflicts) if rebase => return Err(conflicts),
+                            Some(_) => {}
+                            None => return Err(e),
+                        }
+                    }
+                }
             }
         }
         if rebase {
@@ -509,31 +596,6 @@ impl Writer<'_> {
         Ok(ref_line(dir, &format!("refs/heads/{name}"), name).await?)
     }
 
-    async fn branch_rename(&self, branch: &str, name: &str) -> Result<String, Failed> {
-        let (branch, name) = (arg(branch)?, new_name(self.dir, name).await?);
-        self.run(&["branch", "-m", branch, name]).await?;
-        Ok(format!("{branch} → {name}"))
-    }
-
-    /// A local branch (`force` even when unmerged), or a remote-tracking `origin/x`: x deleted on that remote.
-    async fn branch_delete(&self, branch: &str, force: bool) -> Result<String, Failed> {
-        let dir = self.dir;
-        let branch = arg(branch)?;
-        if has_ref(dir, &format!("refs/heads/{branch}")).await {
-            let out = self.run(&["branch", if force { "-D" } else { "-d" }, branch]).await?;
-            return Ok(out.lines().next().unwrap_or_default().trim().to_string());
-        }
-        if !has_ref(dir, &format!("refs/remotes/{branch}")).await {
-            return Err(t!("分支不存在：{branch}", branch = branch).into());
-        }
-        let (remote, name) = remote_of(dir, branch).await?;
-        let full = format!("refs/heads/{name}");
-        let deleted = push_refs(dir, &["push", "--porcelain", remote, "--delete", &full], remote).await?;
-        Ok(format!("{branch} {}", deleted.first().map_or("", |(_, s)| s.as_str())))
-    }
-
-    /// `branch` into the current one, `mode` default | no-ff | ff-only | squash; changes stashed around a merge that
-    /// commits.
     async fn merge(
         &self,
         branch: &str,
@@ -743,70 +805,6 @@ impl Writer<'_> {
     }
 
     /// Stashes the changes (`untracked` files too), or only those of `paths`.
-    async fn stash(&self, message: Option<&str>, untracked: bool, paths: Option<&[String]>) -> Result<String, Failed> {
-        let dir = self.dir;
-        let mut args = vec!["stash", "push"];
-        if untracked {
-            args.push("-u");
-        }
-        if let Some(m) = message.filter(|m| !m.trim().is_empty()) {
-            args.extend(["-m", m]);
-        }
-        let before = stash_top(dir).await;
-        match paths {
-            None => {
-                args.push("--");
-                args.extend(git::everything(dir).await);
-                self.run(&args).await?
-            }
-            Some(paths) => {
-                let picked = picked(paths)?;
-                if picked.is_empty() {
-                    return Err(t!("没有可贮藏的改动").into());
-                }
-                args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
-                self.run_input(&[&["--literal-pathspecs"][..], &args].concat(), Some(&nul_list(&picked))).await?
-            }
-        };
-        // git says "No local changes to save" and succeeds.
-        if stash_top(dir).await == before {
-            return Err(t!("没有可贮藏的改动").into());
-        }
-        Ok(git(dir, &["stash", "list", "-1", "--format=%gd: %gs"]).await?.trim().to_string())
-    }
-
-    /// Applies `stash@{n}`, dropped when `pop`, `index` reinstating the index; with `branch`: as that new branch, made
-    /// where the stash was.
-    async fn unstash(&self, n: u32, pop: bool, index: bool, branch: Option<&str>) -> Result<String, Failed> {
-        let stash = format!("stash@{{{n}}}");
-        if let Some(b) = branch {
-            self.merging(&["stash", "branch", new_name(self.dir, b).await?, &stash]).await?;
-            return Ok(head_line(self.dir).await?);
-        }
-        let mut args = vec!["stash", if pop { "pop" } else { "apply" }];
-        if index {
-            args.push("--index");
-        }
-        args.push(&stash);
-        self.merging(&args).await?;
-        Ok(if pop { t!("已弹出 {stash}", stash = stash) } else { t!("已应用 {stash}", stash = stash) })
-    }
-
-    /// `stash@{n}`, or every stash.
-    async fn stash_drop(&self, n: Option<u32>) -> Result<String, Failed> {
-        match n {
-            Some(n) => {
-                let out = self.run(&["stash", "drop", &format!("stash@{{{n}}}")]).await?;
-                Ok(out.lines().next().unwrap_or_default().trim().to_string())
-            }
-            None => {
-                self.run(&["stash", "clear"]).await?;
-                Ok(t!("已清空贮藏").into())
-            }
-        }
-    }
-
-    /// `name` at `from` (HEAD), annotated with `message` when given.
     async fn tag_create(&self, name: &str, from: Option<&str>, message: Option<&str>) -> Result<String, Failed> {
         let dir = self.dir;
         let (name, from) = (new_name(dir, name).await?, arg(from.unwrap_or("HEAD"))?);
@@ -1026,13 +1024,16 @@ fn explain(out: &Output) -> String {
     first.or_else(|| lines(&out.stdout).pop()).unwrap_or_else(|| t!("git 执行失败").into())
 }
 
-/// Why a write failed ([`explain`]), with the files git names as in its way.
+/// Why a write failed ([`explain`]), with structured worktree occupancy or overwritten-file details.
 fn failed(out: &Output) -> Failed {
-    Failed { error: explain(out), detail: in_the_way(&String::from_utf8_lossy(&out.stderr)).map(Box::new) }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if let Some(in_use) = branch_in_use(&stderr) {
+        return in_use;
+    }
+    Failed { error: explain(out), detail: in_the_way(&stderr).map(Box::new) }
 }
 
-/// The files git lists as in the way of a checkout, a merge or the like (`error: Your local changes to the following
-/// files would be overwritten by checkout:`, untracked ones alike), one per tab-indented line: detail overwritten.
+/// Detects git refusing a checkout / delete / rename because another worktree holds the branch.
 fn in_the_way(stderr: &str) -> Option<GitActionDetail> {
     let (mut paths, mut listing) = (vec![], false);
     for line in stderr.lines() {
@@ -1275,22 +1276,6 @@ fn nul_list(paths: &[String]) -> Vec<u8> {
     paths.iter().flat_map(|p| [p.as_bytes(), b"\0"].concat()).collect()
 }
 
-async fn stash_top(dir: &Path) -> Option<String> {
-    git(dir, &["rev-parse", "-q", "--verify", "refs/stash"]).await.ok()
-}
-
-/// Refuses when `stash@{n}` is not the stash `expect` names (a full or abbreviated hash) any more: the list moved since
-/// it was shown.
-async fn expect_stash(dir: &Path, n: u32, expect: Option<&str>) -> Result<(), String> {
-    let Some(expect) = expect else { return Ok(()) };
-    let found = git(dir, &["rev-parse", "-q", "--verify", &format!("stash@{{{n}}}")]).await;
-    match !expect.is_empty() && found.is_ok_and(|hash| hash.trim().starts_with(expect)) {
-        true => Ok(()),
-        false => Err(t!("贮藏列表已变化，请刷新后重试").into()),
-    }
-}
-
-/// The full hash of `commit`.
 async fn commit_hash(dir: &Path, commit: &str) -> Result<String, String> {
     let rev = format!("{}^{{commit}}", arg(commit)?);
     let hash = git(dir, &["rev-parse", "-q", "--verify", &rev]).await;

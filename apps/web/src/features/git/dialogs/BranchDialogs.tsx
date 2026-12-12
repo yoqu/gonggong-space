@@ -4,7 +4,7 @@ import { t } from '../../../i18n'
 import { Alert, Checkbox, Dialog, Spinner, TextField } from '../../../ui'
 import { useGitStamp } from '../../diff/useWorkspaceDiff'
 import { type GitTarget, gitBase, gitUrls, shortRev, useGitGet, useGitRefs } from '../api'
-import { gitCommands } from '../commands'
+import { gitCommands, useGitDialogs } from '../commands'
 import { trackDeleted } from '../notify'
 import { splitRemote } from '../refs'
 import {
@@ -186,6 +186,42 @@ export function DivergedDialog({ target, op, onClose }: Props & { op: GitOperati
             description={t('{local} 独有的 {n} 个提交会被丢弃，只能从引用日志找回', { local, n: ahead })}
           />
         ) : null}
+        <GitError error={error} />
+      </div>
+    </Dialog>
+  )
+}
+
+/** Checkout refused because another linked worktree holds the branch: create a new branch from it or view detached. */
+export function BranchInUseDialog({ target, op, onClose }: Props & { op: GitOperationDto }) {
+  const branch = op.branch ?? ''
+  const { busy, error, submit } = useGitRun(target, onClose)
+  const label = useActionLabel(target.botId)
+  return (
+    <Dialog
+      open
+      title={t('分支「{branch}」已被其他工作区占用', { branch: shortRev(branch) })}
+      width={460}
+      onClose={onClose}
+      closeOnBackdrop={false}
+      actions={[
+        { label: t('取消'), onClick: onClose },
+        {
+          label: label(t('游离 HEAD 查看')),
+          loading: busy,
+          disabled: busy,
+          onClick: () => void submit(retry(op, { detach: true })),
+        },
+        {
+          label: t('基于此分支新建'),
+          variant: 'primary',
+          disabled: busy,
+          onClick: () => useGitDialogs.getState().show(target, { kind: 'branch-create', from: branch }),
+        },
+      ]}
+    >
+      <div className="git-form">
+        <OwnerNote botId={target.botId} />
         <GitError error={error} />
       </div>
     </Dialog>

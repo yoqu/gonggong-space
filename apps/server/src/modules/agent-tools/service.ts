@@ -284,7 +284,11 @@ async function getGroupInfo(ctx: Ctx, s: Scope, a: Args<'get_group_info'>): Prom
   const out = [
     `群「${g.name}」（${g.kind === 'dm' ? '私聊' : '群聊'} · ${MODE[g.mode] ?? g.mode}）`,
     g.notice ? `公告：${g.notice}` : null,
-    repo ? `仓库：${repo.url}（${repo.baseBranch}）` : '仓库：未绑定',
+    repo
+      ? repo.workBranch
+        ? `仓库：${repo.url}（基准 ${repo.baseBranch} · 工作分支 ${repo.workBranch}）`
+        : `仓库：${repo.url}（${repo.baseBranch}）`
+      : '仓库：未绑定',
     ...repos.filter((r) => !r.isPrimary).map((r) => `附加仓库：${r.url}（${r.baseBranch}）`),
     '成员：',
     ...members.map((m) => `- ${m.name}${m.isAdmin ? '（管理员）' : ''}`),

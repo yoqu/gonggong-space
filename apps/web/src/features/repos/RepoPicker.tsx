@@ -11,10 +11,11 @@ import {
   SearchField,
   SegmentedControl,
   Spinner,
+  TextField,
 } from '../../ui'
 import { accountLabel, gitAccountsApi, useGitAccounts } from '../settings/api'
 import { useSettings } from '../settings/store'
-import { checkSummary, type RepoDraft, repoBody, repoIcon } from './repo-access'
+import { checkSummary, type RepoDraft, repoBody, repoIcon, workBranchError } from './repo-access'
 import './repos.css'
 import { t } from '../../i18n'
 
@@ -69,12 +70,15 @@ export function RepoPicker({
   set,
   botIds,
   clearable,
+  showWorkBranch,
 }: {
   draft: RepoDraft
   set: (o: Partial<RepoDraft>) => void
   botIds: string[]
   /** New groups may stay unbound; a bound group cannot be unbound. */
   clearable?: boolean
+  /** Primary repo supports an optional group-level work branch. */
+  showWorkBranch?: boolean
 }) {
   const [picked, setPicked] = useState<Picked | null>(null)
   const [accountBranches, setAccountBranches] = useState<string[] | null>(null)
@@ -214,6 +218,24 @@ export function RepoPicker({
               branchTouched.current = true
               set({ branch })
             }}
+          />
+        </GroupRow>
+      ) : null}
+      {d.url && showWorkBranch ? (
+        <GroupRow
+          label={t('工作分支')}
+          description={
+            workBranchError(d) ? (
+              <span className="repo-picker__failure">{t(workBranchError(d) as Parameters<typeof t>[0])}</span>
+            ) : undefined
+          }
+        >
+          <TextField
+            className="repo-picker__branch"
+            aria-label={t('工作分支')}
+            value={d.workBranch ?? ''}
+            placeholder={t('自动分配')}
+            onChange={(e) => set({ workBranch: e.target.value })}
           />
         </GroupRow>
       ) : null}

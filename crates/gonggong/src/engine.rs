@@ -183,6 +183,10 @@ impl Engine {
         self.0.services.clone()
     }
 
+    pub fn store(&self) -> Arc<crate::workspace::worktree::RepoStore> {
+        self.0.workspaces.store().clone()
+    }
+
     /// True once a server that serves previews welcomed this daemon.
     pub fn tunnel_offered(&self) -> tokio::sync::watch::Receiver<bool> {
         self.0.tunnel.subscribe()
@@ -275,6 +279,14 @@ impl Handler for Engine {
             ServerToDaemon::WorkspaceEnsure(req) => {
                 let (inner, out) = (self.0.clone(), out.clone());
                 tokio::spawn(async move { inner.workspaces.ensure(req, &out).await });
+            }
+            ServerToDaemon::WorkspaceRepair(req) => {
+                let (inner, out) = (self.0.clone(), out.clone());
+                tokio::spawn(async move { inner.workspaces.handle_repair(req, &out).await });
+            }
+            ServerToDaemon::WorkspaceMigrate(req) => {
+                let (inner, out) = (self.0.clone(), out.clone());
+                tokio::spawn(async move { inner.workspaces.handle_migrate(req, &inner.services, &out).await });
             }
             ServerToDaemon::WorkspaceCd(req) => {
                 let (inner, out) = (self.0.clone(), out.clone());
@@ -548,11 +560,11 @@ impl Handler for Engine {
             }
             ServerToDaemon::GitStashes(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
-                let out = out.clone();
+                let (home, out) = (self.0.config.home.clone(), out.clone());
                 tokio::spawn(async move {
                     let stashes = async {
                         let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
-                        git_ops::stashes(&repo).await
+                        git_ops::stashes_in(Some(&home), &repo).await
                     };
                     let (stashes, error) = match stashes.await {
                         Ok(s) => (s, None),
@@ -655,8 +667,16 @@ impl Handler for Engine {
                         true => git_ops::fetch(&dir, &extras).await.err(),
                         false => None,
                     };
-                    workspace::report_git(&out, &req.group_id, &req.bot_id, &req.workspace, &dir, &inner.git_reads)
-                        .await;
+                    workspace::report_git(
+                        &out,
+                        &req.group_id,
+                        &req.bot_id,
+                        &req.workspace,
+                        &dir,
+                        &inner.git_reads,
+                        &inner.config.home,
+                    )
+                    .await;
                     out.send(DaemonToServer::GitRefreshResult { request_id: req.request_id, error });
                 });
             }
@@ -679,7 +699,9 @@ impl Handler for Engine {
                 tokio::spawn(async move {
                     // The run holds the workspace root; the action works in the chosen repo of it.
                     let result = match repo_in(&dir, &req.workspace, req.repo.as_deref()) {
-                        Ok(repo) => git_write::act(&repo, &req).await,
+                        Ok(repo) => {
+                            git_write::act_with(&repo, &req, &inner.config.home, inner.workspaces.store()).await
+                        }
                         Err(e) => Err(e.into()),
                     };
                     let (ok, output, error, detail) = match result {
@@ -695,8 +717,16 @@ impl Handler for Engine {
                         detail,
                     });
                     // Read before a waiting turn gets the directory, so the status is the action's own.
-                    workspace::report_git(&out, &req.group_id, &req.bot_id, &req.workspace, &dir, &inner.git_reads)
-                        .await;
+                    workspace::report_git(
+                        &out,
+                        &req.group_id,
+                        &req.bot_id,
+                        &req.workspace,
+                        &dir,
+                        &inner.git_reads,
+                        &inner.config.home,
+                    )
+                    .await;
                     drop(guard);
                 });
             }
@@ -828,6 +858,9 @@ impl Handler for Engine {
         let mut features = self.0.manage.features();
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         features.extend([crate::protocol::FEATURE_TERMINAL.into(), crate::protocol::FEATURE_TERMINAL_DIR.into()]);
+        if git::supports_worktree_cached() {
+            features.push(crate::protocol::FEATURE_WORKTREE.into());
+        }
         features
     }
 

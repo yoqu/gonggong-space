@@ -46,9 +46,10 @@ export interface GitConfirm {
 
 export type GitDialog =
   | { kind: 'checkout'; ref: string; detach: boolean }
-  /** A checkout git refused (`op` failed with detail overwritten, or diverged), asked again as chosen. */
+  /** A checkout git refused (`op` failed with detail overwritten, diverged, or branch_in_use_by_worktree), asked again as chosen. */
   | { kind: 'checkout-problem'; op: GitOperationDto }
   | { kind: 'diverged'; op: GitOperationDto }
+  | { kind: 'branch-in-use'; op: GitOperationDto }
   | { kind: 'revision' }
   | { kind: 'branch-create'; from: string | null }
   | { kind: 'branch-rename'; branch: string }

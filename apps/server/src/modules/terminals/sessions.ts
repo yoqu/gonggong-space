@@ -17,7 +17,7 @@ import type { Db } from '../../db/client.js'
 import { bots, groupBots, machines, terminalSpaces, users } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
-import { currentRepo } from '../workspaces/provision.js'
+import { canUseWorktree, currentRepo } from '../workspaces/provision.js'
 import { auditTerminal } from './audit.js'
 import type { TerminalAttachment, TerminalSessions } from './transport.js'
 
@@ -329,14 +329,21 @@ export class TerminalService {
     const { session, target, cdPath } = await this.owned(userId, sessionId)
     if (session.status !== 'running') return { terminal: dto(session) }
     this.requireCapability(target.machine, session.spaceId ? TERMINAL_DIR_FEATURE : TERMINAL_FEATURE)
+    const repo = session.spaceId ? null : await currentRepo(this.ctx as Ctx, session.groupId, session.botId)
+    const allowWorktree = repo
+      ? await canUseWorktree(this.ctx as Ctx, session.groupId, session.botId, {
+          machineId: session.machineId,
+        })
+      : undefined
     const open: TerminalOpen = {
       action: session.attached ? 'attach' : 'create',
       sessionId,
       groupId: session.groupId,
       botId: session.botId,
       workspace: {
-        repo: session.spaceId ? null : await currentRepo(this.ctx as Ctx, session.groupId, session.botId),
+        repo,
         cdPath,
+        ...(allowWorktree !== undefined && { allowWorktree }),
       },
       cols: session.cols,
       rows: session.rows,

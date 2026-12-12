@@ -1,0 +1,18 @@
+{
+  "t": "workspace.repair.result",
+  "requestId": "q-repair-1",
+  "error": null,
+  "path": "/home/alice/gonggong/workspaces/demo/bot/app",
+  "git": {
+    "branch": "feat/checkout",
+    "ahead": 0,
+    "behind": 0,
+    "dirty": false,
+    "dirtyCount": 0,
+    "additions": 0,
+    "deletions": 0,
+    "checkedAt": "2026-10-15T02:00:00.000Z",
+    "workspace": "managed",
+    "backing": "worktree"
+  }
+}

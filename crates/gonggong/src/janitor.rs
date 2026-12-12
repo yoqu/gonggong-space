@@ -13,13 +13,46 @@ const FIRST_DELAY: Duration = Duration::from_secs(60);
 const ORPHAN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const PLUGIN_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+/// Drops all `refs/gonggong/*/turn/*` pins across every shared bare cache under `<home>/repos` at daemon startup.
+pub async fn sweep_all_turn_pins(home: &Path) {
+    let root = crate::workspace::worktree::repos_root(home);
+    let Ok(rd) = std::fs::read_dir(&root) else { return };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if path.is_dir() && name.ends_with(".git") && !name.ends_with(".partial") {
+            crate::git::sweep_all_turn_pins(&path).await;
+        }
+    }
+}
+
 /// Sweeps once a day while the daemon runs; a round whose pair list cannot be fetched is skipped, never taken as
 /// "no pairs left".
 pub async fn run(home: PathBuf, config: Config) {
+    run_with_store(home, config, std::sync::Arc::new(crate::workspace::worktree::RepoStore::default())).await;
+}
+
+/// Like [`run`], sharing `store` with [`crate::workspace::Workspaces`] so active bare-cache leases are honored.
+/// Startup pin sweeping is awaited before connecting in `daemon.rs` so it never races live turns.
+pub async fn run_with_store(
+    home: PathBuf,
+    config: Config,
+    store: std::sync::Arc<crate::workspace::worktree::RepoStore>,
+) {
     tokio::time::sleep(FIRST_DELAY).await;
     let mut tick = tokio::time::interval(EVERY);
     loop {
         tick.tick().await;
+        let idle = crate::workspace::worktree::sweep_idle_caches(
+            &home,
+            &store,
+            crate::workspace::worktree::IDLE_CACHE_TTL,
+            SystemTime::now(),
+        )
+        .await;
+        for path in idle {
+            tracing::info!("cleanup removed idle bare cache {}", path.display());
+        }
         let pairs = match crate::workspace::fetch_pairs(&config).await {
             Ok(pairs) => pairs,
             Err(e) => {

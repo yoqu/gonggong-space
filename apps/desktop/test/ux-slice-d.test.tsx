@@ -435,6 +435,7 @@ describe('U-65 Workspaces deletable 打开 & inline AlertDialog error', () => {
         context: null,
       } satisfies WorkspaceRow,
     ],
+    caches: [],
     backups: [],
     offline: false,
   }

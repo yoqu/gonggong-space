@@ -198,6 +198,9 @@ pub struct GitStatus {
     pub conflicts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stashes: Option<u32>,
+    /// `"clone"` or `"worktree"` when the root is a git repo; absent from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backing: Option<String>,
 }
 
 /// A merge, rebase, cherry-pick or revert that stopped midway (conflicts, or a commit left to make).

@@ -1,0 +1,15 @@
+{
+  "t": "workspace.ensure",
+  "requestId": "q-wt-1",
+  "groupId": "g1",
+  "botId": "b1",
+  "repo": {
+    "id": "r_pay",
+    "url": "git@git.corp:pay/pay-server.git",
+    "branch": "main",
+    "protocol": "ssh",
+    "workBranch": "feat/refund"
+  },
+  "names": { "group": "支付服务重构", "bot": "小王的 Claude" },
+  "allowWorktree": true
+}

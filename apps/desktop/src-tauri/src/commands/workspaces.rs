@@ -3,7 +3,7 @@ use crate::host::Host;
 use crate::i18n::tr;
 use gonggong::config::Config;
 use gonggong::protocol::ContextUsage;
-use gonggong::workspace::{self, Changes, Entry, EntryKind, EntryState, human_size};
+use gonggong::workspace::{self, Changes, Entry, EntryKind, EntryState, human_size, worktree};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -19,6 +19,7 @@ pub struct Row {
     bot: String,
     kind: EntryKind,
     kind_label: &'static str,
+    backing: Option<String>,
     path: PathBuf,
     state: EntryState,
     state_label: String,
@@ -36,6 +37,7 @@ impl From<&Entry> for Row {
             bot: e.bot_label().to_string(),
             kind: e.kind,
             kind_label: e.kind_label(),
+            backing: e.backing.clone(),
             path: e.path.clone(),
             state: e.state,
             state_label: e.state_label(),
@@ -54,9 +56,36 @@ pub struct BackupRow {
     modified_ms: Option<u128>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheRow {
+    key: String,
+    name: String,
+    path: PathBuf,
+    size: String,
+    linked_count: usize,
+    unpushed_branches: Vec<String>,
+    has_stashes: bool,
+}
+
+impl From<worktree::CacheEntry> for CacheRow {
+    fn from(c: worktree::CacheEntry) -> Self {
+        CacheRow {
+            key: c.key,
+            name: c.name,
+            path: c.path,
+            size: human_size(c.size),
+            linked_count: c.linked_count,
+            unpushed_branches: c.unpushed_branches,
+            has_stashes: c.has_stashes,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct Workspaces {
     rows: Vec<Row>,
+    caches: Vec<CacheRow>,
     backups: Vec<BackupRow>,
     offline: bool,
 }
@@ -77,6 +106,7 @@ pub async fn entries(home: &Path) -> (Vec<Entry>, bool) {
 #[tauri::command]
 pub async fn workspaces(host: State<'_, Host>) -> Result<Workspaces> {
     let (entries, offline) = entries(&host.home).await;
+    let caches = worktree::list_caches(&host.home).await;
     let backups = workspace::backups(&host.home)
         .into_iter()
         .map(|b| BackupRow {
@@ -87,7 +117,8 @@ pub async fn workspaces(host: State<'_, Host>) -> Result<Workspaces> {
         })
         .collect();
     let rows = entries.iter().map(|e| Row { context: host.context(&e.group_id, &e.bot_id), ..Row::from(e) }).collect();
-    Ok(Workspaces { rows, backups, offline })
+    let caches = caches.into_iter().map(CacheRow::from).collect();
+    Ok(Workspaces { rows, caches, backups, offline })
 }
 
 /// 打开 / 在 Finder 中显示.
@@ -166,6 +197,41 @@ pub async fn delete_workspace(
     workspace::delete(&host.home, entry)
 }
 
+fn cache_as_seen(now: &worktree::CacheEntry, seen_unpushed: &[String], seen_stashes: bool) -> Result<()> {
+    let new_branch = now.unpushed_branches.iter().any(|b| !seen_unpushed.contains(b));
+    if new_branch || (now.has_stashes && !seen_stashes) {
+        return Err(tr!("缓存中新增了未推送分支或暂存记录，请重新确认").into());
+    }
+    Ok(())
+}
+
+/// Inspects a shared bare cache right before opening the delete confirmation.
+#[tauri::command]
+pub async fn inspect_repo_cache(path: PathBuf, host: State<'_, Host>) -> Result<CacheRow> {
+    worktree::inspect_cache(&host.home, &path).await.map(CacheRow::from)
+}
+
+/// Runs a safe `git gc --prune=1.hour.ago` on a shared bare cache.
+#[tauri::command]
+pub async fn gc_repo_cache(path: PathBuf, host: State<'_, Host>) -> Result<()> {
+    let store = host.repo_store();
+    worktree::gc_cache(&host.home, &store, &path).await
+}
+
+/// Deletes an unused shared bare cache after verifying no new unpushed branches or stashes appeared.
+#[tauri::command]
+pub async fn delete_repo_cache(
+    path: PathBuf,
+    seen_unpushed: Vec<String>,
+    seen_stashes: bool,
+    host: State<'_, Host>,
+) -> Result<()> {
+    let fresh = worktree::inspect_cache(&host.home, &path).await?;
+    cache_as_seen(&fresh, &seen_unpushed, seen_stashes)?;
+    let store = host.repo_store();
+    worktree::delete_cache(&host.home, &store, &path).await
+}
+
 /// 概览 · 工作区: `5 个` / `托管 4 · 本机目录 1 · 1.8 GB` (托管 includes removed dirs still on disk).
 pub fn summary(entries: &[Entry]) -> (usize, String) {
     let cd = entries.iter().filter(|e| e.kind == EntryKind::Cd).count();
@@ -193,6 +259,8 @@ mod tests {
             state,
             last_used_at: None,
             changes: None,
+            backing: None,
+            cache_key: None,
         }
     }
 
@@ -265,5 +333,23 @@ mod tests {
         assert_eq!(as_seen(unknown, n(2, 1)), Err("无法确认工作区是否有未保存的改动".into()));
         assert_eq!(as_seen(unknown, unknown), Ok(()), "the user accepted not knowing");
         assert_eq!(as_seen(n(1, 0), unknown), Err("工作区有新的改动，请重新确认".into()));
+    }
+
+    #[test]
+    fn cache_delete_refuses_newly_appeared_unpushed_branches_or_stashes() {
+        gonggong::i18n::set_locale(gonggong::i18n::Locale::Zh);
+        let mk = |branches: &[&str], stashes: bool| worktree::CacheEntry {
+            key: "0123456789abcdef".into(),
+            name: "app".into(),
+            path: PathBuf::from("/tmp/repos/0123456789abcdef-app.git"),
+            size: 1024,
+            linked_count: 0,
+            unpushed_branches: branches.iter().map(|s| (*s).into()).collect(),
+            has_stashes: stashes,
+        };
+        assert_eq!(cache_as_seen(&mk(&["gg/a"], false), &["gg/a".into()], false), Ok(()));
+        assert_eq!(cache_as_seen(&mk(&[], false), &["gg/a".into()], true), Ok(()), "less to lose is fine");
+        assert!(cache_as_seen(&mk(&["gg/a", "gg/b"], false), &["gg/a".into()], false).is_err());
+        assert!(cache_as_seen(&mk(&[], true), &[], false).is_err());
     }
 }

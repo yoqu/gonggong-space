@@ -11,6 +11,14 @@ pub fn wipe(home: &Path) -> Vec<PathBuf> {
         .flat_map(|root| std::fs::read_dir(root).into_iter().flatten().flatten());
     let mut removed: Vec<PathBuf> = entries.map(|e| e.path()).filter(|p| remove(p)).collect();
     crate::layout::clear(home);
+    let repos = crate::workspace::worktree::repos_root(home);
+    if remove(&repos) {
+        removed.push(repos);
+    }
+    let worktrees = crate::workspace::worktree::records_path(home);
+    if std::fs::remove_file(&worktrees).is_ok() {
+        removed.push(worktrees);
+    }
     let config = home.join("config.json");
     if std::fs::remove_file(&config).is_ok() {
         removed.push(config);

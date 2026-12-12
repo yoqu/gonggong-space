@@ -1408,7 +1408,7 @@ describe('new group dialog', () => {
       kind: 'group',
       memberIds: ['u3'],
       botIds: ['b2'],
-      repo: { url: 'git@git.corp:pay/refund.git', branch: 'release' },
+      repo: { url: 'git@git.corp:pay/refund.git', branch: 'release', workBranch: null },
       workspaces: {},
       protectBase: true,
       visibility: 'public',
@@ -1844,6 +1844,7 @@ describe('repo and workspaces', () => {
       expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
         url: 'git@git.corp:pay/new.git',
         branch: 'dev',
+        workBranch: null,
       }),
     )
     expect(await within(main).findByText('new · dev')).toBeTruthy()

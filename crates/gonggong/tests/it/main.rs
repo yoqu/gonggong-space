@@ -38,3 +38,4 @@ mod tools;
 mod tunnel;
 mod upgrade;
 mod workspace;
+mod worktree;

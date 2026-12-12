@@ -1,0 +1,29 @@
+{
+  "t": "workspaces.result",
+  "requestId": "rq-ws-wt",
+  "entries": [
+    {
+      "groupId": "1451b34b-8e35-4550-a359-12405b882ee4",
+      "groupName": "退款 v2 迁移",
+      "dm": false,
+      "botId": "f612adbb-fb19-4e55-b53b-40945a6c2062",
+      "botName": "小王的 Claude",
+      "kind": "managed",
+      "path": "/Users/wang/.gonggong/workspaces/named/refund/claude/pay-server",
+      "size": 12582912,
+      "state": "idle",
+      "lastUsedAt": 1793600000000,
+      "changes": {
+        "uncommitted": 0,
+        "unpushed": 1
+      },
+      "backing": "worktree",
+      "cacheKey": "git.corp/pay/pay-server"
+    }
+  ],
+  "disk": {
+    "free": 120000000000,
+    "total": 494000000000
+  },
+  "error": null
+}

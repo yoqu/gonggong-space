@@ -2,14 +2,16 @@ import { randomUUID } from 'node:crypto'
 import {
   type DaemonToServer,
   type GitProtocol,
+  type GroupBotStateDto,
   type ProtocolKey,
   publicRepoUrl,
   type RepoAccessReason,
   type WorkspaceState,
 } from '@gonggong/protocol'
-import { and, asc, eq, isNull, lt, notInArray } from 'drizzle-orm'
+import { and, asc, eq, isNull, lt, ne, notInArray, or } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { bots, groupBots, groupRepos, groups, machines, users } from '../../db/schema.js'
+import { bots, groupBots, groupMembers, groupRepos, groups, machines, users } from '../../db/schema.js'
+import { fail, HttpError } from '../../lib/errors.js'
 import { inSharedDm } from '../bots/shares.js'
 import { onCdResult } from '../commands/cd.js'
 import { postEvent } from '../messages/service.js'
@@ -32,6 +34,8 @@ interface Pending {
   botId: string
   /** The group's repo when sent; null for repo-less groups. */
   repoId: string | null
+  /** ensure: the primary repo's workBranch when sent. */
+  workBranch?: string | null
   /** ensure: the ids of the group's extra repos when sent. */
   extras?: string
   /** cd target; null = back to managed. */
@@ -78,19 +82,85 @@ const REASON_TEXT: Record<RepoAccessReason, ProtocolKey> = {
   branch_missing: '分支不存在',
   network: '网络或证书问题',
   timeout: '连接超时',
+  worktree_broken: '工作区元数据损坏',
 }
 export const reasonText = (r: RepoAccessReason) => REASON_TEXT[r]
 
 const joinedName = (bot: string, joined: boolean) => (joined ? { key: '{bot} 加入', params: { bot } } : bot)
 
+const REPAIR_TIMEOUT_MS = 60_000
+
 /** The group's main repo as sent to daemons; `protocol` is the bot owner's preference when a bot is given. */
 export async function currentRepo(ctx: Ctx, groupId: string, botId?: string) {
   const [repo] = await ctx.db
-    .select({ id: groupRepos.id, url: groupRepos.url, branch: groupRepos.baseBranch })
+    .select({
+      id: groupRepos.id,
+      url: groupRepos.url,
+      branch: groupRepos.baseBranch,
+      workBranch: groupRepos.workBranch,
+    })
     .from(groupRepos)
     .where(and(eq(groupRepos.groupId, groupId), eq(groupRepos.isPrimary, true)))
   if (!repo) return null
-  return { ...repo, protocol: botId ? await ownerProtocol(ctx, botId) : ('auto' as const) }
+  return {
+    id: repo.id,
+    url: repo.url,
+    branch: repo.branch,
+    ...(repo.workBranch ? { workBranch: repo.workBranch } : {}),
+    protocol: botId ? await ownerProtocol(ctx, botId) : ('auto' as const),
+  }
+}
+
+/**
+ * D1 Option C predicate: whether a managed workspace may use a shared bare cache + linked worktree.
+ * Requires the daemon's `worktree` feature and excludes DMs where the bot's owner is not a group member
+ * (checked via `group_members` + `bots.ownerId`, never `bot_shares`, because a share may be revoked while the DM lives).
+ */
+export async function allowWorktreeFor(
+  db: Pick<Ctx['db'], 'select'>,
+  features: readonly string[],
+  groupId: string,
+  groupKind: string,
+  botOwnerId: string,
+): Promise<boolean> {
+  if (!features.includes('worktree')) return false
+  if (groupKind !== 'dm') return true
+  const [member] = await db
+    .select({ userId: groupMembers.userId })
+    .from(groupMembers)
+    .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, botOwnerId)))
+    .limit(1)
+  return !!member
+}
+
+/** Reusable D1 Option C check for callers with a `Ctx` and optional preloaded bot/group fields. */
+export async function canUseWorktree(
+  ctx: Pick<Ctx, 'db' | 'hub'>,
+  groupId: string,
+  botId: string,
+  preloaded?: { groupKind?: string; machineId?: string | null; botOwnerId?: string },
+): Promise<boolean> {
+  let machineId = preloaded?.machineId
+  let botOwnerId = preloaded?.botOwnerId
+  if (machineId === undefined || botOwnerId === undefined) {
+    const [bot] = await ctx.db
+      .select({ machineId: bots.machineId, ownerId: bots.ownerId })
+      .from(bots)
+      .where(eq(bots.id, botId))
+    if (!bot) return false
+    machineId = bot.machineId
+    botOwnerId = bot.ownerId
+  }
+  if (!machineId) return false
+  const features = ctx.hub.features(machineId)
+  if (!features.includes('worktree')) return false
+  let groupKind = preloaded?.groupKind
+  if (groupKind === undefined) {
+    const [g] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, groupId))
+    if (!g) return false
+    groupKind = g.kind
+  }
+  return allowWorktreeFor(ctx.db, features, groupId, groupKind, botOwnerId)
 }
 
 /** The group's extra repos as sent to daemons, oldest first (see currentRepo). */
@@ -321,13 +391,18 @@ async function onDefault(ctx: Ctx, req: Pending, msg: WorkspaceState, name: stri
  * (the daemon creates `_empty` on first run); otherwise the daemon is asked to clone.
  */
 export async function ensureWorkspace(ctx: Ctx, groupId: string, bot: BotRef, reconnect = false) {
-  const guard = reconnect ? notInArray(groupBots.workspaceState, SKIP_RECONNECT) : undefined
+  const guard = reconnect
+    ? and(
+        notInArray(groupBots.workspaceState, SKIP_RECONNECT),
+        or(isNull(groupBots.workspaceReason), ne(groupBots.workspaceReason, 'worktree_broken')),
+      )
+    : undefined
   if (reconnect) {
     const [row] = await ctx.db
-      .select({ state: groupBots.workspaceState })
+      .select({ state: groupBots.workspaceState, reason: groupBots.workspaceReason })
       .from(groupBots)
       .where(and(eq(groupBots.groupId, groupId), eq(groupBots.botId, bot.id)))
-    if (!row || SKIP_RECONNECT.includes(row.state)) return
+    if (!row || SKIP_RECONNECT.includes(row.state) || row.reason === 'worktree_broken') return
   }
   const repo = await currentRepo(ctx, groupId, bot.id)
   if (!repo) {
@@ -350,10 +425,17 @@ export async function ensureWorkspace(ctx: Ctx, groupId: string, bot: BotRef, re
   )
   if (!updated || !machineId) return
   const map = pendingOf(ctx)
+  const workBranch = repo.workBranch ?? null
   for (const [id, p] of map)
     if (p.kind === 'ensure' && p.groupId === groupId && p.botId === bot.id) {
       // Already asked on this connection (going offline clears pending): a reconnect catch-up can race a join.
-      if (p.machineId === machineId && p.repoId === repo.id && p.extras === extrasKey) return
+      if (
+        p.machineId === machineId &&
+        p.repoId === repo.id &&
+        p.extras === extrasKey &&
+        (p.workBranch ?? null) === workBranch
+      )
+        return
       map.delete(id)
     }
   const requestId = track(ctx, {
@@ -362,11 +444,15 @@ export async function ensureWorkspace(ctx: Ctx, groupId: string, bot: BotRef, re
     groupId,
     botId: bot.id,
     repoId: repo.id,
+    workBranch,
     extras: extrasKey,
     cdPath: null,
     joined: false,
   })
-  const names = await workspaceNames(ctx, groupId, bot.id)
+  const [names, allowWorktree] = await Promise.all([
+    workspaceNames(ctx, groupId, bot.id),
+    canUseWorktree(ctx, groupId, bot.id, { machineId }),
+  ])
   const msg = {
     t: 'workspace.ensure' as const,
     requestId,
@@ -375,11 +461,107 @@ export async function ensureWorkspace(ctx: Ctx, groupId: string, bot: BotRef, re
     repo,
     extraRepos: extras,
     names,
+    allowWorktree,
   }
   if (!ctx.hub.send(machineId, msg)) {
     forget(ctx, requestId)
     await updateBotState(ctx, groupId, bot.id, { workspaceState: 'pending' }, guard)
   }
+}
+
+/** Repairs a broken linked worktree on the bot's daemon, updates `group_bots`, and broadcasts workspace state. */
+export async function repairWorkspace(ctx: Ctx, groupId: string, botId: string): Promise<GroupBotStateDto> {
+  const [bot] = await ctx.db
+    .select({ id: bots.id, name: bots.name, machineId: bots.machineId })
+    .from(bots)
+    .where(and(eq(bots.id, botId), isNull(bots.deletedAt)))
+  if (!bot) return fail('not_found', 'Bot 不存在')
+  const repo = await currentRepo(ctx, groupId, bot.id)
+  if (!repo) return fail('conflict', '该群未绑定仓库')
+  const machineId = onlineMachine(ctx, bot.machineId)
+  if (!machineId) return fail('conflict', '{bot} 离线，无法修复工作区', { bot: bot.name })
+  if (!ctx.hub.features(machineId).includes('worktree'))
+    return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能修复工作区', { bot: bot.name })
+  const names = await workspaceNames(ctx, groupId, bot.id)
+  const res = await ctx.hub.request(
+    machineId,
+    {
+      t: 'workspace.repair',
+      requestId: randomUUID(),
+      groupId,
+      botId: bot.id,
+      repo,
+      ...(names && { names }),
+    },
+    'workspace.repair.result',
+    REPAIR_TIMEOUT_MS,
+  )
+  if (!res) return fail('conflict', '{name} 未响应，请稍后重试', { name: bot.name })
+  if (res.error) {
+    await updateBotState(ctx, groupId, bot.id, {
+      workspaceState: 'failed',
+      workspaceError: res.error,
+      workspaceReason: 'worktree_broken',
+    })
+    throw new HttpError('conflict', res.error)
+  }
+  const state = await updateBotState(ctx, groupId, bot.id, {
+    workspaceState: 'ready',
+    workspaceError: null,
+    workspaceReason: null,
+    ...(res.path ? { workspacePath: res.path } : {}),
+    ...(res.git !== undefined ? { gitStatus: res.git } : {}),
+  })
+  if (!state) return fail('not_found', '该 Bot 不在群内')
+  await schedule(ctx, bot.id)
+  return state
+}
+
+/** Explicitly converts a clean standalone managed clone to a linked worktree on the bot's daemon. */
+export async function migrateWorkspaceToWorktree(
+  ctx: Ctx,
+  groupId: string,
+  botId: string,
+): Promise<GroupBotStateDto> {
+  const [bot] = await ctx.db
+    .select({ id: bots.id, name: bots.name, machineId: bots.machineId })
+    .from(bots)
+    .where(and(eq(bots.id, botId), isNull(bots.deletedAt)))
+  if (!bot) return fail('not_found', 'Bot 不存在')
+  const repo = await currentRepo(ctx, groupId, bot.id)
+  if (!repo) return fail('conflict', '该群未绑定仓库')
+  const machineId = onlineMachine(ctx, bot.machineId)
+  if (!machineId) return fail('conflict', '{bot} 离线，无法转为工作树', { bot: bot.name })
+  if (!ctx.hub.features(machineId).includes('worktree'))
+    return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用工作树', { bot: bot.name })
+  if (!(await canUseWorktree(ctx, groupId, bot.id, { machineId })))
+    return fail('conflict', '当前群聊不支持共享工作树缓存')
+  const names = await workspaceNames(ctx, groupId, bot.id)
+  const res = await ctx.hub.request(
+    machineId,
+    {
+      t: 'workspace.migrate',
+      requestId: randomUUID(),
+      groupId,
+      botId: bot.id,
+      repo,
+      ...(names && { names }),
+    },
+    'workspace.migrate.result',
+    REPAIR_TIMEOUT_MS,
+  )
+  if (!res) return fail('conflict', '{name} 未响应，请稍后重试', { name: bot.name })
+  if (res.error) throw new HttpError('conflict', res.error)
+  const state = await updateBotState(ctx, groupId, bot.id, {
+    workspaceState: 'ready',
+    workspaceError: null,
+    workspaceReason: null,
+    ...(res.path ? { workspacePath: res.path } : {}),
+    ...(res.git !== undefined ? { gitStatus: res.git } : {}),
+  })
+  if (!state) return fail('not_found', '该 Bot 不在群内')
+  await schedule(ctx, bot.id)
+  return state
 }
 
 async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
@@ -524,6 +706,7 @@ async function onOnline(ctx: Ctx, machineId: string) {
         isNull(groupBots.removedAt),
         isNull(groups.archivedAt),
         notInArray(groupBots.workspaceState, SKIP_RECONNECT),
+        or(isNull(groupBots.workspaceReason), ne(groupBots.workspaceReason, 'worktree_broken')),
       ),
     )
   for (const { groupId, cdPath, state, ...bot } of rows) {
@@ -536,10 +719,14 @@ async function onOnline(ctx: Ctx, machineId: string) {
       continue
     // The join flow may have asked the owner or selected a directory after the query above.
     const [current] = await ctx.db
-      .select({ state: groupBots.workspaceState, cdPath: groupBots.cdPath })
+      .select({
+        state: groupBots.workspaceState,
+        cdPath: groupBots.cdPath,
+        reason: groupBots.workspaceReason,
+      })
       .from(groupBots)
       .where(and(eq(groupBots.groupId, groupId), eq(groupBots.botId, bot.id)))
-    if (!current || SKIP_RECONNECT.includes(current.state)) continue
+    if (!current || SKIP_RECONNECT.includes(current.state) || current.reason === 'worktree_broken') continue
     if (current.state !== state && current.cdPath)
       await requestCd(ctx, { groupId, botId: bot.id, path: current.cdPath })
     else if (cdPath) await sendCd(ctx, groupId, bot, cdPath, 'default')

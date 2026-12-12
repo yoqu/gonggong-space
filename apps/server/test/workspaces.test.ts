@@ -593,7 +593,7 @@ describe('rebinding the repo', () => {
       branch: 'main',
     })
     expect(res.status).toBe(200)
-    expect(res.body.repo).toEqual({ url: other.url, branch: 'main' })
+    expect(res.body.repo).toEqual({ url: other.url, branch: 'main', workBranch: null })
     const now = await w.repoOf(g.id)
     expect(now.id).not.toBe(old.id)
     expect(await w.stateOf(g.id)).toMatchObject({

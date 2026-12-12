@@ -378,11 +378,12 @@ pub struct GitCommandRecord {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum GitActionCode {
     Overwritten,
     Diverged,
     Conflicts,
+    BranchInUseByWorktree,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -438,6 +439,9 @@ pub struct GitBranch {
     pub commit: String,
     pub subject: String,
     pub at: String,
+    /// True when this local branch is currently checked out in another linked worktree.
+    #[serde(default, rename = "checkedOutElsewhere", skip_serializing_if = "std::ops::Not::not")]
+    pub checked_out_elsewhere: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

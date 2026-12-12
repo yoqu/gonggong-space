@@ -139,6 +139,9 @@ pub const FEATURE_GIT_OPS3: &str = "gitOps3";
 /// git.action with `detail`.
 pub const FEATURE_GIT_OPS4: &str = "gitOps4";
 
+/// Shared bare cache + linked Git worktree support (requires local `git >= 2.30`).
+pub const FEATURE_WORKTREE: &str = "worktree";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
 pub enum DaemonToServer {
@@ -198,6 +201,24 @@ pub enum DaemonToServer {
     WorkspaceGcResult { request_id: String, before: u64, after: u64, error: Option<String> },
     #[serde(rename = "workspace.open.result", rename_all = "camelCase")]
     WorkspaceOpenResult { request_id: String, error: Option<String> },
+    #[serde(rename = "workspace.repair.result", rename_all = "camelCase")]
+    WorkspaceRepairResult {
+        request_id: String,
+        error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git: Option<GitStatus>,
+    },
+    #[serde(rename = "workspace.migrate.result", rename_all = "camelCase")]
+    WorkspaceMigrateResult {
+        request_id: String,
+        error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git: Option<GitStatus>,
+    },
     #[serde(rename = "session.fork.result", rename_all = "camelCase")]
     SessionForkResult { request_id: String, session_id: Option<String>, error: Option<String> },
     #[serde(rename = "repo.found")]

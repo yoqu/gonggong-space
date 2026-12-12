@@ -7,7 +7,14 @@ import { Button, Dialog, GroupBox, toast } from '../../ui'
 import { BotAvatar } from '../bots/avatars'
 import { groupsApi } from '../groups/api'
 import { RepoPicker, repoPath } from './RepoPicker'
-import { AccessResult, emptyRepo, type RepoDraft, repoBody, repoValidated } from './repo-access'
+import {
+  AccessResult,
+  emptyRepo,
+  type RepoDraft,
+  repoBody,
+  repoValidated,
+  workBranchError,
+} from './repo-access'
 
 export type Extra = NonNullable<GroupDto['extraRepos']>[number]
 /** The main repo, an extra one, or a new extra one. */
@@ -29,23 +36,40 @@ export function RepoDialog({
   const [draft, setDraft] = useState<RepoDraft>(() =>
     old
       ? { url: old.url, branch: old.branch, check: null }
-      : emptyRepo(main ? group.repo?.branch : undefined),
+      : main && group.repo
+        ? {
+            url: group.repo.url,
+            branch: group.repo.branch,
+            workBranch: group.repo.workBranch ?? '',
+            check: null,
+          }
+        : emptyRepo(),
   )
   const [saving, setSaving] = useState(false)
   const bots = group.botIds.flatMap((id) => allBots.filter((b) => b.id === id))
   const results = new Map<string, BotProbeDto>(
     draft.check && draft.check !== 'checking' ? draft.check.results.map((r) => [r.botId, r]) : [],
   )
+  const sameMainRepo =
+    main &&
+    !!group.repo &&
+    draft.url.trim() === group.repo.url &&
+    (draft.branch.trim() || 'main') === group.repo.branch
+  const workBranchChanged =
+    sameMainRepo && (draft.workBranch?.trim() || null) !== (group.repo?.workBranch ?? null)
+  const wbErr = main ? workBranchError(draft) : null
+  const canSave = sameMainRepo ? workBranchChanged && !wbErr : !!draft.url && repoValidated(draft)
 
   const close = () => {
     if (!saving) onClose()
   }
   const save = async () => {
-    if (saving) return
-    const body = repoBody(draft)
+    if (saving || !canSave) return
+    const body = repoBody(draft, main)
     setSaving(true)
     try {
-      if (main) await groupsApi.setRepo(group.id, body)
+      let updated: GroupDto | null = null
+      if (main) updated = await groupsApi.setRepo(group.id, body)
       else if (old && repoKey(old.url) === repoKey(body.url))
         await groupsApi.updateExtraRepo(group.id, old.id, body)
       else {
@@ -57,10 +81,19 @@ export function RepoDialog({
         type: 'success',
         message: !main
           ? t('已保存仓库 · 各 Bot 将克隆并从下一轮起使用')
-          : group.repo
-            ? t('已更换主仓库 · 各 Bot 的自动克隆将重建')
-            : t('已绑定仓库'),
+          : sameMainRepo
+            ? t('已更新工作分支')
+            : group.repo
+              ? t('已更换主仓库 · 各 Bot 的自动克隆将重建')
+              : t('已绑定仓库'),
       })
+      if (updated?.workBranchConflicts?.length)
+        toast({
+          type: 'warning',
+          message: t('工作分支与其他群重名：{groups}', {
+            groups: updated.workBranchConflicts.map((c) => c.groupName).join(t('、')),
+          }),
+        })
       onClose()
     } catch (e) {
       toastError(e)
@@ -86,31 +119,41 @@ export function RepoDialog({
       onClose={close}
       footer={
         <>
-          <span className="gs-desc">{main && group.repo ? t('各 Bot 的自动克隆将重建') : ''}</span>
+          <span className="gs-desc">
+            {main && group.repo && !sameMainRepo ? t('各 Bot 的自动克隆将重建') : ''}
+          </span>
           <span className="spacer" />
           <Button disabled={saving} onClick={close}>
             {t('取消')}
           </Button>
-          <Button
-            variant="primary"
-            disabled={!draft.url || !repoValidated(draft)}
-            loading={saving}
-            onClick={() => void save()}
-          >
-            {draft.check === 'checking'
+          <Button variant="primary" disabled={!canSave} loading={saving} onClick={() => void save()}>
+            {!sameMainRepo && draft.check === 'checking'
               ? t('检查中…')
-              : main
-                ? group.repo
-                  ? t('更换仓库')
-                  : t('绑定仓库')
-                : t('保存')}
+              : sameMainRepo
+                ? t('保存')
+                : main
+                  ? group.repo
+                    ? t('更换仓库')
+                    : t('绑定仓库')
+                  : t('保存')}
           </Button>
         </>
       }
     >
       <div className="rw">
         <GroupBox>
-          <RepoPicker draft={draft} set={(o) => setDraft((d) => ({ ...d, ...o }))} botIds={group.botIds} />
+          <RepoPicker
+            draft={draft}
+            set={(o) =>
+              setDraft((d) => ({
+                ...d,
+                ...o,
+                ...(o.url !== undefined && o.url !== d.url ? { workBranch: '' } : {}),
+              }))
+            }
+            botIds={group.botIds}
+            showWorkBranch={main}
+          />
         </GroupBox>
         {bots.length ? (
           <section className="rw-section">

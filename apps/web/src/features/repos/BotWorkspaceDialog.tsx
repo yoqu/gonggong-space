@@ -3,7 +3,9 @@ import { useState } from 'react'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { Button, Dialog, GroupBox, Icon, Presence, Tag } from '../../ui'
+import { toastError } from '../../lib/errors'
+import { Button, Dialog, GroupBox, Icon, Presence, Tag, toast } from '../../ui'
+import { groupsApi } from '../groups/api'
 import { WorkspacePicker } from '../workspaces/WorkspacePicker'
 import { BotWorkspaces, RepoGit } from './BotWorkspaces'
 import { repoPath } from './RepoPicker'
@@ -36,7 +38,11 @@ export function workspaceText(s: GroupBotStateDto | undefined, online: boolean) 
   const blocked = blocker(s)
   if (blocked) return blocked
   if (s.workspace === 'cd' && s.path) return <span className="rw-path">{middle(s.path)}</span>
-  if (s.state === 'ready') return t('自动克隆 · 就绪')
+  if (s.state === 'ready') {
+    if (s.git?.backing === 'worktree') return t('托管工作树 · 就绪')
+    if (s.git?.backing === 'clone') return t('独立克隆 · 就绪')
+    return t('自动克隆 · 就绪')
+  }
   if (s.state === 'pending' && !online) return t('等待上线')
   return t('克隆中…')
 }
@@ -54,8 +60,44 @@ export function BotWorkspaceDialog({
   const me = useSession((s) => s.user)
   const s = useWorkspace((st) => st.botStates[group.id]?.[bot.id])
   const [picking, setPicking] = useState(false)
+  const [repairing, setRepairing] = useState(false)
+  const [migrating, setMigrating] = useState(false)
+  const [rechecking, setRechecking] = useState(false)
   const mine = bot.ownerId === me?.id
+  const isAdmin = group.members.some((m) => m.userId === me?.id && m.isAdmin)
   const online = botOnline(bot)
+  const worktreeBroken = s?.state === 'failed' && s.reason === 'worktree_broken'
+  const canRecheck =
+    s?.state === 'failed' && s.workspace === 'managed' && !worktreeBroken && (mine || isAdmin)
+  const canMigrate =
+    mine && !!group.repo && s?.workspace === 'managed' && s.state === 'ready' && s.git?.backing === 'clone'
+  const repair = () => {
+    if (repairing) return
+    setRepairing(true)
+    void groupsApi
+      .repairBot(group.id, bot.id)
+      .then(() => toast({ type: 'success', message: t('已修复 {name} 的工作区', { name: bot.name }) }))
+      .catch(toastError)
+      .finally(() => setRepairing(false))
+  }
+  const migrate = () => {
+    if (migrating) return
+    setMigrating(true)
+    void groupsApi
+      .migrateBotWorktree(group.id, bot.id)
+      .then(() => toast({ type: 'success', message: t('已将 {name} 转为工作树', { name: bot.name }) }))
+      .catch(toastError)
+      .finally(() => setMigrating(false))
+  }
+  const recheck = () => {
+    if (rechecking) return
+    setRechecking(true)
+    void groupsApi
+      .recheckBot(group.id, bot.id)
+      .then(() => toast({ type: 'info', message: t('正在重新检查 {name} 的工作区…', { name: bot.name }) }))
+      .catch(toastError)
+      .finally(() => setRechecking(false))
+  }
   return (
     <Dialog
       open
@@ -87,11 +129,44 @@ export function BotWorkspaceDialog({
             </span>
             <span className="rw-ws__sub">{workspaceText(s, online)}</span>
           </span>
-          {mine ? (
-            <Button size="small" disabled={!online || !bot.machineId} onClick={() => setPicking(true)}>
-              {s?.state === 'confirm' ? t('确认…') : t('更改…')}
-            </Button>
-          ) : null}
+          <span className="gs-value-line">
+            {worktreeBroken && (mine || isAdmin) ? (
+              <Button
+                size="small"
+                variant="primary"
+                disabled={!online || !bot.machineId || repairing}
+                loading={repairing}
+                onClick={repair}
+              >
+                {t('修复工作区')}
+              </Button>
+            ) : null}
+            {canRecheck ? (
+              <Button
+                size="small"
+                disabled={!online || !bot.machineId || rechecking}
+                loading={rechecking}
+                onClick={recheck}
+              >
+                {t('重新检查')}
+              </Button>
+            ) : null}
+            {canMigrate ? (
+              <Button
+                size="small"
+                disabled={!online || !bot.machineId || migrating}
+                loading={migrating}
+                onClick={migrate}
+              >
+                {t('转为工作树')}
+              </Button>
+            ) : null}
+            {mine ? (
+              <Button size="small" disabled={!online || !bot.machineId} onClick={() => setPicking(true)}>
+                {s?.state === 'confirm' ? t('确认…') : t('更改…')}
+              </Button>
+            ) : null}
+          </span>
         </div>
         <BotWorkspaces group={group} bot={bot} state={s} mine={mine} online={online} />
       </GroupBox>

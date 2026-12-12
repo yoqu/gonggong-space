@@ -380,4 +380,9 @@ export default {
   输入群名称: 'Group name',
   '更换 Bot': 'Change Bot',
   只看有未读的会话: 'Show only conversations with unread messages',
+  '{name} 的工作区 Git 引用已损坏': "{name}'s workspace Git link is broken",
+  '{name} 的工作区 Git 引用已损坏，等待 {owner} 修复':
+    "{name}'s workspace Git link is broken; waiting for {owner} to repair it",
+  '{name} 工作区未就绪：{error}': "{name}'s workspace is not ready: {error}",
+  工作树: 'Worktree',
 } satisfies Record<string, string>

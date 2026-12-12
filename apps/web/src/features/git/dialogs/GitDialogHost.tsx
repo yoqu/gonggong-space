@@ -1,6 +1,7 @@
 import { Presence } from '../../../ui'
 import { type GitDialog, useGitDialogs } from '../commands'
 import {
+  BranchInUseDialog,
   CheckoutDialog,
   CheckoutProblemDialog,
   DeleteBranchDialog,
@@ -41,6 +42,8 @@ function Body({
       return <CheckoutProblemDialog {...p} op={d.op} />
     case 'diverged':
       return <DivergedDialog {...p} op={d.op} />
+    case 'branch-in-use':
+      return <BranchInUseDialog {...p} op={d.op} />
     case 'revision':
       return <RevisionDialog {...p} />
     case 'branch-create':

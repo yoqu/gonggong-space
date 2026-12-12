@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { RunSettingsSnapshot } from '../agent-settings.js'
-import { AiReview, ApprovalMcp, DiffRepo, GitStatus, Question, Usage } from '../common.js'
+import { AiReview, ApprovalMcp, DiffRepo, GitStatus, Question, Usage, WorkspaceBacking } from '../common.js'
 import { RunSyncDone, SyncApplied, SyncState, SyncSubmit } from '../sync.js'
 import { AgentLoginAuth, AgentLoginMethods, AgentLoginProgress, AgentLoginResult } from './agent-login.js'
 import { AgentState, RuntimeState } from './agent-state.js'
@@ -373,6 +373,26 @@ export const WorkspaceOpenResult = z.object({
   error: z.string().nullable(),
 })
 
+/** Answer to workspace.repair: carries updated path and git status so the server writes back atomically. */
+export const WorkspaceRepairResult = z.object({
+  t: z.literal('workspace.repair.result'),
+  requestId: z.string(),
+  error: z.string().nullable(),
+  path: z.string().nullable().optional(),
+  git: GitStatus.nullable().optional(),
+})
+export type WorkspaceRepairResult = z.infer<typeof WorkspaceRepairResult>
+
+/** Answer to workspace.migrate: carries migrated path and git status on success. */
+export const WorkspaceMigrateResult = z.object({
+  t: z.literal('workspace.migrate.result'),
+  requestId: z.string(),
+  error: z.string().nullable(),
+  path: z.string().nullable().optional(),
+  git: GitStatus.nullable().optional(),
+})
+export type WorkspaceMigrateResult = z.infer<typeof WorkspaceMigrateResult>
+
 /** Answer to session.fork: the forked session's id, or why the adapter could not fork. */
 export const SessionForkResult = z.object({
   t: z.literal('session.fork.result'),
@@ -410,6 +430,10 @@ export const MachineWorkspace = z.object({
     .object({ uncommitted: z.number().int().nonnegative(), unpushed: z.number().int().nonnegative() })
     .nullable()
     .default(null),
+  /** 'clone' or 'worktree' when backed by a git repository; absent from older daemons or empty/cd dirs. */
+  backing: WorkspaceBacking.optional(),
+  /** Shared bare cache key when backed by a linked worktree. */
+  cacheKey: z.string().optional(),
 })
 export type MachineWorkspace = z.infer<typeof MachineWorkspace>
 
@@ -526,6 +550,8 @@ export const DaemonToServer = z.discriminatedUnion('t', [
   WorkspaceDeleteResult,
   WorkspaceGcResult,
   WorkspaceOpenResult,
+  WorkspaceRepairResult,
+  WorkspaceMigrateResult,
   SessionForkResult,
   CommandsUpdate,
   DirResult,

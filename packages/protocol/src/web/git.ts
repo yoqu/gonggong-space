@@ -21,6 +21,7 @@ import {
   GitWorkChange,
   RepoAccessReason,
 } from '../daemon.js'
+import { isGitRefName } from '../repo.js'
 import { BotRole, MachineDto } from './machines-bots.js'
 
 // ── Manual git (plan Git增强, docs/archive/2026-11/Git管理-IDEA对标-开发计划.md) ─────────────────────────────────────────────
@@ -43,24 +44,9 @@ const gitRev = z
   .min(1)
   .max(255)
   .refine((s) => !s.startsWith('-') && !/\s/.test(s) && !hasControl(s), '无效的修订')
-/**
- * A short branch or tag name as `git check-ref-format --branch` takes it, never `HEAD` nor `refs/…`: nothing a refspec
- * would read as more (`+a:b`, `:b`, `HEAD`), so a push or delete only ever names the branch it says.
- */
-export function isGitRefName(s: string) {
-  return (
-    s !== 'HEAD' &&
-    s !== '@' &&
-    !s.startsWith('refs/') &&
-    !/^[-+/]/.test(s) &&
-    !/[/.]$/.test(s) &&
-    !/[ ~^:?*[\\]/.test(s) &&
-    !hasControl(s) &&
-    !s.includes('..') &&
-    !s.includes('@{') &&
-    s.split('/').every((p) => p !== '' && !p.startsWith('.') && !p.endsWith('.lock'))
-  )
-}
+
+export { isGitRefName }
+
 const gitRefName = z.string().trim().min(1).max(255).refine(isGitRefName, '无效的分支或标签名')
 /** A configured remote's name (`origin`), never a URL or a path. */
 const gitRemoteName = z

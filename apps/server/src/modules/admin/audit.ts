@@ -415,6 +415,10 @@ export function summarize(
             url: str(d.url),
             branch: str(d.branch),
           })
+        case 'group.repo.workBranch':
+          return d.workBranch
+            ? t('将工作分支设为 {workBranch}', { workBranch: str(d.workBranch) })
+            : t('取消固定工作分支')
         case 'group.repo.unbind':
           return t('解绑仓库 {url}', { url: str((d.previous as Detail | undefined)?.url) })
         case 'group.repo.extra.add':

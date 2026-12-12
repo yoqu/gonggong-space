@@ -1,4 +1,4 @@
-import type { BotProbeDto, GitProvider, RepoProbeRes } from '@gonggong/protocol'
+import { type BotProbeDto, type GitProvider, type RepoProbeRes, validateWorkBranch } from '@gonggong/protocol'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { Icon, type IconName } from '../../ui'
@@ -6,6 +6,7 @@ import { Icon, type IconName } from '../../ui'
 export interface RepoDraft {
   url: string
   branch: string
+  workBranch?: string
   check: 'checking' | RepoProbeRes | null
 }
 
@@ -16,7 +17,12 @@ export function repoIcon(url: string, provider?: GitProvider): IconName {
   return host.includes('github') ? 'github' : host.includes('gitlab') ? 'gitlab' : 'folder-git'
 }
 
-export const emptyRepo = (branch = 'main'): RepoDraft => ({ url: '', branch, check: null })
+export const emptyRepo = (branch = 'main', workBranch = ''): RepoDraft => ({
+  url: '',
+  branch,
+  workBranch,
+  check: null,
+})
 
 const settled = (d: RepoDraft) => (d.check && d.check !== 'checking' ? d.check : null)
 
@@ -28,10 +34,20 @@ export const repoUnavailable = (d: RepoDraft) =>
 export const branchMissing = (d: RepoDraft) =>
   !!settled(d)?.results.some((r) => r.reason === 'branch_missing')
 
-/** Checked, and the branch exists: unreachable bots don't block binding, they are paused. */
-export const repoValidated = (d: RepoDraft) => !!settled(d) && !branchMissing(d)
+export const workBranchError = (d: RepoDraft): string | null => {
+  const wb = d.workBranch?.trim()
+  if (!wb) return null
+  return validateWorkBranch(wb, d.branch.trim() || 'main')
+}
 
-export const repoBody = (d: RepoDraft) => ({ url: d.url.trim(), branch: d.branch.trim() || 'main' })
+/** Checked, and the branch exists: unreachable bots don't block binding, they are paused. */
+export const repoValidated = (d: RepoDraft) => !!settled(d) && !branchMissing(d) && !workBranchError(d)
+
+export const repoBody = (d: RepoDraft, withWorkBranch = false) => ({
+  url: d.url.trim(),
+  branch: d.branch.trim() || 'main',
+  ...(withWorkBranch ? { workBranch: d.workBranch?.trim() || null } : {}),
+})
 
 const RESULT: Record<
   NonNullable<BotProbeDto['reason']> | 'ok',
@@ -42,6 +58,7 @@ const RESULT: Record<
   network: { icon: 'warning', text: t('网络或证书 · 进群后暂停'), tone: 'warn' },
   timeout: { icon: 'warning', text: t('超时 · 进群后暂停'), tone: 'warn' },
   branch_missing: { icon: 'xmark-circle', text: t('分支不存在#status'), tone: 'bad' },
+  worktree_broken: { icon: 'xmark-circle', text: t('工作区元数据损坏#status'), tone: 'bad' },
   offline: { icon: 'moon', text: t('离线 · 上线后验证'), tone: 'muted' },
 }
 

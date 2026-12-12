@@ -112,6 +112,8 @@ function retryOf(op: GitOperationDto): { dialog: GitDialog; label: string } | nu
   if (op.detail?.code === 'overwritten')
     return { dialog: { kind: 'checkout-problem', op }, label: t('智能检出…') }
   if (op.detail?.code === 'diverged') return { dialog: { kind: 'diverged', op }, label: t('处理分叉…') }
+  if (op.detail?.code === 'branch_in_use_by_worktree')
+    return { dialog: { kind: 'branch-in-use', op }, label: t('处理占用…') }
   return null
 }
 

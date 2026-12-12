@@ -13,7 +13,7 @@ import { branchKnownMissing } from '../repos/probe.js'
 import { recordRepo } from '../repos/service.js'
 import { ABSOLUTE } from '../workspaces/cd.js'
 import { joinWorkspace } from '../workspaces/provision.js'
-import { repoProblem } from './repo.js'
+import { normalizeWorkBranch, repoProblem } from './repo.js'
 import { publishGroup } from './service.js'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
@@ -78,6 +78,7 @@ export async function createGroup(
   if (!name) return fail('invalid', '请填写群名称')
   const repo = body.repo && { url: body.repo.url.trim(), branch: body.repo.branch.trim() }
   if (repo) assertBindable(ctx, repo.url, repo.branch)
+  const workBranch = repo ? normalizeWorkBranch(body.repo?.workBranch, repo.branch) : null
   const invitedIds = uniq(body.memberIds).filter((id) => id !== me.id)
   if (dm && invitedIds.length) return fail('invalid', '私聊只能包含你和你的 Bot')
   const picked = await liveBots(ctx, teamId, uniq(body.botIds))
@@ -122,7 +123,12 @@ export async function createGroup(
     if (picked.length)
       await tx.insert(groupBots).values(picked.map((b) => ({ groupId: group.id, botId: b.id })))
     if (repo)
-      await tx.insert(groupRepos).values({ groupId: group.id, url: repo.url, baseBranch: repo.branch })
+      await tx.insert(groupRepos).values({
+        groupId: group.id,
+        url: repo.url,
+        baseBranch: repo.branch,
+        workBranch,
+      })
     await inTx?.(tx, group.id)
   })
 

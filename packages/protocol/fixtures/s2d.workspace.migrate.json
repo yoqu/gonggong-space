@@ -1,0 +1,14 @@
+{
+  "t": "workspace.migrate",
+  "requestId": "q-migrate-1",
+  "groupId": "g-1",
+  "botId": "b-1",
+  "repo": {
+    "id": "r-1",
+    "url": "https://github.com/acme/app.git",
+    "branch": "main",
+    "protocol": "auto",
+    "workBranch": "feat/checkout"
+  },
+  "names": { "group": "demo", "bot": "bot" }
+}

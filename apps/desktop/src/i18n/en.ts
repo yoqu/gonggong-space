@@ -312,4 +312,17 @@ export const en = {
   '{n} 次引入': '{n} {n:install|installs}',
   '停止后，群成员将无法继续打开这个预览链接。':
     'Once stopped, group members will no longer be able to open this preview link.',
+  共享仓库缓存: 'Shared repository caches',
+  '{n} 个工作区': '{n} {n:workspace|workspaces}',
+  压缩: 'Compact',
+  '清理…': 'Clean…',
+  清理: 'Clean',
+  '已压缩缓存 {name}': 'Compacted cache {name}',
+  '已清理缓存 {name}': 'Cleaned cache {name}',
+  '要清理共享仓库缓存「{name}」吗？': 'Clean shared repository cache "{name}"?',
+  '将删除 {path}（{size}），此操作不可撤销。': '{path} ({size}) will be deleted. This cannot be undone.',
+  '以下本地分支仍有未推送提交：{branches}': 'Local branches with unpushed commits: {branches}',
+  缓存中仍有未清理的暂存记录: 'This cache still has stashed changes',
+  工作树: 'Worktree',
+  独立克隆: 'Standalone clone',
 } satisfies Record<string, string>

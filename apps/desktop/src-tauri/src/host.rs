@@ -35,6 +35,7 @@ pub struct Host {
     state: Mutex<State>,
     notify: Notify,
     agent_login: gonggong::agent_login::AgentLoginManager,
+    fallback_store: Arc<gonggong::workspace::worktree::RepoStore>,
 }
 
 impl Host {
@@ -48,7 +49,14 @@ impl Host {
             state: Mutex::new(State::Idle),
             notify,
             agent_login: gonggong::agent_login::AgentLoginManager::new(),
+            fallback_store: Arc::new(gonggong::workspace::worktree::RepoStore::default()),
         }
+    }
+
+    /// Shares the embedded daemon's `RepoStore` when running in-process; falls back to a local store when another
+    /// `gg run` daemon owns the machine lock (safe because cache delete fails closed on git errors and requires 0 linked worktrees).
+    pub fn repo_store(&self) -> Arc<gonggong::workspace::worktree::RepoStore> {
+        self.engine().map(|e| e.store()).unwrap_or_else(|| self.fallback_store.clone())
     }
 
     pub fn agent_login(&self) -> gonggong::agent_login::AgentLoginManager {

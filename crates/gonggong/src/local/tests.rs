@@ -1047,7 +1047,9 @@ fn help_trusts_local_git_work_and_pushes_to_feature_branches() {
         "git ls-remote origin".into(),
         "git push -u origin feat/x".into(),
         "git push origin HEAD:feat/x".into(),
-        format!("git worktree add {t}/wt origin/feat"),
+        "git worktree add wt origin/feat".into(),
+        "git worktree add -b feat wt origin/feat".into(),
+        "git worktree list".into(),
         "git rebase origin/main".into(),
         "git checkout -b feat origin/feat".into(),
         "git -c user.name=t -c user.email=t@t commit -m x".into(),
@@ -1055,20 +1057,24 @@ fn help_trusts_local_git_work_and_pushes_to_feature_branches() {
         assert_eq!(decide(&c), Decision::Local, "{c}");
     }
     for c in [
-        "git push origin main",
-        "git push origin develop",
-        "git push origin release/1.0",
-        "git push origin trunk2",
-        "git push",
-        "git push --tags origin",
-        "git -c core.pager=sh log",
-        "git rebase -i main",
-        "git grep -O vim foo",
-        "git ls-remote --upload-pack=x origin",
-        "git branch -a -D old",
-        "git checkout -B feat origin/feat",
+        "git push origin main".to_string(),
+        "git push origin develop".into(),
+        "git push origin release/1.0".into(),
+        "git push origin trunk2".into(),
+        "git push".into(),
+        "git push --tags origin".into(),
+        "git -c core.pager=sh log".into(),
+        "git rebase -i main".into(),
+        "git grep -O vim foo".into(),
+        "git ls-remote --upload-pack=x origin".into(),
+        "git branch -a -D old".into(),
+        "git checkout -B feat origin/feat".into(),
+        "git worktree prune".into(),
+        format!("git worktree add {t}/wt origin/feat"),
+        "git worktree add -b feat ../outside origin/feat".into(),
+        "git worktree remove ../other".into(),
     ] {
-        assert_eq!(decide(c), Decision::Ask, "{c}");
+        assert_eq!(decide(&c), Decision::Ask, "{c}");
     }
 }
 

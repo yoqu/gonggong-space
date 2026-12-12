@@ -90,11 +90,33 @@ pub async fn refs(dir: &Path) -> Result<Refs, String> {
     repo_dir(dir)?;
     let format = format!("--format={REFS_FORMAT}");
     let args = ["for-each-ref", &format, "refs/heads", "refs/remotes"];
-    let (listing, remotes, tags) = tokio::join!(git(dir, &args), git(dir, &["remote", "-v"]), tags(dir));
+    let check_worktrees =
+        git::is_linked_worktree(dir) || git::resolve_common_dir(dir).is_some_and(|c| c.join("worktrees").is_dir());
+    let (listing, remotes, tags, wt_entries) = tokio::join!(
+        git(dir, &args),
+        git(dir, &["remote", "-v"]),
+        tags(dir),
+        async { if check_worktrees { git::worktree_list(dir).await.ok() } else { None } },
+    );
+    let occupied: HashSet<String> = match wt_entries {
+        Some(entries) => {
+            let self_real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+            entries
+                .into_iter()
+                .filter(|e| !e.bare && !e.prunable)
+                .filter(|e| e.path.canonicalize().unwrap_or_else(|_| e.path.clone()) != self_real)
+                .filter_map(|e| e.branch)
+                .collect()
+        }
+        None => HashSet::new(),
+    };
     let mut branches = vec![];
     for line in listing?.lines() {
         let f: Vec<&str> = line.split('\0').collect();
         let [refname, symref, head, upstream, track, commit, at, subject] = f[..] else { continue };
+        if refname.starts_with("refs/gonggong/") {
+            continue;
+        }
         let (name, kind) = match refname.strip_prefix("refs/heads/") {
             Some(name) => (name, GitBranchKind::Local),
             None if symref.is_empty() => (refname.trim_start_matches("refs/remotes/"), GitBranchKind::Remote),
@@ -115,6 +137,7 @@ pub async fn refs(dir: &Path) -> Result<Refs, String> {
             commit: commit.into(),
             subject: subject.into(),
             at: at.into(),
+            checked_out_elsewhere: kind == GitBranchKind::Local && occupied.contains(name),
         });
     }
     let remotes = remotes?
@@ -235,7 +258,7 @@ pub async fn log(
     }
     let tip = match on(f.all) {
         true => {
-            args.extend(["--branches", "--remotes", "--tags", "HEAD"].map(String::from));
+            args.extend(["--exclude=refs/gonggong/*", "--branches", "--remotes", "--tags", "HEAD"].map(String::from));
             "HEAD".to_string()
         }
         false => {
@@ -255,7 +278,7 @@ pub async fn log(
         args.push("--parents".into());
     }
     let page = [format!("--format={COMMIT_FORMAT}%x1e"), format!("--skip={skip}"), format!("-n{}", limit + 1)];
-    let args: Vec<&str> = ["--literal-pathspecs", "log", "--decorate=short"]
+    let args: Vec<&str> = ["--literal-pathspecs", "log", "--decorate=short", "--decorate-refs-exclude=refs/gonggong/*"]
         .into_iter()
         .chain(page.iter().chain(&args).map(String::as_str))
         .chain(["--"])
@@ -341,7 +364,7 @@ pub async fn show(dir: &Path, commit: &str) -> Result<Show, String> {
     let hash = git(dir, &["rev-parse", "-q", "--verify", &rev]).await;
     let hash = hash.map_err(|_| t!("提交不存在：{commit}", commit = commit))?.trim().to_string();
     let format = format!("--format={COMMIT_FORMAT}%x00%cn%x00%ce%x00%cI%x00%B");
-    let log = ["log", "-1", "--decorate=short", &format, &hash, "--"];
+    let log = ["log", "-1", "--decorate=short", "--decorate-refs-exclude=refs/gonggong/*", &format, &hash, "--"];
     let contains = ["branch", "-a", "--contains", &hash, "--format=%(refname)%00%(symref)"];
     let (raw, containing) = tokio::join!(git(dir, &log), git(dir, &contains));
     let raw = raw?;
@@ -726,13 +749,37 @@ fn iso(seconds: i64, zone: &str) -> String {
     chrono::DateTime::from_timestamp(seconds, 0).map(|d| d.with_timezone(&offset).to_rfc3339()).unwrap_or_default()
 }
 
-/// The stash list, newest first.
+pub(crate) use crate::workspace::worktree::stash::{
+    stash_matches_worktree, strip_stash_tag,
+};
+
+/// The stash list, newest first. On daemon-owned linked worktrees, filters to entries owned by this worktree (plus
+/// untagged current-branch and `(no branch)` stashes) and strips internal `[gg:<wt_id>] ` prefixes.
 pub async fn stashes(dir: &Path) -> Result<Vec<GitStash>, String> {
+    stashes_in(None, dir).await
+}
+
+/// Like [`stashes`], explicitly scoping daemon-worktree filtering to `<home>/repos` caches (leaving user `/cd`
+/// worktrees unfiltered).
+pub async fn stashes_in(home: Option<&Path>, dir: &Path) -> Result<Vec<GitStash>, String> {
     repo_dir(dir)?;
-    let raw = git(dir, &["stash", "list", "--format=%H%x00%cI%x00%P%x00%gs"]).await?;
+    let wt_id = crate::workspace::worktree::resolve_wt_id(home, dir);
+    let (raw, current_branch) = tokio::join!(
+        git(dir, &["stash", "list", "--format=%H%x00%cI%x00%P%x00%gs"]),
+        async { if wt_id.is_some() { git::branch(dir).await } else { None } },
+    );
+    let raw = raw?;
     let stashes = raw.lines().enumerate().filter_map(|(index, line)| {
         let [hash, at, parents, subject] = line.splitn(4, '\0').collect::<Vec<_>>()[..] else { return None };
-        let (message, branch) = stash_message(subject);
+        if let Some(id) = wt_id.as_deref()
+            && !stash_matches_worktree(subject, id, current_branch.as_deref(), true)
+        {
+            return None;
+        }
+        let (mut message, branch) = stash_message(subject);
+        if wt_id.is_some() {
+            message = strip_stash_tag(&message);
+        }
         let untracked = parents.split_whitespace().count() > 2;
         Some(GitStash { index: index as u32, hash: hash.into(), message, branch, at: at.into(), untracked })
     });

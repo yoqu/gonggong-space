@@ -52,6 +52,8 @@ export const GitBranch = z.object({
   commit: z.string(),
   subject: z.string(),
   at: z.string(),
+  /** True when this local branch is currently checked out in another linked worktree. */
+  checkedOutElsewhere: z.boolean().optional(),
 })
 export type GitBranch = z.infer<typeof GitBranch>
 export const GitRemote = z.object({ name: z.string(), url: z.string() })
@@ -359,14 +361,17 @@ export const GitCommandRecord = z.object({
   truncated: z.boolean(),
 })
 export type GitCommandRecord = z.infer<typeof GitCommandRecord>
+export const GitActionCode = z.enum(['overwritten', 'diverged', 'conflicts', 'branch_in_use_by_worktree'])
+export type GitActionCode = z.infer<typeof GitActionCode>
 /**
  * gitOps4: what an action's outcome needs beyond its text. `code` overwritten: local changes in the way (`paths`), nothing
  * done; diverged: a checked out remote branch's local one has commits of its own (`ahead`, `behind`), nothing done —
  * ask whether to rebase them or drop them (checkout `args.localCommits`); conflicts: it went through but left `paths`
- * conflicted (a smart checkout restoring the changes, an update stashing around). `updated`: what a pull brought in.
+ * conflicted (a smart checkout restoring the changes, an update stashing around); branch_in_use_by_worktree: git refused
+ * checkout/delete/rename because another linked worktree holds the branch. `updated`: what a pull brought in.
  */
 export const GitActionDetail = z.object({
-  code: z.enum(['overwritten', 'diverged', 'conflicts']).nullable(),
+  code: GitActionCode.nullable(),
   paths: z.array(z.string()),
   ahead: z.number().int().nullable(),
   behind: z.number().int().nullable(),

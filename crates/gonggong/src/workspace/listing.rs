@@ -89,6 +89,12 @@ pub struct Entry {
     /// Filled in by [`changes`]; `None` without a repo or for /cd dirs.
     #[serde(default)]
     pub changes: Option<Changes>,
+    /// `"clone"` or `"worktree"` when backed by a git repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backing: Option<String>,
+    /// Shared bare cache key when backed by a linked worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<String>,
 }
 
 /// Work in a clone that is on no remote yet.
@@ -153,6 +159,9 @@ impl Entry {
 pub(super) fn list_meta(home: &Path, pairs: &[Pair]) -> Vec<Entry> {
     let by_pair: HashMap<(&str, &str), &Pair> = pairs.iter().map(|p| ((&*p.group_id, &*p.bot_id), p)).collect();
     let placed = layout::read(home);
+    let wt_records = super::worktree::read_records(home);
+    let wt_by_path: HashMap<PathBuf, &super::worktree::WorktreeRecord> =
+        wt_records.values().map(|r| (real(&r.path), r)).collect();
     // Its named dir once there (or nothing is left to move), else its dir in the id layout.
     let managed = |group: &str, bot: &str, repo_id: Option<&str>| {
         let old = managed_root(home, group, bot, repo_id);
@@ -173,11 +182,21 @@ pub(super) fn list_meta(home: &Path, pairs: &[Pair]) -> Vec<Entry> {
         };
         claimed.insert(real(&path));
         let state = if p.running { EntryState::Running } else { EntryState::Idle };
-        entries.push(entry(&p.group_id, &p.bot_id, Some(p), kind, path, None, state));
+        entries.push(entry(home, &wt_by_path, &p.group_id, &p.bot_id, Some(p), kind, path, None, state));
         for id in &p.extra_repo_ids {
             let path = managed(&p.group_id, &p.bot_id, Some(id));
             claimed.insert(real(&path));
-            entries.push(entry(&p.group_id, &p.bot_id, Some(p), EntryKind::Managed, path, None, state));
+            entries.push(entry(
+                home,
+                &wt_by_path,
+                &p.group_id,
+                &p.bot_id,
+                Some(p),
+                EntryKind::Managed,
+                path,
+                None,
+                state,
+            ));
         }
     }
     let named = placed.iter().filter(|(_, dir)| dir.is_dir()).filter_map(|(key, dir)| {
@@ -191,7 +210,7 @@ pub(super) fn list_meta(home: &Path, pairs: &[Pair]) -> Vec<Entry> {
         let pair = by_pair.get(&(&*group, &*bot)).copied();
         let state = if pair.is_some_and(|p| !p.removed) { EntryState::Unused } else { EntryState::Removed };
         let kind = if path.ends_with("_empty") { EntryKind::Empty } else { EntryKind::Managed };
-        entries.push(entry(&group, &bot, pair, kind, path, None, state));
+        entries.push(entry(home, &wt_by_path, &group, &bot, pair, kind, path, None, state));
     }
     entries
 }
@@ -244,7 +263,10 @@ pub fn list(home: &Path, pairs: &[Pair]) -> Vec<Entry> {
     entries
 }
 
+#[allow(clippy::too_many_arguments)]
 fn entry(
+    home: &Path,
+    wt_by_path: &HashMap<PathBuf, &super::worktree::WorktreeRecord>,
     group: &str,
     bot: &str,
     pair: Option<&Pair>,
@@ -253,6 +275,21 @@ fn entry(
     size: Option<u64>,
     state: EntryState,
 ) -> Entry {
+    let (backing, cache_key) = if kind == EntryKind::Managed {
+        let clone_dir = clone_in(&path);
+        if let Some(rec) = wt_by_path.get(&real(&clone_dir)) {
+            let key = (rec.backing == "worktree").then(|| rec.cache_key.clone());
+            (Some(rec.backing.clone()), key)
+        } else if git::is_linked_worktree(&clone_dir) {
+            (Some("worktree".into()), super::worktree::cache_key_for_dir(home, &clone_dir))
+        } else if git::is_repo(&clone_dir) {
+            (Some("clone".into()), None)
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
     Entry {
         group_id: group.into(),
         group_name: pair.map(|p| p.group_name.clone()),
@@ -265,6 +302,8 @@ fn entry(
         size,
         state,
         changes: None,
+        backing,
+        cache_key,
     }
 }
 
@@ -319,8 +358,13 @@ pub async fn changes(entry: &Entry) -> Result<Option<Changes>, String> {
     if !git::is_repo(&dir) {
         return Ok(None);
     }
-    let unpushed_args = ["rev-list", "--count", "--ignore-missing", "HEAD", "--branches", "--not", "--remotes"];
-    let (status, unpushed) = tokio::join!(git(&dir, &["status", "--porcelain"]), git(&dir, &unpushed_args));
+    // Linked worktrees share local branches across siblings; count only HEAD so sibling groups don't inflate warnings.
+    let unpushed_args: &[&str] = if git::is_linked_worktree(&dir) {
+        &["rev-list", "--count", "--ignore-missing", "HEAD", "--not", "--remotes"]
+    } else {
+        &["rev-list", "--count", "--ignore-missing", "HEAD", "--branches", "--not", "--remotes"]
+    };
+    let (status, unpushed) = tokio::join!(git(&dir, &["status", "--porcelain"]), git(&dir, unpushed_args));
     let status = status?;
     let unpushed = unpushed?.trim().parse().map_err(|e| format!("git rev-list: {e}"))?;
     Ok(Some(Changes { uncommitted: status.lines().count() as u64, unpushed }))
@@ -392,7 +436,17 @@ pub fn delete(home: &Path, entry: &Entry) -> Result<(), String> {
     if !inside || !is_dir {
         return Err(t!("不是托管工作区目录：{path}", path = entry.path.display()));
     }
-    std::fs::remove_dir_all(&entry.path).map_err(|e| t!("删除失败：{e}", e = e))?;
+    let clone = clone_in(&entry.path);
+    if git::is_linked_worktree(&entry.path) {
+        super::worktree::remove_worktree_blocking(home, &entry.path)?;
+    } else if clone != entry.path && git::is_linked_worktree(&clone) {
+        super::worktree::remove_worktree_blocking(home, &clone)?;
+        if entry.path.exists() {
+            std::fs::remove_dir_all(&entry.path).map_err(|e| t!("删除失败：{e}", e = e))?;
+        }
+    } else {
+        std::fs::remove_dir_all(&entry.path).map_err(|e| t!("删除失败：{e}", e = e))?;
+    }
     let _ = layout::forget(home, &entry.path);
     if let Some(marker) = used_marker(home, &entry.path) {
         let _ = std::fs::remove_file(marker);

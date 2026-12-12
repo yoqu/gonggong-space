@@ -28,7 +28,14 @@ import { daemonWorkspaceRoutes } from './daemon.js'
 import { workspaceDiffRoutes } from './diff.js'
 import { listDirs, setRepoPath } from './dirs.js'
 import { workspaceFileRoutes } from './files.js'
-import { currentRepo, ensureWorkspace, onlineMachine, PAUSING } from './provision.js'
+import {
+  currentRepo,
+  ensureWorkspace,
+  migrateWorkspaceToWorktree,
+  onlineMachine,
+  PAUSING,
+  repairWorkspace,
+} from './provision.js'
 import { listBotStates, RESET_SESSION, updateBotState } from './state.js'
 
 const DIR_TIMEOUT_MS = 10_000
@@ -189,7 +196,7 @@ export function workspaceRoutes(ctx: Ctx) {
       },
     )
 
-    // A paused bot's owner fixed its machine's git access: clone again (group admins may ask too).
+    // A failed managed bot's owner fixed git access or cleaned up a branch-switch blocker: re-ensure (owner or admin).
     app.post<{ Params: { id: string; botId: string } }>(
       '/api/groups/:id/bots/:botId/recheck',
       async (req, reply) => {
@@ -200,16 +207,69 @@ export function workspaceRoutes(ctx: Ctx) {
         if (bot.ownerId !== me.id && !member.isAdmin)
           return fail('forbidden', '只有 Bot 主人或群管理员可以重新检查')
         const [gb] = await ctx.db
-          .select({ state: groupBots.workspaceState, reason: groupBots.workspaceReason })
+          .select({
+            kind: groupBots.workspaceKind,
+            state: groupBots.workspaceState,
+            reason: groupBots.workspaceReason,
+          })
           .from(groupBots)
           .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
         const reason = gb?.reason as RepoAccessReason | null | undefined
-        if (gb?.state !== 'failed' || !reason || !PAUSING.includes(reason))
-          return fail('conflict', '{bot} 未处于暂停状态', { bot: bot.name })
+        const retryable =
+          gb?.state === 'failed' &&
+          reason !== 'worktree_broken' &&
+          (gb.kind === 'managed' || (!!reason && PAUSING.includes(reason)))
+        if (!retryable) return fail('conflict', '{bot} 未处于暂停状态', { bot: bot.name })
         if (!onlineMachine(ctx, bot.machineId))
           return fail('conflict', '{bot} 离线，上线后会自动重新检查', { bot: bot.name })
         await ensureWorkspace(ctx, group.id, bot)
         return reply.status(204).send()
+      },
+    )
+
+    // Repairs a broken managed linked worktree (bot owner or group admin).
+    app.post<{ Params: { id: string; botId: string } }>('/api/groups/:id/bots/:botId/repair', async (req) => {
+      const me = await requireUser(ctx, req)
+      const { group, member } = await requireMember(ctx, req.params.id, me.id)
+      const botId = idParam(req.params.botId, 'Bot 不存在')
+      const bot = (await activeBots(ctx, group.id)).find((b) => b.id === botId)
+      if (!bot) return fail('not_found', '该 Bot 不在群内')
+      if (bot.ownerId !== me.id && !member.isAdmin)
+        return fail('forbidden', '只有 Bot 主人或群管理员可以修复工作区')
+      const [gb] = await ctx.db
+        .select({
+          workspaceKind: groupBots.workspaceKind,
+          workspaceState: groupBots.workspaceState,
+          workspaceReason: groupBots.workspaceReason,
+        })
+        .from(groupBots)
+        .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
+      if (gb?.workspaceKind !== 'managed') return fail('conflict', '仅托管工作区支持修复')
+      if (gb.workspaceState !== 'failed' || gb.workspaceReason !== 'worktree_broken')
+        return fail('conflict', '该工作区未损坏，无需修复')
+      return repairWorkspace(ctx, group.id, bot.id)
+    })
+
+    // Explicitly converts a clean legacy managed clone to a linked worktree (bot owner only).
+    app.post<{ Params: { id: string; botId: string } }>(
+      '/api/groups/:id/bots/:botId/migrate-worktree',
+      async (req) => {
+        const me = await requireUser(ctx, req)
+        const { group } = await requireMember(ctx, req.params.id, me.id)
+        const botId = idParam(req.params.botId, 'Bot 不存在')
+        const bot = (await activeBots(ctx, group.id)).find((b) => b.id === botId)
+        if (!bot) return fail('not_found', '该 Bot 不在群内')
+        if (bot.ownerId !== me.id) return fail('forbidden', '只有 Bot 主人可以操作其工作区')
+        const [gb] = await ctx.db
+          .select({
+            workspaceKind: groupBots.workspaceKind,
+            workspaceState: groupBots.workspaceState,
+          })
+          .from(groupBots)
+          .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
+        if (gb?.workspaceKind !== 'managed') return fail('conflict', '仅托管工作区支持转为工作树')
+        if (gb.workspaceState !== 'ready') return fail('conflict', '工作区未就绪，暂不能转为工作树')
+        return migrateWorkspaceToWorktree(ctx, group.id, bot.id)
       },
     )
 

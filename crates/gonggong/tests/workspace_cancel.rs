@@ -131,6 +131,7 @@ async fn cd_cancels_a_blocked_clone_and_ignores_its_late_result() {
         url: "https://example.invalid/org/repo.git".into(),
         branch: "main".into(),
         protocol: GitProtocol::Auto,
+        work_branch: None,
     };
     engine.handle(
         ServerToDaemon::WorkspaceEnsure(WorkspaceEnsure {
@@ -140,6 +141,7 @@ async fn cd_cancels_a_blocked_clone_and_ignores_its_late_result() {
             repo: Some(repo.clone()),
             extra_repos: vec![],
             names: None,
+            allow_worktree: None,
         }),
         &out,
     );

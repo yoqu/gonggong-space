@@ -1,0 +1,44 @@
+{
+  "t": "run.start",
+  "runId": "r-wt-1",
+  "groupId": "g1",
+  "groupName": "支付服务重构",
+  "bot": {
+    "id": "b1",
+    "name": "小王的 Claude",
+    "agentKind": "claude",
+    "systemPrompt": "",
+    "tier": "workspace",
+    "model": null,
+    "effort": null,
+    "approval": "ask",
+    "allowlist": [],
+    "alwaysAllow": [],
+    "aiReview": false
+  },
+  "workspace": {
+    "repo": {
+      "id": "r_pay",
+      "url": "git@git.corp:pay/pay-server.git",
+      "branch": "main",
+      "protocol": "ssh",
+      "workBranch": "feat/refund"
+    },
+    "cdPath": null,
+    "allowWorktree": true
+  },
+  "resumeSessionId": null,
+  "newSessionReason": null,
+  "prompt": {
+    "text": "@小王的 Claude 检查测试",
+    "triggeredBy": "王磊",
+    "context": [],
+    "omitted": 0,
+    "fallbackContext": [],
+    "attachments": [],
+    "quote": null
+  },
+  "mcpServers": [],
+  "skills": [],
+  "env": {}
+}

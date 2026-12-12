@@ -52,6 +52,7 @@ import { runSyncStart } from '../sync/store.js'
 import { sendDueInits, syncHeld, syncOutdated } from '../sync/switch.js'
 import { inMainTimeline } from '../threads/service.js'
 import { DEFAULT_WEBHOOK_PROMPT } from '../webhooks/service.js'
+import { allowWorktreeFor } from '../workspaces/provision.js'
 import { splitExtras, unreadyGroups } from '../workspaces/state.js'
 import { fitBudget } from './context-budget.js'
 import { LIVE, publishRuns, type RunRow, WAITING } from './dto.js'
@@ -311,8 +312,14 @@ const LAYER_WRITE_TOOLS = [
 const RELEASE_TOOLS = ['client_release_publish', 'client_release_notes']
 
 /** 禁止直推基准分支, for the agent (the daemon also asks the owner before any push to it). */
-const branchHint = (base: string) =>
-  `This group has 「禁止直推基准分支」 on: never commit or push to the base branch ${base}. On ${base}, create a branch (any name) before changing code; already on another branch, work, commit and push there. For a merge, ask the requester to open a merge request. Pushing to ${base} needs the bot owner's approval.`
+const branchHint = (base: string, workBranch?: string | null) =>
+  workBranch
+    ? `This group has 「禁止直推基准分支」 on: never commit or push to the base branch ${base}. This group's configured work branch is ${workBranch}: work, commit and push on ${workBranch} (create it from origin/${base} if it does not exist yet). For a merge, ask the requester to open a merge request. Pushing to ${base} needs the bot owner's approval.`
+    : `This group has 「禁止直推基准分支」 on: never commit or push to the base branch ${base}. On ${base}, create a branch (any name) before changing code; already on another branch, work, commit and push there. For a merge, ask the requester to open a merge request. Pushing to ${base} needs the bot owner's approval.`
+
+/** Configured group work branch hint when protectBase is off. */
+const workBranchHint = (workBranch: string, base: string) =>
+  `This group's configured work branch is ${workBranch}: work, commit and push on ${workBranch} (create it from origin/${base} if it does not exist yet).`
 
 /** Asked in a thread (plan 话题): its own session, apart from the group's main conversation. */
 const THREAD_HINT =
@@ -536,6 +543,9 @@ export async function buildRunStart(
     resumeSessionId && (thread ? ts?.memoryAt : gb.memoryAt) ? botMem?.changes : botMem?.full,
   )
   const protectBase = group.protectBase && !!repo
+  const allowWorktree = repo
+    ? await allowWorktreeFor(tx, features, run.groupId, group.kind, bot.ownerId)
+    : false
   const msg: RunStart = {
     t: 'run.start',
     runId: run.id,
@@ -549,7 +559,11 @@ export async function buildRunStart(
       systemPrompt: [
         ...(thread ? [THREAD_HINT] : []),
         ...(feishuHinted ? [feishuHint(feishuHinted.syncAll)] : []),
-        ...(protectBase && repo ? [branchHint(repo.baseBranch)] : []),
+        ...(protectBase && repo
+          ? [branchHint(repo.baseBranch, repo.workBranch)]
+          : repo?.workBranch
+            ? [workBranchHint(repo.workBranch, repo.baseBranch)]
+            : []),
         ...(replyStyleOf(group.params) === 'business' ? [BUSINESS_REPLY_HINT] : []),
         ...(extras.length
           ? [
@@ -582,10 +596,12 @@ export async function buildRunStart(
             url: repo.url,
             branch: repo.baseBranch,
             protocol,
+            ...(repo.workBranch ? { workBranch: repo.workBranch } : {}),
           }
         : null,
       cdPath: gb.cdPath,
       protectBase,
+      allowWorktree,
       ...splitExtras(
         extras.map((r) => ({ id: r.id, url: r.url, branch: r.baseBranch, protocol })),
         gb,

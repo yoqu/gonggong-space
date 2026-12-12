@@ -13,7 +13,7 @@ import {
 import { and, asc, eq, ilike, inArray, isNull, max, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { Ctx } from '../../context.js'
-import { groupBots, groupMembers, groupRepos, groups, messages, users } from '../../db/schema.js'
+import { bots, groupBots, groupMembers, groupRepos, groups, messages, users } from '../../db/schema.js'
 import { audit } from '../../lib/audit.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
@@ -29,9 +29,10 @@ import { leaveReplica } from '../sync/switch.js'
 import { cancelJoinRequests } from '../team-sections/join-requests.js'
 import { currentTeam } from '../teams/service.js'
 import { avatarUrl } from '../users/dto.js'
-import { joinWorkspace } from '../workspaces/provision.js'
+import { ensureWorkspace, joinWorkspace } from '../workspaces/provision.js'
 import { RESET_SESSION } from '../workspaces/state.js'
 import { activeUsers, assertBindable, createGroup, liveBots, uniq } from './create.js'
+import { findWorkBranchConflicts, normalizeWorkBranch } from './repo.js'
 import {
   activeBots,
   groupDto,
@@ -71,13 +72,13 @@ export function groupRoutes(ctx: Ctx) {
 
     app.post('/api/groups', async (req) => {
       const me = await requireUser(ctx, req)
-      const id = await createGroup(
-        ctx,
-        me,
-        await currentTeam(ctx, req, me.id),
-        CreateGroupReq.parse(req.body),
-      )
-      return groupDto(ctx, me.id, id)
+      const teamId = await currentTeam(ctx, req, me.id)
+      const id = await createGroup(ctx, me, teamId, CreateGroupReq.parse(req.body))
+      const dto = await groupDto(ctx, me.id, id)
+      const conflicts = dto.repo?.workBranch
+        ? await findWorkBranchConflicts(ctx, teamId, dto.repo.url, dto.repo.workBranch, id)
+        : []
+      return conflicts.length ? { ...dto, workBranchConflicts: conflicts } : dto
     })
 
     app.get<{ Params: { id: string } }>('/api/groups/:id', async (req) => {
@@ -358,14 +359,66 @@ export function groupRoutes(ctx: Ctx) {
         return groupDto(ctx, me.id, group.id)
       }
       assertBindable(ctx, url, branch)
-      if (old?.url === url && old.baseBranch === branch) return groupDto(ctx, me.id, group.id)
+      const samePrimary = old?.url === url && old.baseBranch === branch
+      // Omitting `workBranch` (e.g. older clients) preserves the existing value; explicit null / '' clears it.
+      const workBranch =
+        body.workBranch === undefined
+          ? samePrimary
+            ? (old.workBranch ?? null)
+            : null
+          : normalizeWorkBranch(body.workBranch, branch)
+      if (samePrimary) {
+        if ((old.workBranch ?? null) !== workBranch) {
+          if (group.mode === 'force') return fail('conflict', '强制同步群不能更换仓库，请先切回分区模式')
+          // Keep group_repos.id in place so existing worktrees, /cd bindings and sessions stay intact (D4).
+          await ctx.db.update(groupRepos).set({ workBranch }).where(eq(groupRepos.id, old.id))
+          await postEvent(
+            ctx,
+            group.id,
+            workBranch ? '群将工作分支设为 {workBranch}' : '群取消了固定工作分支',
+            workBranch ? { workBranch } : undefined,
+          )
+          await auditAdmin(me.id, group.id, 'group.repo.workBranch', {
+            url: publicRepoUrl(url),
+            branch,
+            workBranch,
+            previous: old.workBranch ?? null,
+          })
+          const managedBots = await ctx.db
+            .select({
+              id: bots.id,
+              name: bots.name,
+              machineId: bots.machineId,
+              workspaceState: groupBots.workspaceState,
+            })
+            .from(groupBots)
+            .innerJoin(bots, eq(bots.id, groupBots.botId))
+            .where(
+              and(
+                eq(groupBots.groupId, group.id),
+                eq(groupBots.workspaceKind, 'managed'),
+                isNull(groupBots.removedAt),
+                eq(groupBots.guest, false),
+                isNull(bots.deletedAt),
+              ),
+            )
+          for (const bot of managedBots) {
+            if (bot.workspaceState === 'confirm' || bot.workspaceState === 'unbound') continue
+            await ensureWorkspace(ctx, group.id, bot)
+          }
+          await publishGroup(ctx, group.id)
+        }
+        const dto = await groupDto(ctx, me.id, group.id)
+        const conflicts = await findWorkBranchConflicts(ctx, group.teamId, url, workBranch, group.id)
+        return conflicts.length ? { ...dto, workBranchConflicts: conflicts } : dto
+      }
       if (group.mode === 'force') return fail('conflict', '强制同步群不能更换仓库，请先切回分区模式')
       if (all.some((r) => !r.isPrimary && repoKey(r.url) === repoKey(url)))
         return fail('conflict', '该仓库已是本群的附加仓库')
 
       await ctx.db.transaction(async (tx) => {
         await tx.delete(groupRepos).where(primary)
-        await tx.insert(groupRepos).values({ groupId: group.id, url, baseBranch: branch })
+        await tx.insert(groupRepos).values({ groupId: group.id, url, baseBranch: branch, workBranch })
         // Old clones, /cd bindings and sessions belong to the previous repo.
         await tx
           .update(groupBots)
@@ -392,13 +445,22 @@ export function groupRoutes(ctx: Ctx) {
       await auditAdmin(me.id, group.id, 'group.repo.change', {
         url: publicRepoUrl(url),
         branch,
-        previous: old ? { url: publicRepoUrl(old.url), branch: old.baseBranch } : null,
+        ...(workBranch ? { workBranch } : {}),
+        previous: old
+          ? {
+              url: publicRepoUrl(old.url),
+              branch: old.baseBranch,
+              ...(old.workBranch ? { workBranch: old.workBranch } : {}),
+            }
+          : null,
       })
       await recordRepo(ctx, { url, branch, teamId: group.teamId, userId: me.id })
       for (const bot of await activeBots(ctx, group.id))
         await joinWorkspace(ctx, group.id, bot, { joined: false })
       await publishGroup(ctx, group.id)
-      return groupDto(ctx, me.id, group.id)
+      const dto = await groupDto(ctx, me.id, group.id)
+      const conflicts = await findWorkBranchConflicts(ctx, group.teamId, url, workBranch, group.id)
+      return conflicts.length ? { ...dto, workBranchConflicts: conflicts } : dto
     })
 
     app.delete<{ Params: { id: string; botId: string } }>('/api/groups/:id/bots/:botId', async (req) => {

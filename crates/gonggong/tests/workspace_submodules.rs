@@ -53,10 +53,18 @@ async fn managed_clones_check_out_submodules() {
         url: format!("file://{}", r.join("app").display()),
         branch: "main".into(),
         protocol: GitProtocol::Auto,
+        work_branch: None,
     };
     let (request_id, group_id, bot_id) = ("e1".into(), "g1".into(), "b1".into());
-    let msg =
-        WorkspaceEnsure { request_id, group_id, bot_id, repo: Some(rp.clone()), extra_repos: vec![], names: None };
+    let msg = WorkspaceEnsure {
+        request_id,
+        group_id,
+        bot_id,
+        repo: Some(rp.clone()),
+        extra_repos: vec![],
+        names: None,
+        allow_worktree: None,
+    };
     engine.handle(ServerToDaemon::WorkspaceEnsure(msg), &out);
     let state = loop {
         match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("quiet").unwrap() {

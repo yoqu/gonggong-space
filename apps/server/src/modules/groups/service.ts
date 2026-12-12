@@ -370,7 +370,7 @@ async function groupViews(ctx: Ctx, userIds: string[], where?: SQL) {
       botRepliesInThread: botRepliesInThreadOf(g.params),
       notice: g.notice,
       noticeHidden: !!g.noticeId && me.hiddenNoticeId === g.noticeId,
-      repo: repo ? { url: repo.url, branch: repo.baseBranch } : null,
+      repo: repo ? { url: repo.url, branch: repo.baseBranch, workBranch: repo.workBranch ?? null } : null,
       extraRepos,
       members: (membersOf.get(g.id) ?? []).map(({ userId, name, avatar, isAdmin }) => ({
         userId,

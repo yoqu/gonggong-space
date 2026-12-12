@@ -20,6 +20,7 @@ struct StatusKey {
     dir: PathBuf,
     extras: Vec<PathBuf>,
     kind: u8,
+    base_branch: Option<String>,
 }
 
 fn kind_tag(kind: WorkspaceKind) -> u8 {
@@ -34,11 +35,11 @@ fn canonical(dir: &Path) -> PathBuf {
     std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
-fn status_key(dir: &Path, extras: &[PathBuf], kind: WorkspaceKind) -> StatusKey {
+fn status_key(dir: &Path, extras: &[PathBuf], kind: WorkspaceKind, base_branch: Option<&str>) -> StatusKey {
     let mut extras: Vec<PathBuf> = extras.iter().map(|e| canonical(e)).collect();
     extras.sort();
     extras.dedup();
-    StatusKey { dir: canonical(dir), extras, kind: kind_tag(kind) }
+    StatusKey { dir: canonical(dir), extras, kind: kind_tag(kind), base_branch: base_branch.map(String::from) }
 }
 
 pub(crate) struct GitReads {
@@ -64,19 +65,43 @@ impl GitReads {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn status(
         &self,
         dir: &Path,
         extras: &[PathBuf],
         kind: WorkspaceKind,
     ) -> Result<GitStatus, String> {
-        let key = status_key(dir, extras, kind);
+        self.status_with_base(dir, extras, kind, None, None).await
+    }
+
+    pub(crate) async fn status_with_base(
+        &self,
+        dir: &Path,
+        extras: &[PathBuf],
+        kind: WorkspaceKind,
+        base_branch: Option<&str>,
+        home: Option<&Path>,
+    ) -> Result<GitStatus, String> {
+        let key = status_key(dir, extras, kind, base_branch);
         // Keep the caller's original paths for git::status so extra repo labels match what the server expects.
-        let (dir, extras, slots, timeout) = (dir.to_path_buf(), extras.to_vec(), self.slots.clone(), self.timeout);
+        let (dir, extras, slots, timeout, base, home) = (
+            dir.to_path_buf(),
+            extras.to_vec(),
+            self.slots.clone(),
+            self.timeout,
+            base_branch.map(String::from),
+            home.map(Path::to_path_buf),
+        );
         self.statuses
             .run(
                 key,
-                async move { bounded(slots, timeout, async move { git::status(&dir, &extras, kind).await }).await },
+                async move {
+                    bounded(slots, timeout, async move {
+                        git::status_for(&dir, &extras, kind, base.as_deref(), home.as_deref()).await
+                    })
+                    .await
+                },
             )
             .await
     }
@@ -203,7 +228,10 @@ mod tests {
         let repo = init_repo();
         let plain = repo.path().to_path_buf();
         let with_slash = PathBuf::from(format!("{}/", repo.path().display()));
-        assert_eq!(status_key(&plain, &[], WorkspaceKind::Cd), status_key(&with_slash, &[], WorkspaceKind::Cd));
+        assert_eq!(
+            status_key(&plain, &[], WorkspaceKind::Cd, None),
+            status_key(&with_slash, &[], WorkspaceKind::Cd, None),
+        );
     }
 
     #[tokio::test]

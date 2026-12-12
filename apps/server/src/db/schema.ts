@@ -531,6 +531,8 @@ export const groupRepos = pgTable(
       .references(() => groups.id),
     url: text('url').notNull(),
     baseBranch: text('base_branch').notNull(),
+    /** Group-level fixed work branch (primary repo only); null when unset. */
+    workBranch: text('work_branch'),
     /** The repo the bots work in; the others are extra repos cloned beside it. Rows before extra repos are primary. */
     isPrimary: boolean('is_primary').notNull().default(true),
     createdAt: createdAt(),

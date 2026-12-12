@@ -7,8 +7,8 @@ use crate::git_read::GitReads;
 use crate::layout;
 use crate::protocol::{
     DaemonToServer, DirEntry, DirGit, DirPlace, DirPlaceKind, DirResult, GitStatus, RepoAccessReason, RepoFind,
-    RepoFound, RepoSpec, RunStart, ServerToDaemon, Tier, WorkspaceCd, WorkspaceEnsure, WorkspaceKind, WorkspaceNames,
-    WorkspaceSpec, WorkspaceState, WorkspaceStateKind,
+    RepoFound, RepoSpec, RunStart, ServerToDaemon, Tier, WorkspaceCd, WorkspaceEnsure, WorkspaceKind, WorkspaceMigrate,
+    WorkspaceNames, WorkspaceRepair, WorkspaceSpec, WorkspaceState, WorkspaceStateKind,
 };
 use crate::repo::{self, normalize_remote};
 use crate::service::Outbox;
@@ -99,6 +99,7 @@ pub fn workspace_dir(home: &Path, group: &str, bot: &str, spec: &WorkspaceSpec) 
 
 mod gate;
 mod listing;
+pub mod worktree;
 use gate::{Holder, dir_question};
 pub(crate) use gate::{WriteGate, parallel};
 pub use listing::{
@@ -122,6 +123,8 @@ pub struct Workspaces {
     dirs: Mutex<HashMap<PathBuf, watch::Sender<Vec<Holder>>>>,
     /// Coalesces concurrent `workspaces.list` requests so refreshes or multiple tabs share one disk/git scan.
     listings: Coalesce<(), WebListing>,
+    /// Shared bare-cache concurrency state (`repo_locks`, `fetch_flights`, `leases`).
+    pub store: Arc<worktree::RepoStore>,
 }
 
 /// The shared-directory confirmation of a waiting turn.
@@ -173,6 +176,25 @@ impl Failed {
     }
 }
 
+impl From<worktree::WorktreeError> for Failed {
+    fn from(err: worktree::WorktreeError) -> Self {
+        match err {
+            worktree::WorktreeError::Cancelled => Failed::cancelled(),
+            worktree::WorktreeError::CacheBroken(msg) => Failed {
+                reason: Some(RepoAccessReason::WorktreeBroken),
+                message: t!("共享仓库缓存已损坏，请修复工作区：{e}", e = msg),
+                cancelled: false,
+            },
+            worktree::WorktreeError::Access(f) => Failed {
+                reason: Some(f.reason),
+                message: t!("访问远程仓库失败：{detail}", detail = f.detail),
+                cancelled: false,
+            },
+            other => Failed { reason: None, message: other.to_string(), cancelled: false },
+        }
+    }
+}
+
 /// Ready: the directory, its git status and (for /cd directories) its remote URLs.
 type Outcome = Result<(PathBuf, Option<GitStatus>, Vec<String>), Failed>;
 
@@ -184,7 +206,12 @@ impl Workspaces {
             requests: Mutex::default(),
             dirs: Mutex::default(),
             listings: Coalesce::default(),
+            store: Arc::new(worktree::RepoStore::default()),
         }
+    }
+
+    pub fn store(&self) -> &Arc<worktree::RepoStore> {
+        &self.store
     }
 
     /// Holds the turn's directory for its duration. A turn that asks before changing files (`guardable`: its agent
@@ -304,8 +331,154 @@ impl Workspaces {
         let reply = |outcome| report(out, &req.group_id, &req.bot_id, &req.request_id, outcome);
         let (group, bot, extras) = (&req.group_id, &req.bot_id, &req.extra_repos);
         let names = req.names.clone().unwrap_or_else(|| id_names(group, bot));
-        let outcome = self.managed(group, bot, &names, req.repo.as_ref(), extras, || reply(None), &mut cancel).await;
+        let allow_wt = req.allow_worktree.unwrap_or(false) && git::supports_worktree().await;
+        let outcome =
+            self.managed(group, bot, &names, req.repo.as_ref(), extras, allow_wt, || reply(None), &mut cancel).await;
         reply(Some(outcome));
+    }
+
+    /// Holds every sibling worktree dir sharing `cache_key` (excluding `skip_dir`, which the caller already holds)
+    /// in deterministic canonical order, called only right before a Stage 2 bare-cache swap (X2-M2).
+    fn hold_siblings(&self, cache_key: &str, skip_dir: &Path, req_id: &str) -> Result<Vec<DirGuard>, String> {
+        let skip_key = skip_dir.canonicalize().unwrap_or_else(|_| skip_dir.to_path_buf());
+        let mut seen = std::collections::BTreeMap::new();
+        for rec in worktree::read_records(&self.home).into_values() {
+            if rec.cache_key == cache_key && rec.path.is_dir() {
+                let k = rec.path.canonicalize().unwrap_or_else(|_| rec.path.clone());
+                if k != skip_key {
+                    seen.entry(k).or_insert(rec.path);
+                }
+            }
+        }
+        let mut guards = Vec::with_capacity(seen.len());
+        for p in seen.into_values() {
+            let g = self
+                .hold(&p, &format!("repair:{req_id}"))
+                .ok_or_else(|| t!("工作区正在使用中，请稍后再试").to_string())?;
+            guards.push(g);
+        }
+        Ok(guards)
+    }
+
+    /// workspace.repair: repairs a broken linked worktree (or recovers a broken shared bare cache and provisions a new
+    /// worktree when `dir` does not exist yet — X2-M1). Holds only `dir` up front; sibling worktrees are held only
+    /// right before Stage 2's cache swap so fast-path & Stage 1 never block on sibling turns (X2-M2).
+    pub async fn repair(&self, req: WorkspaceRepair) -> Result<PathBuf, String> {
+        let mut cancel = self.begin(&req.group_id, &req.bot_id);
+        let lock = self.lock(&req.group_id, &req.bot_id);
+        let _guard = tokio::select! {
+            _ = cancelled(&mut cancel) => return Err(t!("已取消").into()),
+            guard = lock.lock() => guard,
+        };
+        let names = req.names.clone().unwrap_or_else(|| id_names(&req.group_id, &req.bot_id));
+        let dir = self.settle(&req.group_id, &req.bot_id, &names, Some(&req.repo)).await?;
+        let exists = dir.exists();
+        if exists && !git::is_linked_worktree(&dir) {
+            return Err(t!("该目录不是关联工作树，无需修复").to_string());
+        }
+        let _dir_guard = self
+            .hold(&dir, &format!("repair:{}", req.request_id))
+            .ok_or_else(|| t!("工作区正在使用中，请稍后再试").to_string())?;
+        let key = worktree::cache_key(&req.repo.url);
+        let hold_siblings = || self.hold_siblings(&key, &dir, &req.request_id);
+        if exists {
+            worktree::repair_worktree_with_siblings(
+                &self.home,
+                &self.store,
+                &req.repo,
+                &dir,
+                &mut cancel,
+                hold_siblings,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        } else {
+            // X2-M1: initial provisioning hit `CacheBroken` before `dir` existed -> recover cache, then provision.
+            worktree::ensure_or_recover_cache_for_repair(&self.home, &self.store, &req.repo, &mut cancel, hold_siblings)
+                .await
+                .map_err(|e| e.to_string())?;
+            worktree::provision_worktree(
+                &self.home,
+                &self.store,
+                &req.group_id,
+                &req.bot_id,
+                &names,
+                &req.repo,
+                &dir,
+                &mut cancel,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(dir)
+    }
+
+    /// workspace.migrate: converts a clean standalone managed clone into a linked worktree backed by `<home>/repos/`.
+    /// Stops hosted services inside `dir` before renaming the directory (X-M3).
+    pub async fn migrate(&self, req: WorkspaceMigrate, services: &crate::hosted::Services) -> Result<PathBuf, String> {
+        let mut cancel = self.begin(&req.group_id, &req.bot_id);
+        let lock = self.lock(&req.group_id, &req.bot_id);
+        let _guard = tokio::select! {
+            _ = cancelled(&mut cancel) => return Err(t!("已取消").into()),
+            guard = lock.lock() => guard,
+        };
+        let names = req.names.clone().unwrap_or_else(|| id_names(&req.group_id, &req.bot_id));
+        let dir = managed_path(&self.home, &req.group_id, &req.bot_id, Some(&req.repo));
+        let _dir_guard = self
+            .hold(&dir, &format!("migrate:{}", req.request_id))
+            .ok_or_else(|| t!("工作区正在使用中，请稍后再试").to_string())?;
+        services.stop_in(&dir).await;
+        worktree::migrate_clone_to_worktree(
+            &self.home,
+            &self.store,
+            &req.group_id,
+            &req.bot_id,
+            &names,
+            &req.repo,
+            &dir,
+            &mut cancel,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(dir)
+    }
+
+    /// Handles `workspace.repair` RPC: runs [`Self::repair`], replies with atomic `path` + `git`, and emits an
+    /// unrequested `ready` `workspace.state` so slow repairs past RPC timeout still converge (X-M4).
+    pub async fn handle_repair(&self, req: WorkspaceRepair, out: &Outbox) {
+        let request_id = req.request_id.clone();
+        let (group_id, bot_id, base) = (req.group_id.clone(), req.bot_id.clone(), req.repo.branch.clone());
+        match self.repair(req).await {
+            Ok(dir) => {
+                let status = git::status_for(&dir, &[], WorkspaceKind::Managed, Some(&base), Some(&self.home)).await.ok();
+                out.send(DaemonToServer::WorkspaceRepairResult {
+                    request_id,
+                    error: None,
+                    path: Some(dir.to_string_lossy().into_owned()),
+                    git: status.clone(),
+                });
+                send_ready(out, &group_id, &bot_id, dir, status);
+            }
+            Err(err) => out.send(DaemonToServer::WorkspaceRepairResult { request_id, error: Some(err), path: None, git: None }),
+        }
+    }
+
+    /// Handles `workspace.migrate` RPC: stops hosted services, converts a clean clone to a linked worktree, and replies.
+    pub async fn handle_migrate(&self, req: WorkspaceMigrate, services: &crate::hosted::Services, out: &Outbox) {
+        let request_id = req.request_id.clone();
+        let base = req.repo.branch.clone();
+        match self.migrate(req, services).await {
+            Ok(dir) => {
+                let status = git::status_for(&dir, &[], WorkspaceKind::Managed, Some(&base), Some(&self.home)).await.ok();
+                out.send(DaemonToServer::WorkspaceMigrateResult {
+                    request_id,
+                    error: None,
+                    path: Some(dir.to_string_lossy().into_owned()),
+                    git: status,
+                });
+            }
+            Err(err) => out.send(DaemonToServer::WorkspaceMigrateResult { request_id, error: Some(err), path: None, git: None }),
+        }
     }
 
     /// workspace.cd: bind to a validated local directory, or go back to the managed workspace (`path: None`).
@@ -321,14 +494,16 @@ impl Workspaces {
                 };
                 let (group, bot) = (&req.group_id, &req.bot_id);
                 let names = req.names.clone().unwrap_or_else(|| id_names(group, bot));
-                self.managed(group, bot, &names, req.repo.as_ref(), &[], || reply(None), &mut cancel).await
+                self.managed(group, bot, &names, req.repo.as_ref(), &[], false, || reply(None), &mut cancel).await
             }
             Some(path) => {
                 let dir = PathBuf::from(path);
                 match check_cd(&dir, req.repo.as_ref().filter(|_| !req.force)).await {
                     Ok(()) => {
                         // A non-git dir still reports the repos below it.
-                        let status = git::status(&dir, &[], WorkspaceKind::Cd).await.ok();
+                        let base = req.repo.as_ref().map(|r| r.branch.as_str());
+                        let status =
+                            git::status_for(&dir, &[], WorkspaceKind::Cd, base, Some(&self.home)).await.ok();
                         let remotes = if git::is_repo(&dir) { remotes(&dir).await } else { vec![] };
                         Ok((dir, status, remotes))
                     }
@@ -370,14 +545,17 @@ impl Workspaces {
         let lock = self.lock(group, bot);
         let _guard = lock.lock().await;
         let (_cancel, mut cancelled) = watch::channel(false);
-        let extras = self.extras(group, bot, &names, &spec.extra_repos, &mut || {}, &mut cancelled).await;
+        let allow_wt = spec.allow_worktree.unwrap_or(false) && git::supports_worktree().await;
+        let extras = self.extras(group, bot, &names, &spec.extra_repos, allow_wt, &mut || {}, &mut cancelled).await;
         add_dirs(spec, extras.map_err(|f| f.message)?);
         if let Some(path) = &spec.cd_path {
             let dir = PathBuf::from(path);
             return if dir.is_dir() { Ok(dir) } else { Err(t!("/cd 目录不存在：{path}", path = path)) };
         }
         let dir = self.settle(group, bot, &names, spec.repo.as_ref()).await?;
-        prepare(&dir, spec.repo.as_ref(), || {}, &mut cancelled).await.map_err(|f| f.message)?;
+        self.prepare_dir(group, bot, &names, &dir, spec.repo.as_ref(), allow_wt, false, || {}, &mut cancelled)
+            .await
+            .map_err(|f| f.message)?;
         Ok(dir)
     }
 
@@ -389,14 +567,17 @@ impl Workspaces {
         names: &WorkspaceNames,
         repo: Option<&RepoSpec>,
         extra_repos: &[RepoSpec],
+        allow_worktree: bool,
         on_clone: impl Fn() + Send + Sync,
         cancel: &mut watch::Receiver<bool>,
     ) -> Outcome {
         let dir = self.settle(group, bot, names, repo).await?;
-        prepare(&dir, repo, &on_clone, cancel).await?;
-        let extras = self.extras(group, bot, names, extra_repos, &mut || on_clone(), cancel).await?;
+        self.prepare_dir(group, bot, names, &dir, repo, allow_worktree, true, &on_clone, cancel).await?;
+        let extras = self.extras(group, bot, names, extra_repos, allow_worktree, &mut || on_clone(), cancel).await?;
         let git = match repo {
-            Some(_) => git::status(&dir, &extras, WorkspaceKind::Managed).await.ok(),
+            Some(r) => {
+                git::status_for(&dir, &extras, WorkspaceKind::Managed, Some(&r.branch), Some(&self.home)).await.ok()
+            }
             None => None,
         };
         Ok((dir, git, vec![]))
@@ -404,25 +585,90 @@ impl Workspaces {
 
     /// Clones the group's extra repos that are missing (existing clones are kept as they are), each to its own
     /// managed path beside the repo's.
+    #[allow(clippy::too_many_arguments)]
     async fn extras(
         &self,
         group: &str,
         bot: &str,
         names: &WorkspaceNames,
         repos: &[RepoSpec],
+        allow_worktree: bool,
         on_clone: &mut (dyn FnMut() + Send),
         cancel: &mut watch::Receiver<bool>,
     ) -> Result<Vec<PathBuf>, Failed> {
         let mut dirs = vec![];
         for repo in repos {
             let dir = self.settle(group, bot, names, Some(repo)).await?;
-            prepare(&dir, Some(repo), &mut *on_clone, cancel).await.map_err(|f| Failed {
-                message: t!("附加仓库 {name}：{e}", name = repo_name(&repo.url), e = f.message),
-                ..f
-            })?;
+            self.prepare_dir(group, bot, names, &dir, Some(repo), allow_worktree, false, &mut *on_clone, cancel)
+                .await
+                .map_err(|f| Failed {
+                    message: t!("附加仓库 {name}：{e}", name = repo_name(&repo.url), e = f.message),
+                    ..f
+                })?;
             dirs.push(dir);
         }
         Ok(dirs)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn prepare_dir(
+        &self,
+        group: &str,
+        bot: &str,
+        names: &WorkspaceNames,
+        dir: &Path,
+        repo: Option<&RepoSpec>,
+        allow_worktree: bool,
+        strict_work_branch: bool,
+        on_clone: impl FnOnce(),
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Result<(), Failed> {
+        let Some(repo) = repo else {
+            let io = |e: std::io::Error| t!("无法创建工作区 {path}: {e}", path = dir.display(), e = e);
+            return Ok(tokio::fs::create_dir_all(dir).await.map_err(io)?);
+        };
+        match is_clone_root(dir).await {
+            Ok(true) => {
+                // Clones made before autocrlf was enforced get it too (spec §12 risk 1). Every turn passes here: only an
+                // actual change rewrites .git/config, which the agent's own git commands may be reading or locking.
+                let current = git(dir, &["config", "--local", "--get", "core.autocrlf"]).await.unwrap_or_default();
+                if current.trim() != "false" {
+                    git(dir, &["config", "core.autocrlf", "false"]).await?;
+                }
+                if git::is_linked_worktree(dir) {
+                    let key = layout::key(group, bot, Some(&repo.id));
+                    if let Err(err) =
+                        worktree::maybe_switch_work_branch(&self.home, &self.store, &key, names, dir, repo).await
+                    {
+                        if strict_work_branch {
+                            return Err(err.into());
+                        }
+                        tracing::warn!(
+                            "worktree {} deferred work_branch switch during turn resolve: {err}",
+                            dir.display()
+                        );
+                    }
+                }
+            }
+            Ok(false) => {
+                on_clone();
+                if allow_worktree {
+                    worktree::provision_worktree(&self.home, &self.store, group, bot, names, repo, dir, cancel).await?;
+                } else {
+                    clone(dir, repo, cancel).await?;
+                }
+            }
+            Err(msg) if git::is_linked_worktree(dir) => {
+                return Err(Failed {
+                    reason: Some(RepoAccessReason::WorktreeBroken),
+                    message: t!("工作区 Git 引用已损坏，请修复工作区：{e}", e = msg),
+                    cancelled: false,
+                });
+            }
+            Err(msg) => return Err(Failed::from(msg)),
+        }
+        init_submodules(dir, cancel).await?;
+        Ok(())
     }
 
     /// Adds the managed clones of the group's extra repos to the additional directories of a message that uses them,
@@ -526,12 +772,27 @@ async fn relocate(home: &Path, root: &Path, old: &Path, dir: &Path) -> std::io::
 }
 
 /// An unrequested workspace.state with the git status of `dir` as it is now, so the group sees a manual git action.
-pub(crate) async fn report_git(out: &Outbox, group: &str, bot: &str, ws: &WorkspaceSpec, dir: &Path, git: &GitReads) {
+pub(crate) async fn report_git(
+    out: &Outbox,
+    group: &str,
+    bot: &str,
+    ws: &WorkspaceSpec,
+    dir: &Path,
+    git: &GitReads,
+    home: &Path,
+) {
     let (kind, remotes) =
         if ws.cd_path.is_some() { (WorkspaceKind::Cd, remotes(dir).await) } else { (WorkspaceKind::Managed, vec![]) };
     let extras: Vec<PathBuf> = ws.extra_dirs.iter().map(PathBuf::from).filter(|d| d.is_dir()).collect();
-    let status = git.status(dir, &extras, kind).await.ok();
+    let base = ws.repo.as_ref().map(|r| r.branch.as_str());
+    let status = git.status_with_base(dir, &extras, kind, base, Some(home)).await.ok();
     send_state(out, group, bot, None, Some(Ok((dir.to_path_buf(), status, remotes))));
+}
+
+/// Emits an unrequested `ready` workspace.state alongside `WorkspaceRepairResult` so slow repairs exceeding the
+/// server's RPC timeout still converge out of `worktree_broken` (X-M4).
+pub(crate) fn send_ready(out: &Outbox, group: &str, bot: &str, dir: PathBuf, git: Option<GitStatus>) {
+    send_state(out, group, bot, None, Some(Ok((dir, git, vec![]))));
 }
 
 /// `None` = still cloning.
@@ -562,6 +823,7 @@ fn send_state(out: &Outbox, group: &str, bot: &str, request_id: Option<&str>, ou
 }
 
 /// Makes `dir` a usable workspace: an existing clone is kept as is; anything else there is replaced by a fresh clone.
+#[cfg(test)]
 async fn prepare(
     dir: &Path,
     repo: Option<&RepoSpec>,
@@ -572,27 +834,35 @@ async fn prepare(
         let io = |e: std::io::Error| t!("无法创建工作区 {path}: {e}", path = dir.display(), e = e);
         return Ok(tokio::fs::create_dir_all(dir).await.map_err(io)?);
     };
-    if is_clone_root(dir).await? {
-        // Clones made before autocrlf was enforced get it too (spec §12 risk 1). Every turn passes here: only an
-        // actual change rewrites .git/config, which the agent's own git commands may be reading or locking.
-        let current = git(dir, &["config", "--local", "--get", "core.autocrlf"]).await.unwrap_or_default();
-        if current.trim() != "false" {
-            git(dir, &["config", "core.autocrlf", "false"]).await?;
+    match is_clone_root(dir).await {
+        Ok(true) => {
+            let current = git(dir, &["config", "--local", "--get", "core.autocrlf"]).await.unwrap_or_default();
+            if current.trim() != "false" {
+                git(dir, &["config", "core.autocrlf", "false"]).await?;
+            }
         }
-    } else {
-        on_clone();
-        clone(dir, repo, cancel).await?;
+        Ok(false) => {
+            on_clone();
+            clone(dir, repo, cancel).await?;
+        }
+        Err(msg) if git::is_linked_worktree(dir) => {
+            return Err(Failed {
+                reason: Some(RepoAccessReason::WorktreeBroken),
+                message: t!("工作区 Git 引用已损坏，请修复工作区：{e}", e = msg),
+                cancelled: false,
+            });
+        }
+        Err(msg) => return Err(Failed::from(msg)),
     }
     init_submodules(dir, cancel).await?;
     Ok(())
 }
 
-/// Checks out the submodules this clone never initialized (fresh clones, clones from before submodules were
-/// supported), one at a time so a broken one doesn't hold back the rest. A failed one stays initialized, so later
-/// runs don't retry it; the workspace works without it.
+/// Checks out the submodules not yet present in this work tree (checking `<dir>/<subpath>/.git` per worktree rather
+/// than shared `git config`), one at a time so a broken one doesn't hold back the rest.
 async fn init_submodules(dir: &Path, cancel: &mut watch::Receiver<bool>) -> Result<(), Failed> {
-    for (name, path) in git::gitmodules(dir).await {
-        if git(dir, &["config", "--get", &format!("submodule.{name}.url")]).await.is_ok() {
+    for (_name, path) in git::gitmodules(dir).await {
+        if dir.join(&path).join(".git").exists() {
             continue;
         }
         let args = ["submodule", "update", "--init", "--recursive", "--", &path];
@@ -758,7 +1028,7 @@ fn find_clones(root: &Path, want: &str, skip: &Path) -> Vec<PathBuf> {
         if seen > FIND_MAX_DIRS {
             break;
         }
-        if dir.join(".git").is_dir() {
+        if git::is_repo(&dir) {
             if origin_of(&dir).is_some_and(|url| normalize_remote(&url) == want) {
                 found.push(dir);
             }
@@ -782,9 +1052,11 @@ fn find_clones(root: &Path, want: &str, skip: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// `remote.origin.url` read from `.git/config` directly: spawning git for every repo would make the walk slow.
+/// `remote.origin.url` read from `<common>/config` directly (handles both `.git` dirs and linked worktree `.git`
+/// files without spawning git for every repo during the walk).
 fn origin_of(dir: &Path) -> Option<String> {
-    let config = std::fs::read_to_string(dir.join(".git/config")).ok()?;
+    let common = git::resolve_common_dir(dir)?;
+    let config = std::fs::read_to_string(common.join("config")).ok()?;
     let mut in_origin = false;
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -986,11 +1258,18 @@ impl Workspaces {
         }
         let _guard = self.hold_clone(&entry, &format!("delete:{}", entry.path.display()))?;
         services.stop_in(&entry.path).await;
+        let clone_dir = clone_in(&entry.path);
+        let _repo_lock = if git::is_linked_worktree(&clone_dir) {
+            worktree::repo_lock_for_dir(&self.home, &self.store, &clone_dir).await
+        } else {
+            None
+        };
         let home = self.home.clone();
         tokio::task::spawn_blocking(move || delete(&home, &entry)).await.map_err(|e| e.to_string())?
     }
 
-    /// 瘦身: `git gc --prune=now` in a managed clone no turn is in; its size before and after.
+    /// 瘦身: `git gc --prune=now` in a managed clone (or `--prune=1.hour.ago` on the shared bare cache for a linked
+    /// worktree under `repo_lock`, protected by turn snapshot pins); its size before and after.
     pub async fn gc_for_web(
         &self,
         config: Option<Config>,
@@ -1009,6 +1288,14 @@ impl Workspaces {
         let size = |p: PathBuf| async move {
             tokio::task::spawn_blocking(move || dir_size(&p, SIZE_MAX_ENTRIES)).await.map_err(|e| e.to_string())
         };
+        if git::is_linked_worktree(&dir) {
+            let cache = git::resolve_common_dir(&dir)
+                .ok_or_else(|| t!("整理失败：{e}", e = t!("缺少 Git 公共目录")))?;
+            let _repo_lock = worktree::repo_lock_for_dir(&self.home, &self.store, &dir).await;
+            let before = size(cache.clone()).await?;
+            git(&cache, &["gc", "--prune=1.hour.ago", "--quiet"]).await.map_err(|e| t!("整理失败：{e}", e = e))?;
+            return Ok((before, size(cache).await?));
+        }
         let before = size(entry.path.clone()).await?;
         git(&dir, &["gc", "--prune=now", "--quiet"]).await.map_err(|e| t!("整理失败：{e}", e = e))?;
         Ok((before, size(entry.path.clone()).await?))

@@ -91,7 +91,31 @@ export const WorkspaceEnsure = z.object({
   /** The group's extra repos, cloned beside `repo` (see WorkspaceSpec.extraRepos). */
   extraRepos: z.array(RepoSpec).optional(),
   names: WorkspaceNames.optional(),
+  /** Whether this workspace may use a shared bare cache + linked worktree (decided by the server per D1). */
+  allowWorktree: z.boolean().optional(),
 })
+
+/** Repair a broken linked worktree (missing or invalid gitdir/admin entry); answered by workspace.repair.result. */
+export const WorkspaceRepair = z.object({
+  t: z.literal('workspace.repair'),
+  requestId: z.string(),
+  groupId: z.string(),
+  botId: z.string(),
+  repo: RepoSpec,
+  names: WorkspaceNames.optional(),
+})
+export type WorkspaceRepair = z.infer<typeof WorkspaceRepair>
+
+/** Explicitly convert a clean standalone managed clone to a linked worktree; answered by workspace.migrate.result. */
+export const WorkspaceMigrate = z.object({
+  t: z.literal('workspace.migrate'),
+  requestId: z.string(),
+  groupId: z.string(),
+  botId: z.string(),
+  repo: RepoSpec,
+  names: WorkspaceNames.optional(),
+})
+export type WorkspaceMigrate = z.infer<typeof WorkspaceMigrate>
 
 /**
  * /cd: bind to an existing local directory (validated on the machine), or `path: null` to go back to managed.
@@ -489,6 +513,8 @@ export const ServerToDaemon = z.discriminatedUnion('t', [
   TaskStop,
   RunTier,
   WorkspaceEnsure,
+  WorkspaceRepair,
+  WorkspaceMigrate,
   WorkspaceCd,
   RepoProbe,
   ServiceStop,

@@ -218,6 +218,8 @@ struct Active {
     mcp: Vec<McpServer>,
     /// Set when the turn shares its directory and asks before its first change there.
     gate: Option<gate::Gate>,
+    /// Daemon worktree security fingerprints observed at turn start, persisted at turn end/finish (M3).
+    fingerprints: Option<(PathBuf, Vec<(PathBuf, String)>)>,
 }
 
 /// A run the server opened for output between turns (a background task finished and the agent went on by itself).
@@ -282,7 +284,15 @@ struct GitTurn {
     extras: Vec<PathBuf>,
     kind: WorkspaceKind,
     tracked: Vec<git::Tracked>,
+    /// Linked worktree roots pinned under `refs/gonggong/<wtId>/turn/<runId>/*` for GC safety.
+    pins: Vec<(PathBuf, String)>,
+    base_branch: Option<String>,
+    home: Option<PathBuf>,
 }
+
+#[path = "session_wt.rs"]
+mod wt;
+use wt::{pin_tracked, unpin_tracked};
 
 /// State shared between the session task, ACP callbacks and the engine (for cancel).
 /// The notify wakes a turn waiting for its directory, which must not outlive its own cancel.
@@ -651,7 +661,11 @@ impl Shared {
             req.out.send(done(run_id, RunOutcome::Interrupted, Turn::default(), None, None, None, None, None));
             return Some(false);
         }
-        s.last = None;
+        if let Some((old_run_id, old_git)) = s.last.take()
+            && !old_git.pins.is_empty()
+        {
+            tokio::spawn(async move { unpin_tracked(&old_run_id, &old_git.pins).await });
+        }
         // Ended tasks linger one turn: adapters may report a terminal edge twice (stopped, then completed).
         s.tasks.retain(|_, t| !t.snap.ended());
         s.active = Some(Active {
@@ -673,6 +687,7 @@ impl Shared {
             hidden_tools: req.start.hidden_tools.clone(),
             mcp: req.start.mcp_servers.clone(),
             gate: None,
+            fingerprints: None,
         });
         crate::mcp_tools::prefetch(&req.start.mcp_servers, &req.cwd);
         Some(true)
@@ -715,7 +730,18 @@ impl Shared {
         s.conn = None;
         s.approvals.clear();
         s.questions.clear();
-        let Some(a) = s.active.take() else { return };
+        let Some(mut a) = s.active.take() else { return };
+        if let Some((home, fps)) = a.fingerprints.take() {
+            for (root, fp) in fps {
+                workspace::worktree::record_fingerprint(&home, &root, &fp);
+            }
+        }
+        if let Some(g) = a.git.take()
+            && !g.pins.is_empty()
+        {
+            let run_id = a.run_id.clone();
+            tokio::spawn(async move { unpin_tracked(&run_id, &g.pins).await });
+        }
         s.pending.remove(&a.run_id);
         s.cancelled.remove(&a.run_id);
         let session = a.continuation.as_ref().map(|c| c.session.clone());
@@ -786,6 +812,7 @@ impl Shared {
             hidden_tools: prev.hidden_tools,
             mcp: prev.mcp,
             gate: None,
+            fingerprints: None,
         });
         for held in w.held {
             match held {
@@ -810,11 +837,22 @@ impl Shared {
             if tracked.is_empty() {
                 return;
             }
-            let mut s = shared.0.lock().unwrap();
-            if let Some(a) = s.active.as_mut().filter(|a| a.run_id == id)
-                && a.continuation.as_ref().is_some_and(|c| !c.concluding)
+            let pins = pin_tracked(None, &id, &tracked).await;
+            let orphan = {
+                let mut s = shared.0.lock().unwrap();
+                if let Some(a) = s.active.as_mut().filter(|a| a.run_id == id)
+                    && a.continuation.as_ref().is_some_and(|c| !c.concluding)
+                {
+                    a.git = Some(GitTurn { cwd, extras, kind, tracked, pins, base_branch: None, home: None });
+                    None
+                } else {
+                    Some(pins)
+                }
+            };
+            if let Some(pins) = orphan
+                && !pins.is_empty()
             {
-                a.git = Some(GitTurn { cwd, extras, kind, tracked });
+                unpin_tracked(&id, &pins).await;
             }
         });
         let (shared, id, quiet) = (self.clone(), run_id.to_string(), self.2.quiet);
@@ -849,102 +887,6 @@ impl Shared {
         if let Some(a) = self.0.lock().unwrap().active.as_mut() {
             a.turn.compact = Some(policy);
         }
-    }
-
-    /// Arms change tracking for the repos among the workspace and its additional directories; the trees are never
-    /// fetched or moved before a turn.
-    async fn pre_turn(&self, req: &TurnReq) {
-        let tracked = git::track(&req.cwd, &req.extras).await;
-        if tracked.is_empty() {
-            return;
-        }
-        let kind = if req.start.workspace.cd_path.is_none() { WorkspaceKind::Managed } else { WorkspaceKind::Cd };
-        if let Some(a) = self.0.lock().unwrap().active.as_mut() {
-            a.git = Some(GitTurn { cwd: req.cwd.clone(), extras: req.extras.clone(), kind, tracked });
-        }
-    }
-
-    /// How the active turn ends, as `finish` will report it; `result` is the prompt's (Err = it failed).
-    fn ending(&self, result: Result<&PromptResponse, ()>) -> RunOutcome {
-        let s = self.0.lock().unwrap();
-        let Some(a) = s.active.as_ref() else { return RunOutcome::Failed };
-        let cancelled = s.cancelled.contains(&a.run_id);
-        match result {
-            Ok(resp) if !cancelled && (a.turn.failure.is_some() || session_failure(resp.meta.as_ref()).is_some()) => {
-                RunOutcome::Failed
-            }
-            Ok(resp) if cancelled || resp.stop_reason == StopReason::Cancelled => RunOutcome::Interrupted,
-            Ok(_) => RunOutcome::Completed,
-            Err(()) if cancelled => RunOutcome::Interrupted,
-            Err(()) => RunOutcome::Failed,
-        }
-    }
-
-    /// Records the workspace's git state, the paths changed since `pre_turn` and their patch on the active turn, then
-    /// (force group) settles the turn's changes by how it ended, so run.done reports them settled.
-    async fn post_turn(&self, outcome: RunOutcome) {
-        let Some((run_id, git, sync, artifacts, wrote)) = self.0.lock().unwrap().active.as_mut().map(|a| {
-            let wrote = a.gate.as_ref().is_none_or(|g| g.open);
-            (a.run_id.clone(), a.git.take(), a.sync.take(), a.artifacts.take(), wrote)
-        }) else {
-            return;
-        };
-        if let Some(artifacts) = artifacts {
-            artifacts.finish().await;
-        }
-        // Before the submit: catching up afterwards writes the others' changes into the tree.
-        if let Some(g) = git {
-            let (status, changed, patch) = git::turn_end(&g.cwd, &g.extras, g.kind, &g.tracked).await;
-            let patch = patch.inspect_err(|e| tracing::warn!("git patch failed: {e}"));
-            // A turn that never changed files beside others claims none of their changes, nor lets them be discarded.
-            let changed = if wrote { changed } else { Ok(0) };
-            let git = status.and_then(|s| Ok((s, changed?)));
-            let git = git.inspect_err(|e| tracing::warn!("git post-turn failed: {e}")).ok();
-            let mut s = self.0.lock().unwrap();
-            if let Some(a) = s.active.as_mut() {
-                if let Some(d) = git.as_ref().and(patch.ok()).filter(|_| wrote) {
-                    (a.turn.patch, a.turn.repos) = (d.patch, d.repos);
-                }
-                a.turn.git = git;
-            }
-            // The server offers to discard the changes of a turn that did not complete only.
-            if outcome != RunOutcome::Completed && wrote {
-                s.last = Some((run_id, g));
-            }
-        }
-        if let Some(sync) = sync {
-            let done = sync.finish(outcome).await;
-            if let Some(a) = self.0.lock().unwrap().active.as_mut() {
-                a.turn.sync = Some(done);
-            }
-        }
-    }
-
-    /// What the live turn `run_id` changed so far; None when it is not this conversation's active turn.
-    pub(crate) async fn live_patch(&self, run_id: &str) -> Option<Result<git::Diff, String>> {
-        let (git, open) = {
-            let s = self.0.lock().unwrap();
-            let a = s.active.as_ref().filter(|a| a.run_id == run_id)?;
-            (a.git.as_ref().map(|g| g.tracked.clone()), a.gate.as_ref().is_none_or(|g| g.open))
-        };
-        let Some(tracked) = git else { return Some(Err(t!("本轮改动仅支持 Git 工作区").into())) };
-        // Only others changed files so far.
-        if !open {
-            return Some(Ok(git::Diff { patch: None, repos: vec![] }));
-        }
-        Some(git::turn_patch(&tracked).await)
-    }
-
-    /// Restores the files `run_id` touched, if it is this conversation's last finished turn. None → not ours.
-    pub(crate) async fn discard(&self, run_id: &str) -> Option<Result<usize, String>> {
-        let g = {
-            let mut s = self.0.lock().unwrap();
-            if s.last.as_ref().is_none_or(|(id, _)| id != run_id) {
-                return None;
-            }
-            s.last.take()?.1
-        };
-        Some(git::turn_discard(&g.tracked).await)
     }
 
     fn stream(&self, cx: &ConnectionTo<Agent>, session: &SessionId) {
@@ -1128,7 +1070,18 @@ impl Shared {
         s.approvals.clear();
         s.questions.clear();
         s.appends.clear();
-        let Some(a) = s.active.take() else { return };
+        let Some(mut a) = s.active.take() else { return };
+        if let Some((home, fps)) = a.fingerprints.take() {
+            for (root, fp) in fps {
+                workspace::worktree::record_fingerprint(&home, &root, &fp);
+            }
+        }
+        if let Some(g) = a.git.take()
+            && !g.pins.is_empty()
+        {
+            let run_id = a.run_id.clone();
+            tokio::spawn(async move { unpin_tracked(&run_id, &g.pins).await });
+        }
         s.prev = Some(Prev::of(&a, session.cloned()));
         s.pending.remove(&a.run_id);
         let cancelled = s.cancelled.remove(&a.run_id);
@@ -1896,7 +1849,7 @@ impl Conversation<'_> {
         }
         // Before streaming, so a /stop during the fetch still cancels the prompt.
         self.shared.take_config_options();
-        self.shared.pre_turn(&req).await;
+        self.shared.pre_turn(&req, self.home).await;
         self.shared.stream(self.cx, &session);
         let text = s.command.clone().unwrap_or_else(|| {
             let mut prompt = compose_prompt(&s.prompt, history, omitted);

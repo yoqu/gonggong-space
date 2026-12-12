@@ -169,7 +169,7 @@ describe('需求群团队分区与默认设置', () => {
     expect(res.status).toBe(200)
     const group = (await s.liHttp.get<GroupDto>(`/api/groups/${res.body.groupId}`)).body
     expect(group.botIds.sort()).toEqual([s.bot.id, helper.id].sort())
-    expect(group.repo).toEqual(REPO)
+    expect(group.repo).toEqual({ ...REPO, workBranch: null })
     expect(group).toMatchObject({ replyStyle: 'tech', botRepliesInThread: true, sectionId: null })
     const [row] = await t.db.select().from(groups).where(eq(groups.id, res.body.groupId))
     expect(row).toMatchObject({ teamSectionId: secId, defaultSection: null })

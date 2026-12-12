@@ -7,6 +7,7 @@ import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { toastError } from '../../lib/errors'
 import { Button, PinnedBanner, Presence, toast } from '../../ui'
+import { groupsApi } from '../groups/api'
 import { TakeoverDialog } from '../teams/TakeoverDialog'
 import { WorkspacePicker } from '../workspaces/WorkspacePicker'
 
@@ -86,6 +87,7 @@ export function WorkspaceBanner({ group }: { group: GroupDto }) {
   const bots = useWorkspace((s) => s.bots)
   const [picking, setPicking] = useState<BotDto | null>(null)
   const [recheckingId, setRecheckingId] = useState<string | null>(null)
+  const [repairingId, setRepairingId] = useState<string | null>(null)
   const navigate = useNavigate()
   // Hidden per bot and state: a banner comes back once the bot's state changes.
   const hidden = useWorkspaceBannerHidden((s) => s.hidden)
@@ -95,11 +97,24 @@ export function WorkspaceBanner({ group }: { group: GroupDto }) {
   const hide = (list: BotDto[]) => addHidden(list.map(hideKey))
   const inGroup = bots.filter((b) => group.botIds.includes(b.id) && !hidden.includes(hideKey(b)))
   const waiting = inGroup.filter((b) => states?.[b.id]?.state === 'confirm')
+  const broken = inGroup.filter((b) => {
+    const s = states?.[b.id]
+    return s?.state === 'failed' && s.reason === 'worktree_broken'
+  })
   const paused = inGroup.filter((b) => {
     const s = states?.[b.id]
     return s?.state === 'failed' && !!s.reason && !!PAUSING[s.reason]
   })
-  if (!waiting.length && !paused.length) return null
+  const failedOther = inGroup.filter((b) => {
+    const s = states?.[b.id]
+    return (
+      s?.state === 'failed' &&
+      s.workspace === 'managed' &&
+      s.reason !== 'worktree_broken' &&
+      !(s.reason && PAUSING[s.reason])
+    )
+  })
+  if (!waiting.length && !paused.length && !broken.length && !failedOther.length) return null
 
   const recheck = (bot: BotDto) => {
     if (recheckingId === bot.id) return
@@ -111,8 +126,23 @@ export function WorkspaceBanner({ group }: { group: GroupDto }) {
       .finally(() => setRecheckingId((cur) => (cur === bot.id ? null : cur)))
   }
 
+  const repair = (bot: BotDto) => {
+    if (repairingId === bot.id) return
+    setRepairingId(bot.id)
+    return groupsApi
+      .repairBot(group.id, bot.id)
+      .then(() => toast({ type: 'success', message: t('已修复 {name} 的工作区', { name: bot.name }) }))
+      .catch(toastError)
+      .finally(() => setRepairingId((cur) => (cur === bot.id ? null : cur)))
+  }
+
   const mineReady = waiting.filter((b) => b.ownerId === me?.id && b.machineId && !states?.[b.id]?.error)
   const primaryCount =
+    broken.filter((b) => b.ownerId === me?.id || group.members.some((m) => m.userId === me?.id && m.isAdmin))
+      .length +
+    failedOther.filter(
+      (b) => b.ownerId === me?.id || group.members.some((m) => m.userId === me?.id && m.isAdmin),
+    ).length +
     paused.filter((b) => b.ownerId === me?.id && b.machineId).length +
     (mineReady.length > 1 ? mineReady.length : 0) +
     waiting.filter(
@@ -121,6 +151,70 @@ export function WorkspaceBanner({ group }: { group: GroupDto }) {
   const primaryVariant = primaryCount > 1 ? 'default' : 'primary'
   return (
     <>
+      {broken.map((b) => {
+        const mine = b.ownerId === me?.id
+        const isAdmin = group.members.some((m) => m.userId === me?.id && m.isAdmin)
+        return (
+          <div key={b.id} data-testid={`ws-broken-${b.id}`}>
+            <PinnedBanner
+              icon="warning"
+              title={null}
+              text={
+                mine || isAdmin
+                  ? t('{name} 的工作区 Git 引用已损坏', { name: b.name })
+                  : t('{name} 的工作区 Git 引用已损坏，等待 {owner} 修复', {
+                      name: b.name,
+                      owner: b.ownerName,
+                    })
+              }
+              action={
+                mine || isAdmin ? (
+                  <Button
+                    size="small"
+                    variant={primaryVariant}
+                    loading={repairingId === b.id}
+                    disabled={repairingId === b.id}
+                    onClick={() => void repair(b)}
+                  >
+                    {t('修复工作区')}
+                  </Button>
+                ) : null
+              }
+              onClose={() => hide([b])}
+              closeLabel={t('隐藏')}
+            />
+          </div>
+        )
+      })}
+      {failedOther.map((b) => {
+        const s = states?.[b.id]
+        const mine = b.ownerId === me?.id
+        const isAdmin = group.members.some((m) => m.userId === me?.id && m.isAdmin)
+        return (
+          <div key={b.id} data-testid={`ws-failed-${b.id}`}>
+            <PinnedBanner
+              icon="warning"
+              title={null}
+              text={t('{name} 工作区未就绪：{error}', { name: b.name, error: s?.error ?? t('未知错误') })}
+              action={
+                mine || isAdmin ? (
+                  <Button
+                    size="small"
+                    variant={primaryVariant}
+                    loading={recheckingId === b.id}
+                    disabled={recheckingId === b.id}
+                    onClick={() => void recheck(b)}
+                  >
+                    {t('重试')}
+                  </Button>
+                ) : null
+              }
+              onClose={() => hide([b])}
+              closeLabel={t('隐藏')}
+            />
+          </div>
+        )
+      })}
       {paused.map((b) => {
         const s = states?.[b.id]
         const why = s?.reason ? PAUSING[s.reason] : ''

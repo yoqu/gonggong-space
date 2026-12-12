@@ -378,6 +378,8 @@ impl<H: Handler> Service<H> {
         let mut agents = self.agents.clone();
         let mut active_runs = self.handler.active_runs();
         active_runs.extend(backlog.finished_runs());
+        // Ensure git worktree capability is probed asynchronously before building Hello.features.
+        let _ = crate::git::supports_worktree().await;
         let hello = DaemonToServer::Hello {
             protocol: PROTOCOL_VERSION,
             token: self.config.token.clone(),

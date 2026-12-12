@@ -925,6 +925,13 @@
       "when": 1796700000000,
       "tag": "0131_bot_capabilities",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1796800000000,
+      "tag": "0132_group_repos_work_branch",
+      "breakpoints": true
     }
   ]
 }

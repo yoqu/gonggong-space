@@ -5,13 +5,17 @@
 //! here cannot read for sure goes to the owner.
 use super::shell::Shell;
 use super::{
-    Path, PathBuf, Segment, Trust, base, current_branch, expands, lead, outside_words, unquote, within_root, writable,
+    Path, PathBuf, Segment, Trust, base, expands, lead, outside_words, unquote, within_root, writable,
 };
 
 mod code;
 use code::{NODE, PYTHON, code_ok};
 mod fetch;
 use fetch::{curl, wget};
+mod worktree;
+pub use worktree::cache_security_fingerprint;
+pub(crate) use worktree::{current_branch, in_repo_cache};
+use worktree::worktree_cmd;
 
 /// A command that only reads (anywhere but secrets) and writes no file: what runs beside a turn changing the
 /// workspace without asking (`workspace::WriteGate`).
@@ -21,12 +25,12 @@ pub(crate) fn reads_only(command: &str, cwd: &Path) -> bool {
 }
 
 /// File changes inside the workspace (its additional directories included), not to git's own files (hooks and config
-/// run code): what the workspace tier's own modes make without asking.
+/// run code) or daemon bare caches (`<GONGGONG_HOME>/repos`): what the workspace tier's own modes make without asking.
 pub(crate) fn edits_within(rules: &super::Rules, paths: &[PathBuf], cwd: &Path) -> bool {
     let roots = rules.roots(cwd);
     !paths.is_empty()
         && paths.iter().all(|path| within_root(path, cwd, &roots))
-        && paths.iter().all(|p| !p.components().any(|c| c.as_os_str() == ".git"))
+        && paths.iter().all(|p| !p.components().any(|c| c.as_os_str() == ".git") && !in_repo_cache(p, cwd))
 }
 
 /// The temporary directories of this machine.
@@ -398,7 +402,7 @@ impl Place<'_> {
         // The directory `cd` went to leads the roots (`line_allowed`) but is not one: cleaning inside it is fine.
         let real = if self.sh.dir().is_some() { &self.roots[1..] } else { self.roots };
         let is_root = real.iter().any(|r| canon(r) == canon(&absolute) || *r == absolute.as_path());
-        within_root(&fixed, self.roots[0], self.roots) && !is_root
+        within_root(&fixed, self.roots[0], self.roots) && !is_root && !in_repo_cache(&fixed, self.roots[0])
     }
 }
 
@@ -589,15 +593,7 @@ fn git(args: &[&str], roots: &[&Path], trust: Trust, sh: &Shell) -> bool {
     match sub {
         "add" | "commit" => true,
         "fetch" | "pull" => !has(&["--upload-pack", "--exec"]),
-        "worktree" => match rest.first() {
-            Some(&("list" | "prune")) => true,
-            Some(&("add" | "remove" | "move")) => rest[1..]
-                .iter()
-                .filter(|a| !a.starts_with('-'))
-                .take(if rest[0] == "add" { 1 } else { 2 })
-                .all(|p| Place::literal(p) && within_root(Path::new(p), roots[0], roots)),
-            _ => false,
-        },
+        "worktree" => worktree_cmd(rest, roots, trust, sh),
         "merge" | "rebase" | "cherry-pick" | "revert" => {
             !has(&["-i", "--interactive", "-x", "--exec", "-s", "--strategy", "-X", "--strategy-option"])
         }
