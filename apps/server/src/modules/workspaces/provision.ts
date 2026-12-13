@@ -613,7 +613,12 @@ async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
   if (req?.kind === 'cd' && req.cdPath && msg.state === 'failed' && row.state === 'cloning')
     await ensureWorkspace(ctx, msg.groupId, { id: msg.botId, name: row.name, machineId: row.machineId })
   if (req?.kind === 'ensure' && msg.state === 'ready')
-    await postEvent(ctx, msg.groupId, '{bot} · 已克隆到托管工作区', { bot: row.name })
+    await postEvent(
+      ctx,
+      msg.groupId,
+      msg.git?.backing === 'worktree' ? '{bot} · 已创建托管工作树' : '{bot} · 已克隆到托管工作区',
+      { bot: row.name },
+    )
   // A retry failing the same way (e.g. on every reconnect) is not announced again.
   if (req?.kind === 'ensure' && msg.state === 'failed' && msg.error !== row.error)
     await postEvent(ctx, msg.groupId, '{bot} 工作区创建失败：{error}', {

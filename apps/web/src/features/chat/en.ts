@@ -385,4 +385,10 @@ export default {
     "{name}'s workspace Git link is broken; waiting for {owner} to repair it",
   '{name} 工作区未就绪：{error}': "{name}'s workspace is not ready: {error}",
   工作树: 'Worktree',
+  独立克隆: 'Standalone clone',
+  '工作树 · Git 面板': 'Worktree · Git panel',
+  转为工作树: 'Convert to worktree',
+  '正在转为工作树…': 'Converting to worktree…',
+  接入共享缓存: 'Use shared cache',
+  '已将 {name} 转为工作树': 'Converted {name} to a worktree',
 } satisfies Record<string, string>

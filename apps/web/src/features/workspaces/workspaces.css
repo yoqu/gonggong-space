@@ -307,6 +307,10 @@ button.dirpick__item:active {
   color: var(--tint-green-text);
   background: var(--tint-green);
 }
+.dirpick__badge--blue {
+  color: var(--tint-blue-text);
+  background: var(--tint-blue);
+}
 .dirpick__badge--muted {
   color: var(--label-secondary);
   background: var(--fill-quaternary);

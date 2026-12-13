@@ -17,6 +17,19 @@
   background: var(--selection-fill);
   color: var(--label);
 }
+.git-bar__branch-btn[data-worktree="true"] {
+  gap: 4px;
+  padding: 0 var(--space-6);
+  background: var(--tint-blue);
+  color: var(--tint-blue-text);
+}
+.git-bar__branch-btn[data-worktree="true"]:hover {
+  filter: brightness(0.96);
+  color: var(--tint-blue-text);
+}
+.git-bar__wt-icon {
+  flex: none;
+}
 .git-bar__pending {
   height: 20px;
   padding: 0 var(--space-8);
