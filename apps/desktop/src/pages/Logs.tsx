@@ -91,29 +91,41 @@ export function LogsPage(_: PageProps) {
     let alive = true
     // A level's first load replaces the list; later ones fetch only newer lines, so a quiet log costs nothing.
     let after: number | null = null
+    let busy = false
     setLogsLoaded(false)
     setLogsError('')
-    const load = () =>
-      ipc.recentLogs(level, LOG_LIMIT, after).then(
-        (next) => {
-          if (!alive) return
-          const first = after === null
-          after = next.at(-1)?.seq ?? after ?? 0
-          setLines((prev) => (first ? next : appendLines(prev, next)))
-          setLogsLoaded(true)
-          setLogsError('')
-        },
-        (e) => {
-          if (!alive) return
-          setLogsLoaded(true)
-          setLogsError(e instanceof Error ? e.message : String(e))
-        },
-      )
-    void load()
-    const timer = setInterval(load, REFRESH_MS)
+    const load = (initial = false) => {
+      if (busy || (!initial && document.hidden)) return
+      busy = true
+      void ipc
+        .recentLogs(level, LOG_LIMIT, after)
+        .then(
+          (next) => {
+            if (!alive) return
+            const first = after === null
+            after = next.at(-1)?.seq ?? after ?? 0
+            setLines((prev) => (first ? next : appendLines(prev, next)))
+            setLogsLoaded(true)
+            setLogsError('')
+          },
+          (e) => {
+            if (!alive) return
+            setLogsLoaded(true)
+            setLogsError(e instanceof Error ? e.message : String(e))
+          },
+        )
+        .finally(() => {
+          busy = false
+        })
+    }
+    const poll = () => load(false)
+    load(true)
+    const timer = setInterval(poll, REFRESH_MS)
+    document.addEventListener('visibilitychange', poll)
     return () => {
       alive = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
     }
   }, [level, logsTick])
 

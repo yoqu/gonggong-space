@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import './ipc-mock'
 import { type DaemonStatus, ipc } from '../src/ipc'
 import { OverviewPage } from '../src/pages/Overview'
@@ -34,6 +34,11 @@ beforeEach(() => {
       concurrency: 1,
     }),
   ])
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
 })
 
 describe('overview', () => {
@@ -331,5 +336,41 @@ describe('overview', () => {
     m.bots.mockResolvedValue([])
     show(status({ conn: { state: 'offline', retryAtMs: Date.now() + 10_000, error: 'down' } }))
     expect(screen.queryByTestId('create-bot-guide')).toBeNull()
+  })
+
+  it('does not overlap slow overview scans and pauses background polling while the window is hidden', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let finishFirst: (v: { workspaces: { count: number; detail: string } }) => void = () => {}
+    m.overview
+      .mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)))
+      .mockResolvedValue({ workspaces: { count: 7, detail: '托管 6 · 本机目录 1 · 2.4 GB' } })
+
+    show(status())
+    expect(m.overview).toHaveBeenCalledTimes(1)
+    expect(m.bots).toHaveBeenCalledTimes(1)
+
+    // While the first scan is still running (>15s), interval ticks must not pile up duplicate scans.
+    await act(async () => vi.advanceTimersByTime(30_000))
+    expect(m.overview).toHaveBeenCalledTimes(1)
+
+    await act(async () => finishFirst({ workspaces: { count: 5, detail: '托管 4 · 本机目录 1 · 1.8 GB' } }))
+    expect(await within(screen.getByTestId('stats')).findByText('5 个')).toBeTruthy()
+
+    // Once hidden to the tray, periodic ticks stop polling disk stats until the window becomes visible again.
+    let hidden = true
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    const beforeHidden = m.overview.mock.calls.length
+    const botsBeforeHidden = m.bots.mock.calls.length
+    await act(async () => vi.advanceTimersByTime(30_000))
+    expect(m.overview).toHaveBeenCalledTimes(beforeHidden)
+    expect(m.bots).toHaveBeenCalledTimes(botsBeforeHidden)
+
+    hidden = false
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(m.overview).toHaveBeenCalledTimes(beforeHidden + 1)
+    expect(m.bots).toHaveBeenCalledTimes(botsBeforeHidden + 1)
+    expect(await within(screen.getByTestId('stats')).findByText('7 个')).toBeTruthy()
   })
 })

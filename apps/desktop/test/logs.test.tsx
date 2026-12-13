@@ -26,7 +26,10 @@ beforeEach(() => {
   m.measureNet.mockResolvedValue({ latencyMs: 23.4, bandwidthMbps: 87.5 })
   m.exportDiagnostics.mockResolvedValue('/Users/wl/Desktop/gonggong-diag.zip')
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+})
 
 describe('日志与诊断', () => {
   it('shows the five checks with their status', async () => {
@@ -80,6 +83,29 @@ describe('日志与诊断', () => {
     await act(async () => vi.advanceTimersByTime(2000))
     expect(m.recentLogs).toHaveBeenLastCalledWith('info', expect.any(Number), 7)
     expect(pane.textContent?.match(/boom/g)).toHaveLength(1)
+  })
+
+  it('does not overlap slow log refreshes and pauses while hidden', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let finish: (v: LogLine[]) => void = () => {}
+    m.recentLogs.mockImplementationOnce(() => new Promise((r) => (finish = r))).mockResolvedValue(LINES)
+    render(<LogsPage go={() => {}} />)
+    expect(m.recentLogs).toHaveBeenCalledTimes(1)
+
+    await act(async () => vi.advanceTimersByTime(6000))
+    expect(m.recentLogs).toHaveBeenCalledTimes(1)
+
+    await act(async () => finish(LINES))
+    let hidden = true
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    await act(async () => vi.advanceTimersByTime(6000))
+    expect(m.recentLogs).toHaveBeenCalledTimes(1)
+
+    hidden = false
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(m.recentLogs).toHaveBeenCalledTimes(2)
   })
 })
 

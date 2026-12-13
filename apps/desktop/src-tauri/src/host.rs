@@ -32,6 +32,7 @@ pub type Notify = Arc<dyn Fn(Snapshot) + Send + Sync>;
 
 pub struct Host {
     pub home: PathBuf,
+    pub workspaces: gonggong::workspace::ListingCache,
     state: Mutex<State>,
     notify: Notify,
     agent_login: gonggong::agent_login::AgentLoginManager,
@@ -46,6 +47,7 @@ impl Host {
         }
         Host {
             home,
+            workspaces: gonggong::workspace::ListingCache::default(),
             state: Mutex::new(State::Idle),
             notify,
             agent_login: gonggong::agent_login::AgentLoginManager::new(),

@@ -16,7 +16,7 @@ pub struct Overview {
 
 #[tauri::command]
 pub async fn overview(host: State<'_, Host>) -> super::Result<Overview> {
-    let (count, detail) = summary(&entries(&host.home).await.0);
+    let (count, detail) = summary(&entries(&host).await.0);
     Ok(Overview { workspaces: WorkspaceStat { count, detail } })
 }
 

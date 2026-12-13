@@ -1988,6 +1988,8 @@ version = "0.4.38"
 dependencies = [
  "anyhow",
  "gonggong",
+ "objc2",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "tauri",

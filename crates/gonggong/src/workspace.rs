@@ -1,6 +1,5 @@
 //! Per-(group, bot) workspaces (spec §4.2, §4.3): managed clones made with the owner's own git credentials, and /cd
 //! bindings to the owner's existing directories. Also the directory picker and the desktop 工作区 page.
-use crate::coalesce::Coalesce;
 use crate::config::{Config, user_home};
 use crate::git::{self, git};
 use crate::git_read::GitReads;
@@ -105,8 +104,8 @@ use find::find_clones;
 use gate::{Holder, dir_question};
 pub(crate) use gate::{WriteGate, parallel};
 pub use listing::{
-    Backup, Changes, Disk, Entry, EntryKind, EntryState, Pair, backups, changes, delete, dir_size, disk, fetch_pairs,
-    human_size, list, list_for_web, reset_cd, touch_used,
+    Backup, Changes, Disk, Entry, EntryKind, EntryState, ListingCache, Pair, SizeCache, backups, changes, delete,
+    dir_size, disk, fetch_pairs, human_size, list, list_for_web, list_meta, reset_cd, touch_used,
 };
 use listing::{SIZE_MAX_ENTRIES, clone_in, fetch_row, subdirs, used_marker};
 
@@ -123,8 +122,8 @@ pub struct Workspaces {
     /// Turns in each real directory, across groups and bots sharing it (plan W10): one at a time unless the group
     /// confirmed running beside the others.
     dirs: Mutex<HashMap<PathBuf, watch::Sender<Vec<Holder>>>>,
-    /// Coalesces concurrent `workspaces.list` requests so refreshes or multiple tabs share one disk/git scan.
-    listings: Coalesce<(), WebListing>,
+    /// Coalesces concurrent `workspaces.list` requests and caches directory sizes across refreshes.
+    listings: ListingCache,
     /// Shared bare-cache concurrency state (`repo_locks`, `fetch_flights`, `leases`).
     pub store: Arc<worktree::RepoStore>,
 }
@@ -207,7 +206,7 @@ impl Workspaces {
             locks: Mutex::default(),
             requests: Mutex::default(),
             dirs: Mutex::default(),
-            listings: Coalesce::default(),
+            listings: ListingCache::default(),
             store: Arc::new(worktree::RepoStore::default()),
         }
     }
@@ -1188,14 +1187,7 @@ pub fn create_dir(parent: String, name: &str) -> Result<String, String> {
 impl Workspaces {
     /// Web `workspaces.list`, coalescing concurrent calls so simultaneous refreshes share one scan.
     pub async fn list_for_web(&self, config: Option<Config>) -> WebListing {
-        self.list_coalesced(list_for_web(self.home.clone(), config)).await
-    }
-
-    async fn list_coalesced(
-        &self,
-        compute: impl std::future::Future<Output = WebListing> + Send + 'static,
-    ) -> WebListing {
-        self.listings.run((), compute).await
+        self.listings.for_web(self.home.clone(), config).await
     }
 
     /// The web's chosen row if it is still that row (metadata only, without walking every workspace's size/git).
@@ -1232,8 +1224,10 @@ impl Workspaces {
         } else {
             None
         };
-        let home = self.home.clone();
-        tokio::task::spawn_blocking(move || delete(&home, &entry)).await.map_err(|e| e.to_string())?
+        let (home, path) = (self.home.clone(), entry.path.clone());
+        tokio::task::spawn_blocking(move || delete(&home, &entry)).await.map_err(|e| e.to_string())??;
+        self.listings.invalidate(&path);
+        Ok(())
     }
 
     /// 瘦身: `git gc --prune=now` in a managed clone (or `--prune=1.hour.ago` on the shared bare cache for a linked
@@ -1266,6 +1260,7 @@ impl Workspaces {
         }
         let before = size(entry.path.clone()).await?;
         git(&dir, &["gc", "--prune=now", "--quiet"]).await.map_err(|e| t!("整理失败：{e}", e = e))?;
+        self.listings.invalidate(&entry.path);
         Ok((before, size(entry.path.clone()).await?))
     }
 }

@@ -1,6 +1,7 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_nap;
 mod commands;
 mod host;
 mod i18n;
@@ -80,6 +81,7 @@ fn main() {
     if let Err(e) = nofile {
         tracing::warn!("failed to raise open-file limit: {e}");
     }
+    let _app_nap = app_nap::prevent();
     tauri::Builder::default()
         // First, so a second launch (a 接入链接 on Windows / Linux) is handed to this instance's deep-link plugin.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show_window(app)))

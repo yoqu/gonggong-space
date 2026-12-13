@@ -28,20 +28,52 @@ export function OverviewPage(_: PageProps) {
   const [detail, setDetail] = useState<string | null>(null)
   const kind = connKind(snapshot)
 
-  // Bot bindings and workspaces change elsewhere: refetch now and then, and as soon as runs start / finish.
+  // Bot bindings and workspaces change elsewhere: refetch now and then while visible, and as soon as runs start / finish.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs.length is a refetch trigger
   useEffect(() => {
     if (kind !== 'ok') return
+    let alive = true
+    let botsBusy = false
+    let overviewBusy = false
     const load = () => {
-      ipc.bots().then(setBots, () => {})
-      ipc.overview().then(
-        (overview) => useDaemon.setState({ overview }),
-        () => {},
-      )
+      if (document.hidden) return
+      if (!botsBusy) {
+        botsBusy = true
+        ipc
+          .bots()
+          .then(
+            (next) => {
+              if (alive) setBots(next)
+            },
+            () => {},
+          )
+          .finally(() => {
+            botsBusy = false
+          })
+      }
+      if (!overviewBusy) {
+        overviewBusy = true
+        ipc
+          .overview()
+          .then(
+            (overview) => {
+              if (alive) useDaemon.setState({ overview })
+            },
+            () => {},
+          )
+          .finally(() => {
+            overviewBusy = false
+          })
+      }
     }
     load()
     const timer = setInterval(load, REFRESH_MS)
-    return () => clearInterval(timer)
+    document.addEventListener('visibilitychange', load)
+    return () => {
+      alive = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', load)
+    }
   }, [kind, runs.length])
 
   const running = runs.filter((r) => !r.queued)

@@ -90,24 +90,26 @@ pub struct Workspaces {
     offline: bool,
 }
 
-/// Every workspace of this machine; without the server (`offline`), from disk alone.
-pub async fn entries(home: &Path) -> (Vec<Entry>, bool) {
-    let pairs = match Config::load().ok().flatten() {
-        Some(config) => workspace::fetch_pairs(&config).await.ok(),
-        None => None,
-    };
-    let offline = pairs.is_none();
-    let home = home.to_path_buf();
-    let pairs = pairs.unwrap_or_default();
-    let list = tauri::async_runtime::spawn_blocking(move || workspace::list(&home, &pairs)).await;
-    (list.unwrap_or_default(), offline)
+/// Every workspace of this machine; without the server (`offline`), from disk alone. Coalesces concurrent UI polls
+/// and reuses cached directory sizes across refreshes.
+pub async fn entries(host: &Host) -> (Vec<Entry>, bool) {
+    host.workspaces
+        .entries(&host.home, async {
+            let config = Config::load().ok().flatten()?;
+            workspace::fetch_pairs(&config).await.ok()
+        })
+        .await
 }
 
 #[tauri::command]
 pub async fn workspaces(host: State<'_, Host>) -> Result<Workspaces> {
-    let (entries, offline) = entries(&host.home).await;
+    let home = host.home.clone();
+    let backups_task = tauri::async_runtime::spawn_blocking(move || workspace::backups(&home));
+    let (entries, offline) = entries(&host).await;
     let caches = worktree::list_caches(&host.home).await;
-    let backups = workspace::backups(&host.home)
+    let backups = backups_task
+        .await
+        .unwrap_or_default()
         .into_iter()
         .map(|b| BackupRow {
             name: b.name,
@@ -164,10 +166,11 @@ fn as_seen(now: Unsaved, seen: Unsaved) -> Result<()> {
     Ok(())
 }
 
-/// Unsaved work in the workspace dir at `path`, from disk alone: no server round trip before the confirmation opens.
+/// Unsaved work in the workspace dir at `path`, from disk alone: no server round trip or sibling size walks before the
+/// confirmation opens.
 async fn changes_at(home: &Path, path: PathBuf) -> Result<Unsaved> {
     let home = home.to_path_buf();
-    let list = tauri::async_runtime::spawn_blocking(move || workspace::list(&home, &[])).await.unwrap_or_default();
+    let list = tauri::async_runtime::spawn_blocking(move || workspace::list_meta(&home, &[])).await.unwrap_or_default();
     let entry = list.iter().find(|e| e.path == path).ok_or(tr!("工作区不存在或已变化，请刷新"))?;
     Ok(unsaved(entry).await)
 }
@@ -188,13 +191,24 @@ pub async fn delete_workspace(
     seen: Unsaved,
     host: State<'_, Host>,
 ) -> Result<()> {
-    let (entries, _) = entries(&host.home).await;
+    let pairs = match Config::load().ok().flatten() {
+        Some(config) => workspace::fetch_pairs(&config).await.ok().unwrap_or_default(),
+        None => vec![],
+    };
+    let home = host.home.clone();
+    let entries =
+        tauri::async_runtime::spawn_blocking(move || workspace::list_meta(&home, &pairs)).await.unwrap_or_default();
     let entry = entries
-        .iter()
+        .into_iter()
         .find(|e| e.group_id == group_id && e.bot_id == bot_id && e.path == path)
         .ok_or(tr!("工作区不存在或已变化，请刷新"))?;
-    as_seen(unsaved(entry).await, seen)?;
-    workspace::delete(&host.home, entry)
+    as_seen(unsaved(&entry).await, seen)?;
+    let home = host.home.clone();
+    tauri::async_runtime::spawn_blocking(move || workspace::delete(&home, &entry))
+        .await
+        .map_err(|e| e.to_string())??;
+    host.workspaces.invalidate(&path);
+    Ok(())
 }
 
 fn cache_as_seen(now: &worktree::CacheEntry, seen_unpushed: &[String], seen_stashes: bool) -> Result<()> {

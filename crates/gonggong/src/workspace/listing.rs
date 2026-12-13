@@ -1,5 +1,6 @@
 //! Workspace listing, size calculation, git change counts, disk usage, deletion and backups.
 use super::{legacy_clone, managed_root};
+use crate::coalesce::Coalesce;
 use crate::config::Config;
 use crate::git::{self, git};
 use crate::layout;
@@ -8,9 +9,12 @@ use crate::t;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+use tokio::time::Instant;
 
 /// Stops a size walk on huge trees; the result is then a lower bound.
 pub(super) const SIZE_MAX_ENTRIES: usize = 500_000;
@@ -156,7 +160,7 @@ impl Entry {
 }
 
 /// Metadata for every workspace of this machine without walking directory sizes.
-pub(super) fn list_meta(home: &Path, pairs: &[Pair]) -> Vec<Entry> {
+pub fn list_meta(home: &Path, pairs: &[Pair]) -> Vec<Entry> {
     let by_pair: HashMap<(&str, &str), &Pair> = pairs.iter().map(|p| ((&*p.group_id, &*p.bot_id), p)).collect();
     let placed = layout::read(home);
     let wt_records = super::worktree::read_records(home);
@@ -261,6 +265,129 @@ pub fn list(home: &Path, pairs: &[Pair]) -> Vec<Entry> {
         entries[i].size = Some(size);
     }
     entries
+}
+
+pub const IDLE_SIZE_TTL: Duration = Duration::from_secs(300);
+pub const RUNNING_SIZE_TTL: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+struct CachedSize {
+    bytes: u64,
+    at: Instant,
+    last_used_at: Option<u64>,
+    running: bool,
+}
+
+/// Caches per-workspace byte totals so periodic UI polls do not re-walk unchanged directory trees.
+#[derive(Clone, Default)]
+pub struct SizeCache {
+    #[cfg(test)]
+    walks: Arc<AtomicUsize>,
+    inner: Arc<Mutex<HashMap<PathBuf, CachedSize>>>,
+}
+
+impl SizeCache {
+    pub fn fill_sizes(&self, entries: &mut [Entry]) {
+        let mut targets = Vec::new();
+        let mut live = HashSet::with_capacity(entries.len());
+        {
+            let cache = self.inner.lock().unwrap();
+            for (i, e) in entries.iter_mut().enumerate() {
+                if e.kind == EntryKind::Cd {
+                    continue;
+                }
+                live.insert(e.path.clone());
+                let running = e.state == EntryState::Running;
+                let ttl = if running { RUNNING_SIZE_TTL } else { IDLE_SIZE_TTL };
+                if let Some(c) = cache.get(&e.path)
+                    && c.last_used_at == e.last_used_at
+                    && !(c.running && !running)
+                    && c.at.elapsed() < ttl
+                {
+                    e.size = Some(c.bytes);
+                } else {
+                    targets.push((i, e.path.clone()));
+                }
+            }
+        }
+        let paths: Vec<PathBuf> = targets.iter().map(|(_, p)| p.clone()).collect();
+        let sizes = parallel_sizes(&paths);
+        #[cfg(test)]
+        self.walks.fetch_add(paths.len(), Ordering::Relaxed);
+        let now = Instant::now();
+        let mut cache = self.inner.lock().unwrap();
+        cache.retain(|p, _| live.contains(p));
+        for ((i, path), bytes) in targets.into_iter().zip(sizes) {
+            let e = &mut entries[i];
+            e.size = Some(bytes);
+            cache.insert(
+                path,
+                CachedSize { bytes, at: now, last_used_at: e.last_used_at, running: e.state == EntryState::Running },
+            );
+        }
+    }
+
+    pub fn list(&self, home: &Path, pairs: &[Pair]) -> Vec<Entry> {
+        let mut entries = list_meta(home, pairs);
+        self.fill_sizes(&mut entries);
+        entries
+    }
+
+    pub fn invalidate(&self, path: &Path) {
+        self.inner.lock().unwrap().remove(path);
+    }
+
+    #[cfg(test)]
+    fn walks(&self) -> usize {
+        self.walks.load(Ordering::Relaxed)
+    }
+}
+
+type WebListing = Result<(Vec<Entry>, Option<Disk>), String>;
+
+/// Coalesces concurrent workspace scans and reuses [`SizeCache`] across desktop and web refreshes.
+#[derive(Default)]
+pub struct ListingCache {
+    sizes: SizeCache,
+    desktop: Coalesce<(), (Vec<Entry>, bool)>,
+    web: Coalesce<(), WebListing>,
+}
+
+impl ListingCache {
+    pub async fn entries<F>(&self, home: &Path, fetch: F) -> (Vec<Entry>, bool)
+    where
+        F: Future<Output = Option<Vec<Pair>>> + Send + 'static,
+    {
+        let home = home.to_path_buf();
+        let sizes = self.sizes.clone();
+        self.desktop
+            .run((), async move {
+                let pairs = fetch.await;
+                let offline = pairs.is_none();
+                let pairs = pairs.unwrap_or_default();
+                let list = tokio::task::spawn_blocking(move || sizes.list(&home, &pairs)).await;
+                (list.unwrap_or_default(), offline)
+            })
+            .await
+    }
+
+    pub(super) async fn for_web(&self, home: PathBuf, config: Option<Config>) -> WebListing {
+        let sizes = self.sizes.clone();
+        self.run_web(async move {
+            let config = config.ok_or_else(|| t!("尚未登录服务器，请先执行 gg login").to_string())?;
+            let pairs = fetch_pairs(&config).await.map_err(|e| t!("读取工作区失败：{e}", e = e))?;
+            list_with_sizes(home, pairs, sizes).await
+        })
+        .await
+    }
+
+    pub(super) async fn run_web(&self, compute: impl Future<Output = WebListing> + Send + 'static) -> WebListing {
+        self.web.run((), compute).await
+    }
+
+    pub fn invalidate(&self, path: &Path) {
+        self.sizes.invalidate(path);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -461,30 +588,35 @@ pub fn delete(home: &Path, entry: &Entry) -> Result<(), String> {
 
 /// Resolves workspace sizes and git change counts concurrently for `pairs`.
 pub(super) async fn list_with_details(home: PathBuf, pairs: Vec<Pair>) -> Result<(Vec<Entry>, Option<Disk>), String> {
-    let (mut entries, disk) = tokio::task::spawn_blocking(move || {
+    list_with_sizes(home, pairs, SizeCache::default()).await
+}
+
+async fn list_with_sizes(
+    home: PathBuf,
+    pairs: Vec<Pair>,
+    sizes: SizeCache,
+) -> Result<(Vec<Entry>, Option<Disk>), String> {
+    let (entries, disk) = tokio::task::spawn_blocking(move || {
         let entries = list_meta(&home, &pairs);
         (entries, disk(&home))
     })
     .await
     .map_err(|e| e.to_string())?;
 
-    let size_targets: Vec<(usize, PathBuf)> =
-        entries.iter().enumerate().filter(|(_, e)| e.kind != EntryKind::Cd).map(|(i, e)| (i, e.path.clone())).collect();
-    let size_paths: Vec<PathBuf> = size_targets.iter().map(|(_, p)| p.clone()).collect();
-    let sizes_fut = tokio::task::spawn_blocking(move || parallel_sizes(&size_paths));
-
     let change_targets: Vec<(usize, Entry)> =
         entries.iter().enumerate().filter(|(_, e)| e.kind == EntryKind::Managed).map(|(i, e)| (i, e.clone())).collect();
+    let mut sized = entries;
+    let sizes_fut = tokio::task::spawn_blocking(move || {
+        sizes.fill_sizes(&mut sized);
+        sized
+    });
     let changes_fut = futures_util::stream::iter(change_targets)
         .map(|(i, e)| async move { (i, changes(&e).await.ok().flatten()) })
         .buffer_unordered(LIST_CONCURRENCY)
         .collect::<Vec<_>>();
 
-    let (sizes, changed) = tokio::join!(sizes_fut, changes_fut);
-    let sizes = sizes.map_err(|e| e.to_string())?;
-    for ((i, _), size) in size_targets.into_iter().zip(sizes) {
-        entries[i].size = Some(size);
-    }
+    let (entries, changed) = tokio::join!(sizes_fut, changes_fut);
+    let mut entries = entries.map_err(|e| e.to_string())?;
     for (i, c) in changed {
         entries[i].changes = c;
     }
@@ -690,12 +822,91 @@ mod tests {
         };
         let h = home.path().to_path_buf();
         let (a, b) = tokio::join!(
-            ws.list_coalesced(scan(runs.clone(), h.clone())),
-            ws.list_coalesced(scan(runs.clone(), h.clone()))
+            ws.listings.run_web(scan(runs.clone(), h.clone())),
+            ws.listings.run_web(scan(runs.clone(), h.clone()))
         );
         assert!(a.is_ok() && b.is_ok());
         assert_eq!(runs.load(Ordering::SeqCst), 1, "concurrent list requests share one scan");
-        assert!(ws.list_coalesced(scan(runs.clone(), h)).await.is_ok());
+        assert!(ws.listings.run_web(scan(runs.clone(), h)).await.is_ok());
         assert_eq!(runs.load(Ordering::SeqCst), 2, "a later list request computes fresh data");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn size_cache_skips_idle_rewalks_and_refreshes_on_use_run_end_invalidate_or_ttl() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        file(&h.join("workspaces/g0/bw/r0/a.bin"), 100);
+        file(&h.join("workspaces/g1/bw/r1/a.bin"), 200);
+        let mut pairs = vec![
+            pair("g0", WorkspaceKind::Managed, Some("r0"), None),
+            pair("g1", WorkspaceKind::Managed, Some("r1"), None),
+        ];
+        let cache = SizeCache::default();
+
+        let first = cache.list(h, &pairs);
+        assert_eq!((first[0].size, first[1].size, cache.walks()), (Some(100), Some(200), 2));
+
+        // Repeated 15s Overview polls reuse cached byte totals without walking idle workspace trees again.
+        tokio::time::advance(Duration::from_secs(15)).await;
+        let second = cache.list(h, &pairs);
+        assert_eq!((second[0].size, second[1].size, cache.walks()), (Some(100), Some(200), 2));
+
+        // A brand-new workspace on disk appears immediately and only its own directory is walked.
+        file(&h.join("workspaces/g2/bw/r2/a.bin"), 300);
+        let third = cache.list(h, &pairs);
+        assert_eq!(third.len(), 3);
+        assert_eq!((third[2].size, cache.walks()), (Some(300), 3));
+
+        // A turn starting (touch_used) or running -> finishing refreshes only that workspace's size.
+        touch_used(h, &h.join("workspaces/g0/bw/r0"));
+        file(&h.join("workspaces/g0/bw/r0/b.bin"), 50);
+        pairs[0].running = true;
+        let during_run = cache.list(h, &pairs);
+        assert_eq!((during_run[0].size, cache.walks()), (Some(150), 4));
+
+        // While still running within RUNNING_SIZE_TTL, 15s polls do not re-walk it either.
+        file(&h.join("workspaces/g0/bw/r0/c.bin"), 25);
+        tokio::time::advance(Duration::from_secs(15)).await;
+        assert_eq!((cache.list(h, &pairs)[0].size, cache.walks()), (Some(150), 4));
+
+        // As soon as the run finishes (Running -> Idle), its final size is captured once.
+        pairs[0].running = false;
+        let after_run = cache.list(h, &pairs);
+        assert_eq!((after_run[0].size, cache.walks()), (Some(175), 5));
+
+        // Explicit invalidation refreshes only the invalidated path.
+        file(&h.join("workspaces/g1/bw/r1/b.bin"), 80);
+        cache.invalidate(&h.join("workspaces/g1/bw/r1"));
+        assert_eq!((cache.list(h, &pairs)[1].size, cache.walks()), (Some(280), 6));
+
+        // After IDLE_SIZE_TTL expires, idle workspaces refresh automatically.
+        tokio::time::advance(IDLE_SIZE_TTL + Duration::from_secs(1)).await;
+        let _ = cache.list(h, &pairs);
+        assert_eq!(cache.walks(), 9);
+    }
+
+    #[tokio::test]
+    async fn listing_cache_coalesces_concurrent_calls_and_reuses_sizes_across_polls() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        file(&h.join("workspaces/g0/bw/r0/a.bin"), 100);
+        file(&h.join("workspaces/g1/bw/r1/a.bin"), 200);
+        let cache = ListingCache::default();
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let fetch = |fetches: Arc<AtomicUsize>| async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            fetches.fetch_add(1, Ordering::SeqCst);
+            Some(vec![pair("g0", WorkspaceKind::Managed, Some("r0"), None)])
+        };
+        let (a, b) = tokio::join!(cache.entries(h, fetch(fetches.clone())), cache.entries(h, fetch(fetches.clone())));
+        assert_eq!(fetches.load(Ordering::SeqCst), 1, "concurrent polls share one fetch + scan");
+        assert_eq!((a.0.len(), a.1, b.0.len(), b.1), (2, false, 2, false));
+        assert_eq!(cache.sizes.walks(), 2);
+
+        // Next poll runs fresh metadata fetch, but reuses cached sizes (0 new dir_size walks).
+        let (c, offline) = cache.entries(h, async { None }).await;
+        assert!(offline);
+        assert_eq!(c.len(), 2);
+        assert_eq!(cache.sizes.walks(), 2);
     }
 }
