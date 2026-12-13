@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.4.39 — 2026-12-13
+
+- 工作树体验全面升级：选择工作区弹窗、群顶栏 Git 状态与 `⋯` 菜单显性化工作树标识，并支持独立克隆一键迁移为工作树。 / Make Git worktrees visible across the workspace picker, group Git bar, and overflow menu, with one-click migration for legacy clones.
+- Git 面板新增「工作树」视图与工作树管理 RPC：支持查看同仓工作树状态、新建/切换/移除/清理工作树，并在分支弹窗中脱敏展示分支占用归属。 / Add the Worktrees view and full worktree management RPCs to the Git panel, including privacy-redacted branch checkout holder tags.
+- 支持从本机 Git 仓库零网络一键派生独立工作树至受管 `local-wt/` 目录（不改当前分支），支持自定义分支名与 `.env*` / `.worktreeinclude` 复制。 / Support zero-network local Git worktree derivation into the managed `local-wt/` directory without touching the current branch, with custom branch names and optional `.env*` / `.worktreeinclude` copying.
+- 修复桌面端在 macOS 下触发 App Nap 节流以及工作区重复扫描风暴问题。 / Prevent macOS App Nap throttling of the background daemon and eliminate workspace listing scan storms.
+
 ## v0.4.38 — 2026-12-13
 
 - 修复引入 Git Worktree 后 Git 面板偶发消失或无法进入的问题：瞬态错误或超时不再清空已有 Git 状态，状态缺失时自动刷新恢复。 / Fix cases where the Git panel disappeared or became unreachable with Git worktrees: keep the last known Git status on transient errors or timeouts and auto-refresh to recover when missing.
