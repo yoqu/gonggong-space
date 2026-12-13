@@ -38,6 +38,11 @@ export default {
   使用本机已有的仓库目录: 'Use the existing repo folder on this machine',
   免克隆: 'No clone',
   自动克隆群仓库: 'Automatic clone of the group repo',
+  托管工作树: 'Managed worktree',
+  共享缓存: 'Shared cache',
+  '共享缓存创建工作树到 {path}': 'Create worktree from shared cache into {path}',
+  '在电脑上从共享缓存创建独立工作树，互不干扰':
+    'Create an isolated worktree from the shared cache on your computer',
   推荐: 'Recommended',
   '在电脑上自动克隆到独立目录，互不干扰':
     'Cloned automatically into its own folder on the computer, isolated from others',

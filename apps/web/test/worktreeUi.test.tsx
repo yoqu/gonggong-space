@@ -10,6 +10,7 @@ import { GitDialogHost } from '../src/features/git/dialogs/GitDialogHost'
 import { BotWorkspaceDialog } from '../src/features/repos/BotWorkspaceDialog'
 import { RepoDialog } from '../src/features/repos/RepoDialog'
 import { RepoSettings } from '../src/features/repos/RepoSettings'
+import { WorkspacePicker } from '../src/features/workspaces/WorkspacePicker'
 import { Toaster, useToasts } from '../src/ui'
 import { actionsCalled, BASE, done, group, op, resetStores, routes, setMe, state } from './gitFixtures'
 import { mockApi } from './mockApi'
@@ -319,5 +320,132 @@ describe('Phase 3 Worktree Web UI', () => {
     expect(within(banner).getByText(/工作区有未提交修改，无法切换到工作分支 feat\/next/)).toBeTruthy()
     fireEvent.click(within(banner).getByRole('button', { name: '重试' }))
     await waitFor(() => expect(rechecked).toBe(1))
+  })
+
+  it('WorkspacePicker labels managed worktree with shared cache when willUseWorktree is true', async () => {
+    setMe('u1')
+    const g: GroupDto = {
+      ...group(),
+      repo: { url: 'git@git.corp:team/app.git', branch: 'main', workBranch: null },
+    }
+    const bot = { ...useWorkspace.getState().bots[0]!, machineId: 'm1' }
+    const calls = mockApi({
+      'GET /machines/m1/dirs': { path: '/Users/w', entries: [], git: null, unusable: null, roots: ['/'] },
+      'GET /groups/g1/local-paths': [],
+      'GET /groups/g1/bots/b1/repo-candidates': {
+        managedPath: '/Users/w/gonggong/workspaces/研发群/小王的 Claude/app',
+        paths: [],
+        willUseWorktree: true,
+      },
+      'PUT /groups/g1/bots/b1/workspace': undefined,
+    })
+
+    const onClose = vi.fn()
+    render(<WorkspacePicker group={g} bot={bot} onClose={onClose} />)
+
+    expect(await screen.findByText('托管工作树')).toBeTruthy()
+    expect(screen.getByText('共享缓存')).toBeTruthy()
+    expect(screen.getByText('推荐')).toBeTruthy()
+    expect(
+      screen.getByText('共享缓存创建工作树到 /Users/w/gonggong/workspaces/研发群/小王的 Claude/app'),
+    ).toBeTruthy()
+    expect(screen.queryByText('自动克隆群仓库')).toBeNull()
+
+    fireEvent.click(screen.getByText('托管工作树'))
+    await waitFor(() =>
+      expect(calls.at(-1)).toEqual({
+        method: 'PUT',
+        path: '/groups/g1/bots/b1/workspace',
+        body: { path: null },
+      }),
+    )
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('GitBar marks worktree branches in the bar and offers direct migrate action for standalone managed clones', async () => {
+    setMe('u1')
+    const g: GroupDto = {
+      ...group(),
+      repo: { url: 'git@git.corp:team/app.git', branch: 'main', workBranch: null },
+    }
+    useWorkspace.setState((s) => ({
+      bots: s.bots.map((b) => ({
+        ...b,
+        ownerId: 'u1',
+        binding: 'bound' as const,
+        presence: 'online' as const,
+        machineId: 'm1',
+      })),
+    }))
+    const cloneState = state({
+      path: '/h/workspaces/g1/b1/app',
+      git: {
+        branch: 'main',
+        ahead: 0,
+        behind: 0,
+        dirty: false,
+        workspace: 'managed',
+        backing: 'clone',
+        repos: [],
+      },
+    })
+    const wtState = state({
+      path: '/h/workspaces/g1/b1/app',
+      git: {
+        branch: 'gg/demo-claude',
+        ahead: 0,
+        behind: 0,
+        dirty: false,
+        workspace: 'managed',
+        backing: 'worktree',
+        repos: [],
+      },
+    })
+    let migrated = 0
+    mockApi(
+      routes({
+        'GET /groups/g1/bot-states': [cloneState],
+        'POST /groups/g1/bots/b1/migrate-worktree': () => {
+          migrated += 1
+          return wtState
+        },
+      }),
+    )
+    useWorkspace.setState({ botStates: { g1: { b1: cloneState } } })
+
+    const { rerender } = render(
+      <>
+        <GitBar group={g} />
+        <Toaster />
+      </>,
+    )
+
+    // Standalone clone: branch button does NOT carry data-worktree
+    const cloneBranchBtn = screen.getByRole('button', { name: '打开 小王的 Claude 的 Git' })
+    expect(cloneBranchBtn.getAttribute('data-worktree')).toBeNull()
+
+    // Open ⋯ menu: shows 独立克隆 tag and direct 转为工作树 menuitem
+    fireEvent.click(screen.getByRole('button', { name: '小王的 Claude 的工作区' }))
+    expect(await screen.findByText('独立克隆')).toBeTruthy()
+    const migrateItem = screen.getByRole('menuitem', { name: /转为工作树/ })
+    expect(migrateItem.textContent).toContain('接入共享缓存')
+    fireEvent.click(migrateItem)
+    await waitFor(() => expect(migrated).toBe(1))
+
+    // Once converted to worktree: branch button carries data-worktree="true" and menu hides 转为工作树
+    useWorkspace.setState({ botStates: { g1: { b1: wtState } } })
+    rerender(
+      <>
+        <GitBar group={g} />
+        <Toaster />
+      </>,
+    )
+    const wtBranchBtn = screen.getByRole('button', { name: '打开 小王的 Claude 的 Git' })
+    expect(wtBranchBtn.getAttribute('data-worktree')).toBe('true')
+    expect(wtBranchBtn.getAttribute('title')).toBe('工作树 · Git 面板')
+
+    fireEvent.click(screen.getByRole('button', { name: '小王的 Claude 的工作区' }))
+    expect(await screen.findByText('工作树')).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: /转为工作树/ })).toBeNull()
   })
 })

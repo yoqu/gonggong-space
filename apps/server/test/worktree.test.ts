@@ -4,6 +4,7 @@ import {
   type GroupBotStateDto,
   type GroupDto,
   PROTOCOL_VERSION,
+  type RepoCandidatesDto,
   type RunStart,
   type ServerToDaemon,
   type ToolCallRes,
@@ -807,5 +808,90 @@ describe('get_group_info, branchHint, and git worktree passthrough', () => {
     expect(pushRes.body.pushesBase).toBe(false)
 
     await d.close()
+  })
+
+  it('repo-candidates reports willUseWorktree and ensure ready event distinguishes worktree vs clone', async () => {
+    const w = await world()
+    const repo = bareRepo()
+    const d = await daemon(w.a.token, w.a.machine.id)
+
+    const created = await w.asAlice.post<GroupDto>('/api/groups', {
+      name: '工作树显性化测试群',
+      kind: 'group',
+      botIds: [w.aliceBot.id],
+      repo: { url: repo.url, branch: 'main' },
+    })
+    expect(created.status).toBe(200)
+    const g = created.body
+
+    // Daemon with 'worktree' feature -> willUseWorktree: true
+    const candPromise = w.asAlice.get<RepoCandidatesDto>(
+      `/api/groups/${g.id}/bots/${w.aliceBot.id}/repo-candidates`,
+    )
+    const findReq = await d.next('repo.find')
+    d.send({
+      t: 'repo.found',
+      requestId: findReq.requestId,
+      managedPath: '/h/workspaces/g/b/app',
+      paths: [],
+    })
+    const candRes = await candPromise
+    expect(candRes.status).toBe(200)
+    expect(candRes.body).toMatchObject({
+      managedPath: '/h/workspaces/g/b/app',
+      paths: [],
+      willUseWorktree: true,
+    })
+
+    // Trigger ensure -> ready with backing: 'worktree' posts worktree event
+    await ensureWorkspace(t.ctx, g.id, {
+      id: w.aliceBot.id,
+      name: '小王的 Claude',
+      machineId: w.a.machine.id,
+    })
+    const ensureReq = await d.next<WorkspaceEnsureMsg>('workspace.ensure')
+    d.send({
+      t: 'workspace.state',
+      groupId: g.id,
+      botId: w.aliceBot.id,
+      requestId: ensureReq.requestId,
+      state: 'ready',
+      path: '/h/workspaces/g/b/app',
+      git: {
+        branch: 'gg/demo-claude',
+        ahead: 0,
+        behind: 0,
+        dirty: false,
+        workspace: 'managed',
+        backing: 'worktree',
+        repos: [],
+      },
+      error: null,
+      reason: null,
+      remotes: [],
+    })
+
+    await new Promise((r) => setTimeout(r, 80))
+    const rows = await t.db.select({ body: messages.body }).from(messages).where(eq(messages.groupId, g.id))
+    expect(rows.some((r) => r.body === '小王的 Claude · 已创建托管工作树')).toBe(true)
+
+    // Daemon without 'worktree' feature -> willUseWorktree: false
+    await d.close()
+    const dOld = await daemon(w.a.token, w.a.machine.id, ['gitOps'])
+    const candOldPromise = w.asAlice.get<RepoCandidatesDto>(
+      `/api/groups/${g.id}/bots/${w.aliceBot.id}/repo-candidates`,
+    )
+    const findReq2 = await dOld.next('repo.find')
+    dOld.send({
+      t: 'repo.found',
+      requestId: findReq2.requestId,
+      managedPath: '/h/workspaces/g/b/app',
+      paths: [],
+    })
+    const candOldRes = await candOldPromise
+    expect(candOldRes.status).toBe(200)
+    expect(candOldRes.body.willUseWorktree).toBe(false)
+
+    await dOld.close()
   })
 })

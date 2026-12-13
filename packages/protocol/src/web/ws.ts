@@ -59,7 +59,12 @@ export const GroupBotStateDto = z.object({
 export type GroupBotStateDto = z.infer<typeof GroupBotStateDto>
 
 /** GET /api/groups/:id/bots/:botId/repo-candidates: the owner's local clones of the group repo (repo.found). */
-export const RepoCandidatesDto = z.object({ managedPath: z.string(), paths: z.array(z.string()) })
+export const RepoCandidatesDto = z.object({
+  managedPath: z.string(),
+  paths: z.array(z.string()),
+  /** True when a managed workspace for this (group, bot) will create a linked worktree from a shared bare cache. */
+  willUseWorktree: z.boolean().optional(),
+})
 export type RepoCandidatesDto = z.infer<typeof RepoCandidatesDto>
 
 export const MachineAgentLoginMethodsEvent = AgentLoginMethods.extend({

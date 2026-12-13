@@ -29,6 +29,7 @@ import { workspaceDiffRoutes } from './diff.js'
 import { listDirs, setRepoPath } from './dirs.js'
 import { workspaceFileRoutes } from './files.js'
 import {
+  canUseWorktree,
   currentRepo,
   ensureWorkspace,
   migrateWorkspaceToWorktree,
@@ -291,10 +292,12 @@ export function workspaceRoutes(ctx: Ctx) {
           repo,
           names: { group: group.name, bot: bot.name },
         } as const
-        const res =
-          (await ctx.hub.request(machineId, ask, 'repo.found', FIND_TIMEOUT_MS)) ??
-          fail('conflict', '{name} 未响应，请稍后重试', { name: bot.name })
-        return { managedPath: res.managedPath, paths: res.paths }
+        const [res, willUseWorktree] = await Promise.all([
+          ctx.hub.request(machineId, ask, 'repo.found', FIND_TIMEOUT_MS),
+          canUseWorktree(ctx, group.id, bot.id, { machineId }),
+        ])
+        if (!res) return fail('conflict', '{name} 未响应，请稍后重试', { name: bot.name })
+        return { managedPath: res.managedPath, paths: res.paths, willUseWorktree }
       },
     )
 

@@ -213,7 +213,11 @@ describe('confirming the workspace of a bot joining a repo group', () => {
       names: { group: '仓库协作', bot: '小王的 Claude' },
     })
     d.send({ t: 'repo.found', requestId: req.requestId, managedPath: '/h/workspaces/x', paths: ['/src/pay'] })
-    expect((await pending).body).toEqual({ managedPath: '/h/workspaces/x', paths: ['/src/pay'] })
+    expect((await pending).body).toEqual({
+      managedPath: '/h/workspaces/x',
+      paths: ['/src/pay'],
+      willUseWorktree: false,
+    })
     await w.asAlice.post(`/api/groups/${g.id}/members`, { userIds: [w.bob.id] })
     expect((await w.asBob.get(url)).status).toBe(403)
   })

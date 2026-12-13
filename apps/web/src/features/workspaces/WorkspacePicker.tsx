@@ -95,6 +95,7 @@ export function WorkspacePicker({
     .filter((item) => item.managed)
     .map(({ path, bots: names }) => ({ path, bots: names }))
   const hasExisting = shared.length > 0 || local.length > 0
+  const isWorktree = found?.willUseWorktree === true
   const [foreign, setForeign] = useState<{ path: string; remote: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const bind = async (path: string | null, force?: boolean) => {
@@ -193,10 +194,17 @@ export function WorkspacePicker({
                 disabled={busy}
                 onClick={() => void bind(null)}
               >
-                <Icon name="git-branch" size={16} className="dirpick__choice-icon" />
+                <Icon
+                  name={isWorktree ? 'git-fork' : 'git-branch'}
+                  size={16}
+                  className="dirpick__choice-icon"
+                />
                 <span className="dirpick__choice-text">
                   <span className="dirpick__choice-title">
-                    {t('自动克隆群仓库')}
+                    {isWorktree ? t('托管工作树') : t('自动克隆群仓库')}
+                    {isWorktree ? (
+                      <span className="dirpick__badge dirpick__badge--blue">{t('共享缓存')}</span>
+                    ) : null}
                     {hasExisting ? (
                       <span className="dirpick__badge dirpick__badge--muted">{t('独立目录')}</span>
                     ) : (
@@ -204,9 +212,13 @@ export function WorkspacePicker({
                     )}
                   </span>
                   <span className="dirpick__choice-desc">
-                    {found
-                      ? t('克隆 {url} 到 {path}', { url: group.repo.url, path: found.managedPath })
-                      : t('在电脑上自动克隆到独立目录，互不干扰')}
+                    {isWorktree
+                      ? found
+                        ? t('共享缓存创建工作树到 {path}', { path: found.managedPath })
+                        : t('在电脑上从共享缓存创建独立工作树，互不干扰')
+                      : found
+                        ? t('克隆 {url} 到 {path}', { url: group.repo.url, path: found.managedPath })
+                        : t('在电脑上自动克隆到独立目录，互不干扰')}
                   </span>
                 </span>
               </button>

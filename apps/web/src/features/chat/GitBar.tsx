@@ -6,12 +6,14 @@ import { t } from '../../i18n'
 import { copyWithToast } from '../../lib/clipboard'
 import { toastError } from '../../lib/errors'
 import { realtime } from '../../lib/realtime'
-import { Icon, type IconName, Popover, Presence, Tag } from '../../ui'
+import { Icon, type IconName, Popover, Presence, Tag, toast } from '../../ui'
 import { PRESENCE } from '../bots/model'
 import { refreshGitQuietly } from '../git/api'
 import { ongoingLabel } from '../git/commands'
 import { BranchLabel } from '../git/GitControls'
 import { PendingBadge } from '../git/GitOperations'
+import { groupsApi } from '../groups/api'
+import { botOnline } from '../repos/BotWorkspaceDialog'
 import { openTab } from '../workbench/open'
 import { WorkspacePicker } from '../workspaces/WorkspacePicker'
 import { ContextMeter } from './ContextMeter'
@@ -118,6 +120,8 @@ function BotWorkspaceMenu({
   defaultManaged,
   onDiff,
   onFiles,
+  onMigrate,
+  migrating,
   onChange,
   onNewSession,
 }: {
@@ -130,6 +134,8 @@ function BotWorkspaceMenu({
   defaultManaged: boolean
   onDiff?: () => void
   onFiles?: () => void
+  onMigrate?: () => void
+  migrating?: boolean
   onChange?: () => void
   onNewSession?: () => void
 }) {
@@ -195,6 +201,15 @@ function BotWorkspaceMenu({
               disabled={!onFiles}
               onClick={then(() => onFiles?.())}
             />
+            {onMigrate ? (
+              <BotMenuItem
+                icon="git-fork"
+                label={migrating ? t('正在转为工作树…') : t('转为工作树')}
+                note={t('接入共享缓存')}
+                disabled={migrating}
+                onClick={then(onMigrate)}
+              />
+            ) : null}
             {onChange ? (
               <BotMenuItem
                 icon="folder-open"
@@ -248,7 +263,11 @@ function Where({
           <span className="git-loc__mono">
             {s.path ?? '—'}
             <span className="git-loc__kind">{WORKSPACE_LABEL[s.workspace]}</span>
-            {isWorktree ? <Tag tone="blue">{t('工作树')}</Tag> : null}
+            {isWorktree ? (
+              <Tag tone="blue">{t('工作树')}</Tag>
+            ) : s.workspace === 'managed' && s.git?.backing === 'clone' ? (
+              <Tag tone="gray">{t('独立克隆')}</Tag>
+            ) : null}
           </span>
           {s.path ? (
             <button
@@ -309,6 +328,8 @@ function Item({
   s,
   showGit,
   machine,
+  onMigrate,
+  migrating,
   onChange,
 }: {
   group: GroupDto
@@ -318,10 +339,13 @@ function Item({
   /** Partition groups with a repo, where the bar shows each bot's git status. */
   showGit: boolean
   machine: string | null
+  onMigrate?: () => void
+  migrating?: boolean
   onChange?: () => void
 }) {
   const groupId = group.id
   const git = s.git
+  const isWorktree = git?.backing === 'worktree'
   const defaultManaged = !group.repo && s.workspace === 'managed'
   const hint =
     s.state === 'confirm' ? (
@@ -365,10 +389,12 @@ function Item({
                 <button
                   type="button"
                   className="git-bar__branch git-bar__branch-btn"
+                  data-worktree={isWorktree ? 'true' : undefined}
                   aria-label={t('打开 {name} 的 Git', { name })}
-                  title={t('Git 面板')}
+                  title={isWorktree ? t('工作树 · Git 面板') : t('Git 面板')}
                   onClick={() => openTab({ kind: 'git', botId: s.botId })}
                 >
+                  {isWorktree ? <Icon name="git-fork" size={11} className="git-bar__wt-icon" /> : null}
                   <BranchLabel git={git} />
                 </button>
               ) : (
@@ -412,6 +438,8 @@ function Item({
           defaultManaged={defaultManaged}
           onDiff={hint ? undefined : diff}
           onFiles={files}
+          onMigrate={onMigrate}
+          migrating={migrating}
           onChange={onChange}
           onNewSession={() => startNewSession(groupId, name).catch(toastError)}
         />
@@ -446,6 +474,7 @@ export function GitBar({ group }: { group: GroupDto }) {
   const gitOps = useWorkspace((s) => s.gitOps[group.id])
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
   const [picking, setPicking] = useState<(BotDto & { machineId: string }) | null>(null)
+  const [migratingId, setMigratingId] = useState<string | null>(null)
   const showOthers = expandedGroupId === group.id
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload when the group's bots change
@@ -513,17 +542,39 @@ export function GitBar({ group }: { group: GroupDto }) {
   const visible = [...owned, ...(anchor ? [anchor] : []), ...issues]
   const others = group.botIds.filter((id) => !visible.includes(id))
 
+  const migrate = (bot: BotDto) => {
+    if (migratingId) return
+    setMigratingId(bot.id)
+    void groupsApi
+      .migrateBotWorktree(group.id, bot.id)
+      .then(() => toast({ type: 'success', message: t('已将 {name} 转为工作树', { name: bot.name }) }))
+      .catch(toastError)
+      .finally(() => setMigratingId((cur) => (cur === bot.id ? null : cur)))
+  }
+
   const item = (id: string) => {
     const bot = bots.find((b) => b.id === id)
+    const s = stateOf(id)
+    const canMigrate =
+      !!bot &&
+      bot.ownerId === me &&
+      !!bot.machineId &&
+      botOnline(bot) &&
+      !!group.repo &&
+      s.workspace === 'managed' &&
+      s.state === 'ready' &&
+      s.git?.backing === 'clone'
     return (
       <Item
         key={id}
         group={group}
         bot={bot}
-        showGit={showGit && (!!group.repo || !!stateOf(id).git)}
+        showGit={showGit && (!!group.repo || !!s.git)}
         machine={bot?.machineName ?? null}
         name={bot?.name ?? 'bot'}
-        s={stateOf(id)}
+        s={s}
+        onMigrate={canMigrate ? () => migrate(bot) : undefined}
+        migrating={migratingId === id}
         onChange={
           // Only the owner picks directories on their own machine; a force-sync group stays on managed clones.
           bot && bot.ownerId === me && bot.machineId && showGit

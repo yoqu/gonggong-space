@@ -236,6 +236,7 @@ export const protocolEn = {
   '{bot} · 使用默认工作区 {path}（主人可改绑）':
     '{bot} · using the default workspace {path} (the owner can rebind it)',
   '{bot} · 已克隆到托管工作区': '{bot} · cloned into the managed workspace',
+  '{bot} · 已创建托管工作树': '{bot} · created a managed worktree',
   '{bot} · 客户端已克隆到托管工作区': '{bot} · client cloned into the managed workspace',
   '{bot} · daemon 已 clone 到托管工作区': '{bot} · client cloned into the managed workspace',
   '{bot} 工作区创建失败：{error}': '{bot} failed to create the workspace: {error}',
