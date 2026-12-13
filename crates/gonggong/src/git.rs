@@ -30,11 +30,6 @@ pub fn not_git() -> &'static str {
     t!("工作区不是 Git 仓库")
 }
 
-/// Only a workspace root counts: a managed `_empty` dir nested in some other checkout is not a repo.
-pub fn is_repo(dir: &Path) -> bool {
-    dir.join(".git").exists()
-}
-
 /// Git escapes non-ASCII paths as octal (`\345\233...`) by default; keep them readable in patches and listings.
 const UNQUOTED: [&str; 2] = ["-c", "core.quotePath=false"];
 /// Never prompt; and no optional locks: a read like `git status` would otherwise refresh the index under
@@ -320,13 +315,18 @@ async fn status_in(
             if label.is_empty() && r.kind == RepoKind::Root {
                 continue;
             }
-            let p = probe(&root.join(&r.path), scans, None).await?;
+            let repo_dir = root.join(&r.path);
+            let Ok(p) = probe(&repo_dir, scans, None).await.inspect_err(|e| {
+                tracing::warn!(dir = %repo_dir.display(), "skipping unreadable sub-repo during git status: {e}");
+            }) else {
+                continue;
+            };
             let (branch, ahead, behind, dirty) = (p.branch, p.ahead, p.behind, p.dirty > 0);
             let (path, kind) = (under(&label, &r.path), extra_kind(&label, r.kind));
             repos.push(RepoStatus { path, kind, branch, ahead, behind, dirty });
         }
     }
-    if !any {
+    if !any || (!is_repo(dir) && repos.is_empty()) {
         return Err(not_git().into());
     }
     let checked_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
@@ -354,7 +354,11 @@ async fn status_in(
         tokio::join!(probe(dir, scans, base_branch), root_state(dir, scans, home));
     let (p, ongoing) = (p?, ongoing?.map(|o| o.kind));
     let (branch, ahead, behind, dirty_count) = (p.branch, p.ahead, p.behind, Some(p.dirty));
-    let (additions, deletions) = line_counts(dir, p.dirty > 0, head.as_deref(), scans).await?;
+    let (additions, deletions) = line_counts(dir, p.dirty > 0, head.as_deref(), scans)
+        .await
+        .inspect_err(|e| tracing::warn!(dir = %dir.display(), "git line counts failed: {e}"))
+        .ok()
+        .unzip();
     let (dirty, conflicts, stashes) = (p.dirty > 0, Some(conflicts?), Some(stashes?));
     let backing = Some(if is_linked_worktree(dir) { "worktree" } else { "clone" }.to_string());
     Ok(GitStatus {
@@ -363,8 +367,8 @@ async fn status_in(
         behind,
         dirty,
         dirty_count,
-        additions: Some(additions),
-        deletions: Some(deletions),
+        additions,
+        deletions,
         checked_at,
         workspace,
         repos,
@@ -541,6 +545,29 @@ pub async fn discover(dir: &Path) -> Vec<Repo> {
         let nested = tokio::task::spawn_blocking(move || {
             let mut found = vec![];
             scan(&root, "", 1, &mut found);
+            if is_bare_repo(&root)
+                && let Ok(real_root) = root.canonicalize()
+            {
+                for wt in linked_worktree_dirs(&root) {
+                    if let Ok(real_wt) = wt.canonicalize()
+                        && let Ok(rel) = real_wt.strip_prefix(&real_root)
+                    {
+                        let parts: Option<Vec<&str>> = rel
+                            .components()
+                            .map(|c| match c {
+                                std::path::Component::Normal(s) => s.to_str(),
+                                _ => None,
+                            })
+                            .collect();
+                        if let Some(parts) = parts.filter(|p| !p.is_empty()) {
+                            let path = parts.join("/");
+                            if !found.contains(&path) {
+                                found.push(path);
+                            }
+                        }
+                    }
+                }
+            }
             found
         })
         .await
@@ -590,7 +617,7 @@ pub(crate) async fn porcelain(dir: &Path) -> Result<BTreeMap<String, String>, St
         if xy.contains(['R', 'C']) {
             tokens.next();
         }
-        if !path.starts_with(PRIVATE_DIR) {
+        if !path.starts_with(PRIVATE_DIR) && !(xy == "??" && is_own_worktree(dir, path)) {
             entries.insert(path.to_string(), xy);
         }
     }

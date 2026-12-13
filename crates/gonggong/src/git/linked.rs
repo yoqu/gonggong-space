@@ -65,6 +65,100 @@ pub fn is_linked_worktree(dir: &Path) -> bool {
     }
 }
 
+/// A bare repository's gitdir has no `commondir` (unlike linked worktrees of a bare repo) and sets `core.bare = true`.
+fn is_bare_git_dir(gd: &Path) -> bool {
+    if gd.join("commondir").is_file() {
+        return false;
+    }
+    let Ok(config) = std::fs::read_to_string(gd.join("config")) else { return false };
+    let mut in_core = false;
+    let mut bare = false;
+    for line in config.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_core = line.eq_ignore_ascii_case("[core]");
+        } else if in_core
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim().eq_ignore_ascii_case("bare")
+        {
+            let val = v.split(['#', ';']).next().unwrap_or(v).trim();
+            bare = val.eq_ignore_ascii_case("true");
+        }
+    }
+    bare
+}
+
+/// Resolves a bare repository's gitdir: either `dir/.git` pointing to a bare gitdir (e.g. `.bare`), or `dir` itself
+/// when it is a direct bare clone (`HEAD` + `config` with `core.bare = true` + `objects`/`refs`).
+pub(crate) fn bare_git_dir(dir: &Path) -> Option<PathBuf> {
+    if let Some(gd) = resolve_git_dir(dir).filter(|gd| gd.is_dir()) {
+        return is_bare_git_dir(&gd).then_some(gd);
+    }
+    let direct = dir.join("HEAD").is_file()
+        && dir.join("config").is_file()
+        && (dir.join("objects").is_dir() || dir.join("refs").is_dir())
+        && is_bare_git_dir(dir);
+    direct.then(|| dir.to_path_buf())
+}
+
+/// Whether `dir` is a bare repository (either `.git` -> `.bare` container or a direct bare clone).
+pub fn is_bare_repo(dir: &Path) -> bool {
+    bare_git_dir(dir).is_some()
+}
+
+/// Resolves a worktree's git metadata directory, excluding broken `.git` pointers and bare repository containers.
+pub fn worktree_git_dir(dir: &Path) -> Option<PathBuf> {
+    resolve_git_dir(dir).filter(|gd| gd.is_dir() && !is_bare_git_dir(gd))
+}
+
+/// Only a work-tree root counts: a managed `_empty` dir nested in another checkout, a broken `.git` pointer, or a bare
+/// repository container is not a work tree.
+pub fn is_repo(dir: &Path) -> bool {
+    worktree_git_dir(dir).is_some()
+}
+
+/// Existing linked worktree directories registered under `dir`'s git common dir (or bare git dir).
+pub(crate) fn linked_worktree_dirs(dir: &Path) -> Vec<PathBuf> {
+    let Some(common) = resolve_common_dir(dir).or_else(|| bare_git_dir(dir)) else { return vec![] };
+    let Ok(entries) = std::fs::read_dir(common.join("worktrees")) else { return vec![] };
+    let mut dirs = vec![];
+    for entry in entries.flatten() {
+        let admin = entry.path();
+        let Ok(text) = std::fs::read_to_string(admin.join("gitdir")) else { continue };
+        let raw = text.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let dot_git = Path::new(raw);
+        let dot_git = if dot_git.is_absolute() { dot_git.to_path_buf() } else { admin.join(dot_git) };
+        if let Some(wt) = dot_git.parent()
+            && wt.is_dir()
+            && is_repo(wt)
+        {
+            dirs.push(wt.to_path_buf());
+        }
+    }
+    dirs
+}
+
+/// Whether `rel` inside `dir` is a linked worktree sharing `dir`'s git common dir (never an untracked file to commit).
+pub(crate) fn is_own_worktree(dir: &Path, rel: &str) -> bool {
+    let rel = rel.trim_end_matches('/');
+    if rel.is_empty() {
+        return false;
+    }
+    let candidate = dir.join(rel);
+    if !candidate.join(".git").is_file() {
+        return false;
+    }
+    let (Some(mine), Some(theirs)) = (resolve_common_dir(dir), resolve_common_dir(&candidate)) else {
+        return false;
+    };
+    matches!((mine.canonicalize(), theirs.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Parses `(major, minor)` from `git --version` output (e.g. `git version 2.54.0 (Apple Git-157)`).
 pub fn parse_git_version(s: &str) -> Option<(u32, u32)> {
     for token in s.split_whitespace() {

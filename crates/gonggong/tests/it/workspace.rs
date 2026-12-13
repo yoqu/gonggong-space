@@ -506,6 +506,49 @@ async fn cd_validates_directory_repo_and_remote() {
 }
 
 #[tokio::test]
+async fn cd_and_browse_support_linked_worktrees_and_bare_worktree_containers() {
+    let remote = Remote::new();
+    let mut r = rig();
+    let main = remote.clone_to("main-repo");
+    let wt = remote.root.path().join("feat-wt");
+    git(&main, &["worktree", "add", "-q", "-b", "feat/wt", &wt.to_string_lossy()]);
+
+    r.cd("wt", Some(remote.spec("rp")), Some(&wt));
+    let (s, _) = r.settled("wt").await;
+    assert_eq!(s.state, WorkspaceStateKind::Ready, "{:?}", s.error);
+    assert_eq!(s.git.as_ref().and_then(|g| g.branch.as_deref()), Some("feat/wt"));
+
+    // Bare container with `.git` pointer -> `.bare`.
+    let container = remote.root.path().join("bare-container");
+    std::fs::create_dir_all(&container).unwrap();
+    git(&container, &["clone", "-q", "--bare", &remote.bare().to_string_lossy(), ".bare"]);
+    std::fs::write(container.join(".git"), "gitdir: ./.bare\n").unwrap();
+    git(&container, &["worktree", "add", "-q", "main", "main"]);
+    git(&container, &["worktree", "add", "-q", "-b", "feat/b", "feat"]);
+
+    let browsed = gonggong::workspace::browse("b1".into(), Some(container.to_string_lossy().into()), false).await;
+    assert_eq!(browsed.git.as_ref().map(|g| g.root.as_str()), Some(&*container.to_string_lossy()));
+    assert!(browsed.entries.iter().any(|e| e.name == "main" && e.git));
+    assert!(browsed.entries.iter().any(|e| e.name == "feat" && e.git));
+
+    r.cd("bare", Some(remote.spec("rp")), Some(&container));
+    let (s, _) = r.settled("bare").await;
+    assert_eq!(s.state, WorkspaceStateKind::Ready, "{:?}", s.error);
+    let repos: Vec<_> = s.git.expect("git status").repos.into_iter().map(|repo| repo.path).collect();
+    assert_eq!(repos, vec!["feat", "main"]);
+
+    // Direct bare repository containing linked worktrees.
+    let direct = remote.root.path().join("direct.git");
+    git(remote.root.path(), &["clone", "-q", "--bare", &remote.bare().to_string_lossy(), "direct.git"]);
+    git(&direct, &["worktree", "add", "-q", "wt-main", "main"]);
+    r.cd("direct", Some(remote.spec("rp")), Some(&direct));
+    let (s, _) = r.settled("direct").await;
+    assert_eq!(s.state, WorkspaceStateKind::Ready, "{:?}", s.error);
+    let repos: Vec<_> = s.git.expect("git status").repos.into_iter().map(|repo| repo.path).collect();
+    assert_eq!(repos, vec!["wt-main"]);
+}
+
+#[tokio::test]
 async fn forced_cd_skips_only_the_group_repo_check() {
     let remote = Remote::new();
     let foreign = Remote::new();

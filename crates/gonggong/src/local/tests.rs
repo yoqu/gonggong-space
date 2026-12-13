@@ -346,6 +346,17 @@ fn pushing_to_a_protected_base_branch_always_asks() {
     let open = bot(Approval::All, &[]);
     assert_eq!(open.decide(Tier::Workspace, Some("git push origin main"), "t", main.path(), &[]), Local);
     assert_eq!(rules.decide(Tier::Full, Some("git push origin main"), "t", main.path(), &[]), Full);
+
+    // A bare-repository worktree container has a bare HEAD, but no branch checked out at its root.
+    let root = tempfile::tempdir().unwrap();
+    let bare = root.path().join("bare");
+    std::fs::create_dir_all(bare.join(".bare")).unwrap();
+    std::fs::write(bare.join(".bare/config"), "[core]\n\tbare = true\n").unwrap();
+    std::fs::write(bare.join(".bare/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(bare.join(".git"), "gitdir: ./.bare\n").unwrap();
+    assert_eq!(super::current_branch(&bare), None);
+    assert_eq!(rules.decide(Tier::Workspace, Some("git push"), "t", &bare, &[]), Ask);
+    assert_eq!(rules.decide(Tier::Workspace, Some("git push origin HEAD"), "t", &bare, &[]), Ask);
 }
 
 #[test]

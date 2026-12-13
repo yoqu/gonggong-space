@@ -71,7 +71,9 @@ export function RefList({
             className="git-refs__item"
             data-ref={b.name}
             aria-current={marked(b) || undefined}
-            title={b.subject ? `${b.name}\n${b.subject}` : b.name}
+            title={[b.name, b.checkedOutElsewhere && t('其他工作区占用'), b.subject]
+              .filter(Boolean)
+              .join('\n')}
             onClick={() => onPick(b, b.name)}
           >
             <span className="git-refs__check">

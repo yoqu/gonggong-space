@@ -529,4 +529,42 @@ describe('branch popup of a multi-repo workspace', () => {
     expect(pop.getByRole('button', { name: /^app/ }).hasAttribute('data-current')).toBe(true)
     expect(await pop.findByTitle('feat/a')).toBeTruthy()
   })
+
+  it('disables update, delete, and checkout-rebase for branches occupied in another worktree while keeping checkout open for the recovery dialog', async () => {
+    mockApi(
+      routes({
+        [`GET ${BASE}/refs`]: {
+          ...REFS,
+          branches: [
+            ...REFS.branches,
+            branch('feat/wt', {
+              checkedOutElsewhere: true,
+              upstream: 'origin/feat/wt',
+              subject: 'worktree branch',
+            }),
+            branch('origin/feat/wt', { kind: 'remote', subject: 'worktree remote' }),
+          ],
+        },
+      }),
+    )
+    render(<Page />)
+    const pop = await popup()
+    const search = searchbox(pop)
+    fireEvent.change(search, { target: { value: 'feat/wt' } })
+    key(search, 'Enter')
+    const menu = within(await pop.findByRole('menu', { name: 'feat/wt' }))
+    const checkout = menu.getByRole('menuitem', { name: '检出' }) as HTMLButtonElement
+    const checkoutRebase = menu.getByRole('menuitem', {
+      name: '检出并变基到 feat/refund-v2',
+    }) as HTMLButtonElement
+    const update = menu.getByRole('menuitem', { name: '更新' }) as HTMLButtonElement
+    const del = menu.getByRole('menuitem', { name: '删除…' }) as HTMLButtonElement
+    const history = menu.getByRole('menuitem', { name: '显示提交历史' }) as HTMLButtonElement
+    // Checkout stays enabled so BranchInUseDialog can offer "new branch from here" / detached view.
+    expect(checkout.disabled).toBe(false)
+    expect(checkoutRebase.disabled).toBe(true)
+    expect(update.disabled).toBe(true)
+    expect(del.disabled).toBe(true)
+    expect(history.disabled).toBe(false)
+  })
 })

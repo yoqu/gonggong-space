@@ -4,9 +4,9 @@ use super::super::shell::Shell;
 use super::super::{Path, PathBuf, Trust, within_root};
 use super::Place;
 
-/// The branch checked out in `cwd`, from its git dir's `HEAD` (clones and linked worktrees).
+/// The branch checked out in `cwd`, from its worktree git dir's `HEAD` (excludes bare repository containers).
 pub(crate) fn current_branch(cwd: &Path) -> Option<String> {
-    let head = std::fs::read_to_string(crate::git::resolve_git_dir(cwd)?.join("HEAD")).ok()?;
+    let head = std::fs::read_to_string(crate::git::worktree_git_dir(cwd)?.join("HEAD")).ok()?;
     head.trim().strip_prefix("ref: refs/heads/").map(String::from)
 }
 

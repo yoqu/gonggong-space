@@ -116,8 +116,9 @@ impl Writer<'_> {
         let before = stash_top(dir).await;
         let out = match paths {
             None => {
+                let spec = git::everything(dir).await;
                 args.push("--");
-                args.extend(git::everything(dir).await);
+                args.extend(spec.iter().map(String::as_str));
                 self.run(&args).await?
             }
             Some(paths) => {
@@ -225,7 +226,10 @@ impl Writer<'_> {
 
 pub(super) fn branch_in_use(stderr: &str) -> Option<Failed> {
     let lower = stderr.to_ascii_lowercase();
-    if !lower.contains("used by worktree") && !lower.contains("already checked out at") {
+    if !lower.contains("used by worktree")
+        && !lower.contains("already checked out at")
+        && !(lower.contains("refusing to fetch into branch") && lower.contains("checked out at"))
+    {
         return None;
     }
     let detail = stderr

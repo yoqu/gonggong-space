@@ -29,6 +29,103 @@ fn finds_local_clones_of_the_repo_by_origin() {
     assert_eq!(found, vec![h.join("Documents/work/pay"), h.join("code/pay-server")]);
 }
 
+#[test]
+fn finds_linked_and_bare_worktrees_of_the_repo_by_origin() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let main = h.join("code/pay-server");
+    clone_at(&main, "git@git.corp:pay/pay-server.git");
+
+    let wt_sib = h.join("code/pay-wt");
+    let wt_sib_admin = main.join(".git/worktrees/wt-sib");
+    std::fs::create_dir_all(&wt_sib).unwrap();
+    std::fs::create_dir_all(&wt_sib_admin).unwrap();
+    std::fs::write(wt_sib.join(".git"), format!("gitdir: {}\n", wt_sib_admin.display())).unwrap();
+    std::fs::write(wt_sib_admin.join("commondir"), "../..\n").unwrap();
+    std::fs::write(wt_sib_admin.join("gitdir"), format!("{}\n", wt_sib.join(".git").display())).unwrap();
+
+    let wt_in = main.join(".worktrees/feat");
+    let wt_in_admin = main.join(".git/worktrees/feat");
+    std::fs::create_dir_all(&wt_in).unwrap();
+    std::fs::create_dir_all(&wt_in_admin).unwrap();
+    std::fs::write(wt_in.join(".git"), format!("gitdir: {}\n", wt_in_admin.display())).unwrap();
+    std::fs::write(wt_in_admin.join("commondir"), "../..\n").unwrap();
+    std::fs::write(wt_in_admin.join("gitdir"), format!("{}\n", wt_in.join(".git").display())).unwrap();
+
+    let bare_proj = h.join("code/pay-bare");
+    let bare_git = bare_proj.join(".bare");
+    let bare_wt = bare_proj.join("main");
+    let bare_wt_admin = bare_git.join("worktrees/main");
+    std::fs::create_dir_all(&bare_wt).unwrap();
+    std::fs::create_dir_all(&bare_wt_admin).unwrap();
+    std::fs::write(
+        bare_git.join("config"),
+        "[core]\n\tbare = true\n[remote \"origin\"]\n\turl = https://git.corp/pay/pay-server.git\n",
+    )
+    .unwrap();
+    std::fs::write(bare_proj.join(".git"), "gitdir: ./.bare\n").unwrap();
+    std::fs::write(bare_wt.join(".git"), format!("gitdir: {}\n", bare_wt_admin.display())).unwrap();
+    std::fs::write(bare_wt_admin.join("commondir"), "../..\n").unwrap();
+    std::fs::write(bare_wt_admin.join("gitdir"), format!("{}\n", bare_wt.join(".git").display())).unwrap();
+
+    let direct_bare = h.join("code/pay-direct.git");
+    let direct_wt = direct_bare.join(".worktrees/dev");
+    let direct_admin = direct_bare.join("worktrees/dev");
+    std::fs::create_dir_all(direct_bare.join("objects")).unwrap();
+    std::fs::create_dir_all(&direct_wt).unwrap();
+    std::fs::create_dir_all(&direct_admin).unwrap();
+    std::fs::write(direct_bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(
+        direct_bare.join("config"),
+        "[core]\n\tbare = true\n[remote \"origin\"]\n\turl = https://git.corp/pay/pay-server.git\n",
+    )
+    .unwrap();
+    std::fs::write(direct_wt.join(".git"), format!("gitdir: {}\n", direct_admin.display())).unwrap();
+    std::fs::write(direct_admin.join("commondir"), "../..\n").unwrap();
+    std::fs::write(direct_admin.join("gitdir"), format!("{}\n", direct_wt.join(".git").display())).unwrap();
+
+    let skip = h.join("gonggong/workspaces");
+    let mut found = find_clones(h, &normalize_remote("git@git.corp:pay/pay-server.git"), &skip);
+    found.sort();
+    assert_eq!(found, vec![bare_wt, direct_wt, main, wt_in, wt_sib]);
+}
+
+#[tokio::test]
+async fn report_git_keeps_last_status_on_timeout_but_clears_for_non_git_dir() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ws = WorkspaceSpec {
+        repo: None,
+        cd_path: Some(dir.path().to_string_lossy().into_owned()),
+        extra_dirs: vec![],
+        extra_repos: vec![],
+        protect_base: false,
+        allow_worktree: None,
+    };
+    let (out, mut rx) = Outbox::channel();
+    let reads = GitReads::new(1, std::time::Duration::from_secs(5));
+    report_git(&out, "g1", "b1", &ws, dir.path(), &reads, home.path()).await;
+    match rx.try_recv().unwrap() {
+        DaemonToServer::WorkspaceState(s) => assert_eq!(s.git, None),
+        other => panic!("unexpected {other:?}"),
+    }
+
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+    let ws_repo = WorkspaceSpec {
+        repo: None,
+        cd_path: Some(repo.path().to_string_lossy().into_owned()),
+        extra_dirs: vec![],
+        extra_repos: vec![],
+        protect_base: false,
+        allow_worktree: None,
+    };
+    let (out, mut rx) = Outbox::channel();
+    let zero_timeout = GitReads::new(1, std::time::Duration::from_nanos(0));
+    report_git(&out, "g1", "b1", &ws_repo, repo.path(), &zero_timeout, home.path()).await;
+    assert!(rx.try_recv().is_err(), "transient timeout must not overwrite server gitStatus with None");
+}
+
 fn pair(group: &str, kind: WorkspaceKind, repo: Option<&str>) -> Pair {
     Pair {
         group_id: group.into(),

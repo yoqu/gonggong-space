@@ -46,13 +46,43 @@ impl Drop for Scratch {
     }
 }
 
-/// Pathspec of the whole work tree but the daemon's private dir.
-pub(crate) async fn everything(dir: &Path) -> &'static [&'static str] {
-    // Naming an ignored path in a pathspec is an error, so the exclusion is only spelled out when git doesn't ignore it.
-    match git(dir, &["check-ignore", "-q", ".gonggong"]).await {
-        Ok(_) => &["."],
-        Err(_) => &[".", ":(exclude).gonggong"],
+/// Relative paths (slash-separated) of own linked worktrees nested strictly inside `dir`.
+fn nested_worktree_rels(dir: &Path) -> Vec<String> {
+    let Ok(root) = dir.canonicalize() else { return vec![] };
+    let mut rels: Vec<String> = super::linked_worktree_dirs(dir)
+        .into_iter()
+        .filter_map(|wt| wt.canonicalize().ok())
+        .filter(|wt| *wt != root)
+        .filter_map(|wt| wt.strip_prefix(&root).ok().map(Path::to_path_buf))
+        .filter_map(|rel| {
+            let parts: Option<Vec<&str>> = rel
+                .components()
+                .map(|c| match c {
+                    std::path::Component::Normal(s) => s.to_str(),
+                    _ => None,
+                })
+                .collect();
+            parts.filter(|p| !p.is_empty()).map(|p| p.join("/"))
+        })
+        .collect();
+    rels.sort();
+    rels.dedup();
+    rels
+}
+
+/// Pathspec of the whole work tree excluding the daemon's private dir and any non-ignored nested worktrees.
+pub(crate) async fn everything(dir: &Path) -> Vec<String> {
+    let mut spec = vec![".".to_string()];
+    // Naming an ignored path in a pathspec is an error, so each exclusion is only spelled out when git doesn't ignore it.
+    if git(dir, &["check-ignore", "-q", ".gonggong"]).await.is_err() {
+        spec.push(":(exclude).gonggong".into());
     }
+    for rel in nested_worktree_rels(dir) {
+        if git(dir, &["check-ignore", "-q", "--", &rel]).await.is_err() {
+            spec.push(format!(":(exclude,literal){rel}"));
+        }
+    }
+    spec
 }
 
 /// Untracked non-ignored paths relative to `dir`, excluding the daemon's private dir.
@@ -77,22 +107,34 @@ pub(crate) async fn work_tree_with(dir: &Path, untracked: Vec<String>) -> Result
 }
 
 enum UntrackedPlan {
-    /// Every untracked file fits within the budget: one `git add -A` stages the whole tree.
+    /// Every untracked file fits within the budget and no nested worktree/embedded repo sits inside `dir`:
+    /// one `git add -A` stages the whole tree.
     All,
-    /// Over budget: `git add -u` stages tracked changes, then only the selected small untracked files are added.
+    /// Over budget, or an embedded repo / nested worktree is present: `git add -u` stages tracked changes, then only
+    /// the selected ordinary untracked files are added (never staging embedded repos or triggering `.gitignore` errors).
     Subset { keep: Vec<String>, skipped: usize },
 }
 
 fn select_untracked(dir: &Path, untracked: Vec<String>, budget: Budget) -> UntrackedPlan {
-    if untracked.is_empty() {
+    let nested_wt = !nested_worktree_rels(dir).is_empty();
+    if untracked.is_empty() && !nested_wt {
         return UntrackedPlan::All;
     }
-    let total_count = untracked.len();
+    let mut has_embedded = nested_wt;
     let mut oversized = false;
+    let mut total_count: usize = 0;
     let mut total_bytes: u64 = 0;
-    let mut candidates: Vec<(u64, String)> = Vec::with_capacity(total_count);
+    let mut candidates: Vec<(u64, String)> = Vec::with_capacity(untracked.len());
     for path in untracked {
-        let Ok(meta) = std::fs::symlink_metadata(dir.join(&path)) else { continue };
+        let full = dir.join(&path);
+        // Untracked embedded git repos / nested worktrees (especially orphan or broken ones) fail `git add -A`
+        // with exit 128 and are never ordinary workspace files to stage.
+        if full.join(".git").exists() {
+            has_embedded = true;
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&full) else { continue };
+        total_count += 1;
         let size = if meta.is_dir() { 0 } else { meta.len() };
         total_bytes = total_bytes.saturating_add(size);
         if size > budget.max_file {
@@ -101,7 +143,7 @@ fn select_untracked(dir: &Path, untracked: Vec<String>, budget: Budget) -> Untra
             candidates.push((size, path));
         }
     }
-    if !oversized && total_count <= budget.max_files && total_bytes <= budget.max_total {
+    if !has_embedded && !oversized && total_count <= budget.max_files && total_bytes <= budget.max_total {
         return UntrackedPlan::All;
     }
     candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -139,9 +181,10 @@ pub(super) async fn work_tree_budgeted(dir: &Path, untracked: Vec<String>, budge
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| t!("无法复制 git index：{e}", e = e))?;
+    let spec_refs: Vec<&str> = spec.iter().map(String::as_str).collect();
     match plan {
         UntrackedPlan::All => {
-            run_git(dir, &[&["add", "-A", "--"][..], spec].concat(), Some(&scratch.0)).await?;
+            run_git(dir, &[&["add", "-A", "--"][..], &spec_refs].concat(), Some(&scratch.0)).await?;
         }
         UntrackedPlan::Subset { keep, skipped } => {
             tracing::debug!(
@@ -150,7 +193,7 @@ pub(super) async fn work_tree_budgeted(dir: &Path, untracked: Vec<String>, budge
                 skipped,
                 "work_tree skipped oversized or excess untracked files"
             );
-            run_git(dir, &[&["add", "-u", "--"][..], spec].concat(), Some(&scratch.0)).await?;
+            run_git(dir, &[&["add", "-u", "--"][..], &spec_refs].concat(), Some(&scratch.0)).await?;
             if !keep.is_empty() {
                 let mut input = Vec::new();
                 for path in &keep {
@@ -265,5 +308,95 @@ mod tests {
         assert_eq!(body, "v2\n");
         let kept_untracked = listed.iter().filter(|f| f.starts_with('u')).count();
         assert_eq!(kept_untracked, 2, "{listed:?}");
+    }
+
+    #[tokio::test]
+    async fn skips_embedded_orphan_worktrees_without_failing_scratch_staging() {
+        let r = Remote::new();
+        let w = r.clone_to("w");
+        let wt = w.join("wt-orphan");
+        run(&w, &["worktree", "add", "-q", "--orphan", "-b", "orph", &wt.to_string_lossy()]);
+        fs::write(w.join("README.md"), "edited\n").unwrap();
+        fs::write(w.join("note.txt"), "hi\n").unwrap();
+
+        let untracked = ls_untracked(&w).await.unwrap();
+        let tree_all = work_tree_budgeted(&w, untracked.clone(), Budget::default()).await.unwrap();
+        let files_all = git(&w, &["ls-tree", "-r", "--name-only", &tree_all]).await.unwrap();
+        let listed: Vec<&str> = files_all.lines().collect();
+        assert!(listed.contains(&"README.md") && listed.contains(&"note.txt"), "{listed:?}");
+        assert!(!listed.contains(&"wt-orphan"), "{listed:?}");
+
+        let tight = Budget { max_file: 1024, max_total: 1024, max_files: 1 };
+        let tree_sub = work_tree_budgeted(&w, untracked, tight).await.unwrap();
+        let files_sub = git(&w, &["ls-tree", "-r", "--name-only", &tree_sub]).await.unwrap();
+        let listed_sub: Vec<&str> = files_sub.lines().collect();
+        assert!(listed_sub.contains(&"README.md") && listed_sub.contains(&"note.txt"), "{listed_sub:?}");
+        assert!(!listed_sub.contains(&"wt-orphan"), "{listed_sub:?}");
+    }
+
+    #[test]
+    fn broken_git_file_is_not_treated_as_a_repo() {
+        let r = Remote::new();
+        let broken = r.root.path().join("broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join(".git"), "gitdir: /nonexistent/worktree\n").unwrap();
+        assert!(!super::super::is_repo(&broken));
+        assert!(super::super::is_linked_worktree(&broken));
+    }
+
+    #[tokio::test]
+    async fn bare_repo_containers_discover_worktrees_instead_of_failing_status() {
+        use super::super::{is_bare_repo, is_repo, status};
+        use crate::protocol::WorkspaceKind;
+        let r = Remote::new();
+        // Layout 1: bare dir behind `.git` pointer file.
+        let proj = r.root.path().join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        run(&proj, &["clone", "-q", "--bare", &r.root.path().join("remote.git").to_string_lossy(), ".bare"]);
+        fs::write(proj.join(".git"), "gitdir: ./.bare\n").unwrap();
+        run(&proj, &["worktree", "add", "-q", "main", "main"]);
+        run(&proj, &["worktree", "add", "-q", "-b", "feat/x", ".worktrees/feat"]);
+        assert!(is_bare_repo(&proj));
+        assert!(!is_repo(&proj));
+        assert!(is_repo(&proj.join("main")));
+        assert!(is_repo(&proj.join(".worktrees/feat")));
+        fs::write(proj.join(".worktrees/feat/a.txt"), "hello\n").unwrap();
+        let s = status(&proj, &[], WorkspaceKind::Cd).await.unwrap();
+        assert_eq!(s.branch, None);
+        let found: Vec<_> = s.repos.iter().map(|r| (r.path.as_str(), r.branch.as_deref(), r.dirty)).collect();
+        assert_eq!(found, vec![(".worktrees/feat", Some("feat/x"), true), ("main", Some("main"), false)]);
+
+        // Layout 2: direct bare repo with worktrees inside.
+        let direct = r.root.path().join("direct.git");
+        run(r.root.path(), &["clone", "-q", "--bare", "remote.git", "direct.git"]);
+        run(&direct, &["worktree", "add", "-q", "wt-main", "main"]);
+        assert!(is_bare_repo(&direct));
+        assert!(!is_repo(&direct));
+        let s2 = status(&direct, &[], WorkspaceKind::Cd).await.unwrap();
+        let found2: Vec<_> = s2.repos.iter().map(|r| (r.path.as_str(), r.branch.as_deref())).collect();
+        assert_eq!(found2, vec![("wt-main", Some("main"))]);
+    }
+
+    #[tokio::test]
+    async fn nested_worktrees_including_orphan_do_not_break_status_or_mark_main_dirty() {
+        use super::super::status;
+        use crate::protocol::WorkspaceKind;
+        let r = Remote::new();
+        let w = r.clone_to("w");
+        let wt_hidden = w.join(".worktrees/feat");
+        run(&w, &["worktree", "add", "-q", "-b", "feat/in", &wt_hidden.to_string_lossy()]);
+        let wt_orphan = w.join("wt-orphan");
+        run(&w, &["worktree", "add", "-q", "--orphan", "-b", "orph", &wt_orphan.to_string_lossy()]);
+
+        let clean = status(&w, &[], WorkspaceKind::Cd).await.unwrap();
+        assert_eq!(clean.branch.as_deref(), Some("main"));
+        assert!(!clean.dirty, "own linked worktrees must not make the main repo look dirty");
+        assert_eq!(clean.dirty_count, Some(0));
+
+        fs::write(w.join("real.txt"), "hello\n").unwrap();
+        let dirty = status(&w, &[], WorkspaceKind::Cd).await.unwrap();
+        assert!(dirty.dirty);
+        assert_eq!(dirty.dirty_count, Some(1));
+        assert_eq!((dirty.additions, dirty.deletions), (Some(1), Some(0)));
     }
 }

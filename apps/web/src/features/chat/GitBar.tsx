@@ -473,7 +473,9 @@ export function GitBar({ group }: { group: GroupDto }) {
       for (const id of group.botIds) {
         const b = allBots.find((x) => x.id === id)
         if (b && ['offline', 'pending_bind', 'pending_confirm'].includes(b.presence)) continue
-        if (shown[id]?.git) refreshGitQuietly(group.id, id)
+        const s = shown[id]
+        if (s?.git || (s?.state === 'ready' && (group.repo || s.workspace === 'cd')))
+          refreshGitQuietly(group.id, id)
       }
     }
     window.addEventListener('focus', onFocus)

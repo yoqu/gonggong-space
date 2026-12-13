@@ -855,4 +855,44 @@ describe('bot state store', () => {
     expect(s.g1?.b1?.state).toBe('ready')
     expect(s.g1?.b2).toEqual(state('b2', { state: 'failed', error: 'x' }))
   })
+
+  it('refreshes ready repo and cd workspaces on focus even if git status was previously null', async () => {
+    const calls = mockApi({
+      'GET /groups/g1/bot-states': [
+        state('b1', { state: 'ready', workspace: 'managed', git: null }),
+        state('b2', { state: 'ready', workspace: 'cd', git: null }),
+      ],
+      'GET /groups/g1/git/operations': { operations: [] },
+      'POST /groups/g1/bots/b1/git/refresh': {},
+      'POST /groups/g1/bots/b2/git/refresh': {},
+    })
+    render(<GitBar group={group({ botIds: ['b1', 'b2'] })} />)
+    await screen.findByTestId('git-b1')
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/groups/g1/bots/b1/git/refresh')).toBe(true)
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/groups/g1/bots/b2/git/refresh')).toBe(true)
+    })
+
+    // A repo-less group still refreshes ready /cd workspaces (e.g. local git worktree) on focus, but not _empty managed.
+    calls.length = 0
+    const calls2 = mockApi({
+      'GET /groups/g2/bot-states': [
+        state('b1', { state: 'ready', workspace: 'managed', git: null }),
+        state('b2', { state: 'ready', workspace: 'cd', git: null }),
+      ],
+      'GET /groups/g2/git/operations': { operations: [] },
+      'POST /groups/g2/bots/b1/git/refresh': {},
+      'POST /groups/g2/bots/b2/git/refresh': {},
+    })
+    render(<GitBar group={group({ id: 'g2', repo: null, botIds: ['b1', 'b2'] })} />)
+    await waitFor(() => expect(useWorkspace.getState().botStates.g2?.b2?.workspace).toBe('cd'))
+    fireEvent(window, new Event('focus'))
+    await waitFor(() =>
+      expect(calls2.some((c) => c.method === 'POST' && c.path === '/groups/g2/bots/b2/git/refresh')).toBe(
+        true,
+      ),
+    )
+    expect(calls2.some((c) => c.method === 'POST' && c.path === '/groups/g2/bots/b1/git/refresh')).toBe(false)
+  })
 })

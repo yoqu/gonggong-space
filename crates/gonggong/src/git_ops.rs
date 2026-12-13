@@ -611,11 +611,15 @@ fn raw_numstat(raw: &str) -> (Vec<(char, Option<String>, String)>, Counts) {
     (entries, counts)
 }
 
-/// Untracked files (not ignored), relative to `dir`.
+/// Untracked files (not ignored), relative to `dir`, excluding linked worktrees of `dir` itself.
 pub(crate) async fn untracked(dir: &Path) -> Result<HashSet<String>, String> {
     let raw = git(dir, &["ls-files", "-z", "--others", "--exclude-standard"]).await?;
     // An embedded repo is listed as its directory.
-    Ok(raw.split('\0').filter(|p| !p.is_empty()).map(|p| p.trim_end_matches('/').to_string()).collect())
+    Ok(raw
+        .split('\0')
+        .filter(|p| !p.is_empty() && !git::is_own_worktree(dir, p))
+        .map(|p| p.trim_end_matches('/').to_string())
+        .collect())
 }
 
 /// HEAD's commit; None on an unborn branch.
@@ -891,9 +895,21 @@ impl Drop for Scratch {
 const FETCHES: usize = 4;
 
 /// `git fetch --prune` of every remote, in each repo of the workspace `dir` and of its additional directories `extras`
-/// (GitStatus.repos); the first failure, named by its repo unless that is the root, is the error.
+/// (GitStatus.repos), deduplicated by shared git common dir so sibling worktrees never race fetching the same repo;
+/// the first failure, named by its repo unless that is the root, is the error.
 pub async fn fetch(dir: &Path, extras: &[PathBuf]) -> Result<(), String> {
-    let fetches = futures_util::stream::iter(git::repos(dir, extras).await).map(|(name, repo)| async move {
+    let mut seen = HashSet::new();
+    let targets: Vec<_> = git::repos(dir, extras)
+        .await
+        .into_iter()
+        .filter(|(_, repo)| {
+            let key = git::resolve_common_dir(repo)
+                .and_then(|c| c.canonicalize().ok())
+                .unwrap_or_else(|| repo.canonicalize().unwrap_or_else(|_| repo.clone()));
+            seen.insert(key)
+        })
+        .collect();
+    let fetches = futures_util::stream::iter(targets).map(|(name, repo)| async move {
         let fetched = remote_git(&repo, &["fetch", "--prune", "--all"], Some(NETWORK_TIMEOUT)).await;
         fetched.map(drop).map_err(|f| if name.is_empty() { f.detail } else { format!("{name}: {}", f.detail) })
     });

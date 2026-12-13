@@ -33,7 +33,9 @@ const WIDE_PX = 720
 export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
   const groupId = useWorkbench((s) => s.groupId) ?? ''
   const patch = useWorkbench((s) => s.patch)
-  const git = useWorkspace((s) => s.botStates[groupId]?.[tab.botId]?.git ?? null)
+  const botState = useWorkspace((s) => s.botStates[groupId]?.[tab.botId] ?? null)
+  const git = botState?.git ?? null
+  const groupRepo = useWorkspace((s) => s.groups.find((g) => g.id === groupId)?.repo ?? null)
   const name = useWorkspace((s) => s.bots.find((b) => b.id === tab.botId)?.name) ?? 'Bot'
   const root = useRef<HTMLDivElement>(null)
   const wide = useWide(root, WIDE_PX)
@@ -58,7 +60,8 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh once each time the tab is shown
   useEffect(() => {
-    if (active && git) refreshGitQuietly(groupId, tab.botId)
+    if (active && (git || (botState?.state === 'ready' && (groupRepo || botState.workspace === 'cd'))))
+      refreshGitQuietly(groupId, tab.botId)
   }, [active, groupId, tab.botId])
 
   if (!git || !shownStatus)

@@ -10,7 +10,15 @@ export type PickedRef =
   | { kind: 'tag'; name: string; tag: GitTag }
 
 export type RefAction =
-  | { value: string; label: string; icon?: IconName; destructive?: boolean; run: () => void }
+  | {
+      value: string
+      label: string
+      icon?: IconName
+      destructive?: boolean
+      disabled?: boolean
+      title?: string
+      run: () => void
+    }
   | { separator: true }
 
 const SEP: RefAction = { separator: true }
@@ -34,12 +42,15 @@ export function refActions(
   const isCurrent = ref.kind === 'local' && ref.name === current
   const cur = current ?? 'HEAD'
   // A remote branch is checked out as the local branch tracking it.
-  const local =
+  const localBranch =
     ref.kind === 'local'
-      ? ref.name
+      ? ref.branch
       : ref.kind === 'remote'
-        ? branches.find((b) => b.kind === 'local' && b.upstream === ref.name)?.name
+        ? branches.find((b) => b.kind === 'local' && b.upstream === ref.name)
         : undefined
+  const local = localBranch?.name
+  const occupied = ref.kind === 'local' && !!ref.branch.checkedOutElsewhere
+  const localOccupied = !!localBranch?.checkedOutElsewhere
   const list: RefAction[] = []
   if (!isCurrent)
     list.push({
@@ -58,6 +69,8 @@ export function refActions(
     list.push({
       value: 'checkout-rebase',
       label: t('检出并变基到 {branch}', { branch: cur }),
+      disabled: localOccupied,
+      title: localOccupied ? t('其他工作区占用') : undefined,
       run: () => cmd.rebase(cur, local),
     })
   list.push(SEP)
@@ -102,6 +115,8 @@ export function refActions(
         value: 'update',
         label: isCurrent ? t('更新…') : t('更新'),
         icon: 'arrow-down',
+        disabled: !isCurrent && occupied,
+        title: !isCurrent && occupied ? t('其他工作区占用') : undefined,
         run: () => (isCurrent ? cmd.pull() : cmd.updateBranch(ref.name)),
       })
     list.push({ value: 'push', label: t('推送…'), icon: 'arrow-up', run: () => cmd.push(ref.name) })
@@ -113,6 +128,8 @@ export function refActions(
         label: t('删除…'),
         icon: 'trash',
         destructive: true,
+        disabled: occupied,
+        title: occupied ? t('其他工作区占用') : undefined,
         run: () => cmd.deleteBranch(ref.name),
       })
   } else if (ref.kind === 'remote') {
@@ -162,7 +179,16 @@ export function refActions(
 /** The actions as a ui Menu's items; select with `runAction`. */
 export const actionItems = (actions: RefAction[]): MenuItem[] =>
   actions.map((a) =>
-    'separator' in a ? a : { value: a.value, label: a.label, icon: a.icon, destructive: a.destructive },
+    'separator' in a
+      ? a
+      : {
+          value: a.value,
+          label: a.label,
+          icon: a.icon,
+          destructive: a.destructive,
+          disabled: a.disabled,
+          title: a.title,
+        },
   )
 
 export function runAction(actions: RefAction[], value: string) {

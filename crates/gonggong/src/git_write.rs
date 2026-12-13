@@ -331,14 +331,15 @@ impl Writer<'_> {
         let mut smart_oid: Option<String> = None;
         if stash {
             let spec = git::everything(dir).await;
+            let spec_refs: Vec<&str> = spec.iter().map(String::as_str).collect();
             if let Some(wt_id) = daemon_wt.as_deref() {
                 let _lock = self.acquire_repo_lock().await;
                 let token = unique_token();
                 let msg = format!("[gg:{wt_id}] {SMART_STASH} ({token})");
-                self.run(&[&["stash", "push", "-u", "-m", &msg, "--"][..], spec].concat()).await?;
+                self.run(&[&["stash", "push", "-u", "-m", &msg, "--"][..], &spec_refs].concat()).await?;
                 smart_oid = find_stash_oid_by_token(dir, &token).await?;
             } else {
-                self.run(&[&["stash", "push", "-u", "-m", SMART_STASH, "--"][..], spec].concat()).await?;
+                self.run(&[&["stash", "push", "-u", "-m", SMART_STASH, "--"][..], &spec_refs].concat()).await?;
             }
         }
         if let Err(e) = self.run(&switch).await {
@@ -456,6 +457,9 @@ impl Writer<'_> {
         let out = out.map_err(|f| f.detail)?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
+            if let Some(in_use) = branch_in_use(&stderr) {
+                return Err(in_use);
+            }
             // `! [rejected]  main -> feat  (non-fast-forward)`
             let rejected = stderr.lines().find(|l| l.contains("[rejected]")).map(|l| l.trim_start_matches([' ', '!']));
             return Err(rejected.map(|l| l.trim().to_string()).unwrap_or_else(|| repo::explain(&stderr)).into());
@@ -480,7 +484,8 @@ impl Writer<'_> {
         let out = match paths {
             None => {
                 let spec = git::everything(dir).await;
-                git(dir, &[&["add", "-A", "--"][..], spec].concat()).await?;
+                let spec_refs: Vec<&str> = spec.iter().map(String::as_str).collect();
+                git(dir, &[&["add", "-A", "--"][..], &spec_refs].concat()).await?;
                 if !amend && git(dir, &["diff", "--cached", "--quiet"]).await.is_ok() {
                     return Err(t!("没有可提交的改动").into());
                 }

@@ -97,9 +97,11 @@ pub fn workspace_dir(home: &Path, group: &str, bot: &str, spec: &WorkspaceSpec) 
     }
 }
 
+mod find;
 mod gate;
 mod listing;
 pub mod worktree;
+use find::find_clones;
 use gate::{Holder, dir_question};
 pub(crate) use gate::{WriteGate, parallel};
 pub use listing::{
@@ -502,9 +504,19 @@ impl Workspaces {
                     Ok(()) => {
                         // A non-git dir still reports the repos below it.
                         let base = req.repo.as_ref().map(|r| r.branch.as_str());
-                        let status =
-                            git::status_for(&dir, &[], WorkspaceKind::Cd, base, Some(&self.home)).await.ok();
-                        let remotes = if git::is_repo(&dir) { remotes(&dir).await } else { vec![] };
+                        let status = git::status_for(&dir, &[], WorkspaceKind::Cd, base, Some(&self.home))
+                            .await
+                            .inspect_err(|e| {
+                                if e != git::not_git() {
+                                    tracing::warn!(dir = %dir.display(), "git status during /cd failed: {e}");
+                                }
+                            })
+                            .ok();
+                        let remotes = if git::is_repo(&dir) || git::is_bare_repo(&dir) {
+                            remotes(&dir).await
+                        } else {
+                            vec![]
+                        };
                         Ok((dir, status, remotes))
                     }
                     Err(e) => Err(e.into()),
@@ -575,9 +587,14 @@ impl Workspaces {
         self.prepare_dir(group, bot, names, &dir, repo, allow_worktree, true, &on_clone, cancel).await?;
         let extras = self.extras(group, bot, names, extra_repos, allow_worktree, &mut || on_clone(), cancel).await?;
         let git = match repo {
-            Some(r) => {
-                git::status_for(&dir, &extras, WorkspaceKind::Managed, Some(&r.branch), Some(&self.home)).await.ok()
-            }
+            Some(r) => git::status_for(&dir, &extras, WorkspaceKind::Managed, Some(&r.branch), Some(&self.home))
+                .await
+                .inspect_err(|e| {
+                    if e != git::not_git() {
+                        tracing::warn!(dir = %dir.display(), "git status during workspace ensure failed: {e}");
+                    }
+                })
+                .ok(),
             None => None,
         };
         Ok((dir, git, vec![]))
@@ -772,6 +789,7 @@ async fn relocate(home: &Path, root: &Path, old: &Path, dir: &Path) -> std::io::
 }
 
 /// An unrequested workspace.state with the git status of `dir` as it is now, so the group sees a manual git action.
+/// Transient read failures or timeouts keep the server's last known `gitStatus` instead of wiping the Git panel away.
 pub(crate) async fn report_git(
     out: &Outbox,
     group: &str,
@@ -785,8 +803,13 @@ pub(crate) async fn report_git(
         if ws.cd_path.is_some() { (WorkspaceKind::Cd, remotes(dir).await) } else { (WorkspaceKind::Managed, vec![]) };
     let extras: Vec<PathBuf> = ws.extra_dirs.iter().map(PathBuf::from).filter(|d| d.is_dir()).collect();
     let base = ws.repo.as_ref().map(|r| r.branch.as_str());
-    let status = git.status_with_base(dir, &extras, kind, base, Some(home)).await.ok();
-    send_state(out, group, bot, None, Some(Ok((dir.to_path_buf(), status, remotes))));
+    match git.status_with_base(dir, &extras, kind, base, Some(home)).await {
+        Ok(status) => send_state(out, group, bot, None, Some(Ok((dir.to_path_buf(), Some(status), remotes)))),
+        Err(e) if e == git::not_git() => {
+            send_state(out, group, bot, None, Some(Ok((dir.to_path_buf(), None, remotes))));
+        }
+        Err(e) => tracing::warn!(dir = %dir.display(), "git status refresh failed, keeping last status: {e}"),
+    }
 }
 
 /// Emits an unrequested `ready` workspace.state alongside `WorkspaceRepairResult` so slow repairs exceeding the
@@ -967,7 +990,9 @@ async fn check_cd(dir: &Path, repo: Option<&RepoSpec>) -> Result<(), String> {
         return Err(why);
     }
     let Some(repo) = repo else { return Ok(()) };
-    if !git(dir, &["rev-parse", "--is-inside-work-tree"]).await.is_ok_and(|s| s.trim() == "true") {
+    let inside = git(dir, &["rev-parse", "--is-inside-work-tree"]).await.is_ok_and(|s| s.trim() == "true");
+    let bare_with_worktrees = !inside && git::is_bare_repo(dir) && !git::discover(dir).await.is_empty();
+    if !inside && !bare_with_worktrees {
         return Err(t!("不是 Git 仓库").into());
     }
     let urls = remotes(dir).await;
@@ -1010,66 +1035,6 @@ async fn remotes(dir: &Path) -> Vec<String> {
 }
 
 const DIR_LIST_MAX: usize = 500;
-
-/// Bounds of the repo.find walk: deep enough for `~/Documents/code/<repo>`, cheap enough to answer in a moment.
-const FIND_DEPTH: usize = 4;
-const FIND_MAX_DIRS: usize = 20_000;
-const FIND_SKIP: [&str; 9] =
-    ["node_modules", "target", "dist", "build", "vendor", "Library", "Applications", "Pictures", "Movies"];
-
-/// Work trees under `root` whose origin is `want` (a normalized remote); hidden dirs (the id-layout clones under
-/// `~/.gonggong` among them), the managed workspaces' `skip` and other work trees are not descended into.
-fn find_clones(root: &Path, want: &str, skip: &Path) -> Vec<PathBuf> {
-    let mut found = vec![];
-    let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0)]);
-    let mut seen = 0;
-    while let Some((dir, depth)) = queue.pop_front() {
-        seen += 1;
-        if seen > FIND_MAX_DIRS {
-            break;
-        }
-        if git::is_repo(&dir) {
-            if origin_of(&dir).is_some_and(|url| normalize_remote(&url) == want) {
-                found.push(dir);
-            }
-            continue;
-        }
-        if depth == FIND_DEPTH {
-            continue;
-        }
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for e in entries.flatten() {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') || FIND_SKIP.contains(&&*name) {
-                continue;
-            }
-            if e.file_type().is_ok_and(|t| t.is_dir()) && e.path() != skip {
-                queue.push_back((e.path(), depth + 1));
-            }
-        }
-    }
-    found
-}
-
-/// `remote.origin.url` read from `<common>/config` directly (handles both `.git` dirs and linked worktree `.git`
-/// files without spawning git for every repo during the walk).
-fn origin_of(dir: &Path) -> Option<String> {
-    let common = git::resolve_common_dir(dir)?;
-    let config = std::fs::read_to_string(common.join("config")).ok()?;
-    let mut in_origin = false;
-    for line in config.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_origin = line == r#"[remote "origin"]"#;
-        } else if in_origin
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim() == "url"
-        {
-            return Some(value.trim().to_string());
-        }
-    }
-    None
-}
 
 /// A bare drive like `D:` means the drive's current directory to Windows, not its root.
 fn drive_root(mut path: String) -> String {
@@ -1115,6 +1080,9 @@ pub async fn browse(request_id: String, path: Option<String>, hidden: bool) -> D
     if let Ok(root) = git(&dir, &["rev-parse", "--show-toplevel"]).await {
         let branch = git(&dir, &["symbolic-ref", "--short", "-q", "HEAD"]).await.ok().map(|b| b.trim().to_string());
         result.git = Some(DirGit { root: root.trim().into(), remotes: remotes(&dir).await, branch });
+    } else if git::is_bare_repo(&dir) {
+        result.git =
+            Some(DirGit { root: dir.to_string_lossy().into_owned(), remotes: remotes(&dir).await, branch: None });
     }
     result.unusable = unusable(&dir);
     result
