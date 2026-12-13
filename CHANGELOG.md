@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.38 — 2026-12-13
+
+- 修复引入 Git Worktree 后 Git 面板偶发消失或无法进入的问题：瞬态错误或超时不再清空已有 Git 状态，状态缺失时自动刷新恢复。 / Fix cases where the Git panel disappeared or became unreachable with Git worktrees: keep the last known Git status on transient errors or timeouts and auto-refresh to recover when missing.
+- 深度适配仓内嵌套 / orphan worktree 及 bare 仓库容器（含 `.git -> .bare` 与直 bare 仓库），确保状态读取、快照、全量提交与贮藏正常执行且不污染工作区状态。 / Support nested/orphan worktrees and bare worktree containers (both `.git -> .bare` and direct bare repos) across status, snapshots, commit, stash, `/cd`, and local repo discovery without polluting clean status.
+- 完善工作树分支占用体验：分支弹窗禁用对其他工作区占用分支的更新、删除与检出变基，识别 `fetch` 更新占用分支的报错，并对同仓多 worktree 的远程 fetch 去重。 / Disable update, delete, and checkout-and-rebase on branches occupied by another worktree, classify fetch-into-checked-out-branch errors as branch-in-use, and deduplicate fetches by shared common git dir.
+
 ## v0.4.37 — 2026-12-12
 
 - 群聊绑定仓库支持共享 bare 缓存与独立 Git Worktree，减少重复克隆并隔离多群、多 Bot 的分支现场。 / Group-bound repositories support shared bare caches and independent Git worktrees, reducing duplicate clones and isolating branches across groups and bots.
