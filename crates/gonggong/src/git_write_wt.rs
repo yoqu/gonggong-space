@@ -222,6 +222,164 @@ impl Writer<'_> {
             }
         }
     }
+
+    /// Creates a new linked worktree under daemon-managed storage (`<home>/worktrees/<cacheKey>/...` or
+    /// `<home>/local-wt/<repo>-<hash>/...`) and returns its path in `detail.worktree_path`.
+    pub(super) async fn worktree_add(
+        &self,
+        branch: Option<&str>,
+        from: Option<&str>,
+        new_branch: bool,
+        detach: bool,
+    ) -> Result<Done, Failed> {
+        let _lock = self.acquire_repo_lock().await;
+        let from = match from {
+            Some(f) if !f.is_empty() => Some(arg(f)?),
+            _ => None,
+        };
+        if !detach {
+            let b = need(branch, "branch")?;
+            if new_branch {
+                new_name(self.dir, b).await?;
+            } else {
+                arg(b)?;
+            }
+        }
+        let dest = worktree_dest(self.home, self.dir, branch, from)?;
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| t!("无法创建工作树目录：{e}", e = e))?;
+        }
+        let dest_str = dest.to_string_lossy().into_owned();
+        let mut args = vec!["worktree", "add"];
+        if detach {
+            args.push("--detach");
+            args.push(&dest_str);
+            if let Some(start) = from {
+                args.push(start);
+            }
+        } else if new_branch {
+            let b = need(branch, "branch")?;
+            args.extend(["-b", b, &dest_str]);
+            if let Some(start) = from {
+                args.push(start);
+            }
+        } else {
+            let b = need(branch, "branch")?;
+            args.extend([&dest_str, b]);
+        }
+        if let Err(err) = self.run(&args).await {
+            let _ = std::fs::remove_dir(&dest);
+            return Err(err);
+        }
+        Ok(Done {
+            output: t!("已创建工作树：{path}", path = dest_str),
+            detail: Some(GitActionDetail { worktree_path: Some(dest_str), ..GitActionDetail::default() }),
+        })
+    }
+
+    /// Removes a linked worktree belonging to this repo, refusing main/current/locked worktrees and dirty/unpushed
+    /// ones unless `force` is explicitly set.
+    pub(super) async fn worktree_remove(&self, target: &str, force: bool) -> Result<String, Failed> {
+        let _lock = self.acquire_repo_lock().await;
+        let entries = git::worktree_list(self.dir).await?;
+        let target_real = canon_or_lexical(Path::new(target));
+        let self_real = canon_or_lexical(self.dir);
+        let Some(entry) = entries.into_iter().find(|e| canon_or_lexical(&e.path) == target_real) else {
+            return Err(t!("找不到目标工作树：{path}", path = target).into());
+        };
+        if entry.bare || (!entry.prunable && entry.path.join(".git").is_dir()) {
+            return Err(t!("不能移除主工作树").into());
+        }
+        if target_real == self_real {
+            return Err(t!("不能移除当前工作树").into());
+        }
+        if entry.locked {
+            return Err(t!("该工作树已锁定，请先在本机解锁").into());
+        }
+        if !force && !entry.prunable && entry.path.is_dir() {
+            let (dirty, unpushed, _, _) = git_ops::worktree_counts(&entry.path).await;
+            if dirty.unwrap_or(0) > 0 || unpushed.unwrap_or(0) > 0 {
+                return Err(t!("工作树有未提交或未推送改动，确认后可强制移除").into());
+            }
+        }
+        let path_str = entry.path.to_string_lossy().into_owned();
+        if entry.prunable && !entry.path.exists() {
+            self.run(&["worktree", "prune"]).await?;
+        } else if force {
+            self.run(&["worktree", "remove", "--force", &path_str]).await?;
+        } else {
+            self.run(&["worktree", "remove", &path_str]).await?;
+        }
+        if let Some(h) = self.home {
+            let _ = worktree::forget_record_by_path(h, &entry.path);
+        }
+        Ok(t!("已移除工作树：{path}", path = path_str))
+    }
+
+    /// Prunes stale worktree administrative entries for this repository.
+    pub(super) async fn worktree_prune(&self) -> Result<String, Failed> {
+        let _lock = self.acquire_repo_lock().await;
+        self.run(&["worktree", "prune"]).await?;
+        Ok(t!("已清理失效工作树引用").into())
+    }
+}
+
+fn canon_or_lexical(p: &Path) -> std::path::PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
+fn slugify_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if (ch == '-' || ch == '_' || ch == '/' || ch == '.' || ch.is_whitespace())
+            && !out.is_empty()
+            && !prev_dash
+        {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 28 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() { "wt".into() } else { trimmed.to_string() }
+}
+
+fn short_hash(input: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(input.as_bytes());
+    d[..4].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn worktree_dest(
+    home: Option<&Path>,
+    dir: &Path,
+    branch: Option<&str>,
+    from: Option<&str>,
+) -> Result<std::path::PathBuf, Failed> {
+    let label = branch.or(from).unwrap_or("detached");
+    let suffix = short_hash(&unique_token());
+    let leaf = format!("{}-{suffix}", slugify_name(label));
+    if let Some(h) = home {
+        if let Some(key) = worktree::cache_key_for_dir(h, dir) {
+            return Ok(h.join("worktrees").join(key).join(leaf));
+        }
+        let common = git::resolve_common_dir(dir).unwrap_or_else(|| canon_or_lexical(dir));
+        let repo_label = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(slugify_name)
+            .unwrap_or_else(|| "repo".into());
+        let repo_hash = short_hash(&common.to_string_lossy());
+        return Ok(h.join("local-wt").join(format!("{repo_label}-{repo_hash}")).join(leaf));
+    }
+    let parent = dir.parent().ok_or_else(|| t!("无法确定工作树存放位置"))?;
+    Ok(parent.join(".worktrees").join(leaf))
 }
 
 pub(super) fn branch_in_use(stderr: &str) -> Option<Failed> {
@@ -350,5 +508,139 @@ pub(super) async fn expect_stash(dir: &Path, n: u32, expect: Option<&str>) -> Re
     match !expect.is_empty() && found.is_ok_and(|hash| hash.trim().starts_with(expect)) {
         true => Ok(()),
         false => Err(t!("贮藏列表已变化，请刷新后重试").into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{GitActionArgs, WorkspaceSpec};
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn req(action: GitActionKind, branch: Option<&str>, args: GitActionArgs) -> GitAction {
+        GitAction {
+            request_id: "r1".into(),
+            group_id: "g1".into(),
+            bot_id: "b1".into(),
+            workspace: WorkspaceSpec {
+                repo: None,
+                cd_path: None,
+                extra_dirs: vec![],
+                extra_repos: vec![],
+                protect_base: false,
+                allow_worktree: None,
+            },
+            repo: None,
+            action,
+            branch: branch.map(String::from),
+            remote: None,
+            message: None,
+            paths: None,
+            identity: None,
+            args: Some(args),
+        }
+    }
+
+    #[tokio::test]
+    async fn worktree_add_remove_and_prune_enforce_safety_guards() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let main_dir = tmp.path().join("app");
+        std::fs::create_dir_all(&main_dir).unwrap();
+        run_git(&main_dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(main_dir.join("a.txt"), "one\n").unwrap();
+        run_git(&main_dir, &["add", "a.txt"]);
+        run_git(&main_dir, &["commit", "-q", "-m", "init"]);
+        let store = Arc::new(RepoStore::default());
+
+        // 1. worktree-add creates a linked worktree under <home>/local-wt and returns its path.
+        let added = act_with(
+            &main_dir,
+            &req(GitActionKind::WorktreeAdd, Some("feat/wt-test"), GitActionArgs { new_branch: Some(true), ..Default::default() }),
+            &home,
+            &store,
+        )
+        .await
+        .unwrap();
+        let created = added.detail.and_then(|d| d.worktree_path).expect("worktree_path returned");
+        assert!(Path::new(&created).starts_with(home.join("local-wt")));
+        assert!(git::is_linked_worktree(Path::new(&created)));
+
+        // 2. worktree-remove refuses removing the main worktree.
+        let main_err = act_with(
+            Path::new(&created),
+            &req(GitActionKind::WorktreeRemove, None, GitActionArgs { path: Some(main_dir.to_string_lossy().into()), ..Default::default() }),
+            &home,
+            &store,
+        )
+        .await
+        .unwrap_err();
+        assert!(main_err.error.contains("主工作树"), "{}", main_err.error);
+
+        // 3. worktree-remove refuses removing the current worktree.
+        let self_err = act_with(
+            Path::new(&created),
+            &req(GitActionKind::WorktreeRemove, None, GitActionArgs { path: Some(created.clone()), ..Default::default() }),
+            &home,
+            &store,
+        )
+        .await
+        .unwrap_err();
+        assert!(self_err.error.contains("当前工作树"), "{}", self_err.error);
+
+        // 4. worktree-remove refuses dirty worktree without force, then succeeds with force.
+        std::fs::write(Path::new(&created).join("wip.txt"), "dirty\n").unwrap();
+        let dirty_err = act_with(
+            &main_dir,
+            &req(GitActionKind::WorktreeRemove, None, GitActionArgs { path: Some(created.clone()), force: Some(false), ..Default::default() }),
+            &home,
+            &store,
+        )
+        .await
+        .unwrap_err();
+        assert!(dirty_err.error.contains("未提交"), "{}", dirty_err.error);
+
+        act_with(
+            &main_dir,
+            &req(GitActionKind::WorktreeRemove, None, GitActionArgs { path: Some(created.clone()), force: Some(true), ..Default::default() }),
+            &home,
+            &store,
+        )
+        .await
+        .unwrap();
+        assert!(!Path::new(&created).exists());
+
+        // 5. worktree-prune cleans a manually deleted detached worktree.
+        let detached = act_with(
+            &main_dir,
+            &req(GitActionKind::WorktreeAdd, None, GitActionArgs { detach: Some(true), ..Default::default() }),
+            &home,
+            &store,
+        )
+        .await
+        .unwrap();
+        let det_path = detached.detail.and_then(|d| d.worktree_path).unwrap();
+        std::fs::remove_dir_all(&det_path).unwrap();
+        let before = git::worktree_list(&main_dir).await.unwrap();
+        assert!(before.iter().any(|e| e.prunable));
+
+        act_with(&main_dir, &req(GitActionKind::WorktreePrune, None, GitActionArgs::default()), &home, &store)
+            .await
+            .unwrap();
+        let after = git::worktree_list(&main_dir).await.unwrap();
+        assert_eq!(after.len(), 1);
     }
 }

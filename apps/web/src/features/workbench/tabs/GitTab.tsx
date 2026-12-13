@@ -1,4 +1,4 @@
-import type { GitChangesDto } from '@gonggong/protocol'
+import type { GitChangesDto, GitWorktreesDto } from '@gonggong/protocol'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type { GitLogState, GitTabView } from '../../../app/workbench'
 import { useWorkbench } from '../../../app/workbench'
@@ -17,6 +17,7 @@ import { GitToolbar } from '../../git/GitToolbar'
 import type { LogTab } from '../../git/log/query'
 import { Split } from '../../git/Split'
 import { StashView, stashDiff } from '../../git/StashView'
+import { WorktreeDetail, WorktreeList } from '../../git/WorktreeView'
 import { openFileAt, openTab } from '../open'
 import type { TabMeta, TabProps } from '../types'
 import { GitLog } from './GitLogTab'
@@ -52,7 +53,23 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
     stamp,
   )
   // Views since removed (记录, 控制台) reopen on 提交.
-  const view: GitTabView = tab.view === 'log' || tab.view === 'stash' ? tab.view : 'commit'
+  const view: GitTabView =
+    tab.view === 'log' || tab.view === 'stash' || tab.view === 'worktree' ? tab.view : 'commit'
+  const wtOpStamp = useWorkspace((s) =>
+    (s.gitOps[groupId] ?? [])
+      .filter((o) => o.botId === tab.botId && o.action.startsWith('worktree-') && o.status === 'succeeded')
+      .map((o) => o.id)
+      .join(','),
+  )
+  const worktrees = useGitGet<GitWorktreesDto>(
+    active && shownStatus && view === 'worktree' ? gitUrls.worktrees(base, target.repo) : null,
+    `${stamp}\n${wtOpStamp}`,
+  )
+  const [wtCount, setWtCount] = useState(0)
+  const [selectedWtId, setSelectedWtId] = useState<string | null>(null)
+  useEffect(() => {
+    if (worktrees.data) setWtCount(worktrees.data.worktrees.length)
+  }, [worktrees.data])
   const [stashFile, setStashFile] = useState<{ stash: string; path: string; url: string } | null>(null)
   const layout = useChangeLayout((s) => s.layout)
   // A file reached by stepping (F7, ⌥⇧→…) lands on its first (1) or last (-1) change.
@@ -112,9 +129,20 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
           value: 'stash',
           label: git.stashes && !target.repo ? t('贮藏 · {n}', { n: git.stashes }) : t('贮藏'),
         },
+        {
+          value: 'worktree',
+          label:
+            (worktrees.data?.worktrees.length ?? wtCount) > 1
+              ? t('工作树 · {n}', { n: worktrees.data?.worktrees.length ?? wtCount })
+              : t('工作树#tab'),
+        },
       ]}
     />
   )
+
+  const wtList = worktrees.data?.worktrees ?? null
+  const pickedWt =
+    wtList?.find((w) => w.id === selectedWtId) ?? wtList?.find((w) => w.current) ?? wtList?.[0] ?? null
 
   const left: ReactNode =
     view === 'commit' ? (
@@ -129,6 +157,32 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
           refreshGitQuietly(groupId, tab.botId)
         }}
       />
+    ) : view === 'worktree' ? (
+      <>
+        <WorktreeList
+          target={target}
+          worktrees={wtList}
+          error={worktrees.error}
+          loading={worktrees.fetching}
+          selectedId={pickedWt?.id ?? null}
+          onSelect={(wt) => setSelectedWtId(wt.id)}
+          onReload={() => {
+            worktrees.reload()
+            refreshGitQuietly(groupId, tab.botId)
+          }}
+        />
+        {!wide && pickedWt ? (
+          <WorktreeDetail
+            target={target}
+            worktree={pickedWt}
+            onOpenCommit={() => setView('commit')}
+            onSwitched={() => {
+              worktrees.reload()
+              refreshGitQuietly(groupId, tab.botId)
+            }}
+          />
+        ) : null}
+      </>
     ) : (
       <StashView
         target={target}
@@ -173,7 +227,17 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
   }
 
   const right: ReactNode =
-    view === 'stash' ? (
+    view === 'worktree' ? (
+      <WorktreeDetail
+        target={target}
+        worktree={pickedWt}
+        onOpenCommit={() => setView('commit')}
+        onSwitched={() => {
+          worktrees.reload()
+          refreshGitQuietly(groupId, tab.botId)
+        }}
+      />
+    ) : view === 'stash' ? (
       stashFile ? (
         <GitFileDiff key={stashFile.url} url={stashFile.url} path={stashFile.path} />
       ) : (

@@ -39,6 +39,15 @@ export const FilesReadResult = z.object({
 })
 
 // ── Manual git (plan Git增强): read-only views at any ref, and owner-gated writes ──────────────────────────────────
+/** Holder metadata of a branch checked out in another linked worktree (server-enriched and privacy-redacted). */
+export const GitBranchHolder = z.object({
+  sameGroup: z.boolean(),
+  groupName: z.string().nullable(),
+  botName: z.string().nullable(),
+  path: z.string().nullable(),
+})
+export type GitBranchHolder = z.infer<typeof GitBranchHolder>
+
 /** A local branch, or a remote-tracking one (`name` = `origin/feat`). */
 export const GitBranch = z.object({
   name: z.string(),
@@ -54,6 +63,10 @@ export const GitBranch = z.object({
   at: z.string(),
   /** True when this local branch is currently checked out in another linked worktree. */
   checkedOutElsewhere: z.boolean().optional(),
+  /** gitWorktrees (daemon → server only; server strips before sending to web): raw path holding this branch. */
+  checkedOutAt: z.string().optional(),
+  /** Server-enriched holder metadata for web UI, redacted for non-owners outside the current group. */
+  checkedOutBy: GitBranchHolder.optional(),
 })
 export type GitBranch = z.infer<typeof GitBranch>
 export const GitRemote = z.object({ name: z.string(), url: z.string() })
@@ -233,6 +246,35 @@ export const GitStashesResult = z.object({
 })
 export type GitStashesResult = z.infer<typeof GitStashesResult>
 
+export const GitWorktreeOrigin = z.enum(['managed', 'external'])
+export type GitWorktreeOrigin = z.infer<typeof GitWorktreeOrigin>
+/** One non-bare worktree sharing the repository's git common dir (gitWorktrees). */
+export const GitWorktree = z.object({
+  path: z.string(),
+  head: z.string().nullable(),
+  branch: z.string().nullable(),
+  current: z.boolean(),
+  /** Main worktree (`.git` is a directory, not a linked worktree); never removable. */
+  main: z.boolean(),
+  prunable: z.boolean(),
+  locked: z.boolean(),
+  origin: GitWorktreeOrigin,
+  groupId: z.string().nullable(),
+  botId: z.string().nullable(),
+  dirtyCount: z.number().int().nullable(),
+  unpushedCount: z.number().int().nullable(),
+  ahead: z.number().int().nullable(),
+  behind: z.number().int().nullable(),
+})
+export type GitWorktree = z.infer<typeof GitWorktree>
+export const GitWorktreesResult = z.object({
+  t: z.literal('git.worktrees.result'),
+  requestId: z.string(),
+  worktrees: z.array(GitWorktree),
+  error: z.string().nullable(),
+})
+export type GitWorktreesResult = z.infer<typeof GitWorktreesResult>
+
 /**
  * Answer to git.conflict: an unmerged path's three versions (null = absent on that side, or binary) and git's own merge
  * of them with diff3 markers (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`), null unless all three are text.
@@ -304,6 +346,10 @@ export const GitActionKind = z.enum([
   'ignore',
   'apply',
   'restore',
+  /** gitWorktrees */
+  'worktree-add',
+  'worktree-remove',
+  'worktree-prune',
 ])
 export type GitActionKind = z.infer<typeof GitActionKind>
 export const GitConflictPick = z.enum(['ours', 'theirs'])
@@ -347,6 +393,8 @@ export const GitActionArgs = z.object({
   localCommits: z.enum(['rebase', 'drop']).optional(),
   todo: z.array(GitRebaseStep).optional(),
   reverse: z.boolean().optional(),
+  /** gitWorktrees: worktree-add creates a new branch (`-b`) instead of checking out an existing one. */
+  newBranch: z.boolean().optional(),
 })
 export type GitActionArgs = z.infer<typeof GitActionArgs>
 
@@ -379,6 +427,8 @@ export const GitActionDetail = z.object({
     .object({ from: z.string(), to: z.string(), commits: z.number().int(), files: z.number().int() })
     .nullable(),
   commands: z.array(GitCommandRecord).nullable(),
+  /** gitWorktrees: created linked worktree directory path for worktree-add. */
+  worktreePath: z.string().nullable().optional(),
 })
 export type GitActionDetail = z.infer<typeof GitActionDetail>
 export const GitActionResultDetail = GitActionDetail.extend({
@@ -508,6 +558,8 @@ export const GitBlame = z.object({
 })
 /** gitOps3: the stash list, newest first. */
 export const GitStashes = z.object({ t: z.literal('git.stashes'), ...gitTarget, repo: GitRepo })
+/** gitWorktrees: all worktrees sharing this repo's git common dir. */
+export const GitWorktrees = z.object({ t: z.literal('git.worktrees'), ...gitTarget, repo: GitRepo })
 /** gitOps3: an unmerged path's base, ours and theirs (each up to `maxBytes`) and git's diff3 merge of them. */
 export const GitConflictRead = z.object({
   t: z.literal('git.conflict'),

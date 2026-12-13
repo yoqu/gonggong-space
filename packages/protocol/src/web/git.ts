@@ -19,6 +19,7 @@ import {
   GitStash,
   GitTag,
   GitWorkChange,
+  GitWorktreeOrigin,
   RepoAccessReason,
 } from '../daemon.js'
 import { isGitRefName } from '../repo.js'
@@ -154,6 +155,33 @@ export type GitBlameDto = z.infer<typeof GitBlameDto>
 export const GitStashesQuery = z.object({ repo: gitRepoPath })
 export const GitStashesDto = z.object({ stashes: z.array(GitStash) })
 export type GitStashesDto = z.infer<typeof GitStashesDto>
+/** GET …/git/worktrees?repo= */
+export const GitWorktreesQuery = z.object({ repo: gitRepoPath })
+export const GitWorktreeDto = z.object({
+  id: z.string(),
+  path: z.string().nullable(),
+  head: z.string().nullable(),
+  branch: z.string().nullable(),
+  current: z.boolean(),
+  main: z.boolean(),
+  prunable: z.boolean(),
+  locked: z.boolean(),
+  origin: GitWorktreeOrigin,
+  sameGroup: z.boolean(),
+  groupId: z.string().nullable(),
+  groupName: z.string().nullable(),
+  botId: z.string().nullable(),
+  botName: z.string().nullable(),
+  running: z.boolean(),
+  dirtyCount: z.number().int().nullable(),
+  unpushedCount: z.number().int().nullable(),
+  ahead: z.number().int().nullable(),
+  behind: z.number().int().nullable(),
+  redacted: z.boolean(),
+})
+export type GitWorktreeDto = z.infer<typeof GitWorktreeDto>
+export const GitWorktreesDto = z.object({ worktrees: z.array(GitWorktreeDto) })
+export type GitWorktreesDto = z.infer<typeof GitWorktreesDto>
 /** GET …/git/conflict?path=&repo= */
 export const GitConflictQuery = z.object({ repo: gitRepoPath, path: z.string().min(1).max(4096) })
 export const GitConflictDto = z.object({
@@ -366,6 +394,24 @@ export const GitActionReq = z.discriminatedUnion('action', [
   }),
   /** gitOps4, IDEA's Get from Revision: `paths` as they are at `commit`, in the work tree (absent there = deleted). */
   z.object({ action: z.literal('restore'), repo: gitRepoPath, commit: gitRev, paths: gitPaths.min(1) }),
+  /** gitWorktrees: create a new linked worktree under daemon-managed storage. */
+  z.object({
+    action: z.literal('worktree-add'),
+    repo: gitRepoPath,
+    branch: gitRefName.optional(),
+    from: gitRev.optional(),
+    newBranch: z.boolean().default(true),
+    detach: z.boolean().default(false),
+  }),
+  /** gitWorktrees: remove an idle, non-current, non-main linked worktree. */
+  z.object({
+    action: z.literal('worktree-remove'),
+    repo: gitRepoPath,
+    path: z.string().min(1).max(4096),
+    force: z.boolean().default(false),
+  }),
+  /** gitWorktrees: prune stale/prunable worktree administrative records. */
+  z.object({ action: z.literal('worktree-prune'), repo: gitRepoPath }),
 ])
 export type GitActionReq = z.infer<typeof GitActionReq>
 /** What a client sends: the defaults may be left out. */

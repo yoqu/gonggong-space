@@ -976,4 +976,18 @@ pub(super) const EN: &[(&str, &str)] = &[
         "损坏备份不支持压缩，请确认无需恢复后清理",
         "Corrupt cache backups cannot be compacted; clean up once you no longer need recovery",
     ),
+    ("目标工作树正被运行占用", "The target worktree is busy with an active run"),
+    ("无法创建工作树目录：{e}", "Cannot create worktree directory: {e}"),
+    ("已创建工作树：{path}", "Created worktree: {path}"),
+    ("找不到目标工作树：{path}", "Worktree not found: {path}"),
+    ("不能移除主工作树", "Cannot remove the main worktree"),
+    ("不能移除当前工作树", "Cannot remove the current worktree"),
+    ("该工作树已锁定，请先在本机解锁", "This worktree is locked; unlock it locally first"),
+    (
+        "工作树有未提交或未推送改动，确认后可强制移除",
+        "Worktree has uncommitted or unpushed changes; confirm to force remove",
+    ),
+    ("已移除工作树：{path}", "Removed worktree: {path}"),
+    ("已清理失效工作树引用", "Pruned stale worktree references"),
+    ("无法确定工作树存放位置", "Cannot determine where to create the worktree"),
 ];

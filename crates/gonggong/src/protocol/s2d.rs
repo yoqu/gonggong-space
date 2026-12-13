@@ -240,6 +240,8 @@ pub enum ServerToDaemon {
     GitBlame(GitBlame),
     #[serde(rename = "git.stashes")]
     GitStashes(GitStashes),
+    #[serde(rename = "git.worktrees")]
+    GitWorktrees(GitWorktrees),
     #[serde(rename = "git.conflict")]
     GitConflict(GitConflictRead),
     #[serde(rename = "git.tree")]

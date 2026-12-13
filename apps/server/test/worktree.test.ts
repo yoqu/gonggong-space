@@ -1,6 +1,7 @@
 import {
   type GitOperationDto,
   type GitRefsDto,
+  type GitWorktreesDto,
   type GroupBotStateDto,
   type GroupDto,
   PROTOCOL_VERSION,
@@ -891,6 +892,345 @@ describe('get_group_info, branchHint, and git worktree passthrough', () => {
     const candOldRes = await candOldPromise
     expect(candOldRes.status).toBe(200)
     expect(candOldRes.body.willUseWorktree).toBe(false)
+
+    await dOld.close()
+  })
+})
+
+describe('P2 Git worktrees endpoint, refs holder enrichment, and worktree actions', () => {
+  it('enriches worktrees for owners and redacts cross-group & external worktrees for non-owners', async () => {
+    const w = await world()
+    const repo = bareRepo()
+    const aliceBot2 = await t.seed.bot({
+      ownerId: w.alice.id,
+      name: '小王的 Codex',
+      machineId: w.a.machine.id,
+    })
+    const g1 = await t.seed.group({
+      createdBy: w.alice.id,
+      name: '当前群',
+      memberIds: [w.bob.id],
+      botIds: [w.aliceBot.id, aliceBot2.id],
+    })
+    const gSecret = await t.seed.group({
+      createdBy: w.alice.id,
+      name: '机密财务群',
+      botIds: [w.aliceBot.id],
+    })
+    await t.db.insert(groupRepos).values({ groupId: g1.id, url: repo.url, baseBranch: 'main' })
+    await t.db.insert(groupRepos).values({ groupId: gSecret.id, url: repo.url, baseBranch: 'main' })
+    await t.db
+      .update(groupBots)
+      .set({ workspaceState: 'ready', workspacePath: '/home/a/wt/g1-claude' })
+      .where(and(eq(groupBots.groupId, g1.id), eq(groupBots.botId, w.aliceBot.id)))
+    await t.db
+      .update(groupBots)
+      .set({ workspaceState: 'ready', workspacePath: '/home/a/wt/g1-codex' })
+      .where(and(eq(groupBots.groupId, g1.id), eq(groupBots.botId, aliceBot2.id)))
+    await t.db
+      .update(groupBots)
+      .set({ workspaceState: 'ready', workspacePath: '/home/a/wt/secret-claude' })
+      .where(and(eq(groupBots.groupId, gSecret.id), eq(groupBots.botId, w.aliceBot.id)))
+
+    const d = await daemon(w.a.token, w.a.machine.id, [
+      'worktree',
+      'gitWorktrees',
+      'gitOps',
+      'gitOps2',
+      'gitOps3',
+      'gitOps4',
+    ])
+
+    // Seed an active run on aliceBot2 in g1 after daemon hello so it stays live
+    const [m] = await t.db
+      .insert(messages)
+      .values({ groupId: g1.id, kind: 'user', authorUserId: w.alice.id, body: 'hi' })
+      .returning()
+    await t.db.insert(runs).values({
+      groupId: g1.id,
+      botId: aliceBot2.id,
+      triggerMessageId: m!.id,
+      triggerUserId: w.alice.id,
+      originUserId: w.alice.id,
+      status: 'running',
+    })
+
+    const rawWorktrees = [
+      {
+        path: '/home/a/wt/g1-claude',
+        head: 'aaaaaaa1111111',
+        branch: 'feat/p2',
+        current: true,
+        main: false,
+        prunable: false,
+        locked: false,
+        origin: 'managed',
+        groupId: g1.id,
+        botId: w.aliceBot.id,
+        dirtyCount: 2,
+        unpushedCount: 1,
+        ahead: 1,
+        behind: 0,
+      },
+      {
+        path: '/home/a/wt/g1-codex',
+        head: 'bbbbbbb2222222',
+        branch: 'feat/api',
+        current: false,
+        main: false,
+        prunable: false,
+        locked: false,
+        origin: 'managed',
+        groupId: g1.id,
+        botId: aliceBot2.id,
+        dirtyCount: 0,
+        unpushedCount: 0,
+        ahead: 0,
+        behind: 0,
+      },
+      {
+        path: '/home/a/wt/secret-claude',
+        head: 'ccccccc3333333',
+        branch: 'feat/payroll',
+        current: false,
+        main: false,
+        prunable: false,
+        locked: false,
+        origin: 'managed',
+        groupId: gSecret.id,
+        botId: w.aliceBot.id,
+        dirtyCount: 3,
+        unpushedCount: 0,
+        ahead: 0,
+        behind: 0,
+      },
+      {
+        path: '/Users/alice/code/pay-server',
+        head: 'ddddddd4444444',
+        branch: 'main',
+        current: false,
+        main: true,
+        prunable: false,
+        locked: false,
+        origin: 'external',
+        groupId: null,
+        botId: null,
+        dirtyCount: 0,
+        unpushedCount: 0,
+        ahead: 0,
+        behind: 0,
+      },
+    ]
+
+    // 1. Owner request sees full metadata
+    const ownerReq = w.asAlice.get<GitWorktreesDto>(
+      `/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/worktrees`,
+    )
+    const dReq1 = await d.next('git.worktrees')
+    d.send({ t: 'git.worktrees.result', requestId: dReq1.requestId, worktrees: rawWorktrees, error: null })
+    const ownerRes = await ownerReq
+    expect(ownerRes.status).toBe(200)
+    expect(ownerRes.body.worktrees).toHaveLength(4)
+    expect(ownerRes.body.worktrees[1]).toMatchObject({
+      path: '/home/a/wt/g1-codex',
+      sameGroup: true,
+      groupName: '当前群',
+      botName: '小王的 Codex',
+      running: true,
+      redacted: false,
+    })
+    expect(ownerRes.body.worktrees[2]).toMatchObject({
+      path: '/home/a/wt/secret-claude',
+      sameGroup: false,
+      groupName: '机密财务群',
+      botName: '小王的 Claude',
+      redacted: false,
+    })
+    expect(ownerRes.body.worktrees[3]).toMatchObject({
+      path: '/Users/alice/code/pay-server',
+      main: true,
+      origin: 'external',
+      redacted: false,
+    })
+
+    // 2. Non-owner request sees current group fully, but cross-group & external are redacted
+    const memberReq = w.asBob.get<GitWorktreesDto>(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/worktrees`)
+    const dReq2 = await d.next('git.worktrees')
+    d.send({ t: 'git.worktrees.result', requestId: dReq2.requestId, worktrees: rawWorktrees, error: null })
+    const memberRes = await memberReq
+    expect(memberRes.status).toBe(200)
+    expect(memberRes.body.worktrees[1]).toMatchObject({
+      sameGroup: true,
+      groupName: '当前群',
+      botName: '小王的 Codex',
+      running: true,
+      redacted: false,
+    })
+    // Cross-group secret worktree MUST NOT leak groupName, botName, groupId, botId, or path
+    expect(memberRes.body.worktrees[2]).toMatchObject({
+      path: null,
+      sameGroup: false,
+      groupId: null,
+      groupName: null,
+      botId: null,
+      botName: null,
+      redacted: true,
+    })
+    expect(JSON.stringify(memberRes.body)).not.toContain('机密财务群')
+    expect(JSON.stringify(memberRes.body)).not.toContain('/Users/alice/code/pay-server')
+    expect(JSON.stringify(memberRes.body)).not.toContain('/home/a/wt/secret-claude')
+
+    // 3. Refs strips checkedOutAt and enriches checkedOutBy with privacy redaction
+    const rawRefs = {
+      branches: [
+        {
+          name: 'feat/api',
+          kind: 'local',
+          current: false,
+          upstream: null,
+          ahead: null,
+          behind: null,
+          commit: 'bbbbbbb',
+          subject: 'api',
+          at: '2026-12-13T00:00:00Z',
+          checkedOutElsewhere: true,
+          checkedOutAt: '/home/a/wt/g1-codex',
+        },
+        {
+          name: 'feat/payroll',
+          kind: 'local',
+          current: false,
+          upstream: null,
+          ahead: null,
+          behind: null,
+          commit: 'ccccccc',
+          subject: 'pay',
+          at: '2026-12-13T00:00:00Z',
+          checkedOutElsewhere: true,
+          checkedOutAt: '/home/a/wt/secret-claude',
+        },
+        {
+          name: 'main',
+          kind: 'local',
+          current: false,
+          upstream: null,
+          ahead: null,
+          behind: null,
+          commit: 'ddddddd',
+          subject: 'init',
+          at: '2026-12-13T00:00:00Z',
+          checkedOutElsewhere: true,
+          checkedOutAt: '/Users/alice/code/pay-server',
+        },
+      ],
+      remotes: [],
+      tags: [],
+      recent: [],
+      error: null,
+    }
+    const ownerRefsP = w.asAlice.get<GitRefsDto>(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/refs`)
+    const rReq1 = await d.next('git.refs')
+    d.send({ t: 'git.refs.result', requestId: rReq1.requestId, ...rawRefs })
+    const ownerRefs = await ownerRefsP
+    expect(ownerRefs.status).toBe(200)
+    expect(ownerRefs.body.branches[0]?.checkedOutAt).toBeUndefined()
+    expect(ownerRefs.body.branches[0]?.checkedOutBy).toEqual({
+      sameGroup: true,
+      groupName: '当前群',
+      botName: '小王的 Codex',
+      path: '/home/a/wt/g1-codex',
+    })
+    expect(ownerRefs.body.branches[1]?.checkedOutBy).toEqual({
+      sameGroup: false,
+      groupName: '机密财务群',
+      botName: '小王的 Claude',
+      path: '/home/a/wt/secret-claude',
+    })
+    expect(ownerRefs.body.branches[2]?.checkedOutBy).toEqual({
+      sameGroup: false,
+      groupName: null,
+      botName: null,
+      path: '/Users/alice/code/pay-server',
+    })
+
+    const bobRefsP = w.asBob.get<GitRefsDto>(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/refs`)
+    const rReq2 = await d.next('git.refs')
+    d.send({ t: 'git.refs.result', requestId: rReq2.requestId, ...rawRefs })
+    const bobRefs = await bobRefsP
+    expect(bobRefs.status).toBe(200)
+    expect(bobRefs.body.branches[0]?.checkedOutBy).toEqual({
+      sameGroup: true,
+      groupName: '当前群',
+      botName: '小王的 Codex',
+      path: null,
+    })
+    expect(bobRefs.body.branches[1]?.checkedOutBy).toEqual({
+      sameGroup: false,
+      groupName: null,
+      botName: null,
+      path: null,
+    })
+    expect(JSON.stringify(bobRefs.body)).not.toContain('机密财务群')
+    expect(JSON.stringify(bobRefs.body)).not.toContain('/Users/alice/code/pay-server')
+
+    // 4. worktree-remove refuses when target worktree has a live run
+    const busyRemove = await w.asAlice.post(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/actions`, {
+      action: 'worktree-remove',
+      path: '/home/a/wt/g1-codex',
+      force: false,
+    })
+    expect(busyRemove.status).toBe(409)
+
+    // 5. worktree-add succeeds for owner and returns worktreePath in detail
+    const addP = w.asAlice.post<GitOperationDto>(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/actions`, {
+      action: 'worktree-add',
+      branch: 'feat/new-wt',
+      from: 'main',
+      newBranch: true,
+    })
+    const addReq = await d.next('git.action')
+    expect(addReq).toMatchObject({
+      action: 'worktree-add',
+      branch: 'feat/new-wt',
+      args: { from: 'main', newBranch: true },
+    })
+    d.send({
+      t: 'git.action.result',
+      requestId: addReq.requestId,
+      ok: true,
+      busy: false,
+      output: '已创建工作树：/home/a/worktrees/k/feat-new-wt',
+      error: null,
+      detail: {
+        code: null,
+        paths: [],
+        ahead: null,
+        behind: null,
+        updated: null,
+        commands: [],
+        worktreePath: '/home/a/worktrees/k/feat-new-wt',
+      },
+    })
+    const addRes = await addP
+    expect(addRes.status).toBe(200)
+    expect(addRes.body.status).toBe('succeeded')
+    expect(addRes.body.detail?.worktreePath).toBe('/home/a/worktrees/k/feat-new-wt')
+
+    // 6. Older daemon without gitWorktrees gets 409 on /git/worktrees and worktree-prune
+    await d.close()
+    const dOld = await daemon(w.a.token, w.a.machine.id, [
+      'worktree',
+      'gitOps',
+      'gitOps2',
+      'gitOps3',
+      'gitOps4',
+    ])
+    const oldList = await w.asAlice.get(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/worktrees`)
+    expect(oldList.status).toBe(409)
+    const oldPrune = await w.asAlice.post(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/actions`, {
+      action: 'worktree-prune',
+    })
+    expect(oldPrune.status).toBe(409)
 
     await dOld.close()
   })

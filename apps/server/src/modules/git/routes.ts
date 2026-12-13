@@ -30,6 +30,8 @@ import {
   GitShowQuery,
   type GitStashesDto,
   GitStashesQuery,
+  type GitWorktreesDto,
+  GitWorktreesQuery,
   type ServerToDaemon,
 } from '@gonggong/protocol'
 import { and, desc, eq, ne } from 'drizzle-orm'
@@ -63,6 +65,7 @@ import {
   summary,
   unguarded,
 } from './service.js'
+import { enrichBranchHolders, enrichWorktrees } from './worktrees.js'
 
 type Read = Extract<
   ServerToDaemon,
@@ -78,6 +81,7 @@ type Read = Extract<
       | 'git.changes'
       | 'git.blame'
       | 'git.stashes'
+      | 'git.worktrees'
       | 'git.conflict'
       | 'git.refresh'
   }
@@ -142,9 +146,10 @@ export function gitRoutes(ctx: Ctx) {
   return async (app: FastifyInstance) => {
     app.get('/api/groups/:id/bots/:botId/git/refs', async (req: Req): Promise<GitRefsDto> => {
       const { repo } = GitRefsQuery.parse(req.query)
-      const { target } = await member(req, repo ? 'gitRepos' : 'gitOps')
+      const { me, target } = await member(req, repo ? 'gitRepos' : 'gitOps')
       const res = await ask(target, { t: 'git.refs', ...(repo && { repo }) }, 'git.refs.result')
-      return { branches: res.branches, remotes: res.remotes, tags: res.tags, recent: res.recent }
+      const branches = await enrichBranchHolders(ctx, target, me.id, res.branches)
+      return { branches, remotes: res.remotes, tags: res.tags, recent: res.recent }
     })
 
     app.get('/api/groups/:id/bots/:botId/git/log', async (req: Req): Promise<GitLogDto> => {
@@ -262,6 +267,13 @@ export function gitRoutes(ctx: Ctx) {
       return { stashes: res.stashes }
     })
 
+    app.get('/api/groups/:id/bots/:botId/git/worktrees', async (req: Req): Promise<GitWorktreesDto> => {
+      const { repo } = GitWorktreesQuery.parse(req.query)
+      const { me, target } = await member(req, 'gitWorktrees')
+      const res = await ask(target, { t: 'git.worktrees', repo }, 'git.worktrees.result')
+      return { worktrees: await enrichWorktrees(ctx, target, me.id, res.worktrees) }
+    })
+
     app.get('/api/groups/:id/bots/:botId/git/conflict', async (req: Req): Promise<GitConflictDto> => {
       const q = GitConflictQuery.parse(req.query)
       const { target } = await member(req, 'gitOps3')
@@ -302,13 +314,14 @@ export function gitRoutes(ctx: Ctx) {
         assertValid(body)
         const target = await gitTarget(ctx, group, req.params.botId)
         const owner = target.bot.ownerId === me.id
+        if (!owner && body.action === 'worktree-remove') fail('forbidden', '只有 Bot 主人可以移除工作树')
         const asked = owner ? unguarded(ctx, fields(body), target) : fields(body)
         assertFeature(ctx, target.bot, featureFor(asked))
         const { op: columns, pushesBase } = await guardBase(ctx, asked, target)
         if (owner) {
           if (pushesBase && body.action === 'push' && !body.confirmBase)
             fail('conflict', '推送基准分支需要再次确认')
-          await assertIdle(ctx, target)
+          await assertIdle(ctx, target, columns.action === 'worktree-remove' ? columns.args?.path : undefined)
         }
         const [op] = (await ctx.db
           .insert(gitOperations)
@@ -363,7 +376,7 @@ export function gitRoutes(ctx: Ctx) {
         if (guarded) {
           // An approval confirms the push the owner was shown, not one found to land on the base branch only now.
           if (guarded.pushesBase && !row.op.pushesBase) fail('conflict', '推送基准分支需要再次确认')
-          await assertIdle(ctx, target)
+          await assertIdle(ctx, target, row.op.action === 'worktree-remove' ? row.op.args?.path : undefined)
         }
         const [op] = await ctx.db
           .update(gitOperations)

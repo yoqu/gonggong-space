@@ -33,6 +33,9 @@ export const ACTION_LABEL: Record<GitActionKind, string> = {
   ignore: t('加入 .gitignore'),
   apply: t('应用所选改动'),
   restore: t('从该版本取回文件'),
+  'worktree-add': t('新建工作树'),
+  'worktree-remove': t('移除工作树'),
+  'worktree-prune': t('清理工作树'),
 }
 
 /** The POST answer and the realtime event both report the end of an operation: toast it once. */
@@ -173,6 +176,12 @@ function doneNotice(op: GitOperationDto): Notice | null {
       return ok(t('已删除标签 {name}', { name: args.name ?? '' }))
     case 'tag-push':
       return ok(t('已推送标签 {name} 到 {remote}', { name: args.name ?? '', remote: op.remote ?? '' }))
+    case 'worktree-add':
+      return ok(t('已创建工作树'))
+    case 'worktree-remove':
+      return ok(t('已移除工作树'))
+    case 'worktree-prune':
+      return ok(t('已清理失效引用'))
     default:
       return null
   }

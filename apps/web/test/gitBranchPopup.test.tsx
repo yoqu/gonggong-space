@@ -82,6 +82,7 @@ describe('branch popup keyboard', () => {
     expect(searchbox(pop)).toBe(search)
     key(document.activeElement, 'ArrowDown')
     key(document.activeElement, 'ArrowDown')
+    key(document.activeElement, 'ArrowDown')
     expect(document.activeElement?.textContent).toBe('与 feat/refund-v2 比较')
     // Enter on a focused item is its click.
     fireEvent.click(document.activeElement as HTMLElement)
@@ -228,6 +229,7 @@ describe('branch actions', () => {
     expect(await actionsOf(pop, 'origin/feat/pay')).toEqual([
       '检出',
       '从 origin/feat/pay 新建分支…',
+      '基于此新建工作树…',
       '与 feat/refund-v2 比较',
       '显示与工作区的差异',
       '显示提交历史',
@@ -259,6 +261,7 @@ describe('branch actions', () => {
     const pop = await popup()
     expect(await actionsOf(pop, 'feat/refund-v2')).toEqual([
       '从 feat/refund-v2 新建分支…',
+      '基于此新建工作树…',
       '显示与工作区的差异',
       '显示提交历史',
       '更新…',

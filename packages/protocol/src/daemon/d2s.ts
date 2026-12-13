@@ -33,6 +33,7 @@ import {
   GitShowResult,
   GitStashesResult,
   GitTreeResult,
+  GitWorktreesResult,
 } from './git.js'
 import {
   LegacyCcSwitchCandidate,
@@ -567,6 +568,7 @@ export const DaemonToServer = z.discriminatedUnion('t', [
   GitChangesResult,
   GitBlameResult,
   GitStashesResult,
+  GitWorktreesResult,
   GitConflictResult,
   GitTreeResult,
   GitReadResult,

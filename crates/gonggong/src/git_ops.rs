@@ -5,7 +5,7 @@ use crate::git::{self, EMPTY_TREE, git, git_bytes, git_capped_bytes, git_output}
 use crate::protocol::{
     GitBlameCommit, GitBlameRange, GitBranch, GitBranchKind, GitChange, GitChangeKind, GitCommit, GitConflict,
     GitConflictSide, GitHeadCommit, GitLogFilter, GitLogOrder, GitOngoing, GitRemote, GitStash, GitTag, GitWhitespace,
-    GitWorkChange, TreeEntry,
+    GitWorkChange, GitWorktree, GitWorktreeOrigin, TreeEntry,
 };
 use crate::repo::{self, remote_git};
 use crate::t;
@@ -98,17 +98,17 @@ pub async fn refs(dir: &Path) -> Result<Refs, String> {
         tags(dir),
         async { if check_worktrees { git::worktree_list(dir).await.ok() } else { None } },
     );
-    let occupied: HashSet<String> = match wt_entries {
+    let occupied: HashMap<String, String> = match wt_entries {
         Some(entries) => {
             let self_real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
             entries
                 .into_iter()
                 .filter(|e| !e.bare && !e.prunable)
                 .filter(|e| e.path.canonicalize().unwrap_or_else(|_| e.path.clone()) != self_real)
-                .filter_map(|e| e.branch)
+                .filter_map(|e| e.branch.map(|b| (b, e.path.to_string_lossy().into_owned())))
                 .collect()
         }
-        None => HashSet::new(),
+        None => HashMap::new(),
     };
     let mut branches = vec![];
     for line in listing?.lines() {
@@ -127,6 +127,7 @@ pub async fn refs(dir: &Path) -> Result<Refs, String> {
             (None, _) | (_, "gone") => (None, None),
             (Some(_), track) => (Some(count(track, "ahead ")), Some(count(track, "behind "))),
         };
+        let holder = (kind == GitBranchKind::Local).then(|| occupied.get(name).cloned()).flatten();
         branches.push(GitBranch {
             name: name.into(),
             kind,
@@ -137,7 +138,8 @@ pub async fn refs(dir: &Path) -> Result<Refs, String> {
             commit: commit.into(),
             subject: subject.into(),
             at: at.into(),
-            checked_out_elsewhere: kind == GitBranchKind::Local && occupied.contains(name),
+            checked_out_elsewhere: holder.is_some(),
+            checked_out_at: holder,
         });
     }
     let remotes = remotes?
@@ -915,6 +917,11 @@ pub async fn fetch(dir: &Path, extras: &[PathBuf]) -> Result<(), String> {
     });
     fetches.buffered(FETCHES).collect::<Vec<_>>().await.into_iter().collect()
 }
+
+#[path = "git_ops_wt.rs"]
+mod wt;
+pub(crate) use wt::worktree_counts;
+pub use wt::worktrees;
 
 #[cfg(test)]
 mod tests {

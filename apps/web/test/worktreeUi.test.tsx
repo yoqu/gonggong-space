@@ -1,15 +1,18 @@
-import type { GitActionDetail, GroupDto } from '@gonggong/protocol'
+import type { GitActionDetail, GitWorktreesDto, GroupDto } from '@gonggong/protocol'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { tabKey, useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
 import { GitBar } from '../src/features/chat/GitBar'
 import { useWorkspaceBannerHidden, WorkspaceBanner } from '../src/features/chat/WorkspaceBanner'
+import { BranchPopup } from '../src/features/git/BranchPopup'
 import { gitCommands } from '../src/features/git/commands'
 import { GitDialogHost } from '../src/features/git/dialogs/GitDialogHost'
 import { BotWorkspaceDialog } from '../src/features/repos/BotWorkspaceDialog'
 import { RepoDialog } from '../src/features/repos/RepoDialog'
 import { RepoSettings } from '../src/features/repos/RepoSettings'
+import { GitTab } from '../src/features/workbench/tabs/GitTab'
 import { WorkspacePicker } from '../src/features/workspaces/WorkspacePicker'
 import { Toaster, useToasts } from '../src/ui'
 import { actionsCalled, BASE, done, group, op, resetStores, routes, setMe, state } from './gitFixtures'
@@ -447,5 +450,274 @@ describe('Phase 3 Worktree Web UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '小王的 Claude 的工作区' }))
     expect(await screen.findByText('工作树')).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: /转为工作树/ })).toBeNull()
+  })
+})
+
+describe('P2 GitTab Worktree view & BranchPopup holder integration', () => {
+  const worktreesFixture: GitWorktreesDto = {
+    worktrees: [
+      {
+        id: '/h/wt/g1-claude',
+        path: '/h/wt/g1-claude',
+        head: 'aaaaaaa1111111',
+        branch: 'feat/p2',
+        current: true,
+        main: false,
+        prunable: false,
+        locked: false,
+        origin: 'managed',
+        sameGroup: true,
+        groupId: 'g1',
+        groupName: '研发群',
+        botId: 'b1',
+        botName: '小王的 Claude',
+        running: false,
+        dirtyCount: 2,
+        unpushedCount: 1,
+        ahead: 1,
+        behind: 0,
+        redacted: false,
+      },
+      {
+        id: '/h/wt/g1-codex',
+        path: '/h/wt/g1-codex',
+        head: 'bbbbbbb2222222',
+        branch: 'feat/api',
+        current: false,
+        main: false,
+        prunable: false,
+        locked: false,
+        origin: 'managed',
+        sameGroup: true,
+        groupId: 'g1',
+        groupName: '研发群',
+        botId: 'b2',
+        botName: '小王的 Codex',
+        running: false,
+        dirtyCount: 3,
+        unpushedCount: 1,
+        ahead: 1,
+        behind: 0,
+        redacted: false,
+      },
+      {
+        id: '/Users/dev/code/app',
+        path: '/Users/dev/code/app',
+        head: 'ccccccc3333333',
+        branch: 'main',
+        current: false,
+        main: true,
+        prunable: false,
+        locked: false,
+        origin: 'external',
+        sameGroup: false,
+        groupId: null,
+        groupName: null,
+        botId: null,
+        botName: null,
+        running: false,
+        dirtyCount: 0,
+        unpushedCount: 0,
+        ahead: 0,
+        behind: 0,
+        redacted: false,
+      },
+    ],
+  }
+
+  it('GitTab Worktree view inspects rows without auto-switching, supports explicit switch, new worktree, and guarded removal', async () => {
+    setMe('u1')
+    const switchedPaths: string[] = []
+    const wtTab = { kind: 'git' as const, botId: 'b1', view: 'worktree' as const }
+    useWorkbench.setState({
+      groupId: 'g1',
+      open: true,
+      benches: { g1: { tabs: [wtTab], active: tabKey(wtTab), used: {} } },
+    })
+    const curState = state({
+      path: '/h/wt/g1-claude',
+      git: {
+        branch: 'feat/p2',
+        ahead: 1,
+        behind: 0,
+        dirty: true,
+        workspace: 'managed',
+        backing: 'worktree',
+        repos: [],
+      },
+    })
+    useWorkspace.setState({ botStates: { g1: { b1: curState } } })
+
+    const apiMock = mockApi(
+      routes({
+        [`GET ${BASE}/worktrees`]: () => worktreesFixture,
+        'PUT /groups/g1/bots/b1/workspace': (body: unknown) => {
+          switchedPaths.push((body as { path: string }).path)
+          return curState
+        },
+        [`POST ${BASE}/actions`]: (body: unknown) => {
+          const req = body as { action: string; branch?: string }
+          return op({
+            action: req.action as never,
+            branch: req.branch ?? null,
+            status: 'succeeded',
+            detail:
+              req.action === 'worktree-add'
+                ? {
+                    code: null,
+                    paths: [],
+                    ahead: null,
+                    behind: null,
+                    updated: null,
+                    commands: [],
+                    worktreePath: '/h/wt/new-branch',
+                  }
+                : null,
+          })
+        },
+      }),
+    )
+
+    // Wide layout so Split renders list + detail side by side
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = () => ({
+      width: 960,
+      height: 600,
+      top: 0,
+      left: 0,
+      bottom: 600,
+      right: 960,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    })
+    try {
+      render(
+        <>
+          <GitTab tab={wtTab} tabKey={tabKey(wtTab)} active />
+          <GitDialogHost />
+          <Toaster />
+        </>,
+      )
+
+      // Worktree tab shows count badge once loaded
+      await screen.findByText('feat/api')
+      expect(screen.getByRole('tab', { name: '工作树 · 3' })).toBeTruthy()
+
+      // Clicking another worktree row ONLY inspects it — must NOT switch bot workspace!
+      fireEvent.click(screen.getByRole('button', { name: /feat\/api/ }))
+      expect(switchedPaths).toHaveLength(0)
+
+      // Detail pane shows explicit Switch button and Remove button
+      const switchBtn = await screen.findByRole('button', { name: '切换 Bot 到此工作树' })
+      fireEvent.click(switchBtn)
+      await waitFor(() => expect(switchedPaths).toEqual(['/h/wt/g1-codex']))
+
+      // Clicking Remove on a dirty worktree opens guard dialog requiring confirmation checkbox
+      fireEvent.click(screen.getByRole('button', { name: '移除工作树…' }))
+      const forceBtn = (await screen.findByRole('button', { name: '强制移除' })) as HTMLButtonElement
+      expect(forceBtn.disabled).toBe(true)
+      fireEvent.click(screen.getByLabelText('我确认放弃未提交或未推送的改动'))
+      expect(forceBtn.disabled).toBe(false)
+      fireEvent.click(forceBtn)
+      await waitFor(() =>
+        expect(
+          actionsCalled(apiMock).some((a) => {
+            const x = a as Record<string, unknown>
+            return x.action === 'worktree-remove' && x.path === '/h/wt/g1-codex' && x.force === true
+          }),
+        ).toBe(true),
+      )
+
+      // New Worktree dialog creates worktree and auto-switches bot when checked
+      fireEvent.click(screen.getByRole('button', { name: '新建工作树…' }))
+      const branchInput = await screen.findByLabelText('分支名称')
+      fireEvent.change(branchInput, { target: { value: 'feat/wt-new' } })
+      fireEvent.click(screen.getByRole('button', { name: '创建' }))
+      await waitFor(() =>
+        expect(
+          actionsCalled(apiMock).some((a) => {
+            const x = a as Record<string, unknown>
+            return x.action === 'worktree-add' && x.branch === 'feat/wt-new'
+          }),
+        ).toBe(true),
+      )
+      await waitFor(() => expect(switchedPaths).toContain('/h/wt/new-branch'))
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origGetRect
+    }
+  })
+
+  it('BranchPopup renders holder label from checkedOutBy and offers 查看工作树 + 基于此新建工作树', async () => {
+    setMe('u1')
+    mockApi(
+      routes({
+        [`GET ${BASE}/refs`]: () => ({
+          branches: [
+            {
+              name: 'feat/p2',
+              kind: 'local',
+              current: true,
+              upstream: null,
+              ahead: null,
+              behind: null,
+              commit: 'aaa',
+              subject: 'p2',
+              at: '2026-12-13T00:00:00Z',
+            },
+            {
+              name: 'feat/api',
+              kind: 'local',
+              current: false,
+              upstream: null,
+              ahead: null,
+              behind: null,
+              commit: 'bbb',
+              subject: 'api',
+              at: '2026-12-13T00:00:00Z',
+              checkedOutElsewhere: true,
+              checkedOutBy: {
+                sameGroup: true,
+                groupName: '研发群',
+                botName: '小王的 Codex',
+                path: '/h/wt/g1-codex',
+              },
+            },
+          ],
+          remotes: [],
+          tags: [],
+          recent: [],
+        }),
+      }),
+    )
+
+    const status = {
+      path: '',
+      kind: 'root' as const,
+      branch: 'feat/p2',
+      ahead: 0,
+      behind: 0,
+      dirty: false,
+    }
+    const git = {
+      branch: 'feat/p2',
+      ahead: 0,
+      behind: 0,
+      dirty: false,
+      workspace: 'managed' as const,
+      backing: 'worktree' as const,
+      repos: [],
+    }
+    render(
+      <BranchPopup target={{ groupId: 'g1', botId: 'b1', repo: null }} status={status} git={git}>
+        <span>feat/p2</span>
+      </BranchPopup>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '切换 小王的 Claude 的分支' }))
+    expect(await screen.findByText('小王的 Codex 占用')).toBeTruthy()
+    fireEvent.click(screen.getByTitle('feat/api'))
+    expect(await screen.findByRole('menuitem', { name: '查看工作树' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: '基于此新建工作树…' })).toBeTruthy()
   })
 })

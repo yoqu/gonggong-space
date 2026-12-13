@@ -6,6 +6,7 @@ import type {
   GitOngoing,
   GitOperationDto,
   GitStash,
+  GitWorktreeDto,
 } from '@gonggong/protocol'
 import { create } from 'zustand'
 import { useSession } from '../../app/session'
@@ -70,6 +71,8 @@ export type GitDialog =
   | { kind: 'stash'; paths: string[] | null }
   | { kind: 'unstash'; stash: GitStash; initialPop?: boolean }
   | { kind: 'rollback'; changes: TreeChange[] }
+  | { kind: 'worktree-add'; from: string | null }
+  | { kind: 'worktree-remove'; worktree: GitWorktreeDto }
   | { kind: 'confirm'; confirm: GitConfirm }
 
 interface DialogState {
@@ -130,6 +133,23 @@ export function gitCommands(target: GitTarget) {
     },
     checkoutRevision: () => show({ kind: 'revision' }),
     newBranch: (from: string | null = null) => show({ kind: 'branch-create', from }),
+    newWorktree: (from: string | null = null) => show({ kind: 'worktree-add', from }),
+    removeWorktree: (worktree: GitWorktreeDto) => show({ kind: 'worktree-remove', worktree }),
+    pruneWorktrees: () => void run({ action: 'worktree-prune' }),
+    openWorktrees: () => {
+      const { groupId, benches } = useWorkbench.getState()
+      const tabs = groupId ? (benches[groupId]?.tabs ?? []) : []
+      const open = tabs.find((x) => x.kind === 'git' && x.botId === target.botId)
+      const git = open?.kind === 'git' && open.repo === target.repo ? open : undefined
+      return openTab({
+        kind: 'git',
+        botId: target.botId,
+        repo: target.repo,
+        file: git?.file ?? null,
+        view: 'worktree',
+        log: git?.log ?? null,
+      })
+    },
     renameBranch: (branch: string) => show({ kind: 'branch-rename', branch }),
     deleteBranch: (branch: string) => show({ kind: 'branch-delete', branch }),
     merge: (branch: string | null = null) => show({ kind: 'merge', branch }),

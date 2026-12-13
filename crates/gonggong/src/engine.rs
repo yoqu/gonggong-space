@@ -8,7 +8,6 @@ use crate::explorer;
 use crate::files;
 use crate::git;
 use crate::git_ops;
-use crate::git_write;
 use crate::hosted::Services;
 use crate::i18n::Reason;
 use crate::inject;
@@ -576,6 +575,7 @@ impl Handler for Engine {
                     out.send(DaemonToServer::GitStashesResult { request_id: req.request_id, stashes, error });
                 });
             }
+            ServerToDaemon::GitWorktrees(req) => self.handle_git_worktrees(req, out),
             ServerToDaemon::GitConflict(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
@@ -683,56 +683,7 @@ impl Handler for Engine {
                     out.send(DaemonToServer::GitRefreshResult { request_id: req.request_id, error });
                 });
             }
-            ServerToDaemon::GitAction(req) => {
-                let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
-                // Taken here, before any later message is handled: a run.start right behind waits for it.
-                let Some(guard) = self.0.workspaces.hold(&dir, &req.request_id) else {
-                    let error = Some(t!("工作目录正被运行占用").into());
-                    let request_id = req.request_id;
-                    return out.send(DaemonToServer::GitActionResult {
-                        request_id,
-                        ok: false,
-                        busy: true,
-                        output: None,
-                        error,
-                        detail: None,
-                    });
-                };
-                let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move {
-                    // The run holds the workspace root; the action works in the chosen repo of it.
-                    let result = match repo_in(&dir, &req.workspace, req.repo.as_deref()) {
-                        Ok(repo) => {
-                            git_write::act_with(&repo, &req, &inner.config.home, inner.workspaces.store()).await
-                        }
-                        Err(e) => Err(e.into()),
-                    };
-                    let (ok, output, error, detail) = match result {
-                        Ok(done) => (true, Some(done.output), None, done.detail),
-                        Err(failed) => (false, None, Some(failed.error), failed.detail.map(|d| *d)),
-                    };
-                    out.send(DaemonToServer::GitActionResult {
-                        request_id: req.request_id,
-                        ok,
-                        busy: false,
-                        output,
-                        error,
-                        detail,
-                    });
-                    // Read before a waiting turn gets the directory, so the status is the action's own.
-                    workspace::report_git(
-                        &out,
-                        &req.group_id,
-                        &req.bot_id,
-                        &req.workspace,
-                        &dir,
-                        &inner.git_reads,
-                        &inner.config.home,
-                    )
-                    .await;
-                    drop(guard);
-                });
-            }
+            ServerToDaemon::GitAction(req) => self.handle_git_action(req, out),
             ServerToDaemon::WorkspaceDiff(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let extras: Vec<PathBuf> = req.workspace.extra_dirs.iter().map(PathBuf::from).collect();
@@ -863,6 +814,7 @@ impl Handler for Engine {
         features.extend([crate::protocol::FEATURE_TERMINAL.into(), crate::protocol::FEATURE_TERMINAL_DIR.into()]);
         if git::supports_worktree_cached() {
             features.push(crate::protocol::FEATURE_WORKTREE.into());
+            features.push(crate::protocol::FEATURE_GIT_WORKTREES.into());
         }
         features
     }
@@ -1259,6 +1211,8 @@ fn failed_done(run_id: &str, error: String) -> RunDone {
 
 mod chdir;
 mod codex_net;
+#[path = "engine/git.rs"]
+mod git_rpc;
 mod launch;
 mod probe;
 pub(crate) use launch::Process;

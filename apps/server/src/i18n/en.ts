@@ -1242,4 +1242,7 @@ export const en = {
   当前群聊不支持共享工作树缓存: 'This chat does not support shared worktree caches',
   仅托管工作区支持转为工作树: 'Only managed workspaces can be converted to a worktree',
   '工作区未就绪，暂不能转为工作树': 'Workspace is not ready and cannot be converted to a worktree yet',
+  '请填写分支名称或选择游离 HEAD': 'Enter a branch name or choose detached HEAD',
+  '目标工作树正在运行，等运行结束后再操作': 'The target worktree is busy with an active run; try again later',
+  '只有 Bot 主人可以移除工作树': "Only the Bot's owner can remove worktrees",
 } satisfies Record<string, string>

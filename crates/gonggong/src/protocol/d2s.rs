@@ -142,6 +142,9 @@ pub const FEATURE_GIT_OPS4: &str = "gitOps4";
 /// Shared bare cache + linked Git worktree support (requires local `git >= 2.30`).
 pub const FEATURE_WORKTREE: &str = "worktree";
 
+/// git.worktrees read + worktree-add / worktree-remove / worktree-prune actions + branch holder paths.
+pub const FEATURE_GIT_WORKTREES: &str = "gitWorktrees";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
 pub enum DaemonToServer {
@@ -284,6 +287,8 @@ pub enum DaemonToServer {
     },
     #[serde(rename = "git.stashes.result", rename_all = "camelCase")]
     GitStashesResult { request_id: String, stashes: Vec<GitStash>, error: Option<String> },
+    #[serde(rename = "git.worktrees.result", rename_all = "camelCase")]
+    GitWorktreesResult { request_id: String, worktrees: Vec<GitWorktree>, error: Option<String> },
     /// None = absent on that side, or binary; `merged` (diff3 markers) only when all three are text.
     #[serde(rename = "git.conflict.result", rename_all = "camelCase")]
     GitConflictResult {

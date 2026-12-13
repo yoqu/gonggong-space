@@ -16,6 +16,7 @@ import { RebaseTodoDialog } from './RebaseTodoDialog'
 import { RollbackDialog } from './RollbackDialog'
 import { ConfirmDialog, StashDialog, UnstashDialog } from './StashDialogs'
 import { MergeDialog, PullDialog, RebaseDialog, UpdateDialog } from './SyncDialogs'
+import { NewWorktreeDialog, RemoveWorktreeDialog } from './WorktreeDialogs'
 import '../dialogs.css'
 
 /** The git dialog open anywhere in the workbench; mounted once. */
@@ -80,6 +81,10 @@ function Body({
       return <UnstashDialog {...p} stash={d.stash} initialPop={d.initialPop} />
     case 'rollback':
       return <RollbackDialog {...p} changes={d.changes} />
+    case 'worktree-add':
+      return <NewWorktreeDialog {...p} from={d.from} />
+    case 'worktree-remove':
+      return <RemoveWorktreeDialog {...p} worktree={d.worktree} />
     case 'confirm':
       return <ConfirmDialog {...p} confirm={d.confirm} />
   }

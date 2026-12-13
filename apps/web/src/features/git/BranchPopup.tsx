@@ -13,6 +13,7 @@ import { actionItems, type PickedRef, refActions, runAction } from './branchActi
 import { gitCommands } from './commands'
 import { repoLabel } from './GitToolbar'
 import { type BranchNode, branchTree, loadFavorites, remoteGroups, saveFavorites } from './refs'
+import { branchHolderLabel } from './WorktreeView'
 import './branches.css'
 
 /**
@@ -630,7 +631,9 @@ function RefsPanel({
             <Highlight text={r.label} q={q} />
           </span>
           {r.ref.kind === 'local' && r.ref.branch.checkedOutElsewhere ? (
-            <Tag tone="orange">{t('其他工作区占用')}</Tag>
+            <span title={r.ref.branch.checkedOutBy?.path ?? undefined}>
+              <Tag tone="orange">{branchHolderLabel(r.ref.branch.checkedOutBy)}</Tag>
+            </span>
           ) : null}
           {r.ref.kind === 'local' ? <Track b={r.ref.branch} /> : null}
           <Icon name="chevron-right" size={10} className="gb__more" />

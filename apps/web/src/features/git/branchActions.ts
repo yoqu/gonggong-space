@@ -2,6 +2,7 @@ import type { GitBranch, GitTag } from '@gonggong/protocol'
 import { t } from '../../i18n'
 import type { IconName, MenuItem } from '../../ui'
 import type { GitCommands } from './commands'
+import { branchHolderLabel } from './WorktreeView'
 
 /** A branch or tag picked in the branch popup or the log's branches pane. */
 export type PickedRef =
@@ -51,6 +52,11 @@ export function refActions(
   const local = localBranch?.name
   const occupied = ref.kind === 'local' && !!ref.branch.checkedOutElsewhere
   const localOccupied = !!localBranch?.checkedOutElsewhere
+  const holderHint = occupied
+    ? branchHolderLabel(ref.branch.checkedOutBy)
+    : localOccupied
+      ? branchHolderLabel(localBranch?.checkedOutBy)
+      : undefined
   const list: RefAction[] = []
   if (!isCurrent)
     list.push({
@@ -59,18 +65,31 @@ export function refActions(
       icon: 'check',
       run: () => cmd.checkout(ref.name, ref.kind === 'tag'),
     })
+  if (occupied)
+    list.push({
+      value: 'open-worktrees',
+      label: t('查看工作树'),
+      icon: 'git-fork',
+      run: () => cmd.openWorktrees(),
+    })
   list.push({
     value: 'new-branch',
     label: t('从 {ref} 新建分支…', { ref: ref.name }),
     icon: 'git-branch',
     run: () => cmd.newBranch(ref.name),
   })
+  list.push({
+    value: 'new-worktree',
+    label: t('基于此新建工作树…'),
+    icon: 'git-fork',
+    run: () => cmd.newWorktree(ref.name),
+  })
   if (local && current && local !== current)
     list.push({
       value: 'checkout-rebase',
       label: t('检出并变基到 {branch}', { branch: cur }),
       disabled: localOccupied,
-      title: localOccupied ? t('其他工作区占用') : undefined,
+      title: holderHint,
       run: () => cmd.rebase(cur, local),
     })
   list.push(SEP)
@@ -116,7 +135,7 @@ export function refActions(
         label: isCurrent ? t('更新…') : t('更新'),
         icon: 'arrow-down',
         disabled: !isCurrent && occupied,
-        title: !isCurrent && occupied ? t('其他工作区占用') : undefined,
+        title: !isCurrent && occupied ? holderHint : undefined,
         run: () => (isCurrent ? cmd.pull() : cmd.updateBranch(ref.name)),
       })
     list.push({ value: 'push', label: t('推送…'), icon: 'arrow-up', run: () => cmd.push(ref.name) })
@@ -129,7 +148,7 @@ export function refActions(
         icon: 'trash',
         destructive: true,
         disabled: occupied,
-        title: occupied ? t('其他工作区占用') : undefined,
+        title: occupied ? holderHint : undefined,
         run: () => cmd.deleteBranch(ref.name),
       })
   } else if (ref.kind === 'remote') {

@@ -85,7 +85,7 @@ export type WorkbenchTab =
 export const logScope = (repo: string | null | undefined, path: string | null | undefined) =>
   repo || path ? `${repo ?? ''}:${path ?? ''}` : null
 
-export type GitTabView = 'commit' | 'log' | 'stash'
+export type GitTabView = 'commit' | 'log' | 'stash' | 'worktree'
 
 /** The Git tab's log: as a log tab's fields, its repo the tab's. */
 export type GitLogState = Pick<

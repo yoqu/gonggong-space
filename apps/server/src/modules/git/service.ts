@@ -73,22 +73,28 @@ const needsOps4 = ({ action, branch, args, paths }: Pick<Columns, 'action' | 'br
   (action === 'pull' && !!args?.from) ||
   (action === 'branch-create' && !!args?.force)
 
+const needsWorktrees = ({ action }: Pick<Columns, 'action'>) =>
+  action === 'worktree-add' || action === 'worktree-remove' || action === 'worktree-prune'
+
 /**
  * What the bot's daemon must support for an operation: committing chosen paths came with gitOps2, sub-repos with
- * gitRepos, the other actions and every option (`args`) with gitOps3, those of the second IDEA pass with gitOps4.
+ * gitRepos, the other actions and every option (`args`) with gitOps3, those of the second IDEA pass with gitOps4,
+ * and linked worktree management with gitWorktrees.
  */
 export const featureFor = (
   op: Pick<Columns, 'action' | 'branch' | 'paths' | 'repo' | 'args'>,
 ): DaemonFeature =>
-  needsOps4(op)
-    ? 'gitOps4'
-    : needsOps3(op)
-      ? 'gitOps3'
-      : op.repo
-        ? 'gitRepos'
-        : op.action === 'commit' && op.paths
-          ? 'gitOps2'
-          : 'gitOps'
+  needsWorktrees(op)
+    ? 'gitWorktrees'
+    : needsOps4(op)
+      ? 'gitOps4'
+      : needsOps3(op)
+        ? 'gitOps3'
+        : op.repo
+          ? 'gitRepos'
+          : op.action === 'commit' && op.paths
+            ? 'gitOps2'
+            : 'gitOps'
 
 /** The bot's workspace in a partition group; the daemon checks whether it contains a Git repository. */
 export async function gitTarget(ctx: Ctx, group: Group, rawBotId: string, feature: DaemonFeature = 'gitOps') {
@@ -150,25 +156,32 @@ export function unguarded(ctx: Ctx, op: Columns, t: GitTarget): Columns {
   return { ...op, args: setOnly(args) ?? null }
 }
 
-/** A live run of the bot here, or of any bot working in the same directory of the same machine (plan W10). */
-export async function assertIdle(ctx: Ctx, t: GitTarget) {
+/** A live run of the bot here, or of any bot working in the same directory (or target worktree) of the same machine. */
+export async function assertIdle(ctx: Ctx, t: GitTarget, targetPath?: string | null) {
   const sameDir =
     t.workspacePath && t.bot.machineId
       ? and(eq(bots.machineId, t.bot.machineId), eq(groupBots.workspacePath, t.workspacePath))
       : undefined
+  const sameTarget =
+    targetPath && t.bot.machineId
+      ? and(eq(bots.machineId, t.bot.machineId), eq(groupBots.workspacePath, targetPath))
+      : undefined
   const [live] = await ctx.db
-    .select({ id: runs.id })
+    .select({ id: runs.id, path: groupBots.workspacePath })
     .from(runs)
     .innerJoin(groupBots, and(eq(groupBots.groupId, runs.groupId), eq(groupBots.botId, runs.botId)))
     .innerJoin(bots, eq(bots.id, runs.botId))
     .where(
       and(
         inArray(runs.status, LIVE),
-        or(and(eq(runs.groupId, t.group.id), eq(runs.botId, t.bot.id)), sameDir),
+        or(and(eq(runs.groupId, t.group.id), eq(runs.botId, t.bot.id)), sameDir, sameTarget),
       ),
     )
     .limit(1)
-  if (live) busy(t.bot.name)
+  if (!live) return
+  if (targetPath && live.path === targetPath && live.path !== t.workspacePath)
+    fail('conflict', '目标工作树正在运行，等运行结束后再操作')
+  busy(t.bot.name)
 }
 
 const busy = (bot: string) => fail('conflict', '{bot} 正在运行，等运行结束后再操作', { bot })
@@ -302,6 +315,18 @@ function verb(op: Omit<Columns, 'repo'>) {
       )
     case 'restore':
       return words('checkout', short(a.commit ?? ''), '--', n === 1 ? op.paths?.[0] : files(n))
+    case 'worktree-add':
+      return words(
+        'worktree add',
+        a.detach && '--detach',
+        a.newBranch && op.branch && `-b ${op.branch}`,
+        !a.newBranch && op.branch,
+        a.from && short(a.from),
+      )
+    case 'worktree-remove':
+      return words('worktree remove', a.force && '--force')
+    case 'worktree-prune':
+      return 'worktree prune'
     default:
       return op.action
   }
@@ -388,6 +413,12 @@ export function fields(req: GitActionReq): Columns {
       return row({ paths: req.paths }, { commit: req.commit, reverse: req.reverse })
     case 'restore':
       return row({ paths: req.paths }, { commit: req.commit })
+    case 'worktree-add':
+      return row({ branch: req.branch }, { from: req.from, newBranch: req.newBranch, detach: req.detach })
+    case 'worktree-remove':
+      return row({}, { path: req.path, force: req.force })
+    case 'worktree-prune':
+      return row({})
   }
 }
 
@@ -400,6 +431,8 @@ export function assertValid(req: GitActionReq) {
   // What the owner approves names the hunks of one file.
   if (req.action === 'discard' && req.patch !== undefined && req.paths.length !== 1)
     fail('invalid', '逐块回滚只能针对一个文件')
+  if (req.action === 'worktree-add' && !req.detach && !req.branch)
+    fail('invalid', '请填写分支名称或选择游离 HEAD')
   if (req.action !== 'resolve') return
   if ((req.side === undefined) === (req.content === undefined))
     fail('invalid', '请选择保留哪一方或填写合并结果')

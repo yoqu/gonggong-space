@@ -1,0 +1,39 @@
+{
+  "t": "git.worktrees.result",
+  "requestId": "q1",
+  "worktrees": [
+    {
+      "path": "/home/dev/.gonggong/workspaces/g1/b1/pay-server",
+      "head": "c0ffee0000000000000000000000000000000001",
+      "branch": "feat/refund",
+      "current": true,
+      "main": false,
+      "prunable": false,
+      "locked": false,
+      "origin": "managed",
+      "groupId": "g1",
+      "botId": "b1",
+      "dirtyCount": 2,
+      "unpushedCount": 1,
+      "ahead": 1,
+      "behind": 0
+    },
+    {
+      "path": "/home/dev/code/pay-server",
+      "head": "c0ffee0000000000000000000000000000000002",
+      "branch": "main",
+      "current": false,
+      "main": true,
+      "prunable": false,
+      "locked": false,
+      "origin": "external",
+      "groupId": null,
+      "botId": null,
+      "dirtyCount": 0,
+      "unpushedCount": 0,
+      "ahead": 0,
+      "behind": 0
+    }
+  ],
+  "error": null
+}

@@ -34,6 +34,7 @@ const PATCH_MAX_BYTES: usize = 1024 * 1024;
 const PLAIN_HEADERS: [&str; 6] = ["index ", "old mode ", "new mode ", "deleted file mode ", "new file mode ", "\\ "];
 
 /// What an action came to: git's one-line summary, and what the outcome needs beyond it (gitOps4).
+#[derive(Debug)]
 pub struct Done {
     pub output: String,
     pub detail: Option<GitActionDetail>,
@@ -186,6 +187,13 @@ async fn act_inner(
         GitActionKind::Ignore => ignore(dir, paths)?,
         GitActionKind::Apply => w.apply(need(a.commit.as_deref(), "args.commit")?, paths, on(a.reverse)).await?,
         GitActionKind::Restore => w.restore(need(a.commit.as_deref(), "args.commit")?, paths).await?,
+        GitActionKind::WorktreeAdd => {
+            return w.worktree_add(branch, a.from.as_deref(), a.new_branch.unwrap_or(true), on(a.detach)).await;
+        }
+        GitActionKind::WorktreeRemove => {
+            w.worktree_remove(need(a.path.as_deref(), "args.path")?, on(a.force)).await?
+        }
+        GitActionKind::WorktreePrune => w.worktree_prune().await?,
     };
     Ok(output.into())
 }

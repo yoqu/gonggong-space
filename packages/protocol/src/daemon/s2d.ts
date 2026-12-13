@@ -28,6 +28,7 @@ import {
   GitShow,
   GitStashes,
   GitTree,
+  GitWorktrees,
 } from './git.js'
 import { LegacyProviderInput, LegacyProviderPreset } from './legacy.js'
 import { GitProtocol, RepoSpec, RunStart, WorkspaceSpec } from './run-payloads.js'
@@ -493,6 +494,7 @@ export const ServerToDaemon = z.discriminatedUnion('t', [
   GitChanges,
   GitBlame,
   GitStashes,
+  GitWorktrees,
   GitConflictRead,
   GitTree,
   GitRead,

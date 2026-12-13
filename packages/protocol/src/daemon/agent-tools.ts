@@ -111,6 +111,8 @@ export const DaemonFeature = z.enum([
   'threadSessions',
   /** Shared bare cache + linked Git worktree support (requires local git >= 2.30). */
   'worktree',
+  /** git.worktrees read + worktree-add / worktree-remove / worktree-prune actions + branch holder paths. */
+  'gitWorktrees',
 ])
 export type DaemonFeature = z.infer<typeof DaemonFeature>
 

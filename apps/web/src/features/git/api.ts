@@ -63,6 +63,7 @@ export const gitUrls = {
   blame: (base: string, path: string, ref: string | null, repo?: string | null) =>
     `${base}/blame?path=${enc(path)}${ref ? `&ref=${enc(ref)}` : ''}${inRepo(repo)}`,
   stashes: (base: string, repo?: string | null) => `${base}/stashes${inRepo(repo, true)}`,
+  worktrees: (base: string, repo?: string | null) => `${base}/worktrees${inRepo(repo, true)}`,
   conflict: (base: string, path: string, repo?: string | null) =>
     `${base}/conflict?path=${enc(path)}${inRepo(repo)}`,
 }

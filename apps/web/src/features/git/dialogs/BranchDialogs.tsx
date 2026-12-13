@@ -207,6 +207,14 @@ export function BranchInUseDialog({ target, op, onClose }: Props & { op: GitOper
       actions={[
         { label: t('取消'), onClick: onClose },
         {
+          label: t('查看工作树'),
+          disabled: busy,
+          onClick: () => {
+            onClose()
+            gitCommands(target).openWorktrees()
+          },
+        },
+        {
           label: label(t('游离 HEAD 查看')),
           loading: busy,
           disabled: busy,

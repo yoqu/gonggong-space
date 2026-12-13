@@ -200,6 +200,18 @@ pub struct GitStashes {
     pub repo: Option<String>,
 }
 
+/// git.worktrees: all worktrees sharing this repo's git common dir.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitWorktrees {
+    pub request_id: String,
+    pub group_id: String,
+    pub bot_id: String,
+    pub workspace: WorkspaceSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+}
+
 /// git.conflict: an unmerged path's base, ours and theirs (each up to `max_bytes`) and git's diff3 merge of them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -256,6 +268,9 @@ pub enum GitActionKind {
     Ignore,
     Apply,
     Restore,
+    WorktreeAdd,
+    WorktreeRemove,
+    WorktreePrune,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,6 +336,8 @@ pub struct GitActionArgs {
     pub todo: Option<Vec<GitRebaseStep>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_branch: Option<bool>,
 }
 
 /// One line of an interactive rebase's todo; `message` for reword and squash.
@@ -362,6 +379,8 @@ pub struct GitActionDetail {
     pub updated: Option<GitUpdated>,
     #[serde(default)]
     pub commands: Option<Vec<GitCommandRecord>>,
+    #[serde(default, rename = "worktreePath", skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
 }
 
 /// One process run by a manual git action, in execution order. Environment and stdin never enter this audit record.
@@ -442,6 +461,9 @@ pub struct GitBranch {
     /// True when this local branch is currently checked out in another linked worktree.
     #[serde(default, rename = "checkedOutElsewhere", skip_serializing_if = "std::ops::Not::not")]
     pub checked_out_elsewhere: bool,
+    /// Raw worktree path holding this branch (daemon → server only; server strips before returning to web).
+    #[serde(default, rename = "checkedOutAt", skip_serializing_if = "Option::is_none")]
+    pub checked_out_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -568,4 +590,30 @@ pub struct GitStash {
     pub branch: Option<String>,
     pub at: String,
     pub untracked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitWorktreeOrigin {
+    Managed,
+    External,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitWorktree {
+    pub path: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub current: bool,
+    pub main: bool,
+    pub prunable: bool,
+    pub locked: bool,
+    pub origin: GitWorktreeOrigin,
+    pub group_id: Option<String>,
+    pub bot_id: Option<String>,
+    pub dirty_count: Option<u32>,
+    pub unpushed_count: Option<u32>,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
 }

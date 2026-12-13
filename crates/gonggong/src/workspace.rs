@@ -698,6 +698,7 @@ impl Workspaces {
             ServerToDaemon::GitChanges(r) => (&r.group_id, &r.bot_id, &mut r.workspace),
             ServerToDaemon::GitBlame(r) => (&r.group_id, &r.bot_id, &mut r.workspace),
             ServerToDaemon::GitStashes(r) => (&r.group_id, &r.bot_id, &mut r.workspace),
+            ServerToDaemon::GitWorktrees(r) => (&r.group_id, &r.bot_id, &mut r.workspace),
             ServerToDaemon::GitConflict(r) => (&r.group_id, &r.bot_id, &mut r.workspace),
             ServerToDaemon::GitTree(r) => (&r.group_id, &r.bot_id, &mut r.workspace),
             ServerToDaemon::GitRead(r) => (&r.group_id, &r.bot_id, &mut r.workspace),

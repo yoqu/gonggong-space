@@ -198,6 +198,7 @@ pub struct WorktreeEntry {
     pub branch: Option<String>,
     pub bare: bool,
     pub prunable: bool,
+    pub locked: bool,
 }
 
 pub(crate) fn parse_worktree_list(stdout: &str) -> Vec<WorktreeEntry> {
@@ -220,6 +221,7 @@ pub(crate) fn parse_worktree_list(stdout: &str) -> Vec<WorktreeEntry> {
                 branch: None,
                 bare: false,
                 prunable: false,
+                locked: false,
             });
         } else if let Some(entry) = current.as_mut() {
             if let Some(head) = line.strip_prefix("HEAD ") {
@@ -230,6 +232,8 @@ pub(crate) fn parse_worktree_list(stdout: &str) -> Vec<WorktreeEntry> {
                 entry.bare = true;
             } else if line == "prunable" || line.starts_with("prunable ") {
                 entry.prunable = true;
+            } else if line == "locked" || line.starts_with("locked ") {
+                entry.locked = true;
             }
         }
     }
