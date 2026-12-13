@@ -721,3 +721,116 @@ describe('P2 GitTab Worktree view & BranchPopup holder integration', () => {
     expect(screen.getByRole('menuitem', { name: '基于此新建工作树…' })).toBeTruthy()
   })
 })
+
+describe('P3 WorkspacePicker local directory derive worktree UI', () => {
+  it('hides derive toggle on older daemons, and sends deriveWorktree/worktreeBranch/copyEnv when enabled', async () => {
+    setMe('u1')
+    const g: GroupDto = {
+      ...group(),
+      repo: { url: 'git@git.corp:team/app.git', branch: 'main', workBranch: null },
+    }
+    const bot = { ...useWorkspace.getState().bots[0]!, machineId: 'm1' }
+    const puts: Record<string, unknown>[] = []
+    mockApi(
+      routes({
+        'GET /groups/g1/bots/b1/repo-candidates': () => ({
+          managedPath: '/h/workspaces/g1/b1/app',
+          paths: ['/Users/dev/code/app'],
+          willUseWorktree: true,
+        }),
+        'GET /machines/m1/dirs': () => ({
+          path: '/Users/dev/code/app',
+          entries: [],
+          git: { branch: 'main', remotes: ['git@git.corp:team/app.git'] },
+          unusable: null,
+          roots: ['/'],
+          places: [],
+          canCreate: true,
+        }),
+        'PUT /groups/g1/bots/b1/workspace': (body: unknown) => {
+          puts.push(body as Record<string, unknown>)
+          return state()
+        },
+      }),
+    )
+
+    // 1. Machine without localWorktree hides toggle
+    useWorkspace.setState({
+      machines: [
+        {
+          id: 'm1',
+          ownerId: 'u1',
+          name: 'MBP',
+          hostname: 'mbp',
+          os: 'macos',
+          arch: 'aarch64',
+          boundAt: '',
+          createdAt: '',
+          online: true,
+          agents: [],
+          daemonVersion: '0.4.38',
+          lastSeenAt: '',
+          features: ['worktree', 'gitWorktrees'],
+          system: null,
+        },
+      ],
+    })
+    const { unmount } = render(<WorkspacePicker group={g} bot={bot} onClose={() => {}} />)
+    await screen.findByText('使用本机已有的仓库目录')
+    expect(screen.queryByRole('switch', { name: '从本机 Git 仓库派生独立工作树' })).toBeNull()
+    unmount()
+
+    // 2. Machine with localWorktree renders toggle, options, validation, and sends deriveWorktree
+    useWorkspace.setState({
+      machines: [
+        {
+          id: 'm1',
+          ownerId: 'u1',
+          name: 'MBP',
+          hostname: 'mbp',
+          os: 'macos',
+          arch: 'aarch64',
+          boundAt: '',
+          createdAt: '',
+          online: true,
+          agents: [],
+          daemonVersion: '0.4.39',
+          lastSeenAt: '',
+          features: ['worktree', 'gitWorktrees', 'localWorktree'],
+          system: null,
+        },
+      ],
+    })
+    const onClose = vi.fn()
+    render(<WorkspacePicker group={g} bot={bot} onClose={onClose} />)
+    await screen.findByText('使用本机已有的仓库目录')
+
+    const toggle = screen.getByRole('switch', { name: '从本机 Git 仓库派生独立工作树' })
+    fireEvent.click(toggle)
+
+    const branchInput = await screen.findByLabelText('派生工作树分支')
+    const envCheck = screen.getByLabelText('复制 .env*') as HTMLInputElement
+    expect(envCheck.checked).toBe(true)
+    expect(await screen.findByRole('button', { name: '派生工作树并选择' })).toBeTruthy()
+
+    // Invalid branch name disables confirm & shows validation error
+    fireEvent.change(branchInput, { target: { value: 'bad branch' } })
+    expect(screen.getByText('分支名格式无效')).toBeTruthy()
+    expect((screen.getByRole('button', { name: '派生工作树并选择' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+
+    // Valid branch name -> clicking local repo card sends deriveWorktree payload
+    fireEvent.change(branchInput, { target: { value: 'feat/from-local' } })
+    fireEvent.click(screen.getByText('/Users/dev/code/app'))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(puts).toEqual([
+      {
+        path: '/Users/dev/code/app',
+        deriveWorktree: true,
+        worktreeBranch: 'feat/from-local',
+        copyEnv: true,
+      },
+    ])
+  })
+})

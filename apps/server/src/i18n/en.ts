@@ -1245,4 +1245,7 @@ export const en = {
   '请填写分支名称或选择游离 HEAD': 'Enter a branch name or choose detached HEAD',
   '目标工作树正在运行，等运行结束后再操作': 'The target worktree is busy with an active run; try again later',
   '只有 Bot 主人可以移除工作树': "Only the Bot's owner can remove worktrees",
+  派生工作树需要指定本机仓库目录: 'Specify a local repository folder to derive a worktree',
+  '{bot} 所在电脑的共工客户端版本过旧，升级后才能从本机目录派生工作树':
+    "{bot}'s computer is running an outdated Gonggong client; upgrade it to derive a worktree from a local folder",
 } satisfies Record<string, string>

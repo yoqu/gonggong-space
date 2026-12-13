@@ -501,22 +501,44 @@ impl Workspaces {
                 let dir = PathBuf::from(path);
                 match check_cd(&dir, req.repo.as_ref().filter(|_| !req.force)).await {
                     Ok(()) => {
-                        // A non-git dir still reports the repos below it.
-                        let base = req.repo.as_ref().map(|r| r.branch.as_str());
-                        let status = git::status_for(&dir, &[], WorkspaceKind::Cd, base, Some(&self.home))
+                        let target = if req.derive_worktree {
+                            let names = req.names.clone().unwrap_or_else(|| id_names(&req.group_id, &req.bot_id));
+                            local_wt::derive_local_worktree(
+                                &self.home,
+                                &self.store,
+                                &dir,
+                                &req.group_id,
+                                &req.bot_id,
+                                &names,
+                                req.worktree_branch.as_deref(),
+                                req.copy_env,
+                            )
                             .await
-                            .inspect_err(|e| {
-                                if e != git::not_git() {
-                                    tracing::warn!(dir = %dir.display(), "git status during /cd failed: {e}");
-                                }
-                            })
-                            .ok();
-                        let remotes = if git::is_repo(&dir) || git::is_bare_repo(&dir) {
-                            remotes(&dir).await
+                            .map_err(Failed::from)
                         } else {
-                            vec![]
+                            Ok(dir)
                         };
-                        Ok((dir, status, remotes))
+                        match target {
+                            Ok(bound) => {
+                                // A non-git dir still reports the repos below it.
+                                let base = req.repo.as_ref().map(|r| r.branch.as_str());
+                                let status = git::status_for(&bound, &[], WorkspaceKind::Cd, base, Some(&self.home))
+                                    .await
+                                    .inspect_err(|e| {
+                                        if e != git::not_git() {
+                                            tracing::warn!(dir = %bound.display(), "git status during /cd failed: {e}");
+                                        }
+                                    })
+                                    .ok();
+                                let remotes = if git::is_repo(&bound) || git::is_bare_repo(&bound) {
+                                    remotes(&bound).await
+                                } else {
+                                    vec![]
+                                };
+                                Ok((bound, status, remotes))
+                            }
+                            Err(e) => Err(e),
+                        }
                     }
                     Err(e) => Err(e.into()),
                 }
@@ -1266,5 +1288,6 @@ impl Workspaces {
     }
 }
 
+mod local_wt;
 #[cfg(test)]
 mod tests;

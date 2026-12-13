@@ -113,6 +113,8 @@ export const DaemonFeature = z.enum([
   'worktree',
   /** git.worktrees read + worktree-add / worktree-remove / worktree-prune actions + branch holder paths. */
   'gitWorktrees',
+  /** workspace.cd local worktree derivation (`deriveWorktree`, `worktreeBranch`, `copyEnv`). */
+  'localWorktree',
 ])
 export type DaemonFeature = z.infer<typeof DaemonFeature>
 

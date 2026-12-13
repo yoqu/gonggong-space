@@ -114,6 +114,8 @@ export function DirPicker({
   hint = t('进入具体项目目录后选择'),
   extra,
   busy = false,
+  pickLabel,
+  pickDisabled = false,
   onPick,
   onClose,
 }: {
@@ -130,6 +132,10 @@ export function DirPicker({
   hint?: string
   extra?: ReactNode
   busy?: boolean
+  /** Custom primary button label for the currently listed directory. */
+  pickLabel?: (dir: DirListingDto | null) => string
+  /** Extra disable guard for the primary button (e.g. invalid derive option). */
+  pickDisabled?: boolean
   onPick: (path: string) => void
   onClose: () => void
 }) {
@@ -273,11 +279,11 @@ export function DirPicker({
           <Button
             variant="primary"
             loading={busy}
-            disabled={busy || !dir || !!dir.unusable || !!refused || managedParent}
+            disabled={busy || pickDisabled || !dir || !!dir.unusable || !!refused || managedParent}
             title={disabledReason}
             onClick={() => dir && pick(dir.path)}
           >
-            {t('选择此目录')}
+            {pickLabel ? pickLabel(dir) : t('选择此目录')}
           </Button>
         </>
       }

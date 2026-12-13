@@ -659,5 +659,8 @@ export const protocolEn = {
   版本未知: 'unknown',
   未知电脑: 'Unknown computer',
   电脑主人: 'the owner',
+  '已请求 {bot} 从 {path} 派生工作树，等待所在电脑创建…':
+    'Requested {bot} to derive a worktree from {path}; waiting for its computer…',
+  '{bot} 已从本机仓库派生工作树：{path}': '{bot} derived a worktree from the local repo: {path}',
 } satisfies Record<string, string>
 export type ProtocolKey = keyof typeof protocolEn

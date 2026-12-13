@@ -1235,3 +1235,88 @@ describe('P2 Git worktrees endpoint, refs holder enrichment, and worktree action
     await dOld.close()
   })
 })
+
+describe('P3 Local directory derive worktree via PUT /workspace', () => {
+  it('validates feature gate, forwards deriveWorktree options in workspace.cd, and persists derived worktree path', async () => {
+    const w = await world()
+    const repo = bareRepo()
+    const g1 = await t.seed.group({
+      createdBy: w.alice.id,
+      name: '本机派生测试群',
+      botIds: [w.aliceBot.id],
+    })
+    await t.db.insert(groupRepos).values({ groupId: g1.id, url: repo.url, baseBranch: 'main' })
+    await t.db.update(groupBots).set({ workspaceState: 'ready' }).where(eq(groupBots.botId, w.aliceBot.id))
+
+    // 1. Daemon without localWorktree gets 409
+    const dOld = await daemon(w.a.token, w.a.machine.id, ['worktree', 'gitWorktrees', 'gitOps'])
+    const oldRes = await w.asAlice.put(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/workspace`, {
+      path: '/Users/alice/code/app',
+      deriveWorktree: true,
+    })
+    expect(oldRes.status).toBe(409)
+    await dOld.close()
+
+    // 2. Daemon with localWorktree forwards options and persists derived path from workspace.state
+    const d = await daemon(w.a.token, w.a.machine.id, ['worktree', 'gitWorktrees', 'localWorktree', 'gitOps'])
+    const nullPath = await w.asAlice.put(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/workspace`, {
+      path: null,
+      deriveWorktree: true,
+    })
+    expect(nullPath.status).toBe(400)
+
+    const putRes = await w.asAlice.put(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/workspace`, {
+      path: '/Users/alice/code/app',
+      deriveWorktree: true,
+      worktreeBranch: 'feat/from-local',
+      copyEnv: true,
+    })
+    expect(putRes.status).toBe(204)
+
+    const cdMsg = await d.next('workspace.cd')
+    expect(cdMsg).toMatchObject({
+      path: '/Users/alice/code/app',
+      deriveWorktree: true,
+      worktreeBranch: 'feat/from-local',
+      copyEnv: true,
+    })
+
+    const derivedPath = '/Users/alice/.gonggong/local-wt/app-12345678/bot-a1b2'
+    d.send({
+      t: 'workspace.state',
+      groupId: g1.id,
+      botId: w.aliceBot.id,
+      requestId: cdMsg.requestId,
+      state: 'ready',
+      path: derivedPath,
+      git: {
+        branch: 'feat/from-local',
+        ahead: 0,
+        behind: 0,
+        dirty: false,
+        workspace: 'cd',
+        backing: 'worktree',
+        repos: [],
+      },
+      error: null,
+      reason: null,
+      remotes: [repo.url],
+    })
+
+    await until(async () => {
+      const [row] = await t.db
+        .select({ cdPath: groupBots.cdPath, workspacePath: groupBots.workspacePath })
+        .from(groupBots)
+        .where(and(eq(groupBots.groupId, g1.id), eq(groupBots.botId, w.aliceBot.id)))
+      return row?.cdPath === derivedPath && row?.workspacePath === derivedPath
+    })
+
+    const eventsList = await t.db
+      .select({ body: messages.body })
+      .from(messages)
+      .where(eq(messages.groupId, g1.id))
+    expect(eventsList.some((e) => e.body.includes('从 /Users/alice/code/app 派生工作树'))).toBe(true)
+    expect(eventsList.some((e) => e.body.includes(`已从本机仓库派生工作树：${derivedPath}`))).toBe(true)
+    await d.close()
+  })
+})

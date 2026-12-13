@@ -117,6 +117,9 @@ impl Rig {
             path: path.map(|p| p.to_string_lossy().into_owned()),
             force,
             names: Some(names("支付组", "小码")),
+            derive_worktree: false,
+            worktree_branch: None,
+            copy_env: false,
         };
         self.engine.handle(ServerToDaemon::WorkspaceCd(msg), &self.out);
     }

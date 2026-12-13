@@ -132,6 +132,12 @@ export const WorkspaceCd = z.object({
   /** The owner confirmed `path` although it is not a work tree of `repo`. */
   force: z.boolean(),
   names: WorkspaceNames.optional(),
+  /** Derive an isolated linked worktree from the local Git repo at `path` instead of working directly in it. */
+  deriveWorktree: z.boolean().optional(),
+  /** Optional new branch name for the derived worktree (defaults to an auto `gg/...` branch). */
+  worktreeBranch: z.string().min(1).max(255).optional(),
+  /** Copy root `.env*` files (and `.worktreeinclude` entries) into the derived worktree. */
+  copyEnv: z.boolean().optional(),
 })
 
 /** Can this machine read `url` with its own credentials (`git ls-remote`), and does `branch` exist there? */

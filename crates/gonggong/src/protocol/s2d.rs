@@ -165,6 +165,13 @@ pub struct WorkspaceCd {
     pub force: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<WorkspaceNames>,
+    /// Derive an isolated linked worktree from the local Git repo at `path` instead of working directly in it.
+    #[serde(default)]
+    pub derive_worktree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_branch: Option<String>,
+    #[serde(default)]
+    pub copy_env: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

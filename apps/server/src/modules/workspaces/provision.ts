@@ -40,6 +40,8 @@ interface Pending {
   extras?: string
   /** cd target; null = back to managed. */
   cdPath: string | null
+  /** cd derives a linked worktree from `cdPath`; the daemon reports the derived path in workspace.state. */
+  deriveWorktree?: boolean
   /** The request was part of the bot joining the group (event wording). */
   joined: boolean
 }
@@ -213,6 +215,7 @@ async function sendCd(
   kind: 'cd' | 'default',
   joined = false,
   force = false,
+  derive?: { deriveWorktree?: boolean; worktreeBranch?: string; copyEnv?: boolean },
 ) {
   const machineId = onlineMachine(ctx, bot.machineId)
   if (!machineId) return false
@@ -224,6 +227,7 @@ async function sendCd(
     botId: bot.id,
     repoId: repo?.id ?? null,
     cdPath: path,
+    deriveWorktree: !!derive?.deriveWorktree,
     joined,
   })
   const sent = ctx.hub.send(machineId, {
@@ -235,6 +239,11 @@ async function sendCd(
     path,
     force,
     names: await workspaceNames(ctx, groupId, bot.id),
+    ...(derive?.deriveWorktree && {
+      deriveWorktree: true,
+      ...(derive.worktreeBranch && { worktreeBranch: derive.worktreeBranch }),
+      copyEnv: derive.copyEnv ?? true,
+    }),
   })
   if (!sent) forget(ctx, requestId)
   return sent
@@ -243,7 +252,15 @@ async function sendCd(
 /** An explicit /cd or workspace picker choice, including a return to the managed clone. */
 export async function requestCd(
   ctx: Ctx,
-  o: { groupId: string; botId: string; path: string | null; force?: boolean },
+  o: {
+    groupId: string
+    botId: string
+    path: string | null
+    force?: boolean
+    deriveWorktree?: boolean
+    worktreeBranch?: string
+    copyEnv?: boolean
+  },
 ) {
   const [bot] = await ctx.db.select({ machineId: bots.machineId }).from(bots).where(eq(bots.id, o.botId))
   return sendCd(
@@ -254,6 +271,9 @@ export async function requestCd(
     'cd',
     false,
     o.force,
+    o.deriveWorktree
+      ? { deriveWorktree: true, worktreeBranch: o.worktreeBranch, copyEnv: o.copyEnv }
+      : undefined,
   )
 }
 
@@ -594,6 +614,7 @@ async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
   if (req?.kind === 'default') return onDefault(ctx, req, msg, row.name)
 
   // A refused /cd leaves the current workspace untouched.
+  const boundCdPath = req?.deriveWorktree ? (msg.path ?? req.cdPath) : req?.cdPath
   if (!(req?.kind === 'cd' && req.cdPath && msg.state !== 'ready'))
     await updateBotState(ctx, msg.groupId, msg.botId, {
       workspaceState: msg.state,
@@ -603,12 +624,13 @@ async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
       ...(msg.path && { workspacePath: msg.path }),
       ...(msg.state === 'ready' && { gitStatus: msg.git }),
       ...(req?.kind === 'cd' &&
-        msg.state === 'ready' && { workspaceKind: req.cdPath ? 'cd' : 'managed', cdPath: req.cdPath }),
+        msg.state === 'ready' && { workspaceKind: boundCdPath ? 'cd' : 'managed', cdPath: boundCdPath }),
     })
   if (req?.kind === 'cd' && msg.state === 'ready') await rememberDir(ctx, req, msg)
   if (req?.kind === 'cd' && req.cdPath && msg.state === 'failed')
     await forgetLocalPath(ctx, machineId, req.cdPath)
-  if (req?.kind === 'cd' && msg.state !== 'cloning') await onCdResult(ctx, msg, req.cdPath === null)
+  if (req?.kind === 'cd' && msg.state !== 'cloning')
+    await onCdResult(ctx, msg, req.cdPath === null, !!req.deriveWorktree)
   // The daemon cancelled the superseded clone; a refused new directory must not leave a phantom clone in progress.
   if (req?.kind === 'cd' && req.cdPath && msg.state === 'failed' && row.state === 'cloning')
     await ensureWorkspace(ctx, msg.groupId, { id: msg.botId, name: row.name, machineId: row.machineId })

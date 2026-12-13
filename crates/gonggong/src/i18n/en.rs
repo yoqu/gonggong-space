@@ -990,4 +990,13 @@ pub(super) const EN: &[(&str, &str)] = &[
     ("已移除工作树：{path}", "Removed worktree: {path}"),
     ("已清理失效工作树引用", "Pruned stale worktree references"),
     ("无法确定工作树存放位置", "Cannot determine where to create the worktree"),
+    ("所选目录不是 Git 仓库，无法派生工作树", "Selected folder is not a Git repository; cannot derive a worktree"),
+    (
+        "包含子模块的仓库暂不支持派生工作树，请直接使用原目录",
+        "Repositories with submodules do not support deriving worktrees yet; use the original folder directly",
+    ),
+    ("仓库尚未有提交，无法派生工作树", "Repository has no commits yet; cannot derive a worktree"),
+    ("分支名称不合法：{branch}", "Invalid branch name: {branch}"),
+    ("分支 {branch} 已存在，请换一个分支名", "Branch {branch} already exists; choose another name"),
+    ("派生工作树失败：{e}", "Failed to derive worktree: {e}"),
 ];

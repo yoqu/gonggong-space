@@ -2,6 +2,7 @@ import {
   type BotDto,
   type DirListingDto,
   type GroupDto,
+  isGitRefName,
   type RepoCandidatesDto,
   repoKey,
 } from '@gonggong/protocol'
@@ -10,7 +11,7 @@ import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { toastError } from '../../lib/errors'
-import { AlertDialog, Icon } from '../../ui'
+import { AlertDialog, Checkbox, Icon, Input, Switch } from '../../ui'
 import { repoPath } from '../repos/RepoPicker'
 import { type AllowedManagedDir, DirPicker, isManagedRoot, samePath } from './DirPicker'
 
@@ -82,6 +83,9 @@ export function WorkspacePicker({
 }) {
   const bots = useWorkspace((s) => s.bots)
   const states = useWorkspace((s) => s.botStates[group.id])
+  const canDerive = useWorkspace(
+    (s) => s.machines.find((m) => m.id === bot.machineId)?.features.includes('localWorktree') ?? false,
+  )
   const found = useCandidates(group, bot.id)
   const remembered = useLocalPaths(group)
     .filter((p) => p.machineId === bot.machineId)
@@ -96,13 +100,30 @@ export function WorkspacePicker({
     .map(({ path, bots: names }) => ({ path, bots: names }))
   const hasExisting = shared.length > 0 || local.length > 0
   const isWorktree = found?.willUseWorktree === true
-  const [foreign, setForeign] = useState<{ path: string; remote: string } | null>(null)
+  const [deriveWorktree, setDeriveWorktree] = useState(false)
+  const [worktreeBranch, setWorktreeBranch] = useState('')
+  const [copyEnv, setCopyEnv] = useState(true)
+  const trimmedBranch = worktreeBranch.trim()
+  const branchInvalid = deriveWorktree && !!trimmedBranch && !isGitRefName(trimmedBranch)
+  const [foreign, setForeign] = useState<{ path: string; remote: string; isGit: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
-  const bind = async (path: string | null, force?: boolean) => {
-    if (busy) return
+  const derivePayload = (useDerive: boolean) =>
+    useDerive
+      ? {
+          deriveWorktree: true,
+          ...(trimmedBranch && { worktreeBranch: trimmedBranch }),
+          copyEnv,
+        }
+      : {}
+  const bind = async (path: string | null, force?: boolean, useDerive = false) => {
+    if (busy || (useDerive && branchInvalid)) return
     setBusy(true)
     try {
-      await api.put(`/groups/${group.id}/bots/${bot.id}/workspace`, force ? { path, force } : { path })
+      await api.put(`/groups/${group.id}/bots/${bot.id}/workspace`, {
+        path,
+        ...(force ? { force: true } : {}),
+        ...(path !== null ? derivePayload(useDerive) : {}),
+      })
       onDone?.()
       onClose()
     } catch (e) {
@@ -113,22 +134,29 @@ export function WorkspacePicker({
   // A directory outside the group repo is allowed for this bot only, after a warning. Local (file://) group repos
   // can't be compared here; the daemon keeps checking those.
   const pick = async (path: string) => {
-    if (busy) return
+    if (busy || (deriveWorktree && branchInvalid)) return
     const want = group.repo && repoKey(group.repo.url)
-    if (!want) return bind(path)
+    if (!want && !deriveWorktree) return bind(path)
     setBusy(true)
     try {
       const { git } = await api.get<DirListingDto>(
         `/machines/${bot.machineId}/dirs?path=${encodeURIComponent(path)}`,
       )
-      if (git?.remotes.some((u) => repoKey(u) === want)) {
-        await api.put(`/groups/${group.id}/bots/${bot.id}/workspace`, { path })
+      if (!want || git?.remotes.some((u) => repoKey(u) === want)) {
+        await api.put(`/groups/${group.id}/bots/${bot.id}/workspace`, {
+          path,
+          ...derivePayload(deriveWorktree && !!git),
+        })
         onDone?.()
         onClose()
         return
       }
       setBusy(false)
-      setForeign({ path, remote: git ? (git.remotes[0] ?? t('无 remote')) : t('不是 git 仓库') })
+      setForeign({
+        path,
+        remote: git ? (git.remotes[0] ?? t('无 remote')) : t('不是 git 仓库'),
+        isGit: !!git,
+      })
     } catch (e) {
       toastError(e)
       setBusy(false)
@@ -143,6 +171,8 @@ export function WorkspacePicker({
         start={bot.defaultWorkspace}
         allowedManaged={allowedManaged}
         busy={busy}
+        pickDisabled={branchInvalid}
+        pickLabel={(d) => (deriveWorktree && d?.git ? t('派生工作树并选择') : t('选择此目录'))}
         onPick={(path) => void pick(path)}
         onClose={onClose}
         extra={
@@ -173,14 +203,22 @@ export function WorkspacePicker({
                 key={p}
                 type="button"
                 className="dirpick__choice"
-                disabled={busy}
-                onClick={() => void bind(p)}
+                disabled={busy || (deriveWorktree && branchInvalid)}
+                onClick={() => void bind(p, false, deriveWorktree)}
               >
-                <Icon name="folder-check" size={16} className="dirpick__choice-icon" />
+                <Icon
+                  name={deriveWorktree ? 'git-fork' : 'folder-check'}
+                  size={16}
+                  className="dirpick__choice-icon"
+                />
                 <span className="dirpick__choice-text">
                   <span className="dirpick__choice-title">
-                    {t('使用本机已有的仓库目录')}
-                    <span className="dirpick__badge">{t('免克隆')}</span>
+                    {deriveWorktree ? t('从本机仓库派生工作树') : t('使用本机已有的仓库目录')}
+                    {deriveWorktree ? (
+                      <span className="dirpick__badge dirpick__badge--blue">{t('派生工作树')}</span>
+                    ) : (
+                      <span className="dirpick__badge">{t('免克隆')}</span>
+                    )}
                     {shared.length === 0 ? <span className="dirpick__badge">{t('推荐')}</span> : null}
                   </span>
                   <span className="dirpick__choice-desc">{p}</span>
@@ -253,6 +291,33 @@ export function WorkspacePicker({
                 </span>
               </button>
             )}
+            {canDerive ? (
+              <div className="dirpick__derive" data-open={deriveWorktree || undefined}>
+                <div className="dirpick__derive-head">
+                  <Switch
+                    checked={deriveWorktree}
+                    onChange={setDeriveWorktree}
+                    label={t('从本机 Git 仓库派生独立工作树')}
+                  />
+                  <span className="dirpick__badge dirpick__badge--blue">{t('不改当前分支')}</span>
+                </div>
+                {deriveWorktree ? (
+                  <div className="dirpick__derive-opts">
+                    <Input
+                      size="sm"
+                      mono
+                      value={worktreeBranch}
+                      invalid={branchInvalid}
+                      aria-label={t('派生工作树分支')}
+                      placeholder={t('分支名（留空自动生成 gg/...）')}
+                      onChange={(e) => setWorktreeBranch(e.target.value)}
+                    />
+                    <Checkbox checked={copyEnv} onChange={setCopyEnv} label={t('复制 .env*')} />
+                  </div>
+                ) : null}
+                {branchInvalid ? <div className="dirpick__derive-err">{t('分支名格式无效')}</div> : null}
+              </div>
+            ) : null}
             <span className="dirpick__or">{t('或选择电脑上已有的目录')}</span>
           </div>
         }
@@ -283,7 +348,7 @@ export function WorkspacePicker({
               variant: 'primary',
               disabled: busy,
               loading: busy,
-              onClick: () => void bind(foreign.path, true),
+              onClick: () => void bind(foreign.path, true, deriveWorktree && foreign.isGit),
             },
           ]}
         />

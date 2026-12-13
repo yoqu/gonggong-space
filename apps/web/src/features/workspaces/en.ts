@@ -62,4 +62,13 @@ export default {
   '要删除终端「{name}」吗？': 'Delete terminal "{name}"?',
   终端已删除: 'Terminal deleted',
   使用托管工作区: 'Use managed workspace',
+  '从本机 Git 仓库派生独立工作树': 'Derive an isolated worktree from the local Git repo',
+  不改当前分支: 'Keeps current branch',
+  派生工作树分支: 'Derived worktree branch',
+  '分支名（留空自动生成 gg/...）': 'Branch name (empty = auto gg/...)',
+  '复制 .env*': 'Copy .env*',
+  分支名格式无效: 'Invalid branch name',
+  派生工作树并选择: 'Derive worktree & choose',
+  从本机仓库派生工作树: 'Derive worktree from local repo',
+  派生工作树: 'Derive worktree',
 } satisfies Record<string, string>

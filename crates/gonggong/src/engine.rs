@@ -815,6 +815,7 @@ impl Handler for Engine {
         if git::supports_worktree_cached() {
             features.push(crate::protocol::FEATURE_WORKTREE.into());
             features.push(crate::protocol::FEATURE_GIT_WORKTREES.into());
+            features.push(crate::protocol::FEATURE_LOCAL_WORKTREE.into());
         }
         features
     }

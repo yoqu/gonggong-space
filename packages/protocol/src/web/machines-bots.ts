@@ -20,6 +20,7 @@ import {
   TOOL_VERSION,
   ToolsSettings,
 } from '../daemon.js'
+import { isGitRefName } from '../repo.js'
 
 // ── Machines ────────────────────────────────────────────────────────────────
 /** `link` is the 接入链接 `gonggong://bind?server=…&code=…` the desktop app opens or parses. */
@@ -320,6 +321,12 @@ export const BindWorkspaceReq = z.object({
   path: z.string().min(1).nullable(),
   /** Bind even if `path` is not a work tree of the group repo (the owner confirmed the warning). */
   force: z.boolean().optional(),
+  /** Derive an isolated linked worktree from the local Git repo at `path` instead of working directly in it. */
+  deriveWorktree: z.boolean().optional(),
+  /** Optional new branch name for the derived worktree (defaults to an auto `gg/...` branch). */
+  worktreeBranch: z.string().trim().min(1).max(255).refine(isGitRefName, '无效的分支名').optional(),
+  /** Copy root `.env*` files (and `.worktreeinclude` entries) into the derived worktree. */
+  copyEnv: z.boolean().optional(),
 })
 /** GET /api/groups/:id/bots/:botId/diff?scope=&runId= — a bot workspace's changes (group members). */
 export const WorkspaceDiffDto = z.object({

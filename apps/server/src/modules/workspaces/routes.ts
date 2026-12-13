@@ -118,12 +118,30 @@ export function workspaceRoutes(ctx: Ctx) {
         const bot = await ownBot(ctx, me.id, req.params.botId)
         if (!(await activeBots(ctx, group.id)).some((b) => b.id === bot.id))
           fail('not_found', '该 Bot 不在群内')
-        const { path, force } = BindWorkspaceReq.parse(req.body)
+        const { path, force, deriveWorktree, worktreeBranch, copyEnv } = BindWorkspaceReq.parse(req.body)
         if (path !== null && group.mode !== 'partition') fail('conflict', '强制同步群只能使用托管工作区')
         if (path !== null && !ABSOLUTE.test(path)) fail('invalid', '需要本机绝对路径')
-        if (!(await requestCd(ctx, { groupId: group.id, botId: bot.id, path, force })))
+        if (deriveWorktree) {
+          if (path === null) fail('invalid', '派生工作树需要指定本机仓库目录')
+          const machineId = onlineMachine(ctx, bot.machineId)
+          if (machineId && !ctx.hub.features(machineId).includes('localWorktree'))
+            fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能从本机目录派生工作树', {
+              bot: bot.name,
+            })
+        }
+        if (
+          !(await requestCd(ctx, {
+            groupId: group.id,
+            botId: bot.id,
+            path,
+            force,
+            deriveWorktree,
+            worktreeBranch,
+            copyEnv,
+          }))
+        )
           fail('conflict', '{bot} 离线，无法绑定工作区', { bot: bot.name })
-        await announceCd(ctx, { groupId: group.id, userId: me.id, bot, path })
+        await announceCd(ctx, { groupId: group.id, userId: me.id, bot, path, deriveWorktree })
         return reply.status(204).send()
       },
     )

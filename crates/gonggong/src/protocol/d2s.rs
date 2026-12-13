@@ -145,6 +145,9 @@ pub const FEATURE_WORKTREE: &str = "worktree";
 /// git.worktrees read + worktree-add / worktree-remove / worktree-prune actions + branch holder paths.
 pub const FEATURE_GIT_WORKTREES: &str = "gitWorktrees";
 
+/// workspace.cd local worktree derivation (`deriveWorktree`, `worktreeBranch`, `copyEnv`).
+pub const FEATURE_LOCAL_WORKTREE: &str = "localWorktree";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
 pub enum DaemonToServer {

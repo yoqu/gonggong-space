@@ -315,6 +315,37 @@ button.dirpick__item:active {
   color: var(--label-secondary);
   background: var(--fill-quaternary);
 }
+.dirpick__derive {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: 8px 10px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-menu);
+  background: var(--group-bg);
+}
+.dirpick__derive[data-open] {
+  border-color: color-mix(in srgb, var(--tint-blue-text) 28%, transparent);
+  background: color-mix(in srgb, var(--tint-blue) 45%, var(--group-bg));
+}
+.dirpick__derive-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--text-callout-size);
+}
+.dirpick__derive-opts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+.dirpick__derive-opts > .ui-input {
+  flex: 1;
+}
+.dirpick__derive-err {
+  font-size: var(--text-caption-size);
+  color: var(--tint-red-text);
+}
 .dirpick__or {
   display: flex;
   align-items: center;

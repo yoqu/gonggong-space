@@ -64,7 +64,7 @@ async function toExtraRepo(
 }
 
 /** Called by the workspaces module when the daemon answers a workspace.cd request; `reset` = the request had path null. */
-export async function onCdResult(ctx: Ctx, result: WorkspaceState, reset: boolean) {
+export async function onCdResult(ctx: Ctx, result: WorkspaceState, reset: boolean, derived = false) {
   const [bot] = await ctx.db.select({ name: bots.name }).from(bots).where(eq(bots.id, result.botId))
   const params = { bot: bot?.name ?? '', error: result.error ?? { key: '未知错误' }, path: result.path ?? '' }
   await postEvent(
@@ -74,7 +74,9 @@ export async function onCdResult(ctx: Ctx, result: WorkspaceState, reset: boolea
       ? '{bot} 绑定工作区失败：{error}'
       : reset
         ? '✓ {bot} 已使用托管工作区'
-        : '✓ {bot} 已绑定到 {path}（本机目录）',
+        : derived
+          ? '{bot} 已从本机仓库派生工作树：{path}'
+          : '✓ {bot} 已绑定到 {path}（本机目录）',
     params,
   )
 }
