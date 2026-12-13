@@ -159,6 +159,9 @@ async fn cd_cancels_a_blocked_clone_and_ignores_its_late_result() {
             path: Some(local.path().to_string_lossy().into_owned()),
             force: true,
             names: None,
+            derive_worktree: false,
+            worktree_branch: None,
+            copy_env: false,
         }),
         &out,
     );
