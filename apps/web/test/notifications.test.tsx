@@ -676,6 +676,83 @@ describe('动态 list and badges', () => {
     expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1')
   })
 
+  it('clears a thread card unread dot when read via thread.state or omitted from unread refetch', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    const second: ThreadInboxItemDto = {
+      groupId: 'g1',
+      groupName: '发版同步',
+      root: message({ id: 'm2', seq: 10, body: '发版排期' }),
+      latest: [message({ id: 'm4', seq: 12, body: '今晚八点', createdAt: at(6) })],
+      state: { rootId: 'm2', groupId: 'g1', following: true, lastReadSeq: 10, unread: 1, mentioned: false },
+    }
+    let unreadThreads: ThreadInboxItemDto[] = [thread, second]
+    mockApi({
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': () => ({ threads: unreadThreads }),
+    })
+    vi.stubGlobal('WebSocket', FakeSocket)
+    realtime.start()
+    try {
+      renderShell()
+      fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
+      const list = await screen.findByTestId('notification-list')
+      const firstCard = (await within(list).findByText('李建国：要，周四开始')).closest(
+        'button',
+      ) as HTMLElement
+      const secondCard = (await within(list).findByText('李建国：今晚八点')).closest('button') as HTMLElement
+      expect(firstCard.className).toContain('notif__item--unread')
+      expect(within(firstCard).getByText('2 条新回复 · 退款 v2 迁移')).toBeTruthy()
+      expect(within(firstCard).getByText('@我')).toBeTruthy()
+      expect(secondCard.className).toContain('notif__item--unread')
+
+      // Opening the first thread marks it read: server emits thread.state (unread: 0) and omits it from /threads?unread=true.
+      unreadThreads = [second]
+      push({
+        t: 'thread.state',
+        rootId: 'm1',
+        groupId: 'g1',
+        following: true,
+        lastReadSeq: 3,
+        unread: 0,
+        mentioned: false,
+      })
+
+      await waitFor(() => expect(firstCard.className).not.toContain('notif__item--unread'))
+      expect(within(firstCard).queryByText(/条新回复/)).toBeNull()
+      expect(within(firstCard).queryByText('@我')).toBeNull()
+      expect(within(firstCard).getByText('退款 v2 迁移')).toBeTruthy()
+
+      // If another listed thread was read elsewhere and is omitted on a later unread refetch (e.g. after a third thread updates),
+      // its unread dot clears too instead of sticking to the stale count.
+      const third: ThreadInboxItemDto = {
+        groupId: 'g1',
+        groupName: '值班群',
+        root: message({ id: 'm5', seq: 20, body: '告警排查' }),
+        latest: [message({ id: 'm6', seq: 21, body: '已恢复', createdAt: at(7) })],
+        state: { rootId: 'm5', groupId: 'g1', following: true, lastReadSeq: 20, unread: 1, mentioned: false },
+      }
+      unreadThreads = [third]
+      push({
+        t: 'thread.state',
+        rootId: 'm5',
+        groupId: 'g1',
+        following: true,
+        lastReadSeq: 20,
+        unread: 1,
+        mentioned: false,
+      })
+
+      await within(list).findByText('李建国：已恢复')
+      await waitFor(() => expect(secondCard.className).not.toContain('notif__item--unread'))
+      expect(within(secondCard).queryByText(/条新回复/)).toBeNull()
+      expect(within(secondCard).getByText('发版同步')).toBeTruthy()
+      // First thread remains listed and read.
+      expect(firstCard.className).not.toContain('notif__item--unread')
+    } finally {
+      realtime.stop()
+    }
+  })
+
   it('leaves outcomes out of the badge but says them once, and counts what needs me', () => {
     mockApi({})
     vi.stubGlobal('WebSocket', FakeSocket)

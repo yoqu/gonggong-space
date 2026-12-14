@@ -5,6 +5,7 @@ import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
+import { realtime } from '../../lib/realtime'
 import { useRealtimeRefresh } from '../../lib/useRealtimeRefresh'
 import {
   Alert,
@@ -47,10 +48,29 @@ export function ActivityThreads({
     }
   }, [])
 
+  useEffect(
+    () =>
+      realtime.subscribe((e) => {
+        if (e.t !== 'thread.state') return
+        const { t: _, ...state } = e
+        setList((l) =>
+          !l
+            ? l
+            : state.following
+              ? l.map((x) => (x.root.id === state.rootId ? { ...x, state } : x))
+              : l.filter((x) => x.root.id !== state.rootId),
+        )
+      }),
+    [],
+  )
+
   useRealtimeRefresh(
     load,
     (e) =>
-      e.t === 'thread.state' || (e.t === 'message.edited' && !!list?.some((x) => x.root.id === e.message.id)),
+      (e.t === 'thread.state' &&
+        e.following &&
+        (e.unread > 0 || !list?.some((x) => x.root.id === e.rootId))) ||
+      (e.t === 'message.edited' && !!list?.some((x) => x.root.id === e.message.id)),
   )
 
   const markRead = useCallback(

@@ -7,6 +7,8 @@ import {
   bots,
   feishuChats,
   feishuIdentities,
+  groupBots,
+  groupRepos,
   groups,
   machineRepos,
   repos,
@@ -24,13 +26,14 @@ import { boundGroupOf, syncFromFeishu } from '../feishu/members.js'
 import { markBound } from '../feishu/mirror.js'
 import { createGroup } from '../groups/create.js'
 import { forgetGroupParams } from '../groups/params.js'
+import { normalizeWorkBranch } from '../groups/repo.js'
 import { publishGroup } from '../groups/service.js'
 import { setNotice } from '../groups/settings.js'
 import { postEvent } from '../messages/service.js'
 import { isManagedWorkspacePath } from '../repos/service.js'
 import { publishDirectory } from '../team-sections/routes.js'
 import { ABSOLUTE } from '../workspaces/cd.js'
-import { onlineMachine } from '../workspaces/provision.js'
+import { ensureWorkspace, onlineMachine } from '../workspaces/provision.js'
 import { feishuProjectBotRoutes } from './feishu-project-bots.js'
 import { integrationTeam } from './tokens.js'
 
@@ -113,6 +116,7 @@ async function workspacesFor(ctx: Ctx, teamId: string, botIds: string[], req: Re
         .from(bots)
         .where(inArray(bots.id, botIds))
     : []
+  const preferWorktree = req.useWorktree ?? Boolean(req.repo?.workBranch?.trim())
   const chosen: Record<string, string | null> = {}
   const skipped: { name: string; path: string }[] = []
   for (const bot of rows) {
@@ -123,9 +127,55 @@ async function workspacesFor(ctx: Ctx, teamId: string, botIds: string[], req: Re
       continue
     }
     if (asked) skipped.push({ name: bot.name, path: asked })
-    chosen[bot.id] = (online && req.repo && (await localClone(ctx, teamId, online, req.repo.url))) || null
+    chosen[bot.id] =
+      (!preferWorktree && online && req.repo && (await localClone(ctx, teamId, online, req.repo.url))) || null
   }
   return { chosen, skipped }
+}
+
+const sameRepo = (a: string, b: string) => {
+  const ka = repoKey(a)
+  const kb = repoKey(b)
+  return ka && kb ? ka === kb : a.trim() === b.trim()
+}
+
+/** Updates an existing group's fixed work branch in place when the integration sends one for its primary repo. */
+async function applyWorkBranch(ctx: Ctx, groupId: string, req: Req) {
+  if (!req.repo?.workBranch?.trim()) return
+  const [group] = await ctx.db.select({ mode: groups.mode }).from(groups).where(eq(groups.id, groupId))
+  if (!group || group.mode === 'force') return
+  const [primary] = await ctx.db
+    .select()
+    .from(groupRepos)
+    .where(and(eq(groupRepos.groupId, groupId), eq(groupRepos.isPrimary, true)))
+  if (!primary || !sameRepo(primary.url, req.repo.url)) return
+  const workBranch = normalizeWorkBranch(req.repo.workBranch, primary.baseBranch)
+  if (!workBranch || (primary.workBranch ?? null) === workBranch) return
+  await ctx.db.update(groupRepos).set({ workBranch }).where(eq(groupRepos.id, primary.id))
+  await postEvent(ctx, groupId, '群将工作分支设为 {workBranch}', { workBranch })
+  const managedBots = await ctx.db
+    .select({
+      id: bots.id,
+      name: bots.name,
+      machineId: bots.machineId,
+      workspaceState: groupBots.workspaceState,
+    })
+    .from(groupBots)
+    .innerJoin(bots, eq(bots.id, groupBots.botId))
+    .where(
+      and(
+        eq(groupBots.groupId, groupId),
+        eq(groupBots.workspaceKind, 'managed'),
+        isNull(groupBots.removedAt),
+        eq(groupBots.guest, false),
+        isNull(bots.deletedAt),
+      ),
+    )
+  for (const bot of managedBots) {
+    if (bot.workspaceState === 'confirm' || bot.workspaceState === 'unbound') continue
+    await ensureWorkspace(ctx, groupId, bot)
+  }
+  await publishGroup(ctx, groupId)
 }
 
 /** The bound group of the chat; another team's group reads as a conflict. */
@@ -170,6 +220,7 @@ export function feishuProjectRoutes(ctx: Ctx) {
       const found = await existing(ctx, teamId, chatId)
       if (found) {
         await apply(ctx, teamId, found, body, sectionId)
+        await applyWorkBranch(ctx, found, body)
         return { groupId: found, created: false }
       }
 
@@ -216,6 +267,7 @@ export function feishuProjectRoutes(ctx: Ctx) {
           err instanceof HttpError && err.code === 'conflict' && (await existing(ctx, teamId, chatId))
         if (raced) {
           await apply(ctx, teamId, raced, body, sectionId)
+          await applyWorkBranch(ctx, raced, body)
           return { groupId: raced, created: false }
         }
         throw err
