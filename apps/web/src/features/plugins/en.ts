@@ -131,6 +131,11 @@ export default {
   '展开（共 {n} 行）': 'Show all ({n} {n:line|lines})',
   'DESIGN.md 是描述产品外观的开放格式文档。导入后保存到本群，之后的创作都能选用。':
     "DESIGN.md is an open format describing your product's look and feel. Imports are saved to this group for later creations too.",
+  'DESIGN.md 是描述产品外观的开放格式文档。导入后保存到团队设计系统，团队成员都能复用。':
+    "DESIGN.md is an open format describing your product's look and feel. Saved to team design systems for everyone to reuse.",
+  '名称（可选）': 'Name (optional)',
+  '留空时自动从 DESIGN.md、网站或仓库名提取': 'Auto-extracted from DESIGN.md, site or repository if blank',
+  团队设计系统: 'Team design systems',
   'SaaS 客户看板：数据总览、客户列表、客户详情':
     'SaaS customer dashboard: overview, customer list, customer detail',
   'https://github.com/owner/repo 或工作区路径': 'https://github.com/owner/repo or a workspace path',

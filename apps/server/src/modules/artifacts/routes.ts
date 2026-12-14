@@ -8,6 +8,7 @@ import {
   type ArtifactChatDto,
   ArtifactCommandReq,
   type ArtifactDesignSystem,
+  ArtifactDesignSystemReq,
   type ArtifactDto,
   ArtifactEditReq,
   ArtifactFavoritesReq,
@@ -83,7 +84,7 @@ import { artifactHistory } from './history.js'
 import { pluginCommands, pluginDesignSystems } from './kit.js'
 import { artifactLinkMeta } from './link-meta.js'
 import { moveArtifact } from './move.js'
-import { newWork, workStarters } from './new-work.js'
+import { newWork, setArtifactDesignSystem, workStarters } from './new-work.js'
 import {
   ASSET_UPLOAD_MAX_BYTES,
   diffVersionFile,
@@ -773,6 +774,15 @@ export function artifactRoutes(ctx: Ctx) {
         const me = await requireUser(ctx, req)
         const a = await requireArtifact(ctx, req.params.id, me.id)
         return pluginDesignSystems(ctx.db, a.pluginVersionId)
+      },
+    )
+    app.put<{ Params: { id: string } }>(
+      '/api/artifacts/:id/design-system',
+      async (req): Promise<ArtifactDto> => {
+        const me = await requireUser(ctx, req)
+        const a = await requireArtifact(ctx, req.params.id, me.id)
+        const { designSystemId } = ArtifactDesignSystemReq.parse(req.body)
+        return artifactDetail(ctx, await setArtifactDesignSystem(ctx, a, designSystemId))
       },
     )
 

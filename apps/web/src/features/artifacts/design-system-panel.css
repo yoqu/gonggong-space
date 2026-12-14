@@ -221,3 +221,98 @@
   background: var(--selection-fill);
   color: var(--label);
 }
+/* Empty / pre-v1 design-system picker */
+.art-dsp__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-headline-size);
+  font-weight: 600;
+}
+.art-dsp__picker {
+  gap: var(--space-12);
+}
+.art-dsp__sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.art-dsp__choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.art-dsp__choice {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-8) var(--space-10);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--content-bg);
+  box-shadow: inset 0 0 0 1px var(--separator);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background var(--fade-in),
+    box-shadow var(--fade-in);
+}
+.art-dsp__choice:hover:not(:disabled) {
+  background: var(--control-fill);
+}
+.art-dsp__choice[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.art-dsp__choice-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.art-dsp__choice-body strong {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: var(--text-subheadline-size);
+  font-weight: 600;
+}
+.art-dsp__choice-body span {
+  overflow: hidden;
+  color: var(--label-secondary);
+  font-size: var(--text-caption-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.art-dsp__preview-swatches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+}
+.art-dsp__preview-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  font-size: var(--text-caption-size);
+  color: var(--label-secondary);
+}
+.art-dsp__preview-chip i {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-small);
+  box-shadow: inset 0 0 0 0.5px var(--separator);
+}
+.art-dsp__preview-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

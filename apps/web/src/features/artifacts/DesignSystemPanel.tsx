@@ -1,4 +1,4 @@
-import type { GroupDesignSystemDto } from '@gonggong/protocol'
+import { type DesignSystemDto, teamDesignSystemKey } from '@gonggong/protocol'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { t } from '../../i18n'
 import { ApiError, errorText } from '../../lib/api'
@@ -9,7 +9,6 @@ import {
   CloseButton,
   ColorWell,
   ConfirmActionDialog,
-  EmptyState,
   Icon,
   Input,
   MenuButton,
@@ -21,10 +20,11 @@ import {
   Textarea,
 } from '../../ui'
 import { Markdown } from '../chat/Markdown'
-import { ImportDesignDialog } from '../plugins/ImportDesignDialog'
-import { useGroupDesignSystems } from '../plugins/store'
+import { ImportDesignDialog, type ImportedDesignSystem } from '../plugins/ImportDesignDialog'
+import { createTeamDesignSystem, useGroupDesignSystems, useTeamDesignSystems } from '../plugins/store'
 import { type Notify, useArtifactBot } from './actions'
 import { ROLE_LABEL } from './DesignSystemNode'
+import { DesignSystemPicker, ManageDesignSystemsButton } from './DesignSystemPicker'
 import { frontMatterName, frontMatterValue, renderableMd, SEED_KEY, setFrontMatter } from './designMd'
 import {
   applyDesignSystem,
@@ -97,7 +97,9 @@ function useApplyBot(groupId: string | undefined, author: string | null, botId?:
 export function useDesignSystem(o: {
   artifactId: string
   groupId: string | undefined
+  groupKind?: 'group' | 'dm' | 'works'
   botId?: string | null
+  designSystemId?: string | null
   /** The shown version; null before the first one. */
   versionId: string | null
   /** The shown version's tokens.css; null while it loads or when it has none. */
@@ -144,6 +146,9 @@ export function useDesignSystem(o: {
         initialTab={tab}
         artifactId={o.artifactId}
         groupId={o.groupId ?? ''}
+        isWorks={o.groupKind === 'works'}
+        versionId={o.versionId}
+        designSystemId={o.designSystemId ?? null}
         base={base}
         loading={o.css !== null && !base}
         draft={draft}
@@ -204,12 +209,17 @@ const NUMBER = /^(-?\d*\.?\d+)([a-z%]*)$/i
 export type DesignTab = 'theme' | 'md'
 
 const GROUP = 'group:'
+const TEAM = 'team:'
 const IMPORT = '__import'
+const SAVE_TEAM = '__save_team'
 
 function DesignSystemPanel({
   initialTab,
   artifactId,
   groupId,
+  isWorks,
+  versionId,
+  designSystemId,
   base,
   loading,
   draft,
@@ -222,6 +232,9 @@ function DesignSystemPanel({
   initialTab: DesignTab
   artifactId: string
   groupId: string
+  isWorks: boolean
+  versionId: string | null
+  designSystemId: string | null
   base: DesignFiles | null
   loading: boolean
   draft: Draft | null
@@ -235,9 +248,14 @@ function DesignSystemPanel({
   const [tab, setTab] = useState<DesignTab>(initialTab)
   const [expanded, setExpanded] = useState<ColorRole[]>([])
   const [presets, setPresets] = useState<DesignSystemPreset[]>([])
-  const [preset, setPreset] = useState<DesignSystemPreset | null>(null)
-  const imported = useGroupDesignSystems(groupId)
-  const [importedPick, setImportedPick] = useState<GroupDesignSystemDto | null>(null)
+  const [preset, setPreset] = useState<{ id: string; title: string } | null>(null)
+  const imported = useGroupDesignSystems(isWorks ? undefined : groupId)
+  const { catalog } = useTeamDesignSystems()
+  const teamDs = catalog.team
+  const [importedPick, setImportedPick] = useState<{
+    key: string
+    title: string
+  } | null>(null)
   const [importing, setImporting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ text: string; conflict: boolean } | null>(null)
@@ -259,22 +277,33 @@ function DesignSystemPanel({
       <CloseButton onClick={onClose} />
     </header>
   )
-  if (!base)
+  if (!base) {
+    if (loading)
+      return (
+        <aside className="art-panel art-panel--wide" aria-label={t('设计系统')}>
+          {header(<h3>{t('设计系统')}</h3>)}
+          <div className="art-panel__body" />
+        </aside>
+      )
     return (
-      <aside className="art-panel art-panel--wide" aria-label={t('设计系统')}>
-        {header(<h3>{t('设计系统')}</h3>)}
-        <div className="art-panel__body">
-          {loading ? null : (
-            <EmptyState
-              compact
-              icon="palette"
-              title={t('这个产物没有设计系统')}
-              description={t('套用插件的设计系统，或让 AI 生成 tokens.css')}
-            />
-          )}
-        </div>
-      </aside>
+      <DesignSystemPicker
+        header={header}
+        artifactId={artifactId}
+        groupId={groupId}
+        isWorks={isWorks}
+        versionId={versionId}
+        designSystemId={designSystemId}
+        presets={presets}
+        builtinCatalog={catalog.presets}
+        teamDs={teamDs}
+        groupImported={imported}
+        readOnly={readOnly}
+        bot={bot}
+        notify={notify}
+        onApplied={() => setDraft(null)}
+      />
     )
+  }
 
   const files = draft?.files ?? base
   const tk = parseTokens(files.css)
@@ -364,6 +393,38 @@ function DesignSystemPanel({
   const name = frontMatterName(files.md)
   const fontVars = tk.vars.filter(([k]) => k.startsWith('--font-'))
 
+  const saveToTeam = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const ds = await createTeamDesignSystem({
+        title: name.trim() || undefined,
+        designMd: files.md?.trim() || undefined,
+        tokensCss: files.css.trim() || undefined,
+      })
+      notify(t('已保存到团队设计系统「{name}」', { name: ds.title }))
+    } catch (e) {
+      fail(e)
+    }
+    setBusy(false)
+  }
+
+  const pickTeamDs = (d: DesignSystemDto) => {
+    const key = teamDesignSystemKey(d.id)
+    if (d.tokensCss) setPreset({ id: key, title: d.title })
+    else if (bot) setImportedPick({ key, title: d.title })
+  }
+
+  const handleImported = (ds: ImportedDesignSystem) => {
+    setImporting(false)
+    if (isWorks && 'tokensCss' in ds && ds.tokensCss) {
+      setPreset({ id: teamDesignSystemKey(ds.id), title: ds.title })
+      return
+    }
+    if (bot) setImportedPick({ key: isWorks ? teamDesignSystemKey(ds.id) : ds.id, title: ds.title })
+    else notify(t('已导入「{name}」，群里加入 Bot 后可以套用', { name: ds.title }))
+  }
+
   return (
     <aside className="art-panel art-panel--wide art-dsp" aria-label={t('设计系统')}>
       {header(
@@ -378,6 +439,7 @@ function DesignSystemPanel({
               update({ files: { ...files, md: setFrontMatter(files.md ?? '', ['name'], e.target.value) } })
             }
           />
+          <ManageDesignSystemsButton />
           <MenuButton
             className="ui-btn ui-btn--plain ui-btn--small"
             aria-label={t('预设')}
@@ -390,9 +452,26 @@ function DesignSystemPanel({
                 title: p.description,
                 icon: <Chips colors={p.swatches} />,
               })),
-              ...(imported.length
+              ...(teamDs.length
                 ? [
                     ...(presets.length ? [{ separator: true as const }] : []),
+                    { header: t('团队设计系统') },
+                    ...teamDs.map((d) => ({
+                      label: d.title,
+                      value: `${TEAM}${d.id}`,
+                      title: d.tokensCss
+                        ? t('直接套用团队设计系统')
+                        : bot
+                          ? t('让 {bot} 按它重写设计系统并统一所有页面', { bot: bot.name })
+                          : t('暂无可用 Bot'),
+                      disabled: !d.tokensCss && !bot,
+                      icon: <Chips colors={d.swatches} />,
+                    })),
+                  ]
+                : []),
+              ...(!isWorks && imported.length
+                ? [
+                    ...(presets.length || teamDs.length ? [{ separator: true as const }] : []),
                     { header: t('本群导入') },
                     ...imported.map((d) => ({
                       label: d.title,
@@ -406,15 +485,23 @@ function DesignSystemPanel({
                   ]
                 : []),
               { separator: true as const },
+              { label: t('保存到团队设计系统'), value: SAVE_TEAM, icon: 'copy' as const },
               { label: t('导入我的设计…'), value: IMPORT, icon: 'plus' as const },
             ]}
-            onSelect={(id) =>
-              id === IMPORT
-                ? setImporting(true)
-                : id.startsWith(GROUP)
-                  ? setImportedPick(imported.find((d) => `${GROUP}${d.id}` === id) ?? null)
-                  : setPreset(presets.find((p) => p.id === id) ?? null)
-            }
+            onSelect={(id) => {
+              if (id === IMPORT) setImporting(true)
+              else if (id === SAVE_TEAM) void saveToTeam()
+              else if (id.startsWith(TEAM)) {
+                const found = teamDs.find((d) => `${TEAM}${d.id}` === id)
+                if (found) pickTeamDs(found)
+              } else if (id.startsWith(GROUP)) {
+                const found = imported.find((d) => `${GROUP}${d.id}` === id)
+                if (found) setImportedPick({ key: found.id, title: found.title })
+              } else {
+                const found = presets.find((p) => p.id === id)
+                if (found) setPreset({ id: found.id, title: found.title })
+              }
+            }}
           >
             {t('预设')}
           </MenuButton>
@@ -688,13 +775,10 @@ function DesignSystemPanel({
       ) : null}
       {importing ? (
         <ImportDesignDialog
-          groupId={groupId}
+          groupId={isWorks ? undefined : groupId}
+          scope={isWorks ? 'team' : 'group'}
           onClose={() => setImporting(false)}
-          onImported={(ds) => {
-            setImporting(false)
-            if (bot) setImportedPick(ds)
-            else notify(t('已导入「{name}」，群里加入 Bot 后可以套用', { name: ds.title }))
-          }}
+          onImported={handleImported}
         />
       ) : null}
       {importedPick && bot ? (
@@ -704,7 +788,7 @@ function DesignSystemPanel({
           consequences={[t('会覆盖当前主题，完成后生成新版本'), t('可以用撤销恢复')]}
           label={t('交给 AI')}
           done={t('已交给 AI')}
-          run={() => applyDesignSystem(artifactId, bot.id, importedPick.id)}
+          run={() => applyDesignSystem(artifactId, bot.id, importedPick.key)}
           onDone={() => {
             notify(t('已让 {bot} 套用「{name}」', { bot: bot.name, name: importedPick.title }))
             setImportedPick(null)

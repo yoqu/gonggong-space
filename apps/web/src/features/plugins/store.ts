@@ -1,10 +1,14 @@
 import {
+  type CreateDesignSystemReq,
   type CreateGroupDesignSystemReq,
   type CreationStep,
   createsArtifacts,
+  type DesignSystemCatalogDto,
+  type DesignSystemDto,
   type GroupDesignSystemDto,
   type GroupPluginDto,
   type MessageDto,
+  type UpdateDesignSystemReq,
 } from '@gonggong/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
@@ -113,9 +117,10 @@ const useDesignSystems = create<{ lists: Record<string, GroupDesignSystemDto[]> 
 const setDesignSystems = (groupId: string, list: GroupDesignSystemDto[]) =>
   useDesignSystems.setState((s) => ({ lists: { ...s.lists, [groupId]: list } }))
 
-export function useGroupDesignSystems(groupId: string) {
-  const list = useDesignSystems((s) => s.lists[groupId])
+export function useGroupDesignSystems(groupId: string | undefined) {
+  const list = useDesignSystems((s) => (groupId ? s.lists[groupId] : undefined))
   useEffect(() => {
+    if (!groupId) return
     api.get<GroupDesignSystemDto[]>(`/groups/${groupId}/design-systems`).then(
       (l) => setDesignSystems(groupId, l),
       () => setDesignSystems(groupId, []),
@@ -136,4 +141,93 @@ export async function deleteDesignSystem(groupId: string, id: string) {
     groupId,
     (useDesignSystems.getState().lists[groupId] ?? []).filter((d) => d.id !== id),
   )
+}
+
+// ── Team design systems (GET /api/design-systems) ────────────────────────────
+
+const EMPTY_CATALOG: DesignSystemCatalogDto = { presets: [], team: [], legacyGroups: [] }
+const useTeamDsStore = create<{
+  catalog: DesignSystemCatalogDto | null
+  loading: boolean
+  error: string
+}>()(() => ({ catalog: null, loading: false, error: '' }))
+
+/** Tests: forget loaded team design systems. */
+export const resetTeamDesignSystems = () =>
+  useTeamDsStore.setState({ catalog: null, loading: false, error: '' })
+
+export async function loadTeamDesignSystems(force = false) {
+  const s = useTeamDsStore.getState()
+  if (s.loading || (!force && s.catalog !== null)) return
+  useTeamDsStore.setState({ loading: true, error: '' })
+  try {
+    const catalog = await api.get<DesignSystemCatalogDto>('/design-systems')
+    useTeamDsStore.setState({ catalog, loading: false, error: '' })
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) {
+      useTeamDsStore.setState({ catalog: EMPTY_CATALOG, loading: false, error: '' })
+    } else {
+      useTeamDsStore.setState({ loading: false, error: errorText(e) })
+    }
+  }
+}
+
+export function useTeamDesignSystems() {
+  const catalog = useTeamDsStore((s) => s.catalog)
+  const loading = useTeamDsStore((s) => s.loading)
+  const error = useTeamDsStore((s) => s.error)
+  useEffect(() => {
+    if (catalog === null && !loading && !error) void loadTeamDesignSystems()
+  }, [catalog, loading, error])
+  return {
+    catalog: catalog ?? EMPTY_CATALOG,
+    loaded: catalog !== null,
+    loading,
+    error,
+    reload: () => loadTeamDesignSystems(true),
+  }
+}
+
+export async function createTeamDesignSystem(body: CreateDesignSystemReq) {
+  const ds = await api.post<DesignSystemDto>('/design-systems', body)
+  useTeamDsStore.setState((s) => ({
+    catalog: {
+      ...(s.catalog ?? EMPTY_CATALOG),
+      team: [ds, ...(s.catalog?.team ?? [])],
+    },
+  }))
+  return ds
+}
+
+export async function updateTeamDesignSystem(id: string, body: UpdateDesignSystemReq) {
+  const ds = await api.patch<DesignSystemDto>(`/design-systems/${id}`, body)
+  useTeamDsStore.setState((s) => ({
+    catalog: {
+      ...(s.catalog ?? EMPTY_CATALOG),
+      team: (s.catalog?.team ?? []).map((x) => (x.id === ds.id ? ds : x)),
+    },
+  }))
+  return ds
+}
+
+export async function deleteTeamDesignSystem(id: string) {
+  await api.del(`/design-systems/${id}`)
+  useTeamDsStore.setState((s) => ({
+    catalog: {
+      ...(s.catalog ?? EMPTY_CATALOG),
+      team: (s.catalog?.team ?? []).filter((x) => x.id !== id),
+    },
+  }))
+}
+
+export async function promoteDesignSystem(id: string) {
+  const ds = await api.post<DesignSystemDto>(`/design-systems/${id}/promote`, {})
+  useTeamDsStore.setState((s) => ({
+    catalog: {
+      ...(s.catalog ?? EMPTY_CATALOG),
+      team: [ds, ...(s.catalog?.team ?? []).filter((x) => x.id !== ds.id)],
+      legacyGroups: (s.catalog?.legacyGroups ?? []).filter((x) => x.id !== ds.id),
+    },
+  }))
+  return ds
 }

@@ -1,35 +1,50 @@
-import type { GroupDesignSystemDto } from '@gonggong/protocol'
+import type { DesignSystemDto, GroupDesignSystemDto } from '@gonggong/protocol'
 import { type ChangeEvent, useState } from 'react'
 import { t } from '../../i18n'
 import { toastError } from '../../lib/errors'
 import { Dialog, DropZone, TextField } from '../../ui'
-import { importDesignSystem } from './store'
+import { createTeamDesignSystem, importDesignSystem } from './store'
+
+export type ImportedDesignSystem = GroupDesignSystemDto | DesignSystemDto
 
 /**
  * 导入我的设计 (Stitch's 「Start with your design」): a DESIGN.md pasted or uploaded, a reference site or a
- * repository, saved to the group so later creations can pick it too.
+ * repository. Saves to the team library by default (when `scope === 'team'` or no `groupId`), or to a group.
  */
 export function ImportDesignDialog({
   groupId,
+  scope,
   onClose,
   onImported,
 }: {
-  groupId: string
+  groupId?: string
+  scope?: 'team' | 'group'
   onClose: () => void
-  onImported: (ds: GroupDesignSystemDto) => void
+  onImported: (ds: ImportedDesignSystem) => void
 }) {
+  const targetScope: 'team' | 'group' = scope ?? (groupId ? 'group' : 'team')
+  const [title, setTitle] = useState('')
   const [designMd, setDesignMd] = useState('')
   const [url, setUrl] = useState('')
   const [repo, setRepo] = useState('')
   const [busy, setBusy] = useState(false)
   const filled = (v: string) => v.trim() || undefined
-  const body = { designMd: filled(designMd), url: filled(url), repo: filled(repo) }
+  const body = {
+    ...(targetScope === 'team' && filled(title) ? { title: filled(title) } : {}),
+    designMd: filled(designMd),
+    url: filled(url),
+    repo: filled(repo),
+  }
   const empty = !body.designMd && !body.url && !body.repo
 
   const submit = async () => {
     setBusy(true)
     try {
-      onImported(await importDesignSystem(groupId, body))
+      const ds =
+        targetScope === 'team'
+          ? await createTeamDesignSystem(body)
+          : await importDesignSystem(groupId as string, body)
+      onImported(ds)
     } catch (e) {
       toastError(e)
       setBusy(false)
@@ -41,7 +56,11 @@ export function ImportDesignDialog({
       open
       width={640}
       title={t('导入我的设计')}
-      message={t('DESIGN.md 是描述产品外观的开放格式文档。导入后保存到本群，之后的创作都能选用。')}
+      message={
+        targetScope === 'team'
+          ? t('DESIGN.md 是描述产品外观的开放格式文档。导入后保存到团队设计系统，团队成员都能复用。')
+          : t('DESIGN.md 是描述产品外观的开放格式文档。导入后保存到本群，之后的创作都能选用。')
+      }
       onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       actions={[
@@ -56,6 +75,17 @@ export function ImportDesignDialog({
       ]}
     >
       <div className="plg-import">
+        {targetScope === 'team' ? (
+          <section className="plg-import__sec">
+            <h4 className="plg-heading">{t('名称（可选）')}</h4>
+            <TextField
+              aria-label={t('设计系统名称')}
+              placeholder={t('留空时自动从 DESIGN.md、网站或仓库名提取')}
+              value={title}
+              onChange={(e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setTitle(e.target.value)}
+            />
+          </section>
+        ) : null}
         <section className="plg-import__sec">
           <h4 className="plg-heading">{t('粘贴 DESIGN.md')}</h4>
           <TextField

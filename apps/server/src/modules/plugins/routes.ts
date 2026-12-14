@@ -1,8 +1,10 @@
 import {
+  CreateDesignSystemReq,
   CreateGroupDesignSystemReq,
   CreationReq,
   type SkillFile,
   TogglePluginReq,
+  UpdateDesignSystemReq,
   UpdatePluginListReq,
   UploadPluginReq,
 } from '@gonggong/protocol'
@@ -28,14 +30,19 @@ import { requireAdmin, requireMember, requireReader } from '../groups/service.js
 import { listingSummary } from '../market/service.js'
 import { type Authorize, eachLayer } from '../mcp/routes.js'
 import { ACTIVE } from '../runs/scheduler.js'
-import { requireTeam } from '../teams/service.js'
+import { currentTeam, requireTeam } from '../teams/service.js'
 import { connectorRoutes } from './connectors.js'
 import { createCreation, dismissDraft } from './creations.js'
 import {
   createDesignSystem,
+  createTeamDesignSystem,
   deleteDesignSystem,
+  deleteTeamDesignSystem,
+  designSystemCatalog,
   designSystemDto,
   listDesignSystems,
+  promoteGroupDesignSystem,
+  updateTeamDesignSystem,
 } from './designSystems.js'
 import {
   deleteGroupPlugin,
@@ -337,6 +344,50 @@ function daemonRoutes(ctx: Ctx, app: FastifyInstance) {
   })
 }
 
+function teamDesignSystemRoutes(ctx: Ctx, app: FastifyInstance) {
+  type DsParams = { Params: { dsId: string } }
+  const resolveTeam = async (req: FastifyRequest) => {
+    const me = await requireUser(ctx, req)
+    const teamId = await currentTeam(ctx, req, me.id)
+    const { role } = await requireTeam(ctx, me.id, teamId, 'member')
+    return { me, teamId, isTeamAdmin: role !== 'member' }
+  }
+
+  app.get('/api/design-systems', async (req) => {
+    const { me, teamId } = await resolveTeam(req)
+    if (!(await pluginsOn(ctx.db))) return { presets: [], team: [], legacyGroups: [] }
+    return designSystemCatalog(ctx, teamId, me.id)
+  })
+  app.post('/api/design-systems', async (req, reply) => {
+    const { me, teamId } = await resolveTeam(req)
+    await requirePluginsOn(ctx.db)
+    const dto = await createTeamDesignSystem(ctx, teamId, me.id, CreateDesignSystemReq.parse(req.body))
+    return reply.status(201).send(dto)
+  })
+  app.patch<DsParams>('/api/design-systems/:dsId', async (req) => {
+    const { me, teamId, isTeamAdmin } = await resolveTeam(req)
+    await requirePluginsOn(ctx.db)
+    return updateTeamDesignSystem(
+      ctx,
+      teamId,
+      req.params.dsId,
+      { id: me.id, isTeamAdmin },
+      UpdateDesignSystemReq.parse(req.body),
+    )
+  })
+  app.delete<DsParams>('/api/design-systems/:dsId', async (req, reply) => {
+    const { me, teamId, isTeamAdmin } = await resolveTeam(req)
+    await requirePluginsOn(ctx.db)
+    await deleteTeamDesignSystem(ctx, teamId, req.params.dsId, { id: me.id, isTeamAdmin })
+    return reply.status(204).send()
+  })
+  app.post<DsParams>('/api/design-systems/:dsId/promote', async (req) => {
+    const { me, teamId, isTeamAdmin } = await resolveTeam(req)
+    await requirePluginsOn(ctx.db)
+    return promoteGroupDesignSystem(ctx, teamId, req.params.dsId, { id: me.id, isTeamAdmin })
+  })
+}
+
 export function pluginRoutes(ctx: Ctx) {
   presetSync(ctx)
   return async (app: FastifyInstance) => {
@@ -344,6 +395,7 @@ export function pluginRoutes(ctx: Ctx) {
       layerRoutes(ctx, app, base, authorize, base.startsWith('/api/groups/')),
     )
     groupRoutes(ctx, app)
+    teamDesignSystemRoutes(ctx, app)
     listRoutes(ctx, app)
     fileRoutes(ctx, app)
     daemonRoutes(ctx, app)

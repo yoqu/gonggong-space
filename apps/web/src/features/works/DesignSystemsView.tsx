@@ -1,0 +1,577 @@
+import { type BuiltinDesignSystemDto, compileDesignMdTokens, type DesignSystemDto } from '@gonggong/protocol'
+import { type ChangeEvent, useMemo, useState } from 'react'
+import { useSession } from '../../app/session'
+import { t } from '../../i18n'
+import { errorText } from '../../lib/api'
+import { toastError } from '../../lib/errors'
+import { ago, fullTime } from '../../lib/time'
+import {
+  Alert,
+  Button,
+  ConfirmActionDialog,
+  Dialog,
+  DropZone,
+  EmptyState,
+  Icon,
+  SearchField,
+  SegmentedControl,
+  Spinner,
+  Tabs,
+  Tag,
+  Textarea,
+  TextField,
+  toast,
+} from '../../ui'
+import { DesignSystemNode } from '../artifacts/DesignSystemNode'
+import { frontMatterName, renderableMd } from '../artifacts/designMd'
+import { parseTokens } from '../artifacts/tokens'
+import { Markdown } from '../chat/Markdown'
+import { ImportDesignDialog } from '../plugins/ImportDesignDialog'
+import {
+  createTeamDesignSystem,
+  deleteTeamDesignSystem,
+  promoteDesignSystem,
+  updateTeamDesignSystem,
+  useTeamDesignSystems,
+} from '../plugins/store'
+import './design-systems.css'
+
+type Filter = 'all' | 'team' | 'builtin' | 'legacy'
+type DetailTarget =
+  | { kind: 'preset'; item: BuiltinDesignSystemDto }
+  | { kind: 'team'; item: DesignSystemDto }
+  | { kind: 'legacy'; item: DesignSystemDto }
+
+function useIsTeamAdmin() {
+  const tenancy = useSession((s) => s.tenancy)
+  const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('gg.team') : null
+  const active = tenancy?.teams.find((x) => x.id === stored) ?? tenancy?.teams[0]
+  return active?.role === 'owner' || active?.role === 'admin'
+}
+
+const matchQuery = (q: string, title: string, desc?: string | null, extra?: string | null) =>
+  !q || `${title} ${desc ?? ''} ${extra ?? ''}`.toLowerCase().includes(q)
+
+export function DesignSystemsView() {
+  const { catalog, loaded, loading, error, reload } = useTeamDesignSystems()
+  const me = useSession((s) => s.user?.id)
+  const isTeamAdmin = useIsTeamAdmin()
+  const [filter, setFilter] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [detail, setDetail] = useState<DetailTarget | null>(null)
+
+  const q = query.trim().toLowerCase()
+  const teamItems = useMemo(
+    () =>
+      filter === 'all' || filter === 'team'
+        ? catalog.team.filter((d) => matchQuery(q, d.title, d.description, `${d.url ?? ''} ${d.repo ?? ''}`))
+        : [],
+    [catalog.team, filter, q],
+  )
+  const presetItems = useMemo(
+    () =>
+      filter === 'all' || filter === 'builtin'
+        ? catalog.presets.filter((p) => matchQuery(q, p.title, p.description, p.category))
+        : [],
+    [catalog.presets, filter, q],
+  )
+  const legacyItems = useMemo(
+    () =>
+      filter === 'all' || filter === 'legacy'
+        ? catalog.legacyGroups.filter((d) =>
+            matchQuery(q, d.title, d.groupTitle, `${d.url ?? ''} ${d.repo ?? ''}`),
+          )
+        : [],
+    [catalog.legacyGroups, filter, q],
+  )
+
+  const totalShown = teamItems.length + presetItems.length + legacyItems.length
+  const filterItems = [
+    { value: 'all' as const, label: t('全部') },
+    { value: 'team' as const, label: t('团队共享') },
+    { value: 'builtin' as const, label: t('系统内置') },
+    ...(catalog.legacyGroups.length ? [{ value: 'legacy' as const, label: t('群内导入') }] : []),
+  ]
+
+  return (
+    <div className="works__pane">
+      <div className="works__bar">
+        <SegmentedControl<Filter>
+          aria-label={t('筛选设计系统')}
+          size="small"
+          value={filter}
+          onChange={setFilter}
+          items={filterItems}
+        />
+        <span className="spacer" />
+        <SearchField
+          className="works__search"
+          placeholder={t('搜索设计系统')}
+          aria-label={t('搜索设计系统')}
+          value={query}
+          onChange={setQuery}
+        />
+        <Button size="small" variant="primary" icon="plus" onClick={() => setImporting(true)}>
+          {t('导入设计系统')}
+        </Button>
+      </div>
+
+      {error ? (
+        <div className="works__center">
+          <EmptyState
+            icon="warning"
+            title={error}
+            action={
+              <Button size="small" onClick={() => void reload()}>
+                {t('重试')}
+              </Button>
+            }
+          />
+        </div>
+      ) : !loaded && loading ? (
+        <div className="works__center">
+          <Spinner />
+        </div>
+      ) : totalShown === 0 ? (
+        <div className="works__center">
+          <EmptyState
+            icon="palette"
+            title={q ? t('没有找到匹配的设计系统') : t('还没有自定义设计系统')}
+            action={
+              q ? (
+                <Button size="small" onClick={() => setQuery('')}>
+                  {t('清除筛选')}
+                </Button>
+              ) : (
+                <Button size="small" variant="primary" icon="plus" onClick={() => setImporting(true)}>
+                  {t('导入设计系统')}
+                </Button>
+              )
+            }
+          />
+        </div>
+      ) : (
+        <ul className="ds-grid" aria-label={t('设计系统列表')}>
+          {teamItems.map((d) => (
+            <li key={`team:${d.id}`} className="ds-card">
+              <button
+                type="button"
+                className="ds-card__btn"
+                onClick={() => setDetail({ kind: 'team', item: d })}
+              >
+                <PaletteBanner swatches={d.swatches} />
+                <div className="ds-card__body">
+                  <div className="ds-card__head">
+                    <strong className="ds-card__title" title={d.title}>
+                      {d.title}
+                    </strong>
+                    <Tag tone="blue">{t('团队共享')}</Tag>
+                  </div>
+                  <p className="ds-card__desc">{d.description || d.url || d.repo || 'DESIGN.md'}</p>
+                  <div className="ds-card__meta">
+                    <span>{d.creatorName ?? ''}</span>
+                    <time dateTime={d.updatedAt} title={fullTime(d.updatedAt)}>
+                      {ago(d.updatedAt)}
+                    </time>
+                  </div>
+                </div>
+              </button>
+            </li>
+          ))}
+
+          {presetItems.map((p) => (
+            <li key={`preset:${p.id}`} className="ds-card">
+              <button
+                type="button"
+                className="ds-card__btn"
+                onClick={() => setDetail({ kind: 'preset', item: p })}
+              >
+                <PaletteBanner swatches={p.swatches} />
+                <div className="ds-card__body">
+                  <div className="ds-card__head">
+                    <strong className="ds-card__title" title={p.title}>
+                      {p.title}
+                    </strong>
+                    <Tag tone="gray">{t('系统内置')}</Tag>
+                  </div>
+                  <p className="ds-card__desc">{p.description}</p>
+                  <div className="ds-card__meta">
+                    <span>{p.pluginTitle}</span>
+                    {p.category ? <span>{p.category}</span> : null}
+                  </div>
+                </div>
+              </button>
+            </li>
+          ))}
+
+          {legacyItems.map((d) => (
+            <li key={`legacy:${d.id}`} className="ds-card">
+              <button
+                type="button"
+                className="ds-card__btn"
+                onClick={() => setDetail({ kind: 'legacy', item: d })}
+              >
+                <PaletteBanner swatches={d.swatches} />
+                <div className="ds-card__body">
+                  <div className="ds-card__head">
+                    <strong className="ds-card__title" title={d.title}>
+                      {d.title}
+                    </strong>
+                    <Tag tone="gray">
+                      {d.groupTitle ? t('群 · {name}', { name: d.groupTitle }) : t('群内导入')}
+                    </Tag>
+                  </div>
+                  <p className="ds-card__desc">{d.description || d.url || d.repo || 'DESIGN.md'}</p>
+                  <div className="ds-card__meta">
+                    <span>{d.creatorName ?? ''}</span>
+                    <time dateTime={d.createdAt} title={fullTime(d.createdAt)}>
+                      {ago(d.createdAt)}
+                    </time>
+                  </div>
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {importing ? (
+        <ImportDesignDialog
+          scope="team"
+          onClose={() => setImporting(false)}
+          onImported={(ds) => {
+            setImporting(false)
+            toast({ type: 'success', message: t('已导入团队设计系统「{name}」', { name: ds.title }) })
+          }}
+        />
+      ) : null}
+
+      {detail ? (
+        <DesignSystemDetailDialog
+          target={detail}
+          canEdit={detail.kind === 'team' && (detail.item.createdBy === me || isTeamAdmin)}
+          onSwitch={setDetail}
+          onClose={() => setDetail(null)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function PaletteBanner({ swatches }: { swatches: string[] }) {
+  if (!swatches.length)
+    return (
+      <div className="ds-card__banner ds-card__banner--empty" aria-hidden="true">
+        <Icon name="palette" size={22} />
+      </div>
+    )
+  return (
+    <div className="ds-card__banner" aria-hidden="true">
+      {swatches.slice(0, 5).map((c, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: swatch colours may repeat
+        <i key={i} style={{ background: c }} />
+      ))}
+    </div>
+  )
+}
+
+function DesignSystemDetailDialog({
+  target,
+  canEdit,
+  onSwitch,
+  onClose,
+}: {
+  target: DetailTarget
+  canEdit: boolean
+  onSwitch: (next: DetailTarget) => void
+  onClose: () => void
+}) {
+  const [tab, setTab] = useState<'preview' | 'md' | 'css'>('preview')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [deleting, setDeleting] = useState(false)
+
+  const initial = target.item
+  const [title, setTitle] = useState(initial.title)
+  const [description, setDescription] = useState(initial.description)
+  const [designMd, setDesignMd] = useState(initial.designMd ?? '')
+  const [tokensCss, setTokensCss] = useState(initial.tokensCss ?? '')
+  const [url, setUrl] = useState(target.kind === 'preset' ? '' : (target.item.url ?? ''))
+  const [repo, setRepo] = useState(target.kind === 'preset' ? '' : (target.item.repo ?? ''))
+
+  const compiledCss = useMemo(() => {
+    const raw = tokensCss.trim()
+    if (raw) return raw
+    return designMd.trim() ? compileDesignMdTokens(designMd) : null
+  }, [tokensCss, designMd])
+
+  const parsedTokens = useMemo(() => {
+    if (!compiledCss) return null
+    const tk = parseTokens(compiledCss)
+    return tk.vars.length ? { ...tk, name: title || frontMatterName(designMd) } : null
+  }, [compiledCss, title, designMd])
+
+  const dirty =
+    target.kind === 'team' &&
+    (title !== target.item.title ||
+      description !== target.item.description ||
+      designMd !== (target.item.designMd ?? '') ||
+      tokensCss !== (target.item.tokensCss ?? '') ||
+      url !== (target.item.url ?? '') ||
+      repo !== (target.item.repo ?? ''))
+
+  const forkPreset = async () => {
+    if (target.kind !== 'preset') return
+    setBusy(true)
+    setError('')
+    try {
+      const copy = await createTeamDesignSystem({
+        title: t('{name} 副本', { name: target.item.title }),
+        description: target.item.description || undefined,
+        designMd: target.item.designMd ?? undefined,
+        tokensCss: target.item.tokensCss ?? undefined,
+      })
+      toast({ type: 'success', message: t('已复制为团队设计系统「{name}」', { name: copy.title }) })
+      onSwitch({ kind: 'team', item: copy })
+      setTitle(copy.title)
+      setDescription(copy.description)
+      setDesignMd(copy.designMd ?? '')
+      setTokensCss(copy.tokensCss ?? '')
+      setUrl(copy.url ?? '')
+      setRepo(copy.repo ?? '')
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveTeam = async () => {
+    if (target.kind !== 'team') return
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await updateTeamDesignSystem(target.item.id, {
+        title: title.trim() || target.item.title,
+        description: description.trim(),
+        designMd: designMd.trim() || null,
+        tokensCss: tokensCss.trim() || null,
+        url: url.trim() || null,
+        repo: repo.trim() || null,
+      })
+      toast({ type: 'success', message: t('设计系统已保存') })
+      onSwitch({ kind: 'team', item: updated })
+      setTokensCss(updated.tokensCss ?? '')
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const promoteLegacy = async () => {
+    if (target.kind !== 'legacy') return
+    setBusy(true)
+    setError('')
+    try {
+      const promoted = await promoteDesignSystem(target.item.id)
+      toast({ type: 'success', message: t('已升级为团队共享设计系统') })
+      onSwitch({ kind: 'team', item: promoted })
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const actions =
+    target.kind === 'preset'
+      ? [
+          { label: t('关闭'), onClick: onClose, disabled: busy },
+          {
+            label: t('复制为团队设计系统'),
+            variant: 'primary' as const,
+            loading: busy,
+            onClick: () => void forkPreset(),
+          },
+        ]
+      : target.kind === 'legacy'
+        ? [
+            { label: t('关闭'), onClick: onClose, disabled: busy },
+            {
+              label: t('升级为团队共享'),
+              variant: 'primary' as const,
+              loading: busy,
+              onClick: () => void promoteLegacy(),
+            },
+          ]
+        : [
+            ...(canEdit
+              ? [
+                  {
+                    label: t('删除'),
+                    variant: 'destructive' as const,
+                    disabled: busy,
+                    onClick: () => setDeleting(true),
+                  },
+                ]
+              : []),
+            { label: t('关闭'), onClick: onClose, disabled: busy },
+            ...(canEdit
+              ? [
+                  {
+                    label: t('保存'),
+                    variant: 'primary' as const,
+                    loading: busy,
+                    disabled: !dirty || busy,
+                    onClick: () => void saveTeam(),
+                  },
+                ]
+              : []),
+          ]
+
+  return (
+    <>
+      <Dialog
+        open
+        width={760}
+        title={initial.title}
+        onClose={busy ? () => {} : onClose}
+        closeOnScrim={!busy && !dirty}
+        actions={actions}
+      >
+        <div className="ds-detail">
+          <Tabs
+            aria-label={t('设计系统详情')}
+            value={tab}
+            onChange={setTab}
+            items={[
+              { value: 'preview', label: t('视觉预览') },
+              { value: 'md', label: 'DESIGN.md' },
+              { value: 'css', label: 'tokens.css' },
+            ]}
+          />
+          {error ? <Alert variant="error" description={error} /> : null}
+          {tab === 'preview' ? (
+            <div className="ds-detail__scroll">
+              {canEdit ? (
+                <div className="ds-detail__fields">
+                  <TextField
+                    label={t('名称')}
+                    value={title}
+                    disabled={busy}
+                    onChange={(e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+                      setTitle(e.target.value)
+                    }
+                  />
+                  <TextField
+                    label={t('描述')}
+                    value={description}
+                    disabled={busy}
+                    onChange={(e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+                      setDescription(e.target.value)
+                    }
+                  />
+                  <TextField
+                    label={t('参考网站')}
+                    placeholder="https://example.com"
+                    value={url}
+                    disabled={busy}
+                    onChange={(e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+                      setUrl(e.target.value)
+                    }
+                  />
+                  <TextField
+                    label={t('参考仓库')}
+                    placeholder={t('https://github.com/owner/repo 或工作区路径')}
+                    value={repo}
+                    disabled={busy}
+                    onChange={(e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+                      setRepo(e.target.value)
+                    }
+                  />
+                </div>
+              ) : null}
+              {parsedTokens ? (
+                <div className="ds-detail__node">
+                  <DesignSystemNode tokens={parsedTokens} />
+                </div>
+              ) : (
+                <EmptyState
+                  compact
+                  icon="palette"
+                  title={t('暂无可视令牌预览')}
+                  description={t('在 DESIGN.md 中添加色板与字体定义，或补充 tokens.css 后即可实时预览')}
+                />
+              )}
+            </div>
+          ) : tab === 'md' ? (
+            <div className="ds-detail__scroll">
+              {canEdit ? (
+                <>
+                  <DropZone
+                    compact
+                    accept=".md,text/markdown,text/plain"
+                    aria-label={t('上传 DESIGN.md 文件')}
+                    title={t('拖入 DESIGN.md 文件替换内容')}
+                    onFiles={([f]) => f?.text().then(setDesignMd, toastError)}
+                  />
+                  <Textarea
+                    className="ds-detail__code"
+                    aria-label="DESIGN.md"
+                    spellCheck={false}
+                    rows={14}
+                    value={designMd}
+                    disabled={busy}
+                    onChange={(e) => setDesignMd(e.target.value)}
+                  />
+                </>
+              ) : designMd ? (
+                <div className="art-dsp__md">
+                  <Markdown text={renderableMd(designMd)} />
+                </div>
+              ) : (
+                <EmptyState compact icon="palette" title={t('没有 DESIGN.md')} />
+              )}
+            </div>
+          ) : (
+            <div className="ds-detail__scroll">
+              {canEdit ? (
+                <Textarea
+                  className="ds-detail__code"
+                  aria-label="tokens.css"
+                  spellCheck={false}
+                  rows={14}
+                  placeholder={t('留空时自动从 DESIGN.md 的 front matter 编译生成')}
+                  value={tokensCss}
+                  disabled={busy}
+                  onChange={(e) => setTokensCss(e.target.value)}
+                />
+              ) : compiledCss ? (
+                <pre className="ds-detail__pre">{compiledCss}</pre>
+              ) : (
+                <EmptyState compact icon="palette" title={t('没有 tokens.css')} />
+              )}
+            </div>
+          )}
+        </div>
+      </Dialog>
+      {deleting && target.kind === 'team' ? (
+        <ConfirmActionDialog
+          title={t('要删除设计系统「{title}」吗？', { title: target.item.title })}
+          message={t('删除后将从团队设计系统列表中移除，不影响已生成的作品。')}
+          consequences={[]}
+          label={t('删除')}
+          done={t('已删除')}
+          run={() => deleteTeamDesignSystem(target.item.id)}
+          onDone={() => {
+            setDeleting(false)
+            onClose()
+          }}
+          onClose={() => setDeleting(false)}
+        />
+      ) : null}
+    </>
+  )
+}

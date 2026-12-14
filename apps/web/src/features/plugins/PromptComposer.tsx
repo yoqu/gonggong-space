@@ -6,6 +6,8 @@ import {
   groupDesignSystemId,
   groupDesignSystemKey,
   type PluginManifest,
+  teamDesignSystemId,
+  teamDesignSystemKey,
   templateInputs,
 } from '@gonggong/protocol'
 import { type ReactNode, useRef, useState } from 'react'
@@ -25,7 +27,7 @@ import { AttachmentChips, type useUploads } from '../attachments/ComposerAttachm
 import { ImportDesignDialog } from './ImportDesignDialog'
 import type { CreationDraft } from './model'
 import { PluginTile, pluginIcon } from './PluginTile'
-import { deleteDesignSystem, useGroupDesignSystems } from './store'
+import { deleteDesignSystem, useGroupDesignSystems, useTeamDesignSystems } from './store'
 
 const IMPORT = '__import'
 const DIRECTIONS = '__directions'
@@ -92,6 +94,8 @@ export function PromptComposer({
   const selects = asked.filter((i) => i.type === 'select')
   const device = selects[0]
   const imported = useGroupDesignSystems(group.id)
+  const { catalog: teamCatalog } = useTeamDesignSystems()
+  const teamDs = teamCatalog.team
   const [importing, setImporting] = useState(false)
   const [deletingDs, setDeletingDs] = useState<{ id: string; title: string } | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -99,10 +103,11 @@ export function PromptComposer({
   const setInput = (id: string, v: string) => onDraft({ inputs: { ...draft.inputs, [id]: v } })
 
   const dsKey = draft.designSystemId
+  const teamPick = teamDs.find((d) => d.id === teamDesignSystemId(dsKey))
   const importedPick = imported.find((d) => d.id === groupDesignSystemId(dsKey))
   const presetPick = m.designSystems.find((d) => d.id === dsKey)
-  const dsTitle = importedPick?.title ?? presetPick?.title ?? t('自动选择')
-  const dsSwatches = importedPick?.swatches ?? presetPick?.swatches ?? []
+  const dsTitle = teamPick?.title ?? importedPick?.title ?? presetPick?.title ?? t('自动选择')
+  const dsSwatches = teamPick?.swatches ?? importedPick?.swatches ?? presetPick?.swatches ?? []
   const dsItems: MenuItem[] = [
     { header: t('不指定时由 AI 按需求自动选择') },
     {
@@ -112,6 +117,17 @@ export function PromptComposer({
       checked: dsKey === AUTO_DESIGN_SYSTEM,
     },
     { label: t('导入我的设计…'), value: IMPORT, icon: 'plus' },
+    ...(teamDs.length
+      ? [
+          { separator: true as const },
+          { header: t('团队设计系统') },
+          ...teamDs.map((d) => ({
+            label: <DsLabel title={d.title} swatches={d.swatches} />,
+            value: teamDesignSystemKey(d.id),
+            checked: d.id === teamPick?.id,
+          })),
+        ]
+      : []),
     ...(imported.length
       ? [
           { separator: true as const },

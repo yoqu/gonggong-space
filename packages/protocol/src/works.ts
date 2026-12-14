@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ArtifactAccess, ArtifactVisibility } from './artifacts.js'
+import { ArtifactAccess, ArtifactDesignSystem, ArtifactVisibility } from './artifacts.js'
 
 /**
  * How 作品 groups works: the artifact's kind, else its plugin's category (slides made before kinds existed are
@@ -43,6 +43,7 @@ export const NewWorkReq = z.object({
   botId: z.string(),
   type: NewWorkType.default('prototype'),
   templateId: z.string().max(64).optional(),
+  designSystemId: z.string().max(80).optional(),
 })
 export type NewWorkReq = z.infer<typeof NewWorkReq>
 export const NewWorkRes = z.object({ artifactId: z.string() })
@@ -62,6 +63,7 @@ export const WorkStarterDto = z.object({
       preview: z.string().nullable(),
     }),
   ),
+  designSystems: z.array(ArtifactDesignSystem).optional(),
 })
 export type WorkStarterDto = z.infer<typeof WorkStarterDto>
 /**

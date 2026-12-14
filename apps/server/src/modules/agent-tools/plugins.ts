@@ -1,17 +1,24 @@
 import {
   AUTO_DESIGN_SYSTEM,
   createsArtifacts,
+  type DesignSystemDto,
   type GONGGONG_TOOLS,
   groupDesignSystemKey,
   type PluginBlocker,
   type PluginManifest,
+  teamDesignSystemKey,
   templateInputs,
   usesDesignSystem,
 } from '@gonggong/protocol'
 import type { z } from 'zod'
 import type { Ctx } from '../../context.js'
 import { proposeCreation } from '../plugins/creations.js'
-import { type GroupDesignSystem, listDesignSystems } from '../plugins/designSystems.js'
+import {
+  type GroupDesignSystem,
+  listDesignSystems,
+  listTeamDesignSystems,
+  teamIdOfGroup,
+} from '../plugins/designSystems.js'
 import { botStates, groupPluginList, pluginBlocker, pluginsOn } from '../plugins/service.js'
 import type { Run } from './layers.js'
 import { asTool, refuse, type ToolOutput } from './service.js'
@@ -51,7 +58,7 @@ const named = async (ctx: Ctx, run: Run, name: string) =>
   (await enabled(ctx, run)).find((p) => p.m.name === name) ??
   refuse(`本群没有启用插件 ${name}，先用 plugin_catalog 查看`)
 
-function detail(m: PluginManifest, imported: GroupDesignSystem[]) {
+function detail(m: PluginManifest, imported: GroupDesignSystem[], teamDs: DesignSystemDto[]) {
   const input = (i: PluginManifest['inputs'][number]) =>
     `- ${i.id}｜${i.label}｜${i.type}${i.required ? '｜必填' : ''}${i.options.length ? `｜可选：${i.options.join(' / ')}` : ''}${i.default === null ? '' : `｜默认：${i.default}`}`
   return [
@@ -75,6 +82,15 @@ function detail(m: PluginManifest, imported: GroupDesignSystem[]) {
     ...(m.composer && m.designSystems.length
       ? [
           '也可以用 auto（按需求自动挑预设）。',
+          ...(teamDs.length
+            ? [
+                `团队设计系统（${teamDs.length}）：id｜标题｜来源`,
+                ...teamDs.map(
+                  (d) =>
+                    `- ${teamDesignSystemKey(d.id)}｜${d.title}｜${[d.designMd && 'DESIGN.md', d.url, d.repo].filter(Boolean).join(' / ')}`,
+                ),
+              ]
+            : []),
           ...(imported.length
             ? [
                 `本群导入的设计系统（${imported.length}）：id｜标题｜来源`,
@@ -94,7 +110,12 @@ function detail(m: PluginManifest, imported: GroupDesignSystem[]) {
 export async function pluginCatalog(ctx: Ctx, run: Run, a: Args<'plugin_catalog'>): Promise<ToolOutput> {
   if (a.plugin) {
     const { m } = await named(ctx, run, a.plugin)
-    return { text: detail(m, await listDesignSystems(ctx, run.groupId)), groups: [] }
+    const teamId = await teamIdOfGroup(ctx, run.groupId)
+    const [imported, teamDs] = await Promise.all([
+      listDesignSystems(ctx, run.groupId),
+      teamId ? listTeamDesignSystems(ctx, teamId) : Promise.resolve([]),
+    ])
+    return { text: detail(m, imported, teamDs), groups: [] }
   }
   const lines = (await enabled(ctx, run)).map(
     ({ m, blocker }) =>

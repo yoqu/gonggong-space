@@ -261,4 +261,16 @@ export default {
   '已移除 {name} 的权限': 'Removed access for {name}',
   成员列表加载失败: 'Failed to load team members',
   团队里其他成员均已授权: 'All other team members already have access',
+  '已保存到团队设计系统「{name}」': 'Saved to team design systems as "{name}"',
+  直接套用团队设计系统: 'Apply team design system directly',
+  保存到团队设计系统: 'Save to team design systems',
+  '已选择设计系统「{name}」': 'Selected design system "{name}"',
+  '已导入「{name}」': 'Imported "{name}"',
+  当前选择: 'Current selection',
+  导入团队设计系统: 'Import team design system',
+  色板预览: 'Palette preview',
+  '在对话中描述需求后，AI 将按当前选定的设计系统生成第一版。':
+    'Describe your requirements in chat and AI will generate v1 using this design system.',
+  '套用预设或导入设计系统后，可直接在此微调色板、字体与圆角。':
+    'Apply a preset or import a design system to fine-tune colors, fonts and radii here.',
 }

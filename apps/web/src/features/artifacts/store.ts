@@ -81,6 +81,13 @@ export async function editArtifact(artifactId: string, baseVersionId: string, op
   }
 }
 
+/** PUT /api/artifacts/:id/design-system: sets the design system chosen for an artifact (used before v1). */
+export async function setArtifactDesignSystem(artifactId: string, designSystemId: string | null) {
+  const artifact = await api.put<ArtifactDto>(`/artifacts/${artifactId}/design-system`, { designSystemId })
+  useStore.setState((s) => (s[artifactId] ? { [artifactId]: { ...s[artifactId], artifact } } : {}))
+  return artifact
+}
+
 /** PUT /api/artifacts/:id/favorites — the member's starred screens. */
 export async function setFavorites(artifactId: string, screenIds: string[]) {
   useStore.setState((s) => {

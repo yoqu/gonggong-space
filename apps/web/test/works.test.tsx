@@ -15,6 +15,7 @@ import { AppShell } from '../src/app/AppShell'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { ArtifactCardView } from '../src/features/artifacts/ArtifactCard'
+import { resetTeamDesignSystems } from '../src/features/plugins/store'
 import { openTab } from '../src/features/workbench/open'
 import { resetWorks, WorksPage } from '../src/features/works/WorksPage'
 import { mockApi } from './mockApi'
@@ -147,6 +148,7 @@ beforeEach(() => {
   useSession.setState({ user: me, tenancy: null, status: 'ready' })
   useWorkspace.setState({ notifCount: 0, groups: [] })
   resetWorks()
+  resetTeamDesignSystems()
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -728,5 +730,151 @@ describe('作品 page loading', () => {
     const grid = await screen.findByRole('list', { name: '作品' })
     expect(within(grid).getAllByRole('listitem')[2]!.style.getPropertyValue('--i')).toBe('2')
     expect(screen.queryByRole('status', { name: '加载中' })).toBeNull()
+  })
+})
+
+describe('新建原型设计系统选择与统一管理页', () => {
+  const TOKENS_CSS = `:root {\n  --color-primary: #155332;\n  --color-surface: #FFFFFF;\n}\n`
+  const CATALOG = {
+    presets: [
+      {
+        id: 'luke-plus',
+        title: '麓客+',
+        description: '麓湖生活方式小程序视觉规范',
+        category: '品牌',
+        swatches: ['#155332', '#F5F5F7', '#FFFFFF'],
+        pluginId: 'p1',
+        pluginTitle: '产品原型',
+        designMd: '---\nname: 麓客+\n---\n\n## Overview',
+        tokensCss: TOKENS_CSS,
+      },
+    ],
+    team: [
+      {
+        id: 'tds1',
+        teamId: 't1',
+        groupId: null,
+        title: '水岸商业规范',
+        description: '团队统一视觉',
+        swatches: ['#155332', '#FFFFFF'],
+        designMd: '---\nname: 水岸商业规范\n---',
+        tokensCss: TOKENS_CSS,
+        url: null,
+        repo: null,
+        createdBy: 'u1',
+        creatorName: '姜维川',
+        createdAt: '2026-10-30T00:00:00Z',
+        updatedAt: '2026-10-31T00:00:00Z',
+      },
+    ],
+    legacyGroups: [
+      {
+        id: 'gds1',
+        teamId: 't1',
+        groupId: 'g1',
+        groupTitle: '麓客产品群',
+        title: '旧群设计',
+        description: '',
+        swatches: [],
+        designMd: null,
+        tokensCss: null,
+        url: 'https://old.example.com',
+        repo: null,
+        createdBy: 'u1',
+        creatorName: '姜维川',
+        createdAt: '2026-10-20T00:00:00Z',
+        updatedAt: '2026-10-20T00:00:00Z',
+      },
+    ],
+  }
+
+  it('lets 新建原型 pick a built-in preset or team design system and passes designSystemId to POST /works', async () => {
+    const bot = (id: string, name: string) => ({ id, name }) as BotDto
+    useWorkspace.setState({ bots: [bot('b3', '共字君')] })
+    const calls = mockApi({
+      'GET /works/groups': GROUPS,
+      'GET /works': [],
+      'GET /design-systems': CATALOG,
+      'GET /works/starters': [
+        {
+          type: 'prototype',
+          pluginId: 'p1',
+          pluginTitle: '产品原型',
+          templates: [],
+          designSystems: [
+            {
+              id: 'luke-plus',
+              title: '麓客+',
+              description: '麓湖生活方式小程序视觉规范',
+              category: '品牌',
+              swatches: ['#155332', '#F5F5F7'],
+            },
+          ],
+        },
+      ],
+      'POST /works': { artifactId: 'a99' },
+    })
+    renderAt('/works')
+    fireEvent.click(await screen.findByRole('button', { name: '新建' }))
+    const dialog = await screen.findByRole('dialog', { name: '新建作品' })
+    fireEvent.click(await within(dialog).findByRole('button', { name: /麓客\+/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建原型' }))
+    await waitFor(() => expect(where()).toContain('/works/a99'))
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/works')?.body).toEqual({
+      botId: 'b3',
+      type: 'prototype',
+      designSystemId: 'luke-plus',
+    })
+  })
+
+  it('manages built-in, team and legacy group design systems under 作品 › 设计系统', async () => {
+    const forked = { ...CATALOG.team[0]!, id: 'tds-fork', title: '麓客+ 副本' }
+    const updated = { ...CATALOG.team[0]!, title: '水岸规范 2.0' }
+    const promoted = { ...CATALOG.legacyGroups[0]!, groupId: null, groupTitle: null }
+    const calls = mockApi({
+      'GET /works/groups': GROUPS,
+      'GET /works': [],
+      'GET /design-systems': CATALOG,
+      'POST /design-systems': forked,
+      'PATCH /design-systems/tds1': updated,
+      'POST /design-systems/gds1/promote': promoted,
+    })
+    renderAt('/works?section=design-systems')
+    const list = await screen.findByRole('list', { name: '设计系统列表' })
+    expect(within(list).getByText('水岸商业规范')).toBeTruthy()
+    expect(within(list).getByText('麓客+')).toBeTruthy()
+    expect(within(list).getByText('旧群设计')).toBeTruthy()
+
+    // Inspect a built-in preset and fork it to team library.
+    fireEvent.click(within(list).getByRole('button', { name: /麓客\+/ }))
+    const presetDialog = await screen.findByRole('dialog', { name: '麓客+' })
+    expect(within(presetDialog).getByTestId('art-design-system')).toBeTruthy()
+    fireEvent.click(within(presetDialog).getByRole('button', { name: '复制为团队设计系统' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/design-systems')).toBe(true),
+    )
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+
+    // Edit a team design system.
+    fireEvent.click(within(list).getByRole('button', { name: /水岸商业规范/ }))
+    const teamDialog = await screen.findByRole('dialog', { name: '水岸商业规范' })
+    fireEvent.change(within(teamDialog).getByLabelText('名称'), { target: { value: '水岸规范 2.0' } })
+    fireEvent.click(within(teamDialog).getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.method === 'PATCH' && c.path === '/design-systems/tds1')?.body,
+      ).toMatchObject({
+        title: '水岸规范 2.0',
+      }),
+    )
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+
+    // Promote a legacy group design system to team-wide.
+    fireEvent.click(within(list).getByRole('button', { name: /旧群设计/ }))
+    const legacyDialog = await screen.findByRole('dialog', { name: '旧群设计' })
+    fireEvent.click(within(legacyDialog).getByRole('button', { name: '升级为团队共享' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/design-systems/gds1/promote')).toBe(true),
+    )
   })
 })

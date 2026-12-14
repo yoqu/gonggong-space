@@ -9,6 +9,7 @@ import {
   groupDesignSystemId,
   type PluginInput,
   type PluginManifest,
+  teamDesignSystemId,
   templateInputs,
   usesDesignSystem,
 } from '@gonggong/protocol'
@@ -36,7 +37,7 @@ import {
 } from '../messages/service.js'
 import { triggerRuns } from '../runs/trigger.js'
 import { followOnReply, isArtifactChat, touchThread } from '../threads/service.js'
-import { designSystemDto, findDesignSystem } from './designSystems.js'
+import { designSystemDto, findAccessibleDesignSystem } from './designSystems.js'
 import { botStates, groupPluginList, pluginBlocker, requirePluginsOn, skillLine } from './service.js'
 
 /** The picked one of `list`; null only when the plugin offers none. */
@@ -50,13 +51,13 @@ function pick<T extends { id: string }>(
   return list.find((x) => x.id === id) ?? fail('invalid', unknown)
 }
 
-/** The design system a creation uses: a preset of the plugin, 自动 (the agent picks a preset) or one the group imported. */
-async function designSource(ctx: Ctx, groupId: string, m: PluginManifest, key: string | null) {
+/** The design system a creation uses: a preset of the plugin, 自动 (the agent picks a preset) or a team/group import. */
+export async function designSource(ctx: Ctx, groupId: string, m: PluginManifest, key: string | null) {
   if (key === AUTO_DESIGN_SYSTEM) return { kind: 'auto' as const, key, title: '自动选择', swatches: [] }
-  const imported = groupDesignSystemId(key)
-  if (imported !== null) {
-    const row = (await findDesignSystem(ctx, groupId, imported)) ?? fail('invalid', '设计系统不存在')
-    return { kind: 'group' as const, key: key as string, row, ...designSystemDto(row) }
+  if (groupDesignSystemId(key) !== null || teamDesignSystemId(key) !== null) {
+    const found =
+      (await findAccessibleDesignSystem(ctx, { groupId }, key as string)) ?? fail('invalid', '设计系统不存在')
+    return { kind: found.kind, key: key as string, row: found.row, ...designSystemDto(found.row) }
   }
   const preset = pick(m.designSystems, key, '请选择设计系统', '设计系统不存在')
   return preset && { kind: 'preset' as const, key: preset.id, ...preset }
@@ -162,16 +163,20 @@ function designLines(m: PluginManifest, card: CreationCard, design: Design) {
       '设计系统：未指定，按需求从 skill 目录下的预设里挑最合适的一个（先读它的 DESIGN.md 和 tokens.css），回复里说明选了哪个、为什么：',
       ...m.designSystems.map((d) => `- ${d.dir}/ ${d.title}：${d.description}`),
     ]
-  if (design.kind === 'group') {
-    const { title, designMd, url, repo } = design.row
+  if (design.kind !== 'preset') {
+    const { title, designMd, tokensCss, url, repo } = design.row
+    const scopeLabel = design.kind === 'team' ? '团队设计系统' : '本群导入的设计系统'
     return [
       designMd
-        ? `设计系统：本群导入的设计系统「${title}」，按 SKILL.md 当作「粘贴 DESIGN.md」处理（原文见下），并生成 tokens.css。`
-        : `设计系统：本群导入的设计系统「${title}」，按 SKILL.md 从下面的参考来源提取 DESIGN.md 和 tokens.css。`,
+        ? `设计系统：${scopeLabel}「${title}」，按 SKILL.md 当作「粘贴 DESIGN.md」处理（原文见下），并生成 tokens.css。`
+        : tokensCss
+          ? `设计系统：${scopeLabel}「${title}」，按下面的 tokens.css 令牌构建设计系统并补充 DESIGN.md。`
+          : `设计系统：${scopeLabel}「${title}」，按 SKILL.md 从下面的参考来源提取 DESIGN.md 和 tokens.css。`,
       ...(url ? [`参考网站：${url}`] : []),
       ...(repo ? [`参考仓库：${repo}`] : []),
       // Four backticks: a DESIGN.md may hold ``` blocks of its own.
       ...(designMd ? ['DESIGN.md 原文：', '````markdown', designMd, '````'] : []),
+      ...(!designMd && tokensCss ? ['tokens.css 原文：', '````css', tokensCss, '````'] : []),
     ]
   }
   return sources.length

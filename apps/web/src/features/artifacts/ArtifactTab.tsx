@@ -176,7 +176,9 @@ function PrototypeArtifactTab({
   const design = useDesignSystem({
     artifactId: tab.artifactId,
     groupId: a?.groupId,
+    groupKind: a?.groupKind ?? groupKind,
     botId: a?.botId,
+    designSystemId: a?.designSystemId ?? null,
     versionId: shown,
     css: tokensCss,
     hasDesignMd: detail?.id === shown && !!detail?.files.some((f) => f.path === 'DESIGN.md'),

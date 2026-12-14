@@ -424,7 +424,13 @@ export const ArtifactEditOp = z.discriminatedUnion('kind', [
    * Copies DESIGN.md and tokens.css of the design system `id` of the artifact's plugin version over the artifact's,
    * and makes it the artifact's design system.
    */
-  z.object({ kind: z.literal('design-system'), id: z.string().regex(KEBAB).max(64) }),
+  z.object({
+    kind: z.literal('design-system'),
+    id: z
+      .string()
+      .regex(/^(?:(?:team|group):)?[a-z0-9]+(?:-[a-z0-9]+)*$/)
+      .max(64),
+  }),
   /** Screen operations on gg-artifact.json (`duplicate` also copies the screen file). */
   z
     .object({

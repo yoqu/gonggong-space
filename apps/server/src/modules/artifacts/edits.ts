@@ -10,17 +10,21 @@ import {
   type ArtifactFile,
   ArtifactFiles,
   type ArtifactUploadRes,
+  compileDesignMdTokens,
   docFileOf,
   GG_ARTIFACT_MANIFEST,
   GgArtifactManifest,
   type GgArtifactScreen,
+  groupDesignSystemId,
   ruleFileOf,
+  teamDesignSystemId,
 } from '@gonggong/protocol'
 import { eq } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { artifacts } from '../../db/schema.js'
 import { sha256 } from '../../lib/crypto.js'
 import { fail } from '../../lib/errors.js'
+import { findAccessibleDesignSystem } from '../plugins/designSystems.js'
 import { artifactBlobs, readBlob } from './blobs.js'
 import { screenIdOf } from './files.js'
 import { addHotspot, type ElementEdit, editHtml, editToken } from './html.js'
@@ -235,10 +239,23 @@ export async function applyEdits(ctx: Ctx, a: Artifact, userId: string, req: Art
         }
         break
       case 'design-system': {
-        const ds =
-          (await designSystemFiles(ctx.db, a.pluginVersionId, op.id)) ??
-          fail('invalid', '设计系统不存在：{id}', { id: op.id })
-        for (const [path, content] of Object.entries(ds)) changed.set(path, content)
+        let ds = await designSystemFiles(ctx.db, a.pluginVersionId, op.id)
+        if (!ds && (teamDesignSystemId(op.id) !== null || groupDesignSystemId(op.id) !== null)) {
+          const custom = await findAccessibleDesignSystem(ctx, { groupId: a.groupId }, op.id)
+          if (custom) {
+            const css =
+              custom.row.tokensCss ??
+              (custom.row.designMd ? compileDesignMdTokens(custom.row.designMd) : null)
+            if (css) {
+              ds = {
+                'DESIGN.md': Buffer.from(custom.row.designMd ?? `# ${custom.row.title}\n`),
+                'tokens.css': Buffer.from(css),
+              }
+            }
+          }
+        }
+        const resolved = ds ?? fail('invalid', '设计系统不存在：{id}', { id: op.id })
+        for (const [path, content] of Object.entries(resolved)) changed.set(path, content)
         designSystemId = op.id
         break
       }

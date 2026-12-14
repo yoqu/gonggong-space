@@ -1,6 +1,6 @@
 import type { ArtifactDto, ArtifactVisibility, WorkDto, WorkGroupDto, WorkType } from '@gonggong/protocol'
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { create } from 'zustand'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
@@ -28,6 +28,7 @@ import { useArtifactPreview } from '../artifacts/store'
 import { channelsApi } from '../groups/sections'
 import { otherTeam, switchTeam } from '../teams/store'
 import { TeamSwitcher } from '../teams/TeamSwitcher'
+import { DesignSystemsView } from './DesignSystemsView'
 import { type NewChoice, NewWorkDialog, useNewWork } from './NewWork'
 import { WorkEditor } from './WorkEditor'
 import './works.css'
@@ -80,7 +81,7 @@ const VISIBILITY_LABEL: Record<ArtifactVisibility, string> = {
 type Scope = 'all' | 'mine' | 'team'
 type Sort = 'recent' | 'created' | 'title'
 type Layout = 'grid' | 'list'
-type Section = 'all' | WorkType
+type Section = 'all' | WorkType | 'design-systems'
 
 const TYPES: { value: WorkType; label: string; icon: IconName; always?: boolean }[] = [
   { value: 'prototype', label: t('产品原型'), icon: 'smartphone', always: true },
@@ -158,6 +159,7 @@ const coverOf = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(
 /** 作品: every artifact I may open in the current team; `/works/:artifactId` views a read-only one. */
 export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   const { artifactId } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const me = useSession((s) => s.user?.id)
   const { list, error } = useWorks()
@@ -165,7 +167,16 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   const [group, setGroup] = useState('all')
   const [sort, setSort] = useState<Sort>('recent')
   const [query, setQuery] = useState('')
-  const [picked, setSection] = useState<Section>('all')
+  const initialSection: Section = searchParams.get('section') === 'design-systems' ? 'design-systems' : 'all'
+  const [picked, setPicked] = useState<Section>(initialSection)
+  useEffect(() => {
+    if (searchParams.get('section') === 'design-systems') setPicked('design-systems')
+  }, [searchParams])
+  const setSection = (next: Section) => {
+    setPicked(next)
+    if (next === 'design-systems') setSearchParams({ section: 'design-systems' }, { replace: true })
+    else if (searchParams.has('section')) setSearchParams({}, { replace: true })
+  }
   const [layout, setLayoutState] = useState<Layout>(storedLayout)
   const setLayout = (v: Layout) => {
     localStorage.setItem(LAYOUT_KEY, v)
@@ -221,18 +232,21 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   for (const w of all) counts.set(w.type, (counts.get(w.type) ?? 0) + 1)
   const navTypes = TYPES.filter((x) => x.always || counts.get(x.value))
   // A type only listed while it has works falls back to 全部 once its last one is gone.
-  const section: Section = picked === 'all' || navTypes.some((x) => x.value === picked) ? picked : 'all'
+  const section: Section =
+    picked === 'all' || picked === 'design-systems' || navTypes.some((x) => x.value === picked)
+      ? picked
+      : 'all'
   const shown = all
     .filter(
       (w) =>
-        (section === 'all' || w.type === section) &&
+        (section === 'all' || section === 'design-systems' || w.type === section) &&
         (scope === 'all' || (scope === 'mine' ? w.createdBy === me : w.visibility === 'team')) &&
         (group === 'all' || sourceKey(w) === group) &&
         (!q || `${w.title} ${sourceTitle(w)} ${w.creatorName ?? ''}`.toLowerCase().includes(q)),
     )
     .sort(SORTS[sort])
   const filtered = group !== 'all' || !!q
-  const sectionEmpty = section === 'all' ? undefined : EMPTY_SECTION[section]
+  const sectionEmpty = section === 'all' || section === 'design-systems' ? undefined : EMPTY_SECTION[section]
   const newChoice: NewChoice = section === 'slides' || section === 'site' ? section : 'prototype'
   const clear = () => {
     setGroup('all')
@@ -263,8 +277,8 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
         initial={newChoice}
         busy={newWork.busy}
         onClose={() => setCreating(false)}
-        onCreate={(type, templateId) =>
-          void newWork.create(type, templateId).then((done) => done && setCreating(false))
+        onCreate={(type, templateId, designSystemId) =>
+          void newWork.create(type, templateId, designSystemId).then((done) => done && setCreating(false))
         }
       />
       {error && list ? (
@@ -286,19 +300,6 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
         </div>
       ) : !list ? (
         <Skeleton variant="block" count={6} height={220} className="works__grid" />
-      ) : !list.length ? (
-        <div className="works__center">
-          <EmptyState
-            illustration={<NoWorksArt />}
-            title={t('还没有作品')}
-            description={t('点下方「新建」直接开始创作，或在群里发起创作，产出的原型和幻灯片会汇总到这里')}
-            action={
-              <Button size="small" variant="primary" icon="plus" onClick={startNew}>
-                {t('新建')}
-              </Button>
-            }
-          />
-        </div>
       ) : (
         <div className="works__main">
           <Sidebar
@@ -309,7 +310,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
             sections={[
               {
                 items: [
-                  { id: 'all', label: t('全部作品'), icon: 'apps', badge: all.length },
+                  { id: 'all', label: t('全部作品'), icon: 'apps', badge: all.length || undefined },
                   ...navTypes.map((x) => ({
                     id: x.value,
                     label: x.label,
@@ -318,127 +319,152 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                   })),
                 ],
               },
+              {
+                title: t('资产'),
+                items: [{ id: 'design-systems', label: t('设计系统'), icon: 'palette' }],
+              },
             ]}
           />
-          <div className="works__pane">
-            <div className="works__bar">
-              <SegmentedControl<Scope>
-                aria-label={t('范围')}
-                size="small"
-                value={scope}
-                onChange={setScope}
-                items={[
-                  { value: 'all', label: t('全部') },
-                  { value: 'mine', label: t('我创建的') },
-                  { value: 'team', label: t('团队共享') },
-                ]}
-              />
-              {sources.length > 1 ? (
-                <PopUpButton
-                  aria-label={t('来源')}
-                  size="small"
-                  value={group}
-                  onChange={setGroup}
-                  options={[
-                    { value: 'all', label: t('全部来源') },
-                    ...sources.map(([id, title]) => ({ value: id, label: title })),
-                  ]}
-                />
-              ) : null}
-              <PopUpButton<Sort>
-                aria-label={t('排序')}
-                size="small"
-                value={sort}
-                onChange={setSort}
-                options={[
-                  { value: 'recent', label: t('最近更新') },
-                  { value: 'created', label: t('最近创建') },
-                  { value: 'title', label: t('按名称') },
-                ]}
-              />
-              <span className="spacer" />
-              <SearchField
-                className="works__search"
-                placeholder={t('搜索作品、群或创建人')}
-                aria-label={t('搜索作品')}
-                value={query}
-                onChange={setQuery}
-              />
-              <SegmentedControl<Layout>
-                aria-label={t('布局')}
-                size="small"
-                value={layout}
-                onChange={setLayout}
-                items={[
-                  { value: 'grid', icon: 'grid', 'aria-label': t('网格视图') },
-                  { value: 'list', icon: 'list', 'aria-label': t('列表视图') },
-                ]}
-              />
-            </div>
-            {shown.length ? (
-              layout === 'grid' ? (
-                <ul className="works__grid" aria-label={t('作品')}>
-                  {shown.map((w, i) => (
-                    <WorkCard key={w.id} work={w} index={i} onOpen={open} />
-                  ))}
-                </ul>
-              ) : (
-                <ul className="works__list" aria-label={t('作品')}>
-                  {shown.map((w) => (
-                    <WorkRow key={w.id} work={w} onOpen={open} />
-                  ))}
-                </ul>
-              )
-            ) : (
+          {section === 'design-systems' ? (
+            <DesignSystemsView />
+          ) : !list.length ? (
+            <div className="works__pane">
               <div className="works__center">
                 <EmptyState
-                  illustration={filtered ? <NoResultsArt /> : <NoWorksArt />}
-                  title={
-                    filtered
-                      ? q
-                        ? t('没有找到「{query}」相关作品', { query: query.trim() })
-                        : t('没有符合条件的作品')
-                      : scope === 'team'
-                        ? t('还没有团队共享的作品')
-                        : scope === 'mine'
-                          ? t('你还没有创建作品')
-                          : (sectionEmpty?.title ?? t('还没有作品'))
-                  }
-                  description={
-                    filtered
-                      ? undefined
-                      : scope === 'team'
-                        ? t('团队内设为「团队可见」的作品会出现在这里')
-                        : scope === 'mine'
-                          ? t('点右上角「新建」或在群里发起创作，你创建的作品会出现在这里')
-                          : sectionEmpty?.description
-                  }
+                  illustration={<NoWorksArt />}
+                  title={t('还没有作品')}
+                  description={t(
+                    '点下方「新建」直接开始创作，或在群里发起创作，产出的原型和幻灯片会汇总到这里',
+                  )}
                   action={
-                    filtered ? (
-                      <Button size="small" onClick={clear}>
-                        {t('清除筛选')}
-                      </Button>
-                    ) : scope === 'all' && section !== 'all' ? (
-                      <Button
-                        size="small"
-                        variant="primary"
-                        icon={section === 'site' ? undefined : 'plus'}
-                        onClick={startNew}
-                      >
-                        {section === 'slides'
-                          ? t('新建幻灯片')
-                          : section === 'site'
-                            ? t('查看托管步骤')
-                            : section === 'prototype'
-                              ? t('新建原型')
-                              : t('新建')}
-                      </Button>
-                    ) : undefined
+                    <Button size="small" variant="primary" icon="plus" onClick={startNew}>
+                      {t('新建')}
+                    </Button>
                   }
                 />
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="works__pane">
+              <div className="works__bar">
+                <SegmentedControl<Scope>
+                  aria-label={t('范围')}
+                  size="small"
+                  value={scope}
+                  onChange={setScope}
+                  items={[
+                    { value: 'all', label: t('全部') },
+                    { value: 'mine', label: t('我创建的') },
+                    { value: 'team', label: t('团队共享') },
+                  ]}
+                />
+                {sources.length > 1 ? (
+                  <PopUpButton
+                    aria-label={t('来源')}
+                    size="small"
+                    value={group}
+                    onChange={setGroup}
+                    options={[
+                      { value: 'all', label: t('全部来源') },
+                      ...sources.map(([id, title]) => ({ value: id, label: title })),
+                    ]}
+                  />
+                ) : null}
+                <PopUpButton<Sort>
+                  aria-label={t('排序')}
+                  size="small"
+                  value={sort}
+                  onChange={setSort}
+                  options={[
+                    { value: 'recent', label: t('最近更新') },
+                    { value: 'created', label: t('最近创建') },
+                    { value: 'title', label: t('按名称') },
+                  ]}
+                />
+                <span className="spacer" />
+                <SearchField
+                  className="works__search"
+                  placeholder={t('搜索作品、群或创建人')}
+                  aria-label={t('搜索作品')}
+                  value={query}
+                  onChange={setQuery}
+                />
+                <SegmentedControl<Layout>
+                  aria-label={t('布局')}
+                  size="small"
+                  value={layout}
+                  onChange={setLayout}
+                  items={[
+                    { value: 'grid', icon: 'grid', 'aria-label': t('网格视图') },
+                    { value: 'list', icon: 'list', 'aria-label': t('列表视图') },
+                  ]}
+                />
+              </div>
+              {shown.length ? (
+                layout === 'grid' ? (
+                  <ul className="works__grid" aria-label={t('作品')}>
+                    {shown.map((w, i) => (
+                      <WorkCard key={w.id} work={w} index={i} onOpen={open} />
+                    ))}
+                  </ul>
+                ) : (
+                  <ul className="works__list" aria-label={t('作品')}>
+                    {shown.map((w) => (
+                      <WorkRow key={w.id} work={w} onOpen={open} />
+                    ))}
+                  </ul>
+                )
+              ) : (
+                <div className="works__center">
+                  <EmptyState
+                    illustration={filtered ? <NoResultsArt /> : <NoWorksArt />}
+                    title={
+                      filtered
+                        ? q
+                          ? t('没有找到「{query}」相关作品', { query: query.trim() })
+                          : t('没有符合条件的作品')
+                        : scope === 'team'
+                          ? t('还没有团队共享的作品')
+                          : scope === 'mine'
+                            ? t('你还没有创建作品')
+                            : (sectionEmpty?.title ?? t('还没有作品'))
+                    }
+                    description={
+                      filtered
+                        ? undefined
+                        : scope === 'team'
+                          ? t('团队内设为「团队可见」的作品会出现在这里')
+                          : scope === 'mine'
+                            ? t('点右上角「新建」或在群里发起创作，你创建的作品会出现在这里')
+                            : sectionEmpty?.description
+                    }
+                    action={
+                      filtered ? (
+                        <Button size="small" onClick={clear}>
+                          {t('清除筛选')}
+                        </Button>
+                      ) : scope === 'all' && section !== 'all' ? (
+                        <Button
+                          size="small"
+                          variant="primary"
+                          icon={section === 'site' ? undefined : 'plus'}
+                          onClick={startNew}
+                        >
+                          {section === 'slides'
+                            ? t('新建幻灯片')
+                            : section === 'site'
+                              ? t('查看托管步骤')
+                              : section === 'prototype'
+                                ? t('新建原型')
+                                : t('新建')}
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

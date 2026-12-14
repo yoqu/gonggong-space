@@ -4,16 +4,17 @@ import {
   createsArtifacts,
   type NewWorkReq,
   NewWorkType,
+  type PluginManifest,
   usesDesignSystem,
   type WorkStarterDto,
 } from '@gonggong/protocol'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { artifacts, groups, messages } from '../../db/schema.js'
+import { artifacts, groups, messages, pluginVersions } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
-import { instructions, resolve } from '../plugins/creations.js'
+import { designSource, instructions, resolve } from '../plugins/creations.js'
 import { groupPluginList, requirePluginsOn } from '../plugins/service.js'
-import { artifactGuestBot } from './chat.js'
+import { artifactChatRoot, artifactGuestBot } from './chat.js'
 import { editorVersionFor } from './editors.js'
 import { pluginKit } from './kit.js'
 import { type Artifact, newArtifactDir } from './service.js'
@@ -87,6 +88,17 @@ export async function workStarters(ctx: Ctx, me: { id: string }, teamId: string)
           group: tp.group,
           preview: tp.preview,
         })),
+        ...(m.designSystems.length
+          ? {
+              designSystems: m.designSystems.map((d) => ({
+                id: d.id,
+                title: d.title,
+                description: d.description,
+                category: d.category,
+                swatches: d.swatches,
+              })),
+            }
+          : {}),
       },
     ]
   })
@@ -118,7 +130,7 @@ export async function newWork(ctx: Ctx, me: { id: string }, teamId: string, req:
     {
       pluginId: found.plugin.id,
       templateId: template?.id ?? null,
-      designSystemId: usesDesignSystem(m, template) ? AUTO_DESIGN_SYSTEM : null,
+      designSystemId: usesDesignSystem(m, template) ? (req.designSystemId ?? AUTO_DESIGN_SYSTEM) : null,
       inputs: {},
       directions: false,
       botId: bot.id,
@@ -133,6 +145,7 @@ export async function newWork(ctx: Ctx, me: { id: string }, teamId: string, req:
         groupId: space.id,
         pluginId: found.plugin.id,
         pluginVersionId: versionId,
+        designSystemId: design?.kind === 'auto' ? null : (card.designSystem?.id ?? null),
         kind,
         editorVersion: editorVersionFor(kind),
         title: req.type === 'slides' ? '未命名幻灯片' : '未命名作品',
@@ -159,4 +172,55 @@ export async function newWork(ctx: Ctx, me: { id: string }, teamId: string, req:
     })
     return { artifactId: a.id }
   })
+}
+
+/**
+ * PUT /api/artifacts/:id/design-system: updates the design system picked for an artifact (especially before v1),
+ * refreshing its 画布 AI 对话 starter instructions so the first AI turn uses the updated system.
+ */
+export async function setArtifactDesignSystem(ctx: Ctx, a: Artifact, designSystemId: string | null) {
+  const [pv] = a.pluginVersionId
+    ? await ctx.db
+        .select({ manifest: pluginVersions.manifest })
+        .from(pluginVersions)
+        .where(eq(pluginVersions.id, a.pluginVersionId))
+    : []
+  const m = (pv?.manifest as PluginManifest | undefined) ?? null
+  const want = !designSystemId || designSystemId === AUTO_DESIGN_SYSTEM ? AUTO_DESIGN_SYSTEM : designSystemId
+  const design = m
+    ? await designSource(ctx, a.groupId, m, want)
+    : want === AUTO_DESIGN_SYSTEM
+      ? { kind: 'auto' as const, key: AUTO_DESIGN_SYSTEM, title: '自动选择', swatches: [] }
+      : fail('invalid', '设计系统不存在')
+  const stored = design && design.kind !== 'auto' ? design.key : null
+  const [updated] = await ctx.db
+    .update(artifacts)
+    .set({ designSystemId: stored, updatedAt: ctx.now() })
+    .where(eq(artifacts.id, a.id))
+    .returning()
+  // Before v1 exists, keep the canvas chat starter instructions in sync with the chosen design system.
+  if (!a.headVersionId && m) {
+    const root = await artifactChatRoot(ctx, a)
+    const l1 = !!(await pluginKit(ctx.db, a.pluginVersionId))
+    const card = {
+      type: 'creation' as const,
+      pluginId: a.pluginId ?? '',
+      pluginTitle: m.title,
+      category: m.category,
+      pluginVersion: m.version,
+      template: m.templates[0] ? { id: m.templates[0].id, title: m.templates[0].title } : null,
+      designSystem: design && { id: design.key, title: design.title, swatches: design.swatches },
+      inputs: [],
+      directions: false,
+      botId: a.botId ?? '',
+      botName: 'AI',
+    }
+    const body = [
+      `画布 AI 对话：产物「${a.title}」`,
+      instructions(m, card, design, { dir: a.dir }, l1),
+      '要做什么以本对话里用户的消息为准；第一版做完后按对话继续修改。',
+    ].join('\n')
+    await ctx.db.update(messages).set({ body }).where(eq(messages.id, root.id))
+  }
+  return updated as Artifact
 }

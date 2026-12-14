@@ -21,7 +21,7 @@ import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { activeBots } from '../groups/service.js'
 import { type MessageMeta, type MessageRow, messageDto, publishMessage } from '../messages/service.js'
-import { findDesignSystem } from '../plugins/designSystems.js'
+import { findAccessibleDesignSystem } from '../plugins/designSystems.js'
 import { triggerRuns } from '../runs/trigger.js'
 import { publishThread } from '../threads/service.js'
 import { readBlob } from './blobs.js'
@@ -331,7 +331,8 @@ export async function sendCommand(
       fail('invalid', '这个产物没有指令 {name}', { name: r.command }))
   const ds =
     r.command === 'apply-design-system' && r.designSystemId
-      ? ((await findDesignSystem(ctx, a.groupId, r.designSystemId)) ?? fail('not_found', '设计系统不存在'))
+      ? ((await findAccessibleDesignSystem(ctx, { groupId: a.groupId }, r.designSystemId))?.row ??
+        fail('not_found', '设计系统不存在'))
       : null
   const { lines, canvas } = await contextLines(ctx, a, {
     screenIds: r.screenIds ?? [],
@@ -358,17 +359,24 @@ export async function sendCommand(
   })
 }
 
-/** A design system the group imported, for apply-design-system (agent-facing: not translated). */
+/** A custom design system (team or group), for apply-design-system (agent-facing: not translated). */
 function importedDesignLines(
-  ds: { title: string; designMd: string | null; url: string | null; repo: string | null },
+  ds: {
+    title: string
+    designMd: string | null
+    tokensCss?: string | null
+    url: string | null
+    repo: string | null
+  },
   dir: string,
 ) {
   return [
-    `先套用本群导入的设计系统「${ds.title}」：按 SKILL.md ${ds.designMd ? '当作「粘贴 DESIGN.md」处理（原文见下）' : '从下面的参考来源提取'}，重写 ${dir}/DESIGN.md 和 ${dir}/tokens.css。tokens.css 保留现有的变量名、只改取值，缺的令牌再补。`,
+    `先套用导入的设计系统「${ds.title}」：按 SKILL.md ${ds.designMd ? '当作「粘贴 DESIGN.md」处理（原文见下）' : ds.tokensCss ? '按下面的 tokens.css 令牌构建' : '从下面的参考来源提取'}，重写 ${dir}/DESIGN.md 和 ${dir}/tokens.css。tokens.css 保留现有的变量名、只改取值，缺的令牌再补。`,
     ...(ds.url ? [`参考网站：${ds.url}`] : []),
     ...(ds.repo ? [`参考仓库：${ds.repo}`] : []),
     // Four backticks: a DESIGN.md may hold ``` blocks of its own.
     ...(ds.designMd ? ['DESIGN.md 原文：', '````markdown', ds.designMd, '````'] : []),
+    ...(!ds.designMd && ds.tokensCss ? ['tokens.css 原文：', '````css', ds.tokensCss, '````'] : []),
     '然后：',
   ]
 }
@@ -539,11 +547,13 @@ export async function sendAgentMessage(
 /** SendMessageReq.artifactContext: what the agent reads after the member's text (meta.artifactNote) and the bubble shows. */
 export async function artifactContextNote(ctx: Ctx, a: Artifact, c: ArtifactContext) {
   // An empty work from 作品 新建: the message says what its first version is.
-  if (!a.headVersionId)
+  if (!a.headVersionId) {
+    const dsLine = a.designSystemId ? `，设计系统已选定为 ${a.designSystemId}` : ''
     return {
-      note: `[画布上下文：产物「${a.title}」，目录 ${a.dir}/，还没有版本，按这条消息做出第一版]`,
+      note: `[画布上下文：产物「${a.title}」，目录 ${a.dir}/，还没有版本${dsLine}，按这条消息做出第一版]`,
       canvas: { artifactId: a.id, title: a.title, screens: [], elements: [] } satisfies MessageCanvas,
     }
+  }
   const { lines, canvas } = await contextLines(ctx, a, {
     screenIds: c.screenIds ?? [],
     elements: c.elements ?? [],

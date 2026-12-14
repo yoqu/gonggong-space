@@ -5,6 +5,7 @@ import { useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
 import { ArtifactTab } from '../src/features/artifacts/ArtifactTab'
 import { focusArtifact, resetArtifacts } from '../src/features/artifacts/store'
+import { resetTeamDesignSystems } from '../src/features/plugins/store'
 import { realtime } from '../src/lib/realtime'
 import { useToasts } from '../src/ui/toast'
 import { versionAt } from './artifactFixtures'
@@ -131,6 +132,7 @@ class NoopSocket {
 beforeEach(() => {
   localStorage.clear()
   resetArtifacts()
+  resetTeamDesignSystems()
   vi.stubGlobal('WebSocket', NoopSocket)
   vi.spyOn(realtime, 'subscribe').mockImplementation(() => () => {})
   useWorkbench.setState({ groupId: 'g1', open: false, mode: 'split', previous: 'split', benches: {} })
@@ -458,5 +460,124 @@ describe('design-system panel', () => {
     expect(p.getByRole('heading', { name: '品牌色' })).toBeTruthy()
     expect(document.querySelector('.art-dsp script')).toBeNull()
     await act(async () => {})
+  })
+
+  it('shows built-in presets, team design systems, and team import on an empty standalone prototype before v1', async () => {
+    const emptyArt = artifact({
+      headVersionId: null,
+      head: null,
+      manifest: null,
+      groupId: 'ws-1',
+      groupKind: 'works',
+      designSystemId: null,
+    })
+    const teamDs = {
+      id: 'tds1',
+      teamId: 't1',
+      groupId: null,
+      title: '麓湖水岸',
+      description: '团队品牌规范',
+      swatches: ['#155332', '#FFFFFF'],
+      designMd: DESIGN,
+      tokensCss: TOKENS,
+      url: null,
+      repo: null,
+      createdBy: 'u1',
+      createdAt: at,
+      updatedAt: at,
+    }
+    const importedDs = {
+      ...teamDs,
+      id: 'tds2',
+      title: 'brand.example.com',
+      swatches: [],
+      designMd: null,
+      tokensCss: null,
+      url: 'https://brand.example.com',
+    }
+    const calls = mockApi({
+      'GET /artifacts/a1': emptyArt,
+      'GET /artifacts/a1/versions': [],
+      'GET /artifacts/a1/design-systems': [
+        {
+          id: 'warm-reading',
+          title: '暖色书房',
+          description: '米色纸张与焦糖棕',
+          swatches: ['#8C5835', '#F7F1EA'],
+          category: '风格',
+        },
+      ],
+      'GET /design-systems': { presets: [], team: [teamDs], legacyGroups: [] },
+      'PUT /artifacts/a1/design-system': (body: { designSystemId: string | null }) => ({
+        ...emptyArt,
+        designSystemId: body.designSystemId,
+      }),
+      'POST /design-systems': importedDs,
+    })
+    render(<ArtifactTab tab={tab} tabKey="artifact:a1" active />)
+    fireEvent.click(await screen.findByRole('button', { name: '设计系统' }))
+    const panel = screen.getByRole('complementary', { name: '设计系统' })
+    const p = within(panel)
+    expect(await p.findByRole('button', { name: /暖色书房/ })).toBeTruthy()
+    expect(p.getByRole('button', { name: /麓湖水岸/ })).toBeTruthy()
+
+    // Selecting a built-in preset persists it via PUT /artifacts/:id/design-system.
+    fireEvent.click(p.getByRole('button', { name: /暖色书房/ }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PUT' && c.path === '/artifacts/a1/design-system')?.body).toEqual(
+        {
+          designSystemId: 'warm-reading',
+        },
+      ),
+    )
+
+    // Importing on a standalone works artifact posts to team library (/design-systems), never /groups/...
+    fireEvent.click(p.getByRole('button', { name: '导入' }))
+    const dialog = screen.getByRole('dialog', { name: '导入我的设计' })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /参考网站/ }), {
+      target: { value: 'https://brand.example.com' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: '继续' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST' && c.path === '/design-systems')?.body).toEqual({
+        url: 'https://brand.example.com',
+      }),
+    )
+    expect(calls.some((c) => c.path.includes('/groups/ws-1/design-systems'))).toBe(false)
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.method === 'PUT' && c.path === '/artifacts/a1/design-system').at(-1)?.body,
+      ).toEqual({ designSystemId: 'team:tds2' }),
+    )
+  })
+
+  it('saves the current design system to the team library from the preset menu', async () => {
+    const saved = {
+      id: 'tds9',
+      teamId: 't1',
+      groupId: null,
+      title: '麓客+ 小程序',
+      description: '',
+      swatches: ['#155332'],
+      designMd: DESIGN,
+      tokensCss: TOKENS,
+      url: null,
+      repo: null,
+      createdBy: 'u1',
+      createdAt: at,
+      updatedAt: at,
+    }
+    const calls = mockApi(routes({ 'POST /design-systems': saved }))
+    const p = await openPanel()
+    fireEvent.click(p.getByRole('button', { name: '预设' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '保存到团队设计系统' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST' && c.path === '/design-systems')?.body).toMatchObject({
+        title: '麓客+ 小程序',
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('art-notice').textContent).toBe('已保存到团队设计系统「麓客+ 小程序」'),
+    )
   })
 })

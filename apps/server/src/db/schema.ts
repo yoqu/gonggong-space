@@ -1537,24 +1537,31 @@ export const installRequests = pgTable(
   ],
 )
 
-/** Design systems a group imported for prompt-first creations (「导入我的设计」): a DESIGN.md, a site or a repository. */
+/** Custom design systems (team-wide when `groupId` is null, or legacy group-scoped): a DESIGN.md, tokens.css, site or repository. */
 export const groupDesignSystems = pgTable(
   'group_design_systems',
   {
     id: id(),
-    groupId: uuid('group_id')
-      .notNull()
-      .references(() => groups.id, { onDelete: 'cascade' }),
+    /** Team owning this design system; nullable in DB for rollback safety, always populated by current code. */
+    teamId: uuid('team_id').references(() => teams.id, { onDelete: 'cascade' }),
+    /** Null for team-wide design systems; non-null for legacy group-scoped imports. */
+    groupId: uuid('group_id').references(() => groups.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
+    description: text('description').notNull().default(''),
     designMd: text('design_md'),
+    tokensCss: text('tokens_css'),
     url: text('url'),
     repo: text('repo'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
     createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('group_design_systems_group').on(t.groupId, t.createdAt)],
+  (t) => [
+    index('group_design_systems_group').on(t.groupId, t.createdAt),
+    index('group_design_systems_team').on(t.teamId, t.createdAt),
+  ],
 )
 
 /** Scheduled tasks (plan 定时任务): at each firing the first available bot of `botIds` is @-ed in the owner's name. */
