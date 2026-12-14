@@ -139,7 +139,7 @@ struct Actor {
 impl Engine {
     pub fn new(config: EngineConfig) -> Self {
         crate::providers::load_overlay(&config.home);
-        let workspaces = Workspaces::new(config.home.clone());
+        let workspaces = Workspaces::with_user_home(config.home.clone(), config.user_home.clone());
         let services = Services::new(&config.home);
         let home = config.home.clone();
         let replicas = Replicas::new(home.clone(), config.api.as_ref());

@@ -125,6 +125,7 @@ type Requests = Mutex<HashMap<(String, String), watch::Sender<bool>>>;
 
 pub struct Workspaces {
     home: PathBuf,
+    user_home: PathBuf,
     locks: Locks,
     requests: Requests,
     /// Turns in each real directory, across groups and bots sharing it (plan W10): one at a time unless the group
@@ -210,9 +211,14 @@ type Outcome = Result<(PathBuf, Option<GitStatus>, Vec<String>), Failed>;
 
 impl Workspaces {
     pub fn new(home: PathBuf) -> Self {
+        Self::with_user_home(home, user_home())
+    }
+
+    pub fn with_user_home(home: PathBuf, user_home: PathBuf) -> Self {
         let instances = instance::InstanceStore::load(&home);
         Workspaces {
             home,
+            user_home,
             locks: Mutex::default(),
             requests: Mutex::default(),
             dirs: Mutex::default(),
@@ -568,10 +574,11 @@ impl Workspaces {
         let managed = layout::lookup(&self.home, &key)
             .unwrap_or_else(|| layout::preview(&self.home, &key, &names, &leaf(Some(&req.repo))));
         let want = normalize_remote(&req.repo.url);
+        let search_root = self.user_home.clone();
         let mut skip_roots = instance::managed_roots(&self.home);
         skip_roots.extend(self.instances.protected_paths());
         let (paths, has_submodules) = tokio::join!(
-            tokio::task::spawn_blocking(move || find_clones_excluding(&user_home(), &want, &skip_roots)),
+            tokio::task::spawn_blocking(move || find_clones_excluding(&search_root, &want, &skip_roots)),
             self.probe_has_submodules(&managed, &req.repo),
         );
         let paths = paths.unwrap_or_default();

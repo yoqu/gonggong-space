@@ -378,12 +378,16 @@ async fn strict_submodule_checkout_pins_commit_verifies_nested_and_fails_closed_
     assert_eq!(std::fs::read_to_string(d5.join("mods/sub03/keep-me.txt")).unwrap(), "important\n");
 }
 
+async fn recv_within(rx: &mut OutboxRx, what: &str) -> DaemonToServer {
+    tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv())
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+        .expect("channel closed")
+}
+
 async fn next_instance_terminal(rx: &mut OutboxRx, ws_id: &str) -> WorkspaceInstanceRecord {
     loop {
-        let msg = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv())
-            .await
-            .expect("timed out waiting for workspace.instance event")
-            .expect("channel closed");
+        let msg = recv_within(rx, "workspace.instance event").await;
         if let DaemonToServer::WorkspaceInstanceState { instance, .. } = msg
             && instance.workspace_id == ws_id
             && matches!(instance.state, WorkspaceInstancePhase::Ready | WorkspaceInstancePhase::Attention)
@@ -394,9 +398,13 @@ async fn next_instance_terminal(rx: &mut OutboxRx, ws_id: &str) -> WorkspaceInst
 }
 
 fn new_engine_at(home: &Path) -> (Engine, OutboxRx, Outbox) {
+    new_engine_with_user_home(home, home)
+}
+
+fn new_engine_with_user_home(home: &Path, user_home: &Path) -> (Engine, OutboxRx, Outbox) {
     let config = EngineConfig {
         home: home.to_path_buf(),
-        user_home: home.to_path_buf(),
+        user_home: user_home.to_path_buf(),
         adapter_cmd: None,
         idle: std::time::Duration::from_secs(60),
         reap: std::time::Duration::from_secs(600),
@@ -526,7 +534,7 @@ async fn isolated_instance_store_lifecycle_retry_bind_resolve_remove_and_protect
         &out2,
     );
     let list_res = loop {
-        match rx2.recv().await.unwrap() {
+        match recv_within(&mut rx2, "workspace.instance.list result").await {
             DaemonToServer::WorkspaceInstanceListResult { instances, error, .. } => {
                 assert!(error.is_none());
                 break instances;
@@ -549,7 +557,7 @@ async fn isolated_instance_store_lifecycle_retry_bind_resolve_remove_and_protect
         &out2,
     );
     let bc_res = loop {
-        match rx2.recv().await.unwrap() {
+        match recv_within(&mut rx2, "workspace.instance.bindCheck result").await {
             DaemonToServer::WorkspaceInstanceBindCheckResult { ok, instance, error, .. } => {
                 assert!(ok, "{error:?}");
                 break instance.unwrap();
@@ -644,7 +652,9 @@ async fn isolated_instance_store_lifecycle_retry_bind_resolve_remove_and_protect
         &out2,
     );
     loop {
-        if let DaemonToServer::WorkspaceInstanceRemoveResult { instance, error, .. } = rx2.recv().await.unwrap() {
+        if let DaemonToServer::WorkspaceInstanceRemoveResult { instance, error, .. } =
+            recv_within(&mut rx2, "workspace.instance.remove restore result").await
+        {
             assert!(error.is_none(), "{error:?}");
             assert_eq!(instance.unwrap().state, WorkspaceInstancePhase::Ready);
             break;
@@ -685,7 +695,8 @@ async fn isolated_instance_store_lifecycle_retry_bind_resolve_remove_and_protect
             &out2,
         );
         let wt_rm = loop {
-            if let DaemonToServer::GitActionResult { request_id, ok, error, .. } = rx2.recv().await.unwrap()
+            if let DaemonToServer::GitActionResult { request_id, ok, error, .. } =
+                recv_within(&mut rx2, "git.action worktree_remove result").await
                 && request_id == "rm-iso-wt"
             {
                 break (ok, error);
@@ -707,7 +718,9 @@ async fn isolated_instance_store_lifecycle_retry_bind_resolve_remove_and_protect
         &out2,
     );
     loop {
-        if let DaemonToServer::WorkspaceInstanceRemoveResult { instance, error, .. } = rx2.recv().await.unwrap() {
+        if let DaemonToServer::WorkspaceInstanceRemoveResult { instance, error, .. } =
+            recv_within(&mut rx2, "workspace.instance.remove result").await
+        {
             assert!(error.is_none());
             assert_eq!(instance.unwrap().state, WorkspaceInstancePhase::Removed);
             break;
@@ -801,9 +814,13 @@ async fn isolated_instance_store_lifecycle_retry_bind_resolve_remove_and_protect
 #[tokio::test]
 async fn isolated_instance_cancel_concurrency_cd_allow_worktree_and_repo_find() {
     let f = SubmoduleFixture::new();
-    let home = f.root.join("daemon-home-2");
+    let user_home = f.root.join("user-home");
+    let home = user_home.join("daemon-home-2");
     std::fs::create_dir_all(&home).unwrap();
-    let (engine, mut rx, out) = new_engine_at(&home);
+    let external_clone = user_home.join("projects/app-copy");
+    std::fs::create_dir_all(external_clone.parent().unwrap()).unwrap();
+    run_git(&f.root, &["clone", "-q", &f.url(), &external_clone.to_string_lossy()]);
+    let (engine, mut rx, out) = new_engine_with_user_home(&home, &user_home);
 
     let single_repo = RepoSpec {
         id: "r1".into(),
@@ -814,7 +831,8 @@ async fn isolated_instance_cancel_concurrency_cd_allow_worktree_and_repo_find() 
     };
 
     // 1. Default A via cd(None, allow_worktree: Some(true)) uses worktree when supported,
-    // and repo.find detects has_submodules == Some(false) on main and skips all managed dirs!
+    // and repo.find scans configured user_home, detects has_submodules == Some(false) on main,
+    // and skips all managed dirs under daemon home!
     engine.handle(
         ServerToDaemon::WorkspaceCd(WorkspaceCd {
             request_id: "cd-managed-wt".into(),
@@ -832,7 +850,7 @@ async fn isolated_instance_cancel_concurrency_cd_allow_worktree_and_repo_find() 
         &out,
     );
     let a_ready = loop {
-        if let DaemonToServer::WorkspaceState(st) = rx.recv().await.unwrap()
+        if let DaemonToServer::WorkspaceState(st) = recv_within(&mut rx, "workspace.cd ready state").await
             && st.state != WorkspaceStateKind::Cloning
         {
             break st;
@@ -843,17 +861,28 @@ async fn isolated_instance_cancel_concurrency_cd_allow_worktree_and_repo_find() 
         assert_eq!(a_ready.git.as_ref().and_then(|g| g.backing.as_deref()), Some("worktree"));
     }
 
-    let found_single = engine
-        .workspaces()
-        .find(RepoFind {
+    let found_single = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        engine.workspaces().find(RepoFind {
             request_id: "rf-single".into(),
             group_id: "g1".into(),
             bot_id: "b1".into(),
             repo: single_repo.clone(),
             names: None,
-        })
-        .await;
+        }),
+    )
+    .await
+    .expect("timed out waiting for repo.find");
     assert_eq!(found_single.has_submodules, Some(false));
+    let expected_external = external_clone.canonicalize().unwrap();
+    assert!(
+        found_single
+            .paths
+            .iter()
+            .any(|p| Path::new(p).canonicalize().ok().as_ref() == Some(&expected_external)),
+        "repo.find must scan EngineConfig.user_home and find external clone: {:?}",
+        found_single.paths
+    );
     assert!(
         found_single.paths.iter().all(|p| !p.contains("daemon-home-2")),
         "repo.find must skip all managed dirs under daemon home: {:?}",

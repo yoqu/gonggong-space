@@ -400,6 +400,9 @@ impl Workspaces {
         let mut on_progress = |done: u32, total: u32| {
             let mut g = self.instances.inner.lock().unwrap();
             if let Some(r) = g.records.get_mut(&workspace_id) {
+                if r.state == WorkspaceInstancePhase::Attention && r.error_code.as_deref() == Some("cancelled") {
+                    return;
+                }
                 r.verified_top = done;
                 r.total_top = total;
                 r.revision += 1;
@@ -458,6 +461,9 @@ impl Workspaces {
     fn mark_verifying_and_emit(&self, workspace_id: &str, dest: &Path, out: &crate::service::Outbox) {
         let mut g = self.instances.inner.lock().unwrap();
         if let Some(r) = g.records.get_mut(workspace_id) {
+            if r.state == WorkspaceInstancePhase::Attention && r.error_code.as_deref() == Some("cancelled") {
+                return;
+            }
             r.path = Some(dest.to_string_lossy().into_owned());
             r.state = WorkspaceInstancePhase::Verifying;
             r.revision += 1;
@@ -487,6 +493,9 @@ impl Workspaces {
             }
             g.cancels.remove(workspace_id);
             let Some(r) = g.records.get_mut(workspace_id) else { return };
+            if r.state == WorkspaceInstancePhase::Attention && r.error_code.as_deref() == Some("cancelled") {
+                return;
+            }
             r.state = WorkspaceInstancePhase::Ready;
             r.revision += 1;
             r.verified_top = verified_top;
