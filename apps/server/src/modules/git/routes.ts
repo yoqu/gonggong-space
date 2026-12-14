@@ -53,6 +53,7 @@ import {
   auditDetail,
   execute,
   featureFor,
+  featuresFor,
   fields,
   type GitOperation,
   type GitTarget,
@@ -316,7 +317,7 @@ export function gitRoutes(ctx: Ctx) {
         const owner = target.bot.ownerId === me.id
         if (!owner && body.action === 'worktree-remove') fail('forbidden', '只有 Bot 主人可以移除工作树')
         const asked = owner ? unguarded(ctx, fields(body), target) : fields(body)
-        assertFeature(ctx, target.bot, featureFor(asked))
+        for (const f of featuresFor(asked)) assertFeature(ctx, target.bot, f)
         const { op: columns, pushesBase } = await guardBase(ctx, asked, target)
         if (owner) {
           if (pushesBase && body.action === 'push' && !body.confirmBase)
@@ -368,7 +369,7 @@ export function gitRoutes(ctx: Ctx) {
           .where(eq(gitOperations.id, idParam(req.params.id, '操作不存在')))
         if (!row) return fail('not_found', '操作不存在')
         await requireMember(ctx, row.group.id, me.id)
-        const target = await gitTarget(ctx, row.group, row.op.botId, approve ? featureFor(row.op) : 'gitOps')
+        const target = await gitTarget(ctx, row.group, row.op.botId, approve ? featuresFor(row.op) : 'gitOps')
         if (target.bot.ownerId !== me.id) return fail('forbidden', '只有 Bot 主人可以处理 Git 操作申请')
         if (row.op.status !== 'pending_approval') return fail('conflict', '该操作已处理')
         if (row.op.expiresAt <= ctx.now()) return fail('conflict', '该操作已过期')
@@ -419,7 +420,7 @@ export function gitRoutes(ctx: Ctx) {
             .limit(SETTLED_SHOWN),
         ])
         const rows = [...pending, ...done].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        return { operations: await operationDtos(ctx, rows) }
+        return { operations: await operationDtos(ctx, rows, me.id) }
       },
     )
   }

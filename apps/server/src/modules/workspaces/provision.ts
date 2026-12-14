@@ -16,9 +16,10 @@ import { inSharedDm } from '../bots/shares.js'
 import { onCdResult } from '../commands/cd.js'
 import { postEvent } from '../messages/service.js'
 import { notify } from '../notifications/notify.js'
-import { forgetLocalPath, isManagedWorkspacePath, recordRepo } from '../repos/service.js'
+import { forgetLocalPath, isProtectedInstanceOrManagedPath, recordRepo } from '../repos/service.js'
 import { schedule } from '../runs/scheduler.js'
 import { autoAlign } from '../sync/switch.js'
+import { onInstanceState, reconcileMachineInstances } from './instances.js'
 import { botDirs, splitExtras, updateBotState } from './state.js'
 
 type BotRef = { id: string; name: string; machineId: string | null }
@@ -230,6 +231,10 @@ async function sendCd(
     deriveWorktree: !!derive?.deriveWorktree,
     joined,
   })
+  const [names, allowWorktree] = await Promise.all([
+    workspaceNames(ctx, groupId, bot.id),
+    path === null ? canUseWorktree(ctx, groupId, bot.id, { machineId }) : Promise.resolve(undefined),
+  ])
   const sent = ctx.hub.send(machineId, {
     t: 'workspace.cd',
     requestId,
@@ -238,7 +243,8 @@ async function sendCd(
     repo,
     path,
     force,
-    names: await workspaceNames(ctx, groupId, bot.id),
+    names,
+    ...(allowWorktree !== undefined && { allowWorktree }),
     ...(derive?.deriveWorktree && {
       deriveWorktree: true,
       ...(derive.worktreeBranch && { worktreeBranch: derive.worktreeBranch }),
@@ -411,19 +417,24 @@ async function onDefault(ctx: Ctx, req: Pending, msg: WorkspaceState, name: stri
  * (the daemon creates `_empty` on first run); otherwise the daemon is asked to clone.
  */
 export async function ensureWorkspace(ctx: Ctx, groupId: string, bot: BotRef, reconnect = false) {
-  const guard = reconnect
+  const baseGuard = reconnect
     ? and(
+        isNull(groupBots.activeWorkspaceId),
         notInArray(groupBots.workspaceState, SKIP_RECONNECT),
         or(isNull(groupBots.workspaceReason), ne(groupBots.workspaceReason, 'worktree_broken')),
       )
-    : undefined
-  if (reconnect) {
-    const [row] = await ctx.db
-      .select({ state: groupBots.workspaceState, reason: groupBots.workspaceReason })
-      .from(groupBots)
-      .where(and(eq(groupBots.groupId, groupId), eq(groupBots.botId, bot.id)))
-    if (!row || SKIP_RECONNECT.includes(row.state) || row.reason === 'worktree_broken') return
-  }
+    : isNull(groupBots.activeWorkspaceId)
+  const guard = baseGuard
+  const [row] = await ctx.db
+    .select({
+      state: groupBots.workspaceState,
+      reason: groupBots.workspaceReason,
+      activeWorkspaceId: groupBots.activeWorkspaceId,
+    })
+    .from(groupBots)
+    .where(and(eq(groupBots.groupId, groupId), eq(groupBots.botId, bot.id)))
+  if (!row || row.activeWorkspaceId) return
+  if (reconnect && (SKIP_RECONNECT.includes(row.state) || row.reason === 'worktree_broken')) return
   const repo = await currentRepo(ctx, groupId, bot.id)
   if (!repo) {
     await updateBotState(ctx, groupId, bot.id, { workspaceState: 'ready' }, guard)
@@ -552,7 +563,8 @@ export async function migrateWorkspaceToWorktree(
   if (!repo) return fail('conflict', '该群未绑定仓库')
   const machineId = onlineMachine(ctx, bot.machineId)
   if (!machineId) return fail('conflict', '{bot} 离线，无法转为工作树', { bot: bot.name })
-  if (!ctx.hub.features(machineId).includes('worktree'))
+  const features = ctx.hub.features(machineId)
+  if (!features.includes('worktree') || !features.includes('worktreeSubmoduleGuard'))
     return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用工作树', { bot: bot.name })
   if (!(await canUseWorktree(ctx, groupId, bot.id, { machineId })))
     return fail('conflict', '当前群聊不支持共享工作树缓存')
@@ -603,6 +615,7 @@ async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
         eq(groupBots.groupId, msg.groupId),
         eq(groupBots.botId, msg.botId),
         eq(bots.machineId, machineId),
+        isNull(groupBots.activeWorkspaceId),
         isNull(groupBots.removedAt),
         isNull(bots.deletedAt),
       ),
@@ -657,7 +670,7 @@ async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
 }
 
 async function isManagedOnMachine(ctx: Ctx, machineId: string, path: string) {
-  if (isManagedWorkspacePath(path)) return true
+  if (await isProtectedInstanceOrManagedPath(ctx.db, machineId, path)) return true
   const [row] = await ctx.db
     .select({ groupId: groupBots.groupId })
     .from(groupBots)
@@ -710,6 +723,9 @@ async function notifyPaused(ctx: Ctx, msg: WorkspaceState, bot: { name: string; 
  * directories that could not be checked while it was offline. Unbound and unconfirmed ones wait for their owner.
  */
 async function onOnline(ctx: Ctx, machineId: string) {
+  void reconcileMachineInstances(ctx, machineId).catch((err) =>
+    console.warn('workspace instance reconcile:', err instanceof Error ? err.message : err),
+  )
   const rows = await ctx.db
     .select({
       groupId: groupBots.groupId,
@@ -729,6 +745,7 @@ async function onOnline(ctx: Ctx, machineId: string) {
         // Only recover workspaces that existed before this connection. Joining a bot during the hello handshake
         // belongs to its own workspace flow, not to reconnect recovery.
         lt(groupBots.addedAt, machines.lastSeenAt),
+        isNull(groupBots.activeWorkspaceId),
         isNull(bots.deletedAt),
         isNull(groupBots.removedAt),
         isNull(groups.archivedAt),
@@ -750,10 +767,17 @@ async function onOnline(ctx: Ctx, machineId: string) {
         state: groupBots.workspaceState,
         cdPath: groupBots.cdPath,
         reason: groupBots.workspaceReason,
+        activeWorkspaceId: groupBots.activeWorkspaceId,
       })
       .from(groupBots)
       .where(and(eq(groupBots.groupId, groupId), eq(groupBots.botId, bot.id)))
-    if (!current || SKIP_RECONNECT.includes(current.state) || current.reason === 'worktree_broken') continue
+    if (
+      !current ||
+      current.activeWorkspaceId ||
+      SKIP_RECONNECT.includes(current.state) ||
+      current.reason === 'worktree_broken'
+    )
+      continue
     if (current.state !== state && current.cdPath)
       await requestCd(ctx, { groupId, botId: bot.id, path: current.cdPath })
     else if (cdPath) await sendCd(ctx, groupId, bot, cdPath, 'default')
@@ -769,6 +793,7 @@ export function startWorkspaceEngine(ctx: Ctx) {
   }
   const onMessage = (machineId: string, msg: DaemonToServer) => {
     if (msg.t === 'workspace.state') enqueue(() => onState(ctx, machineId, msg))
+    else if (msg.t === 'workspace.instance.state') enqueue(() => onInstanceState(ctx, machineId, msg))
   }
   const online = (machineId: string) => enqueue(() => onOnline(ctx, machineId))
   const offline = (machineId: string) => {

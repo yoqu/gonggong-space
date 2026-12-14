@@ -340,6 +340,7 @@ const KIND: Record<MachineWorkspace['kind'], string> = {
   managed: t('托管'),
   empty: t('托管 · 无仓库'),
   cd: t('本机目录'),
+  isolated: t('独立工作区'),
 }
 const STATE: Record<MachineWorkspace['state'], string> = {
   running: t('运行中'),
@@ -347,12 +348,17 @@ const STATE: Record<MachineWorkspace['state'], string> = {
   removed: t('已移出'),
   unused: t('未使用'),
 }
-const deletable = (w: MachineWorkspace) => w.kind !== 'cd' && (w.state === 'removed' || w.state === 'unused')
+const deletable = (w: MachineWorkspace) =>
+  w.kind !== 'cd' && w.kind !== 'isolated' && (w.state === 'removed' || w.state === 'unused')
 const STALE_MS = 30 * 24 * 3600_000
 /** Worth freeing: deletable now, or a hosted workspace no turn has touched in 30 days (only flagged, never deleted). */
 const freeable = (w: MachineWorkspace, now: number) =>
   deletable(w) ||
-  (w.kind !== 'cd' && w.state !== 'running' && w.lastUsedAt !== null && now - w.lastUsedAt > STALE_MS)
+  (w.kind !== 'cd' &&
+    w.kind !== 'isolated' &&
+    w.state !== 'running' &&
+    w.lastUsedAt !== null &&
+    now - w.lastUsedAt > STALE_MS)
 const hasChanges = (w: MachineWorkspace) => !!w.changes && w.changes.uncommitted + w.changes.unpushed > 0
 const keyOf = (w: MachineWorkspace) => `${w.groupId}/${w.botId}/${w.path}`
 const sum = (ws: MachineWorkspace[]) => ws.reduce((n, w) => n + (w.size ?? 0), 0)
@@ -504,7 +510,7 @@ export function WorkspacesPanel({ machine }: { machine: MachineDto }) {
                         <Tag tone="gray">{KIND[w.kind]}</Tag>
                         {w.backing === 'worktree' ? (
                           <Tag tone="blue">{t('工作树')}</Tag>
-                        ) : w.kind === 'managed' && w.backing === 'clone' ? (
+                        ) : (w.kind === 'managed' || w.kind === 'isolated') && w.backing === 'clone' ? (
                           <Tag tone="gray">{t('独立克隆')}</Tag>
                         ) : null}
                         <Tag tone={w.state === 'running' ? 'blue' : w.state === 'idle' ? 'green' : 'orange'}>

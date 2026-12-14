@@ -9,7 +9,23 @@ import {
   type RunStart,
   UI_BLOCKS_GUIDE,
 } from '@gonggong/protocol'
-import { and, asc, count, desc, eq, gt, inArray, isNull, lt, max, ne, or, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  max,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import type { Db } from '../../db/client.js'
 import {
@@ -72,6 +88,11 @@ const OUTDATED = {
   ...runStep('这台电脑的共工客户端版本过旧，升级后才能运行这种 Agent 的 Bot'),
   startedAt: null,
 }
+const OUTDATED_ISOLATED = {
+  status: 'offline_wait',
+  ...runStep('这台电脑的共工客户端版本过旧，升级后才能使用当前独立工作区'),
+  startedAt: null,
+}
 const WORKSPACE_WAIT = runStep('工作区准备中')
 
 /** The session a run is a turn of: its group's main one, or (asked in a thread) that thread's. */
@@ -110,7 +131,20 @@ export async function schedule(ctx: Ctx, botId: string) {
       .innerJoin(messages, eq(messages.id, runs.triggerMessageId))
       .innerJoin(groups, eq(groups.id, runs.groupId))
       .where(and(eq(runs.botId, botId), inArray(runs.status, LIVE), isNull(runs.continuationOf)))
-    const unready = await unreadyGroups(tx, botId)
+    const machineFeatures =
+      bot.machineId && ctx.hub.isOnline(bot.machineId) ? ctx.hub.features(bot.machineId) : []
+    const hasIsolated = machineFeatures.includes('isolatedWorkspace')
+    const isolatedGroups = !hasIsolated
+      ? new Set(
+          (
+            await tx
+              .select({ groupId: groupBots.groupId })
+              .from(groupBots)
+              .where(and(eq(groupBots.botId, botId), isNotNull(groupBots.activeWorkspaceId)))
+          ).map((r) => r.groupId),
+        )
+      : new Set<string>()
+    const unready = await unreadyGroups(tx, botId, hasIsolated)
     let busy = active.length
     // One turn per session and bot: its next turn waits for the previous one (spec §8.9). Threads have their own
     // sessions, run side by side by daemons with their own conversation per thread; older ones get one per group, and
@@ -154,6 +188,11 @@ export async function schedule(ctx: Ctx, botId: string) {
       if (hold && !(hold.held && (meta as MessageMeta).syncResolve)) {
         if (run.status !== 'queued' || run.step !== hold.step.step)
           await setRun(run.id, { status: 'queued', ...hold.step })
+        continue
+      }
+      if (machineId && isolatedGroups.has(run.groupId)) {
+        if (run.status !== OUTDATED_ISOLATED.status || run.step !== OUTDATED_ISOLATED.step)
+          await setRun(run.id, OUTDATED_ISOLATED)
         continue
       }
       // Dispatch only once the bot's clone / directory is ready; the workspace engine reschedules then.
@@ -201,6 +240,8 @@ export async function schedule(ctx: Ctx, botId: string) {
             artifacts: start.msg.artifacts.map((a) => a.id),
             // Known up front so the live round already starts its own session; run.done may refine it.
             newSessionReason: start.msg.resumeSessionId ? null : (start.msg.newSessionReason ?? 'first'),
+            workspaceInstanceId: start.workspaceInstanceId,
+            bindingVersion: start.bindingVersion,
           })
           .where(eq(runs.id, run.id))
           .returning()
@@ -543,6 +584,7 @@ export async function buildRunStart(
     resumeSessionId && (thread ? ts?.memoryAt : gb.memoryAt) ? botMem?.changes : botMem?.full,
   )
   const protectBase = group.protectBase && !!repo
+  const isolated = Boolean(gb.activeWorkspaceId)
   const allowWorktree = repo
     ? await allowWorktreeFor(tx, features, run.groupId, group.kind, bot.ownerId)
     : false
@@ -560,8 +602,8 @@ export async function buildRunStart(
         ...(thread ? [THREAD_HINT] : []),
         ...(feishuHinted ? [feishuHint(feishuHinted.syncAll)] : []),
         ...(protectBase && repo
-          ? [branchHint(repo.baseBranch, repo.workBranch)]
-          : repo?.workBranch
+          ? [branchHint(repo.baseBranch, isolated ? null : repo.workBranch)]
+          : repo?.workBranch && !isolated
             ? [workBranchHint(repo.workBranch, repo.baseBranch)]
             : []),
         ...(replyStyleOf(group.params) === 'business' ? [BUSINESS_REPLY_HINT] : []),
@@ -596,10 +638,14 @@ export async function buildRunStart(
             url: repo.url,
             branch: repo.baseBranch,
             protocol,
-            ...(repo.workBranch ? { workBranch: repo.workBranch } : {}),
+            ...(repo.workBranch && !isolated ? { workBranch: repo.workBranch } : {}),
           }
         : null,
-      cdPath: gb.cdPath,
+      cdPath: isolated ? null : gb.cdPath,
+      ...(isolated && {
+        workspaceId: gb.activeWorkspaceId,
+        bindingVersion: gb.bindingVersion,
+      }),
       protectBase,
       allowWorktree,
       ...splitExtras(
@@ -654,6 +700,8 @@ export async function buildRunStart(
     settled: interrupted?.settled,
     detached,
     thread,
+    workspaceInstanceId: gb.activeWorkspaceId,
+    bindingVersion: gb.bindingVersion,
   }
 }
 

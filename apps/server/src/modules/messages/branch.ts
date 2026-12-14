@@ -8,7 +8,7 @@ import { createGroup } from '../groups/create.js'
 import { requireMember } from '../groups/service.js'
 import { requestCd } from '../workspaces/cd.js'
 import { canUseWorktree, currentRepo, onlineMachine } from '../workspaces/provision.js'
-import { updateBotState } from '../workspaces/state.js'
+import { resolveWorkspaceBinding, updateBotState } from '../workspaces/state.js'
 import { postEvent, requireMessage } from './service.js'
 
 const FORK_TIMEOUT_MS = 10_000
@@ -65,7 +65,16 @@ export async function branchMessage(ctx: Ctx, me: { id: string; name: string }, 
     return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，请升级后再分支', { bot: row.name })
 
   // The session lives in the bot's workspace on its owner's machine: fork it before any chat is opened.
-  const repo = await currentRepo(ctx, group.id)
+  const binding = await resolveWorkspaceBinding(ctx.db, group.id, row.id)
+  if (binding?.mode === 'isolated') {
+    if (!ctx.hub.features(machineId).includes('isolatedWorkspace')) {
+      return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用独立工作区', {
+        bot: row.name,
+      })
+    }
+    if (!binding.ready) return fail('conflict', '当前独立工作区未就绪')
+  }
+  const repo = await currentRepo(ctx, group.id, row.id)
   const allowWorktree = repo
     ? await canUseWorktree(ctx, group.id, row.id, {
         groupKind: group.kind,
@@ -73,6 +82,9 @@ export async function branchMessage(ctx: Ctx, me: { id: string; name: string }, 
         botOwnerId: row.ownerId,
       })
     : undefined
+  const workspace = binding
+    ? binding.workspaceSpec({ repo, extras: [], allowWorktree })
+    : { repo, cdPath: row.cdPath, ...(allowWorktree !== undefined && { allowWorktree }) }
   const forked = await ctx.hub.request(
     machineId,
     {
@@ -81,7 +93,7 @@ export async function branchMessage(ctx: Ctx, me: { id: string; name: string }, 
       agent: row.agentKind as AgentKind,
       groupId: group.id,
       botId: row.id,
-      workspace: { repo, cdPath: row.cdPath, ...(allowWorktree !== undefined && { allowWorktree }) },
+      workspace,
       sessionId: run.sessionAfter,
     },
     'session.fork.result',
@@ -97,9 +109,10 @@ export async function branchMessage(ctx: Ctx, me: { id: string; name: string }, 
     botIds: [row.id],
     repo: null,
   })
-  await updateBotState(ctx, dm, row.id, { sessionId: forked.sessionId, extraDirs: row.extraDirs })
-  // The same directory binding as the source chat; the daemon validates it and reports back.
-  await requestCd(ctx, { groupId: dm, botId: row.id, path: row.cdPath })
+  const forkExtraDirs = binding?.mode === 'isolated' ? [] : row.extraDirs
+  await updateBotState(ctx, dm, row.id, { sessionId: forked.sessionId, extraDirs: forkExtraDirs })
+  // Isolated source workspaces stay isolated per group; forked DM starts managed unless source used `/cd`.
+  await requestCd(ctx, { groupId: dm, botId: row.id, path: binding?.mode === 'isolated' ? null : row.cdPath })
 
   const earlier = await ctx.db
     .select({ body: messages.body, userName: users.name, botName: bots.name })

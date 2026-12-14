@@ -6,7 +6,7 @@ import {
 } from '@gonggong/protocol'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { bots, groupBots, groups, messages, runs, users } from '../../db/schema.js'
+import { bots, groupBots, groups, messages, runs, users, workspaceInstances } from '../../db/schema.js'
 import { audienceOf } from '../bots/access.js'
 import { botRepliesInThreadOf, groupParams } from '../groups/params.js'
 import { activeBots } from '../groups/service.js'
@@ -70,6 +70,7 @@ async function createRuns(ctx: Ctx, t: Trigger) {
       ownerName: users.name,
       workspaceState: groupBots.workspaceState,
       workspaceReason: groupBots.workspaceReason,
+      activeWorkspaceId: groupBots.activeWorkspaceId,
       // A DM someone opened with a bot shared with them: the share itself allows it.
       sharedDm: sql<boolean>`${groups.kind} = 'dm' and ${groups.createdBy} <> ${bots.ownerId}`,
     })
@@ -90,9 +91,9 @@ async function createRuns(ctx: Ctx, t: Trigger) {
   await Promise.all(
     targets.map(async (bot) => {
       const refused = refusal(bot, t.anyScope || bot.sharedDm ? bot.ownerId : t.originUserId)
-      if (!refused && bot.workspaceState === 'unbound')
+      if (!refused && !bot.activeWorkspaceId && bot.workspaceState === 'unbound')
         await adoptManaged(ctx, t.groupId, bot, bot.name, noticeThread)
-      if (!refused && bot.workspaceState === 'confirm')
+      if (!refused && !bot.activeWorkspaceId && bot.workspaceState === 'confirm')
         return void (await postEvent(
           ctx,
           t.groupId,
@@ -102,7 +103,13 @@ async function createRuns(ctx: Ctx, t: Trigger) {
           noticeThread,
         ))
       const reason = bot.workspaceReason as RepoAccessReason | null
-      if (!refused && bot.workspaceState === 'failed' && reason && PAUSING.includes(reason))
+      if (
+        !refused &&
+        !bot.activeWorkspaceId &&
+        bot.workspaceState === 'failed' &&
+        reason &&
+        PAUSING.includes(reason)
+      )
         return void (await postEvent(
           ctx,
           t.groupId,
@@ -111,25 +118,43 @@ async function createRuns(ctx: Ctx, t: Trigger) {
           {},
           noticeThread,
         ))
-      const [run] = await ctx.db
-        .insert(runs)
-        .values({
-          groupId: t.groupId,
-          botId: bot.id,
-          agentKind: bot.agentKind,
-          triggerMessageId: t.messageId,
-          triggerUserId: t.triggerUserId,
-          originUserId: t.originUserId,
-          audience: audienceOf(bot, t.originUserId, bot.sharedDm),
-          parentRunId: t.parentRunId,
-          threadRootId: t.threadRootId,
-          hop: t.hop,
-          status: refused ? 'forbidden' : 'queued',
-          ...(refused ? runStep(refused) : { step: '' }),
-          queuedAt: ctx.now(),
-          endedAt: refused ? ctx.now() : null,
-        })
-        .returning()
+      if (!refused && bot.activeWorkspaceId) {
+        const [inst] = await ctx.db
+          .select({ state: workspaceInstances.state })
+          .from(workspaceInstances)
+          .where(eq(workspaceInstances.id, bot.activeWorkspaceId))
+        if (!inst || inst.state !== 'ready')
+          return void (await postEvent(
+            ctx,
+            t.groupId,
+            '{bot} 当前独立工作区未就绪，本次未执行；请等待完成或切换回其他工作区',
+            { bot: bot.name },
+            {},
+            noticeThread,
+          ))
+      }
+      const [run] = await ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${bot.id}))`)
+        return tx
+          .insert(runs)
+          .values({
+            groupId: t.groupId,
+            botId: bot.id,
+            agentKind: bot.agentKind,
+            triggerMessageId: t.messageId,
+            triggerUserId: t.triggerUserId,
+            originUserId: t.originUserId,
+            audience: audienceOf(bot, t.originUserId, bot.sharedDm),
+            parentRunId: t.parentRunId,
+            threadRootId: t.threadRootId,
+            hop: t.hop,
+            status: refused ? 'forbidden' : 'queued',
+            ...(refused ? runStep(refused) : { step: '' }),
+            queuedAt: ctx.now(),
+            endedAt: refused ? ctx.now() : null,
+          })
+          .returning()
+      })
       if (!refused) await schedule(ctx, bot.id)
       else if (run) {
         await touchThread(ctx, run.threadRootId)

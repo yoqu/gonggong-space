@@ -201,6 +201,17 @@
   display: inline-flex;
   color: var(--tint-orange-text);
 }
+.gc-box__scope {
+  font-size: var(--text-caption-size);
+  color: var(--label-secondary);
+  white-space: nowrap;
+}
+.wt-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-8);
+}
 .gc-box__icon {
   display: inline-flex;
   align-items: center;

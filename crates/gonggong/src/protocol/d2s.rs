@@ -148,6 +148,12 @@ pub const FEATURE_GIT_WORKTREES: &str = "gitWorktrees";
 /// workspace.cd local worktree derivation (`deriveWorktree`, `worktreeBranch`, `copyEnv`).
 pub const FEATURE_LOCAL_WORKTREE: &str = "localWorktree";
 
+/// Target-commit submodule probing and recursive verification before worktree creation/migration.
+pub const FEATURE_WORKTREE_SUBMODULE_GUARD: &str = "worktreeSubmoduleGuard";
+
+/// Isolated workspace instance lifecycle, bindCheck lease, and runtime instance resolution.
+pub const FEATURE_ISOLATED_WORKSPACE: &str = "isolatedWorkspace";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
 pub enum DaemonToServer {
@@ -444,6 +450,28 @@ pub enum DaemonToServer {
         reason: Option<String>,
         #[serde(default)]
         reason_i18n: Option<I18nText>,
+    },
+    #[serde(rename = "workspace.instance.state", rename_all = "camelCase")]
+    WorkspaceInstanceState { request_id: Option<String>, instance: WorkspaceInstanceRecord },
+    #[serde(rename = "workspace.instance.list.result", rename_all = "camelCase")]
+    WorkspaceInstanceListResult {
+        request_id: String,
+        instances: Vec<WorkspaceInstanceRecord>,
+        error: Option<String>,
+    },
+    #[serde(rename = "workspace.instance.bindCheck.result", rename_all = "camelCase")]
+    WorkspaceInstanceBindCheckResult {
+        request_id: String,
+        lease_id: String,
+        ok: bool,
+        instance: Option<WorkspaceInstanceRecord>,
+        error: Option<String>,
+    },
+    #[serde(rename = "workspace.instance.remove.result", rename_all = "camelCase")]
+    WorkspaceInstanceRemoveResult {
+        request_id: String,
+        instance: Option<WorkspaceInstanceRecord>,
+        error: Option<String>,
     },
 }
 

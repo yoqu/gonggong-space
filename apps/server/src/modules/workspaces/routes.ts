@@ -11,10 +11,10 @@ import {
   repoKey,
   repoName,
 } from '@gonggong/protocol'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { Ctx } from '../../context.js'
-import { bots, groupBots, groupRepos, machines } from '../../db/schema.js'
+import { bots, groupBots, groupRepos, machines, messages, runs, threadSessions } from '../../db/schema.js'
 import { fail, HttpError } from '../../lib/errors.js'
 import { idParam } from '../../lib/ids.js'
 import { requireUser } from '../auth/session.js'
@@ -22,12 +22,18 @@ import { publishBot } from '../bots/dto.js'
 import { loadBot } from '../bots/routes.js'
 import { activeBots, requireMember } from '../groups/service.js'
 import { postEvent } from '../messages/service.js'
-import { groupLocalPaths } from '../repos/service.js'
+import {
+  groupLocalPaths,
+  isProtectedInstanceOrManagedPath,
+  isProtectedInstancePath,
+} from '../repos/service.js'
+import { UNFINISHED } from '../runs/dto.js'
 import { ABSOLUTE, announceCd, requestCd } from './cd.js'
 import { daemonWorkspaceRoutes } from './daemon.js'
 import { workspaceDiffRoutes } from './diff.js'
 import { listDirs, setRepoPath } from './dirs.js'
 import { workspaceFileRoutes } from './files.js'
+import { workspaceInstanceRoutes } from './instance-routes.js'
 import {
   canUseWorktree,
   currentRepo,
@@ -37,7 +43,7 @@ import {
   PAUSING,
   repairWorkspace,
 } from './provision.js'
-import { listBotStates, RESET_SESSION, updateBotState } from './state.js'
+import { listBotStates, publishBotState, RESET_SESSION, updateBotState } from './state.js'
 
 const DIR_TIMEOUT_MS = 10_000
 /** repo.find walks the home dir: allow it longer than one directory listing. */
@@ -64,7 +70,7 @@ export function workspaceRoutes(ctx: Ctx) {
     app.get<{ Params: { id: string } }>('/api/groups/:id/bot-states', async (req) => {
       const me = await requireUser(ctx, req)
       await requireMember(ctx, req.params.id, me.id)
-      return listBotStates(ctx, req.params.id)
+      return listBotStates(ctx, req.params.id, me.id)
     })
 
     app.get<{ Params: { id: string }; Querystring: { path?: string; hidden?: string } }>(
@@ -121,13 +127,64 @@ export function workspaceRoutes(ctx: Ctx) {
         const { path, force, deriveWorktree, worktreeBranch, copyEnv } = BindWorkspaceReq.parse(req.body)
         if (path !== null && group.mode !== 'partition') fail('conflict', '强制同步群只能使用托管工作区')
         if (path !== null && !ABSOLUTE.test(path)) fail('invalid', '需要本机绝对路径')
+        if (path !== null && (await isProtectedInstancePath(ctx.db, bot.machineId, path)))
+          fail('conflict', '不能将共工托管目录或独立工作区目录绑定为本机工作区')
         if (deriveWorktree) {
           if (path === null) fail('invalid', '派生工作树需要指定本机仓库目录')
           const machineId = onlineMachine(ctx, bot.machineId)
-          if (machineId && !ctx.hub.features(machineId).includes('localWorktree'))
+          const features = machineId ? ctx.hub.features(machineId) : []
+          if (
+            machineId &&
+            (!features.includes('localWorktree') || !features.includes('worktreeSubmoduleGuard'))
+          )
             fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能从本机目录派生工作树', {
               bot: bot.name,
             })
+        }
+        const [gbCur] = await ctx.db
+          .select({
+            activeWorkspaceId: groupBots.activeWorkspaceId,
+            bindingVersion: groupBots.bindingVersion,
+          })
+          .from(groupBots)
+          .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
+        if (gbCur?.activeWorkspaceId) {
+          const exited = await ctx.db.transaction(async (tx) => {
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${bot.id}))`)
+            const [busyRun] = await tx
+              .select({ id: runs.id })
+              .from(runs)
+              .where(
+                and(eq(runs.botId, bot.id), or(inArray(runs.status, UNFINISHED), eq(runs.finalizing, true))),
+              )
+              .limit(1)
+            if (busyRun)
+              fail('conflict', '{bot} 当前有正在执行或收尾的任务，完成后再切换工作区', { bot: bot.name })
+            const [updated] = await tx
+              .update(groupBots)
+              .set({
+                activeWorkspaceId: null,
+                bindingVersion: gbCur.bindingVersion + 1,
+                ...RESET_SESSION,
+                newSessionReason: 'config_changed',
+              })
+              .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
+              .returning()
+            await tx
+              .update(threadSessions)
+              .set({ sessionId: null, newSessionReason: 'config_changed', updatedAt: ctx.now() })
+              .where(
+                and(
+                  eq(threadSessions.botId, bot.id),
+                  inArray(
+                    threadSessions.rootMessageId,
+                    tx.select({ id: messages.id }).from(messages).where(eq(messages.groupId, group.id)),
+                  ),
+                ),
+              )
+            return updated
+          })
+          if (exited) await publishBotState(ctx, exited)
         }
         if (
           !(await requestCd(ctx, {
@@ -315,7 +372,18 @@ export function workspaceRoutes(ctx: Ctx) {
           canUseWorktree(ctx, group.id, bot.id, { machineId }),
         ])
         if (!res) return fail('conflict', '{name} 未响应，请稍后重试', { name: bot.name })
-        return { managedPath: res.managedPath, paths: res.paths, willUseWorktree }
+        const filteredPaths: string[] = []
+        for (const candidate of res.paths) {
+          if (!(await isProtectedInstanceOrManagedPath(ctx.db, machineId, candidate))) {
+            filteredPaths.push(candidate)
+          }
+        }
+        return {
+          managedPath: res.managedPath,
+          paths: filteredPaths,
+          willUseWorktree,
+          ...(res.hasSubmodules !== undefined && { hasSubmodules: res.hasSubmodules }),
+        }
       },
     )
 
@@ -329,5 +397,6 @@ export function workspaceRoutes(ctx: Ctx) {
     await app.register(daemonWorkspaceRoutes(ctx))
     await app.register(workspaceDiffRoutes(ctx))
     await app.register(workspaceFileRoutes(ctx))
+    await app.register(workspaceInstanceRoutes(ctx))
   }
 }

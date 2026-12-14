@@ -60,6 +60,7 @@ pub enum EntryKind {
     /// Managed dir of a group without a repo (`_empty`).
     Empty,
     Cd,
+    Isolated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,7 +118,8 @@ pub struct Disk {
 
 impl Entry {
     pub fn deletable(&self) -> bool {
-        self.kind != EntryKind::Cd && matches!(self.state, EntryState::Removed | EntryState::Unused)
+        matches!(self.kind, EntryKind::Managed | EntryKind::Empty)
+            && matches!(self.state, EntryState::Removed | EntryState::Unused)
     }
 
     /// `私聊` for DMs; the id when the server no longer knows the group.
@@ -145,6 +147,7 @@ impl Entry {
             EntryKind::Managed => t!("托管"),
             EntryKind::Empty => t!("托管 · 无仓库"),
             EntryKind::Cd => t!("本机目录"),
+            EntryKind::Isolated => t!("独立工作区"),
         }
     }
 
@@ -215,6 +218,11 @@ pub fn list_meta(home: &Path, pairs: &[Pair]) -> Vec<Entry> {
         let state = if pair.is_some_and(|p| !p.removed) { EntryState::Unused } else { EntryState::Removed };
         let kind = if path.ends_with("_empty") { EntryKind::Empty } else { EntryKind::Managed };
         entries.push(entry(home, &wt_by_path, &group, &bot, pair, kind, path, None, state));
+    }
+    for e in super::instance::list_instance_entries(home, pairs) {
+        if claimed.insert(real(&e.path)) {
+            entries.push(e);
+        }
     }
     entries
 }
@@ -478,7 +486,7 @@ pub(super) fn clone_in(root: &Path) -> PathBuf {
 /// Uncommitted files and commits on no remote (any local branch or HEAD) in a managed clone; None without a repo,
 /// Err when git cannot tell.
 pub async fn changes(entry: &Entry) -> Result<Option<Changes>, String> {
-    if entry.kind != EntryKind::Managed {
+    if !matches!(entry.kind, EntryKind::Managed | EntryKind::Isolated) {
         return Ok(None);
     }
     let dir = clone_in(&entry.path);
@@ -551,7 +559,10 @@ pub fn dir_size(path: &Path, max_entries: usize) -> u64 {
 /// Deletes a removed / unused managed workspace: never a /cd dir, an active one, or anything but a real dir at
 /// `<root>/<group>/<bot>/<leaf>` of either layout. Emptied bot and group dirs go too.
 pub fn delete(home: &Path, entry: &Entry) -> Result<(), String> {
-    if !entry.deletable() {
+    if !entry.deletable()
+        || entry.kind == EntryKind::Isolated
+        || super::instance::is_protected_instance_path(home, &entry.path)
+    {
         return Err(t!("只能删除已移出或未使用的托管工作区").into());
     }
     let inside = trees(home).iter().any(|root| {
@@ -603,8 +614,12 @@ async fn list_with_sizes(
     .await
     .map_err(|e| e.to_string())?;
 
-    let change_targets: Vec<(usize, Entry)> =
-        entries.iter().enumerate().filter(|(_, e)| e.kind == EntryKind::Managed).map(|(i, e)| (i, e.clone())).collect();
+    let change_targets: Vec<(usize, Entry)> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e.kind, EntryKind::Managed | EntryKind::Isolated))
+        .map(|(i, e)| (i, e.clone()))
+        .collect();
     let mut sized = entries;
     let sizes_fut = tokio::task::spawn_blocking(move || {
         sizes.fill_sizes(&mut sized);

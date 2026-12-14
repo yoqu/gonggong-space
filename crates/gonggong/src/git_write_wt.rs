@@ -245,6 +245,17 @@ impl Writer<'_> {
                 arg(b)?;
             }
         }
+        let target_rev = if detach || new_branch { from.unwrap_or("HEAD") } else { need(branch, "branch")? };
+        let target_commit = crate::workspace::submodule::resolve_target_commit(self.dir, target_rev)
+            .await
+            .map_err(Failed::from)?;
+        match crate::workspace::submodule::inspect_commit(self.dir, &target_commit).await {
+            Ok(crate::workspace::submodule::TargetLayout::SingleRepo) => {}
+            Ok(crate::workspace::submodule::TargetLayout::Submodules(_)) => {
+                return Err(t!("目标版本包含子模块，请使用「新建独立工作区」").into());
+            }
+            Err(e) => return Err(e.into()),
+        }
         let dest = worktree_dest(self.home, self.dir, branch, from)?;
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| t!("无法创建工作树目录：{e}", e = e))?;
@@ -281,6 +292,11 @@ impl Writer<'_> {
     /// ones unless `force` is explicitly set.
     pub(super) async fn worktree_remove(&self, target: &str, force: bool) -> Result<String, Failed> {
         let _lock = self.acquire_repo_lock().await;
+        if let Some(home) = self.home
+            && crate::workspace::instance::is_protected_instance_path(home, Path::new(target))
+        {
+            return Err(t!("独立工作区受保护，请在群内「工作区」面板管理或移除记录").into());
+        }
         let entries = git::worktree_list(self.dir).await?;
         let target_real = canon_or_lexical(Path::new(target));
         let self_real = canon_or_lexical(self.dir);
@@ -542,6 +558,7 @@ mod tests {
                 extra_repos: vec![],
                 protect_base: false,
                 allow_worktree: None,
+                ..Default::default()
             },
             repo: None,
             action,

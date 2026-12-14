@@ -325,4 +325,5 @@ export const en = {
   缓存中仍有未清理的暂存记录: 'This cache still has stashed changes',
   工作树: 'Worktree',
   独立克隆: 'Standalone clone',
+  独立工作区: 'Isolated workspace',
 } satisfies Record<string, string>

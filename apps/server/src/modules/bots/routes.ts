@@ -218,6 +218,7 @@ export function botRoutes(ctx: Ctx) {
           workspacePath: groupBots.workspacePath,
           extraDirs: groupBots.extraDirs,
           repoPaths: groupBots.repoPaths,
+          activeWorkspaceId: groupBots.activeWorkspaceId,
           // Per group, so runs_group_bot_started reads one row instead of every run of the bot.
           lastRunAt: sql`(select max(r.started_at) from runs r
             where r.group_id = ${groupBots.groupId} and r.bot_id = ${groupBots.botId})`.mapWith(
@@ -260,12 +261,12 @@ export function botRoutes(ctx: Ctx) {
               ),
             )
         : []
-      const dtos = places.map(({ extraDirs, repoPaths, ...p }): BotPlaceDto => {
+      const dtos = places.map(({ extraDirs, repoPaths, activeWorkspaceId, ...p }): BotPlaceDto => {
         const run = live.find((r) => r.groupId === p.groupId)
         const mine = extras.filter((r) => r.groupId === p.groupId)
         return {
           ...p,
-          dirs: splitExtras(mine, { extraDirs, repoPaths }).extraDirs,
+          dirs: splitExtras(mine, { extraDirs, repoPaths, activeWorkspaceId }).extraDirs,
           groupKind: p.groupKind as BotPlaceDto['groupKind'],
           lastRunAt: p.lastRunAt?.toISOString() ?? null,
           run: run

@@ -276,4 +276,34 @@ describe('工作区', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '清理' }))
     await waitFor(() => expect(m.deleteRepoCache).toHaveBeenCalledWith(idleCache.path, ['gg/demo-bot'], true))
   })
+
+  it('shows isolated workspace badge without delete or reset-to-managed actions', async () => {
+    m.workspaces.mockResolvedValue({
+      rows: [
+        row({
+          groupId: 'g-iso',
+          group: '多子仓项目',
+          kind: 'isolated',
+          kindLabel: '独立工作区',
+          backing: 'clone',
+          path: '/Users/wl/.gonggong/isolated/ws-1',
+          state: 'idle',
+          stateLabel: '空闲',
+          deletable: false,
+        }),
+      ],
+      caches: [],
+      backups: [],
+      offline: false,
+    })
+
+    render(<WorkspacesPage go={() => {}} />)
+    await screen.findByText('多子仓项目')
+    const isoRow = rowOf('多子仓项目')
+    expect(within(isoRow).getByText('独立工作区')).toBeTruthy()
+    expect(within(isoRow).getByText('独立克隆')).toBeTruthy()
+    expect(within(isoRow).getByRole('button', { name: '打开' })).toBeTruthy()
+    expect(within(isoRow).queryByRole('button', { name: '删除…' })).toBeNull()
+    expect(within(isoRow).queryByRole('button', { name: '改回托管' })).toBeNull()
+  })
 })

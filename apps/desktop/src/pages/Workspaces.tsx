@@ -205,7 +205,7 @@ export function WorkspacesPage(_: PageProps) {
           <span>{w.kindLabel}</span>
           {w.backing === 'worktree' ? (
             <Tag tone="blue">{t('工作树')}</Tag>
-          ) : w.kind === 'managed' && w.backing === 'clone' ? (
+          ) : (w.kind === 'managed' || w.kind === 'isolated') && w.backing === 'clone' ? (
             <Tag tone="gray">{t('独立克隆')}</Tag>
           ) : null}
         </span>

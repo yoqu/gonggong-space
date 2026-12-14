@@ -92,11 +92,15 @@ pub async fn derive_local_worktree(
     if !git::is_repo(source) {
         return Err(t!("所选目录不是 Git 仓库，无法派生工作树").into());
     }
-    if source.join(".gitmodules").is_file() {
-        return Err(t!("包含子模块的仓库暂不支持派生工作树，请直接使用原目录").into());
-    }
     if git::head(source).await.is_none() {
         return Err(t!("仓库尚未有提交，无法派生工作树").into());
+    }
+    let head_commit = super::submodule::resolve_target_commit(source, "HEAD").await?;
+    match super::submodule::inspect_commit(source, &head_commit).await? {
+        super::submodule::TargetLayout::SingleRepo => {}
+        super::submodule::TargetLayout::Submodules(_) => {
+            return Err(t!("包含子模块的仓库暂不支持派生工作树，请直接使用原目录").into());
+        }
     }
 
     let common = git::resolve_common_dir(source)
@@ -351,9 +355,30 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("不是 Git 仓库"), "{err}");
 
+        let lib = tmp.path().join("lib");
+        init_repo(&lib);
         let sub = tmp.path().join("with-sub");
         init_repo(&sub);
-        std::fs::write(sub.join(".gitmodules"), "[submodule \"x\"]\n").unwrap();
+        let out = std::process::Command::new("git")
+            .args([
+                "-C",
+                &sub.to_string_lossy(),
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                &lib.to_string_lossy(),
+                "vendor/lib",
+            ])
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        git_run(&sub, &["commit", "-q", "-m", "add sub"]);
         let err2 = derive_local_worktree(&home, &store, &sub, "g1", "b1", &names, None, true)
             .await
             .unwrap_err();

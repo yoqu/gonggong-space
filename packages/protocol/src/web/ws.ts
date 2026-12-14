@@ -29,6 +29,7 @@ import { NotificationDto } from './notifications.js'
 import { GroupPreviewsDto } from './previews.js'
 import { RunDto } from './runs.js'
 import { TeamDto, TeamMemberDto } from './teams.js'
+import { WorkspaceInstanceDto } from './workspaces.js'
 
 // ── Realtime: WS /ws/web (server → browser; the browser only sends WebClientMsg) ──
 /** Per-bot workspace state in a group: drives the partition-mode git status bar (spec §5.3, §8.4). */
@@ -56,6 +57,12 @@ export const GroupBotStateDto = z.object({
   extraDirs: z.array(z.string()),
   /** Extra repo id → the owner's local clone used instead of a managed one; absent = managed. */
   repoPaths: z.record(z.string(), z.string()),
+  /** Bound isolated workspace instance id when active; omitted/null on legacy bindings. */
+  activeWorkspaceId: z.string().nullable().optional(),
+  /** Monotonic binding version; omitted by legacy tests/payloads. */
+  bindingVersion: z.number().int().positive().optional(),
+  /** True when personal `extraDirs` are temporarily suspended while an isolated workspace is active. */
+  extraDirsSuspended: z.boolean().optional(),
 })
 export type GroupBotStateDto = z.infer<typeof GroupBotStateDto>
 
@@ -65,6 +72,8 @@ export const RepoCandidatesDto = z.object({
   paths: z.array(z.string()),
   /** True when a managed workspace for this (group, bot) will create a linked worktree from a shared bare cache. */
   willUseWorktree: z.boolean().optional(),
+  /** True when local cache/clone probe detected submodules on the repo's base commit. */
+  hasSubmodules: z.boolean().optional(),
 })
 export type RepoCandidatesDto = z.infer<typeof RepoCandidatesDto>
 
@@ -243,6 +252,13 @@ export const WebEvent = z.discriminatedUnion('t', [
   z.object({ t: z.literal('team.member_removed'), teamId: z.string(), userId: z.string() }),
   /** The receiving user's document governance role / allowed work types changed. */
   z.object({ t: z.literal('work.permission_updated'), permission: WorkPermissionDto }),
+  /** Group members: isolated workspace state updated (non-owners receive redacted paths and failures). */
+  z.object({
+    t: z.literal('group.workspaceInstance'),
+    groupId: z.string(),
+    botId: z.string(),
+    instance: WorkspaceInstanceDto,
+  }),
 ])
 export type WebEvent = z.infer<typeof WebEvent>
 

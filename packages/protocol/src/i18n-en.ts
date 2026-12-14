@@ -662,5 +662,24 @@ export const protocolEn = {
   '已请求 {bot} 从 {path} 派生工作树，等待所在电脑创建…':
     'Requested {bot} to derive a worktree from {path}; waiting for its computer…',
   '{bot} 已从本机仓库派生工作树：{path}': '{bot} derived a worktree from the local repo: {path}',
+  '这台电脑的共工客户端版本过旧，升级后才能使用当前独立工作区':
+    'Client version on this computer is too old; upgrade to use the active isolated workspace',
+  '{bot} · 独立工作区已就绪（{branch}）': '{bot} · Isolated workspace ready ({branch})',
+  '{bot} · 独立工作区准备失败：{error}': '{bot} · Isolated workspace preparation failed: {error}',
+  '{bot} · 已切换工作区（{label}），下次将开启新会话':
+    '{bot} · Switched workspace ({label}); next turn will start a new session',
+  '{user} 将 {bot} 切换到独立工作区 {branch}，下次将开启新会话':
+    '{user} switched {bot} to isolated workspace {branch}; next turn will start a new session',
+  '{user} 将 {bot} 切回默认托管工作区，下次将开启新会话':
+    '{user} switched {bot} back to the managed workspace; next turn will start a new session',
+  '分支 {branch} 已被其他工作区占用': 'Branch {branch} is already in use by another workspace',
+  '操作失败（详细信息仅 Bot 主人可见）': 'Operation failed (details are visible only to the Bot owner)',
+  无效的修订: 'Invalid revision',
+  '不能将共工托管目录或独立工作区目录作为 /cd 目录':
+    'Cannot use a Gonggong managed or isolated directory as a /cd target',
+  '{bot} 当前有正在执行或收尾的任务，完成后再执行 /cd':
+    '{bot} has an active or finalizing run; wait for it to finish before running /cd',
+  '{bot} 当前独立工作区未就绪，本次未执行；请等待完成或切换回其他工作区':
+    "{bot}'s active isolated workspace is not ready, so this turn did not run; wait for it to finish or switch workspaces",
 } satisfies Record<string, string>
 export type ProtocolKey = keyof typeof protocolEn

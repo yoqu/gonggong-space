@@ -263,6 +263,7 @@ fn files(path: &str, headers: Vec<(String, String)>) -> TunnelOpen {
                     extra_dirs: vec![],
                     extra_repos: vec![],
                     allow_worktree: None,
+                    ..Default::default()
                 },
             },
         },

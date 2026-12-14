@@ -43,6 +43,7 @@ import {
 } from './legacy.js'
 import { AgentCatalog, MachineInfo } from './machine.js'
 import { RepoAccessReason, RunEvent } from './run-payloads.js'
+import { WorkspaceInstanceRecord } from './workspaces.js'
 
 // ── daemon → server ─────────────────────────────────────────────────────────
 /** A process the daemon hosts for a (group, bot) workspace (built-in `service_start`). */
@@ -355,6 +356,8 @@ export const RepoFound = z.object({
   managedPath: z.string(),
   /** Local work trees whose origin is the group repo. */
   paths: z.array(z.string()),
+  /** True when local cache/clone probe detected submodules on the repo's base commit. */
+  hasSubmodules: z.boolean().optional(),
 })
 export type RepoFound = z.infer<typeof RepoFound>
 
@@ -419,7 +422,7 @@ export const MachineWorkspace = z.object({
   dm: z.boolean(),
   botId: z.string(),
   botName: z.string().nullable(),
-  kind: z.enum(['managed', 'empty', 'cd']),
+  kind: z.enum(['managed', 'empty', 'cd', 'isolated']),
   path: z.string(),
   /** Bytes on disk (a lower bound on huge trees); null for /cd dirs, the owner's own checkout. */
   size: z.number().int().nonnegative().nullable(),
@@ -543,6 +546,39 @@ export const SiteHostResult = z.object({
   error: z.string().nullable(),
 })
 
+/** Incremental or terminal state update for an isolated workspace instance (monotonic `(attempt, revision)`). */
+export const WorkspaceInstanceState = z.object({
+  t: z.literal('workspace.instance.state'),
+  requestId: z.string().nullable(),
+  instance: WorkspaceInstanceRecord,
+})
+
+/** Answer to workspace.instance.list. */
+export const WorkspaceInstanceListResult = z.object({
+  t: z.literal('workspace.instance.list.result'),
+  requestId: z.string(),
+  instances: z.array(WorkspaceInstanceRecord),
+  error: z.string().nullable(),
+})
+
+/** Answer to workspace.instance.bindCheck. */
+export const WorkspaceInstanceBindCheckResult = z.object({
+  t: z.literal('workspace.instance.bindCheck.result'),
+  requestId: z.string(),
+  leaseId: z.string(),
+  ok: z.boolean(),
+  instance: WorkspaceInstanceRecord.nullable(),
+  error: z.string().nullable(),
+})
+
+/** Answer to workspace.instance.remove. */
+export const WorkspaceInstanceRemoveResult = z.object({
+  t: z.literal('workspace.instance.remove.result'),
+  requestId: z.string(),
+  instance: WorkspaceInstanceRecord.nullable(),
+  error: z.string().nullable(),
+})
+
 export const DaemonToServer = z.discriminatedUnion('t', [
   AgentsUpdate,
   AppsListResult,
@@ -614,5 +650,9 @@ export const DaemonToServer = z.discriminatedUnion('t', [
   SyncSubmit,
   SyncApplied,
   SyncState,
+  WorkspaceInstanceState,
+  WorkspaceInstanceListResult,
+  WorkspaceInstanceBindCheckResult,
+  WorkspaceInstanceRemoveResult,
 ])
 export type DaemonToServer = z.infer<typeof DaemonToServer>

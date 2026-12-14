@@ -1,0 +1,8 @@
+{
+  "t": "workspace.instance.remove",
+  "requestId": "q-inst-rm-1",
+  "workspaceId": "ws-1",
+  "groupId": "g1",
+  "botId": "b1",
+  "restore": false
+}

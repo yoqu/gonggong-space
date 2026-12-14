@@ -2,7 +2,16 @@ import { AGENT_META, type AgentKind, type RunDone, type RunEvent, type Usage } f
 import { and, desc, eq, getTableColumns, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import type { DaemonHub } from '../../daemon/hub.js'
-import { attachments, bots, groupBots, messages, runEvents, runs, threadSessions } from '../../db/schema.js'
+import {
+  attachments,
+  bots,
+  groupBots,
+  messages,
+  runEvents,
+  runs,
+  threadSessions,
+  workspaceInstances,
+} from '../../db/schema.js'
 import { isUuid } from '../../lib/ids.js'
 import { seal } from '../../lib/seal.js'
 import {
@@ -497,6 +506,7 @@ async function terminate(ctx: Ctx, owned: RunRow, done: RunDone) {
     }
   }
   const ended = await ctx.db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${owned.botId}))`)
     const [run] = await tx
       .update(runs)
       .set({
@@ -518,21 +528,33 @@ async function terminate(ctx: Ctx, owned: RunRow, done: RunDone) {
       .where(and(eq(runs.id, owned.id), inArray(runs.status, LIVE)))
       .returning(unpatched)
     if (!run) return null
+    const [gbBind] = await tx
+      .select({ activeWorkspaceId: groupBots.activeWorkspaceId, bindingVersion: groupBots.bindingVersion })
+      .from(groupBots)
+      .where(and(eq(groupBots.groupId, run.groupId), eq(groupBots.botId, run.botId)))
+    const sameBinding =
+      !!gbBind &&
+      (owned.bindingVersion == null
+        ? gbBind.activeWorkspaceId === null
+        : gbBind.bindingVersion === owned.bindingVersion &&
+          (gbBind.activeWorkspaceId ?? null) === (owned.workspaceInstanceId ?? null))
     // A scheduled turn's session is its own (see buildRunStart): the group keeps resuming its conversation.
-    // A run from before an agent switch must not write its old-framework sessionId back to the conversation.
-    const [currentBot] = done.sessionId
-      ? await tx.select({ agentKind: bots.agentKind }).from(bots).where(eq(bots.id, run.botId))
-      : []
+    // A run from before an agent switch or workspace binding switch must not overwrite the new workspace's sessionId.
+    const [currentBot] =
+      done.sessionId && sameBinding
+        ? await tx.select({ agentKind: bots.agentKind }).from(bots).where(eq(bots.id, run.botId))
+        : []
     const sameAgent = !run.agentKind || !currentBot || currentBot.agentKind === run.agentKind
     const [trigger] =
-      done.sessionId && sameAgent
+      done.sessionId && sameAgent && sameBinding
         ? await tx
             .select({ meta: messages.meta, threadRootId: messages.threadRootId })
             .from(messages)
             .where(eq(messages.id, run.triggerMessageId))
         : []
     const triggerMeta = trigger?.meta as MessageMeta | undefined
-    const sessionId = !sameAgent || triggerMeta?.scheduleOf || triggerMeta?.webhookOf ? null : done.sessionId
+    const sessionId =
+      !sameBinding || !sameAgent || triggerMeta?.scheduleOf || triggerMeta?.webhookOf ? null : done.sessionId
     // Asked in a thread: the session is the thread's (plan 话题).
     const thread = sessionId ? trigger?.threadRootId : null
     if (thread && sessionId)
@@ -541,7 +563,7 @@ async function terminate(ctx: Ctx, owned: RunRow, done: RunDone) {
         .set({ sessionId })
         .where(and(eq(threadSessions.rootMessageId, thread), eq(threadSessions.botId, run.botId)))
     const [state] =
-      (sessionId && !thread) || done.git
+      sameBinding && ((sessionId && !thread) || done.git)
         ? await tx
             .update(groupBots)
             .set({
@@ -551,6 +573,15 @@ async function terminate(ctx: Ctx, owned: RunRow, done: RunDone) {
             .where(and(eq(groupBots.groupId, run.groupId), eq(groupBots.botId, run.botId)))
             .returning()
         : []
+    if (sameBinding && gbBind?.activeWorkspaceId && done.git) {
+      await tx
+        .update(workspaceInstances)
+        .set({
+          gitStatus: done.git as typeof workspaceInstances.$inferInsert.gitStatus,
+          updatedAt: ctx.now(),
+        })
+        .where(eq(workspaceInstances.id, gbBind.activeWorkspaceId))
+    }
     const pages = run.htmlRenders
     const [message] =
       reply || pages.length

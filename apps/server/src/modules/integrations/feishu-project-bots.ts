@@ -2,7 +2,7 @@ import type { FeishuProjectBotsDto, FeishuProjectDirsDto } from '@gonggong/proto
 import { and, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { Ctx } from '../../context.js'
-import { bots, feishuApps, groupBots, machineRepos } from '../../db/schema.js'
+import { bots, feishuApps, groupBots, machineRepos, workspaceInstances } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { isManagedWorkspacePath } from '../repos/service.js'
@@ -37,12 +37,32 @@ async function recentWorkspaces(ctx: Ctx, list: { id: string; machineId: string 
         .where(inArray(machineRepos.machineId, machineIds))
         .orderBy(desc(machineRepos.seenAt))
     : []
+  const instancePaths = machineIds.length
+    ? await ctx.db
+        .select({ machineId: workspaceInstances.machineId, path: workspaceInstances.path })
+        .from(workspaceInstances)
+        .where(and(inArray(workspaceInstances.machineId, machineIds), isNotNull(workspaceInstances.path)))
+    : []
+  const blocked = new Map<string, string[]>()
+  for (const i of instancePaths) {
+    if (!i.path) continue
+    const list = blocked.get(i.machineId) ?? []
+    list.push(i.path.replace(/(.)[\\/]+$/, '$1'))
+    blocked.set(i.machineId, list)
+  }
   return new Map(
     list.map((b) => {
+      const inst = b.machineId ? (blocked.get(b.machineId) ?? []) : []
       const paths = [
         ...chosen.filter((r) => r.botId === b.id).map((r) => r.path as string),
         ...known.filter((r) => r.machineId === b.machineId).map((r) => r.path),
-      ].filter((p) => !isManagedWorkspacePath(p))
+      ].filter((p) => {
+        const norm = p.replace(/(.)[\\/]+$/, '$1')
+        return (
+          !isManagedWorkspacePath(norm) &&
+          !inst.some((x) => norm === x || norm.startsWith(`${x}/`) || norm.startsWith(`${x}\\`))
+        )
+      })
       return [b.id, [...new Set(paths)].slice(0, RECENT_LIMIT)]
     }),
   )

@@ -1,10 +1,11 @@
 import type { GitChangesDto, GitWorktreesDto } from '@gonggong/protocol'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { useSession } from '../../../app/session'
 import type { GitLogState, GitTabView } from '../../../app/workbench'
 import { useWorkbench } from '../../../app/workbench'
 import { useWorkspace } from '../../../app/workspace'
 import { t } from '../../../i18n'
-import { Button, EmptyState, Tabs } from '../../../ui'
+import { Button, EmptyState, Presence, Tabs } from '../../../ui'
 import { useWide } from '../../diff/DiffPane'
 import { GitFileDiff } from '../../diff/GitFileDiff'
 import { useGitStamp } from '../../diff/useWorkspaceDiff'
@@ -18,6 +19,7 @@ import type { LogTab } from '../../git/log/query'
 import { Split } from '../../git/Split'
 import { StashView, stashDiff } from '../../git/StashView'
 import { WorktreeDetail, WorktreeList } from '../../git/WorktreeView'
+import { NewIsolatedWorkspaceDialog } from '../../workspaces/NewIsolatedWorkspaceDialog'
 import { openFileAt, openTab } from '../open'
 import type { TabMeta, TabProps } from '../types'
 import { GitLog } from './GitLogTab'
@@ -33,11 +35,18 @@ const WIDE_PX = 720
  */
 export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
   const groupId = useWorkbench((s) => s.groupId) ?? ''
+  const me = useSession((s) => s.user?.id)
   const patch = useWorkbench((s) => s.patch)
   const botState = useWorkspace((s) => s.botStates[groupId]?.[tab.botId] ?? null)
   const git = botState?.git ?? null
-  const groupRepo = useWorkspace((s) => s.groups.find((g) => g.id === groupId)?.repo ?? null)
-  const name = useWorkspace((s) => s.bots.find((b) => b.id === tab.botId)?.name) ?? 'Bot'
+  const group = useWorkspace((s) => s.groups.find((g) => g.id === groupId) ?? null)
+  const groupRepo = group?.repo ?? null
+  const bot = useWorkspace((s) => s.bots.find((b) => b.id === tab.botId) ?? null)
+  const name = bot?.name ?? 'Bot'
+  const machine = useWorkspace((s) =>
+    bot?.machineId ? s.machines.find((m) => m.id === bot.machineId) : undefined,
+  )
+  const [creatingIsolated, setCreatingIsolated] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const wide = useWide(root, WIDE_PX)
   const stamp = useGitStamp(groupId, tab.botId)
@@ -143,6 +152,11 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
   const wtList = worktrees.data?.worktrees ?? null
   const pickedWt =
     wtList?.find((w) => w.id === selectedWtId) ?? wtList?.find((w) => w.current) ?? wtList?.[0] ?? null
+  const hasSubmodules = git.repos.some((r) => r.kind === 'submodule')
+  const submoduleBlocked =
+    hasSubmodules || (!!machine && !machine.features.includes('worktreeSubmoduleGuard'))
+  const ownerWithMachine =
+    !!group && group.mode === 'partition' && !!bot && bot.ownerId === me && !!bot.machineId
 
   const left: ReactNode =
     view === 'commit' ? (
@@ -151,6 +165,7 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
         data={data}
         error={changes.error}
         selected={picked?.path ?? null}
+        hasSubRepos={git.repos.length > 0}
         onSelect={select}
         onReload={() => {
           changes.reload()
@@ -165,6 +180,8 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
           error={worktrees.error}
           loading={worktrees.fetching}
           selectedId={pickedWt?.id ?? null}
+          submoduleBlocked={submoduleBlocked}
+          onNewIsolated={ownerWithMachine ? () => setCreatingIsolated(true) : undefined}
           onSelect={(wt) => setSelectedWtId(wt.id)}
           onReload={() => {
             worktrees.reload()
@@ -307,6 +324,16 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
           <div className="wb-git__side">{left}</div>
         )}
       </div>
+      <Presence>
+        {creatingIsolated && ownerWithMachine && group && bot?.machineId ? (
+          <NewIsolatedWorkspaceDialog
+            group={group}
+            bot={{ ...bot, machineId: bot.machineId }}
+            hasSubmodules={hasSubmodules}
+            onClose={() => setCreatingIsolated(false)}
+          />
+        ) : null}
+      </Presence>
     </div>
   )
 }

@@ -120,6 +120,7 @@ impl Rig {
             derive_worktree: false,
             worktree_branch: None,
             copy_env: false,
+            allow_worktree: None,
         };
         self.engine.handle(ServerToDaemon::WorkspaceCd(msg), &self.out);
     }
@@ -248,6 +249,7 @@ async fn ensure_clones_the_extra_repos_beside_the_repo_and_reports_them_as_extra
         extra_dirs: vec![],
         extra_repos: vec![web.spec("rw")],
         allow_worktree: None,
+        ..Default::default()
     };
     let msg =
         GitRefresh { request_id: "f1".into(), group_id: "g1".into(), bot_id: "b1".into(), workspace, fetch: false };
@@ -724,6 +726,7 @@ async fn runs_use_the_managed_clone_recreating_it_if_deleted_or_the_cd_directory
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: None,
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: Some("requested".into()),
@@ -805,6 +808,7 @@ async fn a_run_moves_the_old_workspace_and_its_extra_repos_before_starting() {
         extra_dirs: vec![],
         extra_repos: vec![web.spec("rw")],
         allow_worktree: None,
+        ..Default::default()
     };
     r.engine.handle(ServerToDaemon::RunStart(Box::new(s)), &r.out);
     let v = echoed(&done(&mut r.rx).await);
@@ -862,6 +866,7 @@ fn run_start(run_id: &str, group: &str, cd: &Path) -> RunStart {
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: None,
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,

@@ -264,12 +264,14 @@ pub struct RepoFind {
     pub names: Option<WorkspaceNames>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoFound {
     pub request_id: String,
     pub managed_path: String,
     pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_submodules: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -384,7 +386,7 @@ pub struct RepoProbeResult {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSpec {
     pub repo: Option<RepoSpec>,
@@ -401,4 +403,8 @@ pub struct WorkspaceSpec {
     /// Whether this workspace may use a shared bare cache + linked worktree (decided by the server per D1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_worktree: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_version: Option<u64>,
 }

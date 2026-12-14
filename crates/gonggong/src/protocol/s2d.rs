@@ -172,6 +172,8 @@ pub struct WorkspaceCd {
     pub worktree_branch: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy_env: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_worktree: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -216,6 +218,20 @@ pub enum ServerToDaemon {
     WorkspaceMigrate(WorkspaceMigrate),
     #[serde(rename = "workspace.cd")]
     WorkspaceCd(WorkspaceCd),
+    #[serde(rename = "workspace.instance.create")]
+    WorkspaceInstanceCreate(WorkspaceInstanceCreate),
+    #[serde(rename = "workspace.instance.retry")]
+    WorkspaceInstanceRetry(WorkspaceInstanceRetry),
+    #[serde(rename = "workspace.instance.cancel")]
+    WorkspaceInstanceCancel(WorkspaceInstanceCancel),
+    #[serde(rename = "workspace.instance.list")]
+    WorkspaceInstanceList(WorkspaceInstanceList),
+    #[serde(rename = "workspace.instance.bindCheck")]
+    WorkspaceInstanceBindCheck(WorkspaceInstanceBindCheck),
+    #[serde(rename = "workspace.instance.bindRelease", rename_all = "camelCase")]
+    WorkspaceInstanceBindRelease { lease_id: String },
+    #[serde(rename = "workspace.instance.remove")]
+    WorkspaceInstanceRemove(WorkspaceInstanceRemove),
     #[serde(rename = "approval.decision", rename_all = "camelCase")]
     ApprovalDecision {
         run_id: String,

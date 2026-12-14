@@ -33,7 +33,7 @@ type Msg = Record<string, unknown> & { t: string; requestId?: string }
 async function daemon(
   token: string,
   machineId: string,
-  features: string[] = ['worktree', 'gitOps', 'gitOps2', 'gitOps3', 'gitOps4'],
+  features: string[] = ['worktree', 'worktreeSubmoduleGuard', 'gitOps', 'gitOps2', 'gitOps3', 'gitOps4'],
 ) {
   const ws = t.ws('/ws/daemon')
   const box = inbox(ws)
@@ -536,17 +536,26 @@ describe('POST /api/groups/:id/bots/:botId/repair', () => {
       `/api/groups/${g.id}/bots/${w.aliceBot.id}/migrate-worktree`,
     )
     expect(migrateForbidden.status).toBe(403)
+
+    // Step 1 guard: daemon without 'worktreeSubmoduleGuard' -> fast 409 on migrate-worktree
+    await dWt.close()
+    const dNoSubmoduleGuard = await daemon(w.a.token, w.a.machine.id, ['worktree', 'gitOps'])
+    const migrateNoGuard = await w.asAlice.post(`/api/groups/${g.id}/bots/${w.aliceBot.id}/migrate-worktree`)
+    expect(migrateNoGuard.status).toBe(409)
+    await dNoSubmoduleGuard.close()
+    const dWt2 = await daemon(w.a.token, w.a.machine.id)
+
     const migratePromise = w.asAlice.post<GroupBotStateDto>(
       `/api/groups/${g.id}/bots/${w.aliceBot.id}/migrate-worktree`,
     )
-    const migReq = await dWt.next<{
+    const migReq = await dWt2.next<{
       t: 'workspace.migrate'
       requestId: string
       groupId: string
       botId: string
     }>('workspace.migrate')
     expect(migReq).toMatchObject({ groupId: g.id, botId: w.aliceBot.id })
-    dWt.send({
+    dWt2.send({
       t: 'workspace.migrate.result',
       requestId: migReq.requestId,
       error: null,
@@ -573,7 +582,7 @@ describe('POST /api/groups/:id/bots/:botId/repair', () => {
       .where(and(eq(groupBots.groupId, g.id), eq(groupBots.botId, w.aliceBot.id)))
     const recheckOk = await w.asAlice.post(`/api/groups/${g.id}/bots/${w.aliceBot.id}/recheck`)
     expect(recheckOk.status).toBe(204)
-    const recheckEnsure = await dWt.next<WorkspaceEnsureMsg>('workspace.ensure')
+    const recheckEnsure = await dWt2.next<WorkspaceEnsureMsg>('workspace.ensure')
     expect(recheckEnsure.botId).toBe(w.aliceBot.id)
 
     // Mark broken again: /recheck refuses worktree_broken, and repair error updates state + returns 409
@@ -583,8 +592,8 @@ describe('POST /api/groups/:id/bots/:botId/repair', () => {
       .where(and(eq(groupBots.groupId, g.id), eq(groupBots.botId, w.aliceBot.id)))
     expect((await w.asAlice.post(`/api/groups/${g.id}/bots/${w.aliceBot.id}/recheck`)).status).toBe(409)
     const failPromise = w.asAlice.post(`/api/groups/${g.id}/bots/${w.aliceBot.id}/repair`)
-    const req2 = await dWt.next<WorkspaceRepair>('workspace.repair')
-    dWt.send({ t: 'workspace.repair.result', requestId: req2.requestId, error: 'git repair failed' })
+    const req2 = await dWt2.next<WorkspaceRepair>('workspace.repair')
+    dWt2.send({ t: 'workspace.repair.result', requestId: req2.requestId, error: 'git repair failed' })
     const failedRes = await failPromise
     expect(failedRes.status).toBe(409)
     const [gbAfterFail] = await t.db
@@ -597,7 +606,7 @@ describe('POST /api/groups/:id/bots/:botId/repair', () => {
       workspaceReason: 'worktree_broken',
     })
 
-    await dWt.close()
+    await dWt2.close()
   })
 })
 
@@ -825,7 +834,7 @@ describe('get_group_info, branchHint, and git worktree passthrough', () => {
     expect(created.status).toBe(200)
     const g = created.body
 
-    // Daemon with 'worktree' feature -> willUseWorktree: true
+    // Daemon with 'worktree' feature -> willUseWorktree: true, forwards hasSubmodules
     const candPromise = w.asAlice.get<RepoCandidatesDto>(
       `/api/groups/${g.id}/bots/${w.aliceBot.id}/repo-candidates`,
     )
@@ -835,6 +844,7 @@ describe('get_group_info, branchHint, and git worktree passthrough', () => {
       requestId: findReq.requestId,
       managedPath: '/h/workspaces/g/b/app',
       paths: [],
+      hasSubmodules: true,
     })
     const candRes = await candPromise
     expect(candRes.status).toBe(200)
@@ -842,6 +852,7 @@ describe('get_group_info, branchHint, and git worktree passthrough', () => {
       managedPath: '/h/workspaces/g/b/app',
       paths: [],
       willUseWorktree: true,
+      hasSubmodules: true,
     })
 
     // Trigger ensure -> ready with backing: 'worktree' posts worktree event
@@ -934,6 +945,7 @@ describe('P2 Git worktrees endpoint, refs holder enrichment, and worktree action
 
     const d = await daemon(w.a.token, w.a.machine.id, [
       'worktree',
+      'worktreeSubmoduleGuard',
       'gitWorktrees',
       'gitOps',
       'gitOps2',
@@ -1231,8 +1243,25 @@ describe('P2 Git worktrees endpoint, refs holder enrichment, and worktree action
       action: 'worktree-prune',
     })
     expect(oldPrune.status).toBe(409)
-
     await dOld.close()
+
+    // Step 1 guard: daemon without 'worktreeSubmoduleGuard' gets 409 on worktree-add
+    const dNoSubmoduleGuard = await daemon(w.a.token, w.a.machine.id, [
+      'worktree',
+      'gitWorktrees',
+      'gitOps',
+      'gitOps2',
+      'gitOps3',
+      'gitOps4',
+    ])
+    const noGuardAdd = await w.asAlice.post(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/git/actions`, {
+      action: 'worktree-add',
+      branch: 'feat/blocked-no-guard',
+      from: 'main',
+      newBranch: true,
+    })
+    expect(noGuardAdd.status).toBe(409)
+    await dNoSubmoduleGuard.close()
   })
 })
 
@@ -1248,7 +1277,7 @@ describe('P3 Local directory derive worktree via PUT /workspace', () => {
     await t.db.insert(groupRepos).values({ groupId: g1.id, url: repo.url, baseBranch: 'main' })
     await t.db.update(groupBots).set({ workspaceState: 'ready' }).where(eq(groupBots.botId, w.aliceBot.id))
 
-    // 1. Daemon without localWorktree gets 409
+    // 1. Daemon without localWorktree or worktreeSubmoduleGuard gets 409
     const dOld = await daemon(w.a.token, w.a.machine.id, ['worktree', 'gitWorktrees', 'gitOps'])
     const oldRes = await w.asAlice.put(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/workspace`, {
       path: '/Users/alice/code/app',
@@ -1257,8 +1286,27 @@ describe('P3 Local directory derive worktree via PUT /workspace', () => {
     expect(oldRes.status).toBe(409)
     await dOld.close()
 
-    // 2. Daemon with localWorktree forwards options and persists derived path from workspace.state
-    const d = await daemon(w.a.token, w.a.machine.id, ['worktree', 'gitWorktrees', 'localWorktree', 'gitOps'])
+    const dNoSubmoduleGuard = await daemon(w.a.token, w.a.machine.id, [
+      'worktree',
+      'gitWorktrees',
+      'localWorktree',
+      'gitOps',
+    ])
+    const noGuardRes = await w.asAlice.put(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/workspace`, {
+      path: '/Users/alice/code/app',
+      deriveWorktree: true,
+    })
+    expect(noGuardRes.status).toBe(409)
+    await dNoSubmoduleGuard.close()
+
+    // 2. Daemon with localWorktree and worktreeSubmoduleGuard forwards options and persists derived path from workspace.state
+    const d = await daemon(w.a.token, w.a.machine.id, [
+      'worktree',
+      'worktreeSubmoduleGuard',
+      'gitWorktrees',
+      'localWorktree',
+      'gitOps',
+    ])
     const nullPath = await w.asAlice.put(`/api/groups/${g1.id}/bots/${w.aliceBot.id}/workspace`, {
       path: null,
       deriveWorktree: true,

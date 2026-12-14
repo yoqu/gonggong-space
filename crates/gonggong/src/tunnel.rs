@@ -628,6 +628,7 @@ mod terminal_tests {
                     extra_dirs: vec![],
                     extra_repos: vec![],
                     allow_worktree: None,
+                    ..Default::default()
                 },
                 cols: 80,
                 rows: 24,

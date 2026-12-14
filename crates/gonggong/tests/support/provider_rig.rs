@@ -64,6 +64,7 @@ pub fn start(run_id: &str, kind: AgentKind) -> RunStart {
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: None,
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,

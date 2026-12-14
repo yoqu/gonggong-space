@@ -115,6 +115,10 @@ export const DaemonFeature = z.enum([
   'gitWorktrees',
   /** workspace.cd local worktree derivation (`deriveWorktree`, `worktreeBranch`, `copyEnv`). */
   'localWorktree',
+  /** Target-commit submodule probing and recursive verification before worktree creation/migration. */
+  'worktreeSubmoduleGuard',
+  /** Isolated workspace instance lifecycle, bindCheck lease, and runtime instance resolution. */
+  'isolatedWorkspace',
 ])
 export type DaemonFeature = z.infer<typeof DaemonFeature>
 

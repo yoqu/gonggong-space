@@ -1,11 +1,14 @@
 import { type I18nParams, type ProtocolKey, repoKey, type WorkspaceState } from '@gonggong/protocol'
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray, or, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { bots } from '../../db/schema.js'
+import { bots, groupBots, messages, runs, threadSessions } from '../../db/schema.js'
 import { postEvent } from '../messages/service.js'
+import { isProtectedInstancePath } from '../repos/service.js'
+import { UNFINISHED } from '../runs/dto.js'
 import { ABSOLUTE, announceCd, requestCd } from '../workspaces/cd.js'
 import { listDirs, setRepoPath } from '../workspaces/dirs.js'
 import { extraRepos } from '../workspaces/provision.js'
+import { publishBotState, RESET_SESSION } from '../workspaces/state.js'
 import type { CommandHandler } from './registry.js'
 import { targets } from './system.js'
 
@@ -35,7 +38,50 @@ export const cd: CommandHandler = async (ctx, input) => {
   if (!reset && !ABSOLUTE.test(command.args))
     return void (await say('/cd 需要本机绝对路径，如 /Users/me/code/repo'))
   const path = reset ? null : command.args
+  if (path && (await isProtectedInstancePath(ctx.db, bot.machineId, path)))
+    return void (await say('不能将共工托管目录或独立工作区目录作为 /cd 目录'))
   if (path && (await toExtraRepo(ctx, { groupId: group.id, user, bot, path }))) return
+  const [gbCur] = await ctx.db
+    .select({ activeWorkspaceId: groupBots.activeWorkspaceId, bindingVersion: groupBots.bindingVersion })
+    .from(groupBots)
+    .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
+  if (gbCur?.activeWorkspaceId) {
+    const blocked = await ctx.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${bot.id}))`)
+      const [busyRun] = await tx
+        .select({ id: runs.id })
+        .from(runs)
+        .where(and(eq(runs.botId, bot.id), or(inArray(runs.status, UNFINISHED), eq(runs.finalizing, true))))
+        .limit(1)
+      if (busyRun) return 'busy' as const
+      const [updated] = await tx
+        .update(groupBots)
+        .set({
+          activeWorkspaceId: null,
+          bindingVersion: gbCur.bindingVersion + 1,
+          ...RESET_SESSION,
+          newSessionReason: 'config_changed',
+        })
+        .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
+        .returning()
+      await tx
+        .update(threadSessions)
+        .set({ sessionId: null, newSessionReason: 'config_changed', updatedAt: ctx.now() })
+        .where(
+          and(
+            eq(threadSessions.botId, bot.id),
+            inArray(
+              threadSessions.rootMessageId,
+              tx.select({ id: messages.id }).from(messages).where(eq(messages.groupId, group.id)),
+            ),
+          ),
+        )
+      return updated
+    })
+    if (blocked === 'busy')
+      return void (await say('{bot} 当前有正在执行或收尾的任务，完成后再执行 /cd', { bot: bot.name }))
+    if (blocked) await publishBotState(ctx, blocked)
+  }
   if (!(await requestCd(ctx, { groupId: group.id, botId: bot.id, path })))
     return void (await say('{bot} 离线，无法执行 /cd', { bot: bot.name }))
   await announceCd(ctx, { groupId: group.id, userId: user.id, bot, path, threadRootId: thread })

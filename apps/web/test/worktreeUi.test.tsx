@@ -780,7 +780,7 @@ describe('P3 WorkspacePicker local directory derive worktree UI', () => {
     expect(screen.queryByRole('switch', { name: '从本机 Git 仓库派生独立工作树' })).toBeNull()
     unmount()
 
-    // 2. Machine with localWorktree renders toggle, options, validation, and sends deriveWorktree
+    // 2. Machine with localWorktree + worktreeSubmoduleGuard renders toggle, options, validation, and sends deriveWorktree
     useWorkspace.setState({
       machines: [
         {
@@ -796,7 +796,7 @@ describe('P3 WorkspacePicker local directory derive worktree UI', () => {
           agents: [],
           daemonVersion: '0.4.39',
           lastSeenAt: '',
-          features: ['worktree', 'gitWorktrees', 'localWorktree'],
+          features: ['worktree', 'worktreeSubmoduleGuard', 'gitWorktrees', 'localWorktree'],
           system: null,
         },
       ],

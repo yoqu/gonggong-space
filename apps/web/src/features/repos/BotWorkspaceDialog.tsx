@@ -6,6 +6,7 @@ import { t } from '../../i18n'
 import { toastError } from '../../lib/errors'
 import { Button, Dialog, GroupBox, Icon, Presence, Tag, toast } from '../../ui'
 import { groupsApi } from '../groups/api'
+import { IsolatedWorkspaces } from '../workspaces/IsolatedWorkspaces'
 import { WorkspacePicker } from '../workspaces/WorkspacePicker'
 import { BotWorkspaces, RepoGit } from './BotWorkspaces'
 import { repoPath } from './RepoPicker'
@@ -39,6 +40,7 @@ export function workspaceText(s: GroupBotStateDto | undefined, online: boolean) 
   if (blocked) return blocked
   if (s.workspace === 'cd' && s.path) return <span className="rw-path">{middle(s.path)}</span>
   if (s.state === 'ready') {
+    if (s.activeWorkspaceId) return t('独立工作区 · 就绪')
     if (s.git?.backing === 'worktree') return t('托管工作树 · 就绪')
     if (s.git?.backing === 'clone') return t('独立克隆 · 就绪')
     return t('自动克隆 · 就绪')
@@ -59,6 +61,9 @@ export function BotWorkspaceDialog({
 }) {
   const me = useSession((s) => s.user)
   const s = useWorkspace((st) => st.botStates[group.id]?.[bot.id])
+  const machine = useWorkspace((st) =>
+    bot.machineId ? st.machines.find((m) => m.id === bot.machineId) : undefined,
+  )
   const [picking, setPicking] = useState(false)
   const [repairing, setRepairing] = useState(false)
   const [migrating, setMigrating] = useState(false)
@@ -69,8 +74,17 @@ export function BotWorkspaceDialog({
   const worktreeBroken = s?.state === 'failed' && s.reason === 'worktree_broken'
   const canRecheck =
     s?.state === 'failed' && s.workspace === 'managed' && !worktreeBroken && (mine || isAdmin)
+  const guardBlocked = !!machine && !machine.features.includes('worktreeSubmoduleGuard')
+  const hasSubmodules = s?.git?.repos.some((r) => r.kind === 'submodule') ?? false
   const canMigrate =
-    mine && !!group.repo && s?.workspace === 'managed' && s.state === 'ready' && s.git?.backing === 'clone'
+    mine &&
+    !!group.repo &&
+    !s?.activeWorkspaceId &&
+    !guardBlocked &&
+    !hasSubmodules &&
+    s?.workspace === 'managed' &&
+    s.state === 'ready' &&
+    s.git?.backing === 'clone'
   const repair = () => {
     if (repairing) return
     setRepairing(true)
@@ -125,6 +139,8 @@ export function BotWorkspaceDialog({
             <span className="rw-ws__name">
               {group.repo ? repoPath(group.repo.url) : t('主目录')}
               <Tag tone="blue">{t('主#repo')}</Tag>
+              {s?.activeWorkspaceId ? <Tag tone="blue">{t('独立工作区')}</Tag> : null}
+              {s?.extraDirsSuspended ? <Tag tone="orange">{t('个人附加目录已暂停')}</Tag> : null}
               <RepoGit s={s?.git} />
             </span>
             <span className="rw-ws__sub">{workspaceText(s, online)}</span>
@@ -170,6 +186,9 @@ export function BotWorkspaceDialog({
         </div>
         <BotWorkspaces group={group} bot={bot} state={s} mine={mine} online={online} />
       </GroupBox>
+      {group.mode === 'partition' ? (
+        <IsolatedWorkspaces group={group} bot={bot} mine={mine} online={online} />
+      ) : null}
       <Presence>
         {picking && bot.machineId ? (
           <WorkspacePicker

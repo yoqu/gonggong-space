@@ -15,6 +15,7 @@ import { PendingBadge } from '../git/GitOperations'
 import { groupsApi } from '../groups/api'
 import { botOnline } from '../repos/BotWorkspaceDialog'
 import { openTab } from '../workbench/open'
+import { NewIsolatedWorkspaceDialog } from '../workspaces/NewIsolatedWorkspaceDialog'
 import { WorkspacePicker } from '../workspaces/WorkspacePicker'
 import { ContextMeter } from './ContextMeter'
 import { contextGauge } from './ContextRing'
@@ -122,6 +123,7 @@ function BotWorkspaceMenu({
   onFiles,
   onMigrate,
   migrating,
+  onNewIsolated,
   onChange,
   onNewSession,
 }: {
@@ -136,6 +138,7 @@ function BotWorkspaceMenu({
   onFiles?: () => void
   onMigrate?: () => void
   migrating?: boolean
+  onNewIsolated?: () => void
   onChange?: () => void
   onNewSession?: () => void
 }) {
@@ -210,6 +213,9 @@ function BotWorkspaceMenu({
                 onClick={then(onMigrate)}
               />
             ) : null}
+            {onNewIsolated ? (
+              <BotMenuItem icon="git-branch" label={t('新建独立工作区…')} onClick={then(onNewIsolated)} />
+            ) : null}
             {onChange ? (
               <BotMenuItem
                 icon="folder-open"
@@ -248,6 +254,7 @@ function Where({
   const defaultManaged = !repo && s.workspace === 'managed'
   const expectedBranch = repo?.workBranch ?? repo?.branch ?? null
   const offTarget =
+    !s.activeWorkspaceId &&
     !!current &&
     !!expectedBranch &&
     current !== expectedBranch &&
@@ -263,6 +270,8 @@ function Where({
           <span className="git-loc__mono">
             {s.path ?? '—'}
             <span className="git-loc__kind">{WORKSPACE_LABEL[s.workspace]}</span>
+            {s.activeWorkspaceId ? <Tag tone="blue">{t('独立工作区')}</Tag> : null}
+            {s.extraDirsSuspended ? <Tag tone="orange">{t('个人附加目录已暂停')}</Tag> : null}
             {isWorktree ? (
               <Tag tone="blue">{t('工作树')}</Tag>
             ) : s.workspace === 'managed' && s.git?.backing === 'clone' ? (
@@ -330,6 +339,7 @@ function Item({
   machine,
   onMigrate,
   migrating,
+  onNewIsolated,
   onChange,
 }: {
   group: GroupDto
@@ -341,6 +351,7 @@ function Item({
   machine: string | null
   onMigrate?: () => void
   migrating?: boolean
+  onNewIsolated?: () => void
   onChange?: () => void
 }) {
   const groupId = group.id
@@ -381,6 +392,7 @@ function Item({
         />
       ) : null}
       <span className="git-bar__name">{name}</span>
+      {showGit && s.activeWorkspaceId ? <Tag tone="blue">{t('独立工作区')}</Tag> : null}
       {showGit ? (
         <>
           {hint ?? (
@@ -440,6 +452,7 @@ function Item({
           onFiles={files}
           onMigrate={onMigrate}
           migrating={migrating}
+          onNewIsolated={onNewIsolated}
           onChange={onChange}
           onNewSession={() => startNewSession(groupId, name).catch(toastError)}
         />
@@ -469,11 +482,13 @@ export function GitBar({ group }: { group: GroupDto }) {
   const showGit = group.mode === 'partition'
   const states = useWorkspace((s) => s.botStates[group.id]) ?? NO_STATES
   const bots = useWorkspace((s) => s.bots)
+  const machines = useWorkspace((s) => s.machines)
   const me = useSession((s) => s.user?.id)
   const botKey = group.botIds.join()
   const gitOps = useWorkspace((s) => s.gitOps[group.id])
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
   const [picking, setPicking] = useState<(BotDto & { machineId: string }) | null>(null)
+  const [creatingIsolated, setCreatingIsolated] = useState<(BotDto & { machineId: string }) | null>(null)
   const [migratingId, setMigratingId] = useState<string | null>(null)
   const showOthers = expandedGroupId === group.id
 
@@ -555,15 +570,22 @@ export function GitBar({ group }: { group: GroupDto }) {
   const item = (id: string) => {
     const bot = bots.find((b) => b.id === id)
     const s = stateOf(id)
+    const machine = bot?.machineId ? machines.find((m) => m.id === bot.machineId) : undefined
+    const guardBlocked = !!machine && !machine.features.includes('worktreeSubmoduleGuard')
+    const hasSubmodules = s.git?.repos.some((r) => r.kind === 'submodule') ?? false
     const canMigrate =
       !!bot &&
       bot.ownerId === me &&
       !!bot.machineId &&
       botOnline(bot) &&
       !!group.repo &&
+      !s.activeWorkspaceId &&
+      !guardBlocked &&
+      !hasSubmodules &&
       s.workspace === 'managed' &&
       s.state === 'ready' &&
       s.git?.backing === 'clone'
+    const canCreateIsolated = !!bot && bot.ownerId === me && !!bot.machineId && botOnline(bot) && showGit
     return (
       <Item
         key={id}
@@ -575,6 +597,11 @@ export function GitBar({ group }: { group: GroupDto }) {
         s={s}
         onMigrate={canMigrate ? () => migrate(bot) : undefined}
         migrating={migratingId === id}
+        onNewIsolated={
+          canCreateIsolated
+            ? () => setCreatingIsolated({ ...bot, machineId: bot.machineId as string })
+            : undefined
+        }
         onChange={
           // Only the owner picks directories on their own machine; a force-sync group stays on managed clones.
           bot && bot.ownerId === me && bot.machineId && showGit
@@ -615,6 +642,16 @@ export function GitBar({ group }: { group: GroupDto }) {
       ) : null}
       <Presence>
         {picking ? <WorkspacePicker group={group} bot={picking} onClose={() => setPicking(null)} /> : null}
+        {creatingIsolated ? (
+          <NewIsolatedWorkspaceDialog
+            group={group}
+            bot={creatingIsolated}
+            hasSubmodules={
+              states[creatingIsolated.id]?.git?.repos.some((r) => r.kind === 'submodule') ?? false
+            }
+            onClose={() => setCreatingIsolated(null)}
+          />
+        ) : null}
       </Presence>
     </div>
   )

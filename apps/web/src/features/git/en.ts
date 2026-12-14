@@ -548,4 +548,5 @@ export default {
   我确认放弃未提交或未推送的改动: 'I confirm discarding uncommitted or unpushed changes',
   强制移除: 'Force remove',
   移除: 'Remove',
+  '提交范围：{repo}': 'Commit scope: {repo}',
 } satisfies Record<string, string>

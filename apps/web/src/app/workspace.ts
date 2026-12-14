@@ -14,6 +14,7 @@ import {
   type PinnedMessageDto,
   type RunDto,
   type WebEvent,
+  type WorkspaceInstanceDto,
 } from '@gonggong/protocol'
 import { create } from 'zustand'
 import { shallow } from 'zustand/shallow'
@@ -35,6 +36,8 @@ interface WorkspaceState {
   botStates: Record<string, Record<string, GroupBotStateDto>>
   /** Per-group manual git operations, newest first: pending ones and the latest settled. */
   gitOps: Record<string, GitOperationDto[]>
+  /** Isolated workspace instances per `${groupId}:${botId}`, kept fresh via WebSocket. */
+  workspaceInstances: Record<string, WorkspaceInstanceDto[]>
   /** Per-group pinned messages (消息置顶), newest pin first. */
   pins: Record<string, PinnedMessageDto[]>
   /** The group open in the chat view; its new messages don't count as unread. */
@@ -128,6 +131,7 @@ export const useWorkspace = create<WorkspaceState>()((set, get) => ({
   loaded: false,
   botStates: {},
   gitOps: {},
+  workspaceInstances: {},
   pins: {},
   activeGroupId: null,
   setActiveGroup: (activeGroupId) => set({ activeGroupId }),
@@ -186,9 +190,52 @@ export const useWorkspace = create<WorkspaceState>()((set, get) => ({
     else if (e.t === 'group.gitOperation') {
       set((s) => ({ gitOps: { ...s.gitOps, [e.groupId]: upsertOp(s.gitOps[e.groupId], e.operation) } }))
       gitOperationSettled(e.operation, get().bots)
+    } else if (e.t === 'group.workspaceInstance') {
+      const key = `${e.groupId}:${e.botId}`
+      set((s) => ({
+        workspaceInstances: {
+          ...s.workspaceInstances,
+          [key]: upsertInstance(s.workspaceInstances[key], e.instance),
+        },
+      }))
     }
   },
 }))
+
+/** Upserts a workspace instance monotonically by `(attempt, revision)`, dropping `removed` entries. */
+function upsertInstance(
+  list: WorkspaceInstanceDto[] | undefined,
+  inst: WorkspaceInstanceDto,
+): WorkspaceInstanceDto[] {
+  const cur = list ?? []
+  if (inst.state === 'removed') return cur.filter((x) => x.id !== inst.id)
+  const prev = cur.find((x) => x.id === inst.id)
+  if (!prev) return [inst, ...cur]
+  const stale =
+    inst.attempt < prev.attempt || (inst.attempt === prev.attempt && inst.revision < prev.revision)
+  if (stale) return cur
+  return cur.map((x) => (x.id === inst.id ? inst : x))
+}
+
+export function setWorkspaceInstances(groupId: string, botId: string, list: WorkspaceInstanceDto[]) {
+  const key = `${groupId}:${botId}`
+  useWorkspace.setState((s) => ({
+    workspaceInstances: {
+      ...s.workspaceInstances,
+      [key]: list.filter((x) => x.state !== 'removed'),
+    },
+  }))
+}
+
+export function putWorkspaceInstance(inst: WorkspaceInstanceDto) {
+  const key = `${inst.groupId}:${inst.botId}`
+  useWorkspace.setState((s) => ({
+    workspaceInstances: {
+      ...s.workspaceInstances,
+      [key]: upsertInstance(s.workspaceInstances[key], inst),
+    },
+  }))
+}
 
 /** Keeps the list newest first; a known operation is replaced in place. */
 const upsertOp = (list: GitOperationDto[] | undefined, op: GitOperationDto) =>

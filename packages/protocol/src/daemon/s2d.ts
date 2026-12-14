@@ -32,6 +32,7 @@ import {
 } from './git.js'
 import { LegacyProviderInput, LegacyProviderPreset } from './legacy.js'
 import { GitProtocol, RepoSpec, RunStart, WorkspaceSpec } from './run-payloads.js'
+import { WorkspaceInstanceSourceKind } from './workspaces.js'
 
 // ── server → daemon ─────────────────────────────────────────────────────────
 /** Published daemon build for this machine's OS/arch (plan D17); the daemon verifies sha256 before replacing itself. */
@@ -138,6 +139,8 @@ export const WorkspaceCd = z.object({
   worktreeBranch: z.string().min(1).max(255).optional(),
   /** Copy root `.env*` files (and `.worktreeinclude` entries) into the derived worktree. */
   copyEnv: z.boolean().optional(),
+  /** Computed worktree policy passed through when returning to managed (`path: null`). */
+  allowWorktree: z.boolean().optional(),
 })
 
 /** Can this machine read `url` with its own credentials (`git ls-remote`), and does `branch` exist there? */
@@ -479,6 +482,82 @@ export const UpgradeStart = z.object({
   upgrade: UpgradeInfo,
 })
 
+/** Create an isolated workspace instance without cancelling or altering the bot's active workspace. */
+export const WorkspaceInstanceCreate = z.object({
+  t: z.literal('workspace.instance.create'),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  groupId: z.string(),
+  botId: z.string(),
+  sourceKind: WorkspaceInstanceSourceKind,
+  repo: RepoSpec.nullable(),
+  localPath: z.string().nullable(),
+  baseRef: z.string(),
+  branch: z.string(),
+  newBranch: z.boolean(),
+  allowWorktree: z.boolean(),
+  allowNetwork: z.boolean(),
+  force: z.boolean(),
+  attempt: z.number().int().positive(),
+  names: WorkspaceNames.optional(),
+})
+
+/** Retry verification/checkout of an existing isolated workspace instance at its pinned commit. */
+export const WorkspaceInstanceRetry = z.object({
+  t: z.literal('workspace.instance.retry'),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  groupId: z.string(),
+  botId: z.string(),
+  repo: RepoSpec.nullable(),
+  allowNetwork: z.boolean(),
+  attempt: z.number().int().positive(),
+})
+
+/** Cancel only the active preparation task for `workspaceId`. */
+export const WorkspaceInstanceCancel = z.object({
+  t: z.literal('workspace.instance.cancel'),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  groupId: z.string(),
+  botId: z.string(),
+})
+
+/** List persisted isolated workspace instances for reconnect reconciliation. */
+export const WorkspaceInstanceList = z.object({
+  t: z.literal('workspace.instance.list'),
+  requestId: z.string(),
+  groupId: z.string().optional(),
+  botId: z.string().optional(),
+})
+
+/** Verify ownership/readiness outside the DB transaction lock and acquire a short bind lease. */
+export const WorkspaceInstanceBindCheck = z.object({
+  t: z.literal('workspace.instance.bindCheck'),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  groupId: z.string(),
+  botId: z.string(),
+  leaseId: z.string(),
+  ttlMs: z.number().int().positive(),
+})
+
+/** Release a temporary bindCheck directory lease after switch commit/abort. */
+export const WorkspaceInstanceBindRelease = z.object({
+  t: z.literal('workspace.instance.bindRelease'),
+  leaseId: z.string(),
+})
+
+/** Deregister (or restore) an isolated workspace instance in `instances.json` without deleting disk files. */
+export const WorkspaceInstanceRemove = z.object({
+  t: z.literal('workspace.instance.remove'),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  groupId: z.string(),
+  botId: z.string(),
+  restore: z.boolean().optional(),
+})
+
 export const ServerToDaemon = z.discriminatedUnion('t', [
   DirList,
   DirCreate,
@@ -524,6 +603,13 @@ export const ServerToDaemon = z.discriminatedUnion('t', [
   WorkspaceRepair,
   WorkspaceMigrate,
   WorkspaceCd,
+  WorkspaceInstanceCreate,
+  WorkspaceInstanceRetry,
+  WorkspaceInstanceCancel,
+  WorkspaceInstanceList,
+  WorkspaceInstanceBindCheck,
+  WorkspaceInstanceBindRelease,
+  WorkspaceInstanceRemove,
   RepoProbe,
   ServiceStop,
   ServiceRestart,

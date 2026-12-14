@@ -1,0 +1,30 @@
+{
+  "t": "workspace.instance.bindCheck.result",
+  "requestId": "q-inst-check-1",
+  "leaseId": "lease-1",
+  "ok": true,
+  "instance": {
+    "workspaceId": "ws-1",
+    "groupId": "g1",
+    "botId": "b1",
+    "repoKey": "git.corp/pay/pay-server",
+    "sourceKind": "group_repo",
+    "sourcePath": null,
+    "path": "/Users/w/.gonggong/isolated/ws-1/pay-server",
+    "branch": "feat/task-b",
+    "baseRef": "main",
+    "targetCommit": "0123456789abcdef0123456789abcdef01234567",
+    "backing": "clone",
+    "state": "ready",
+    "attempt": 1,
+    "revision": 13,
+    "verifiedTop": 11,
+    "totalTop": 11,
+    "failures": [],
+    "git": null,
+    "error": null,
+    "errorCode": null,
+    "allowNetwork": true
+  },
+  "error": null
+}

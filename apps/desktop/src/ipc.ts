@@ -143,7 +143,7 @@ export interface WorkspaceRow {
   botId: string
   group: string
   bot: string
-  kind: 'managed' | 'empty' | 'cd'
+  kind: 'managed' | 'empty' | 'cd' | 'isolated'
   kindLabel: string
   backing?: 'clone' | 'worktree' | null
   path: string

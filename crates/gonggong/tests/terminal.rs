@@ -44,6 +44,7 @@ impl Fixture {
                 extra_dirs: vec![],
                 extra_repos: vec![],
                 allow_worktree: None,
+                ..Default::default()
             },
             cols: 80,
             rows: 24,
@@ -184,6 +185,7 @@ async fn managed_workspace_is_resolved_from_group_and_bot() {
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: None,
+            ..Default::default()
         },
         cols: 80,
         rows: 24,

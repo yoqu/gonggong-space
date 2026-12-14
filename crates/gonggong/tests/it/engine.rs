@@ -87,6 +87,7 @@ pub(super) fn start(run_id: &str, text: &str) -> RunStart {
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: None,
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,
@@ -299,6 +300,7 @@ async fn session_fork_copies_a_turns_session_into_a_new_one() {
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: None,
+            ..Default::default()
         },
         session_id: parent.clone(),
     }));
@@ -664,6 +666,7 @@ async fn reports_the_live_turns_diff_and_the_workspaces_uncommitted_changes() {
                 extra_dirs: vec![],
                 extra_repos: vec![],
                 allow_worktree: None,
+                ..Default::default()
             },
             scope,
             run_id: run_id.map(String::from),
@@ -1036,6 +1039,7 @@ async fn lists_files_of_the_bot_workspace() {
                 extra_dirs: vec![],
                 extra_repos: vec![],
                 allow_worktree: None,
+                ..Default::default()
             },
             query: "".into(),
             limit: 10,
@@ -1066,7 +1070,7 @@ async fn browses_and_reads_the_bot_workspace_read_only() {
     let _remote = repo_workspace(&r);
     std::fs::write(r.workspace().join("notes.md"), "# 笔记\n").unwrap();
     let workspace =
-        WorkspaceSpec { repo: None, cd_path: None, protect_base: false, extra_dirs: vec![], extra_repos: vec![], allow_worktree: None };
+        WorkspaceSpec { repo: None, cd_path: None, protect_base: false, extra_dirs: vec![], extra_repos: vec![], allow_worktree: None, ..Default::default() };
     r.send(ServerToDaemon::FilesTree(FilesTree {
         request_id: "t1".into(),
         group_id: "g1".into(),

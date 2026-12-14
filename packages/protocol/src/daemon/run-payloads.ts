@@ -115,6 +115,10 @@ export const WorkspaceSpec = z.object({
   extraRepos: z.array(RepoSpec).optional(),
   /** Whether this workspace may use a shared bare cache + linked worktree (decided by the server per D1). */
   allowWorktree: z.boolean().optional(),
+  /** Bound isolated workspace instance id when active; daemon resolves path from `instances.json`. */
+  workspaceId: z.string().nullable().optional(),
+  /** Monotonic server binding version for stale result rejection. */
+  bindingVersion: z.number().int().positive().optional(),
 })
 export type WorkspaceSpec = z.infer<typeof WorkspaceSpec>
 

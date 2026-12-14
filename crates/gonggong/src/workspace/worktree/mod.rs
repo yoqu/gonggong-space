@@ -507,12 +507,35 @@ pub async fn provision_worktree(
         }));
     }
 
-    let gitmodules = git(&cache, &["ls-tree", "--name-only", &format!("origin/{}", repo.branch), "--", ".gitmodules"])
+    let target_branch = normalized_work_branch(repo).unwrap_or_else(|| repo.branch.clone());
+    let start_ref = if normalized_work_branch(repo).is_some() && remote_branch_exists(&cache, &target_branch).await {
+        format!("origin/{target_branch}")
+    } else {
+        format!("origin/{}", repo.branch)
+    };
+    let target_commit = crate::workspace::submodule::resolve_target_commit(&cache, &start_ref)
         .await
-        .unwrap_or_default();
-    if !gitmodules.trim().is_empty() {
-        return clone_with_reference(home, store, &cache, &key, &layout_key, &id, group_id, bot_id, repo, dir, cancel)
-            .await;
+        .map_err(WorktreeError::Other)?;
+    let layout = crate::workspace::submodule::inspect_commit(&cache, &target_commit)
+        .await
+        .map_err(WorktreeError::Other)?;
+    if matches!(layout, crate::workspace::submodule::TargetLayout::Submodules(_)) {
+        return clone_with_reference(
+            home,
+            store,
+            &cache,
+            &key,
+            &layout_key,
+            &id,
+            group_id,
+            bot_id,
+            repo,
+            &target_branch,
+            &target_commit,
+            dir,
+            cancel,
+        )
+        .await;
     }
 
     let lock = store.repo_lock(&key);

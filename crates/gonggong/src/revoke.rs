@@ -19,6 +19,19 @@ pub fn wipe(home: &Path) -> Vec<PathBuf> {
     if std::fs::remove_file(&worktrees).is_ok() {
         removed.push(worktrees);
     }
+    for dir in [
+        crate::workspace::instance::isolated_root(home),
+        home.join("local-wt"),
+        home.join("worktrees"),
+    ] {
+        if remove(&dir) {
+            removed.push(dir);
+        }
+    }
+    let instances = crate::workspace::instance::instances_file(home);
+    if std::fs::remove_file(&instances).is_ok() {
+        removed.push(instances);
+    }
     let config = home.join("config.json");
     if std::fs::remove_file(&config).is_ok() {
         removed.push(config);

@@ -90,6 +90,9 @@ pub fn managed_clone(home: &Path, group: &str, bot: &str, repo_id: Option<&str>)
 
 /// The directory a (group, bot) works in: the /cd directory, else the managed workspace.
 pub fn workspace_dir(home: &Path, group: &str, bot: &str, spec: &WorkspaceSpec) -> PathBuf {
+    if let Some(ws_id) = &spec.workspace_id {
+        return instance::resolve_dir_from_disk(home, group, bot, ws_id);
+    }
     match &spec.cd_path {
         Some(path) => PathBuf::from(path),
         None => managed_path(home, group, bot, spec.repo.as_ref()),
@@ -98,8 +101,13 @@ pub fn workspace_dir(home: &Path, group: &str, bot: &str, spec: &WorkspaceSpec) 
 
 mod find;
 mod gate;
+pub mod instance;
+mod instance_prep;
 mod listing;
+pub mod submodule;
 pub mod worktree;
+use find::find_clones_excluding;
+#[cfg(test)]
 use find::find_clones;
 use gate::{Holder, dir_question};
 pub(crate) use gate::{WriteGate, parallel};
@@ -126,6 +134,7 @@ pub struct Workspaces {
     listings: ListingCache,
     /// Shared bare-cache concurrency state (`repo_locks`, `fetch_flights`, `leases`).
     pub store: Arc<worktree::RepoStore>,
+    instances: instance::InstanceStore,
 }
 
 /// The shared-directory confirmation of a waiting turn.
@@ -137,7 +146,7 @@ enum Ask {
 }
 
 /// A turn's place in its directory, given up when dropped.
-pub(crate) struct DirGuard {
+pub struct DirGuard {
     dir: watch::Sender<Vec<Holder>>,
     run_id: String,
     key: PathBuf,
@@ -201,6 +210,7 @@ type Outcome = Result<(PathBuf, Option<GitStatus>, Vec<String>), Failed>;
 
 impl Workspaces {
     pub fn new(home: PathBuf) -> Self {
+        let instances = instance::InstanceStore::load(&home);
         Workspaces {
             home,
             locks: Mutex::default(),
@@ -208,6 +218,7 @@ impl Workspaces {
             dirs: Mutex::default(),
             listings: ListingCache::default(),
             store: Arc::new(worktree::RepoStore::default()),
+            instances,
         }
     }
 
@@ -289,7 +300,8 @@ impl Workspaces {
 
     /// Holds `dir` for a manual git action if no turn is in it (None = busy): turns arriving meanwhile wait for the
     /// guard to drop.
-    pub(crate) fn hold(&self, dir: &Path, id: &str) -> Option<DirGuard> {
+    pub fn hold(&self, dir: &Path, id: &str) -> Option<DirGuard> {
+        self.instance_reap_expired_leases();
         let key = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         let dir = self.dirs.lock().unwrap().entry(key.clone()).or_insert_with(|| watch::Sender::new(vec![])).clone();
         let me =
@@ -495,7 +507,8 @@ impl Workspaces {
                 };
                 let (group, bot) = (&req.group_id, &req.bot_id);
                 let names = req.names.clone().unwrap_or_else(|| id_names(group, bot));
-                self.managed(group, bot, &names, req.repo.as_ref(), &[], false, || reply(None), &mut cancel).await
+                let allow_wt = req.allow_worktree.unwrap_or(false) && git::supports_worktree().await;
+                self.managed(group, bot, &names, req.repo.as_ref(), &[], allow_wt, || reply(None), &mut cancel).await
             }
             Some(path) => {
                 let dir = PathBuf::from(path);
@@ -555,18 +568,26 @@ impl Workspaces {
         let managed = layout::lookup(&self.home, &key)
             .unwrap_or_else(|| layout::preview(&self.home, &key, &names, &leaf(Some(&req.repo))));
         let want = normalize_remote(&req.repo.url);
-        let skip = layout::root(&self.home);
-        let paths =
-            tokio::task::spawn_blocking(move || find_clones(&user_home(), &want, &skip)).await.unwrap_or_default();
+        let mut skip_roots = instance::managed_roots(&self.home);
+        skip_roots.extend(self.instances.protected_paths());
+        let (paths, has_submodules) = tokio::join!(
+            tokio::task::spawn_blocking(move || find_clones_excluding(&user_home(), &want, &skip_roots)),
+            self.probe_has_submodules(&managed, &req.repo),
+        );
+        let paths = paths.unwrap_or_default();
         RepoFound {
             request_id: req.request_id,
             managed_path: managed.to_string_lossy().into_owned(),
             paths: paths.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+            has_submodules,
         }
     }
 
-    /// The directory a (group, bot) works in: the /cd directory, else the managed path.
+    /// The directory a (group, bot) works in: the active isolated instance, `/cd` directory, or managed path.
     pub fn dir(&self, group: &str, bot: &str, spec: &WorkspaceSpec) -> PathBuf {
+        if let Some(ws_id) = &spec.workspace_id {
+            return self.instances.resolve_dir(group, bot, ws_id);
+        }
         workspace_dir(&self.home, group, bot, spec)
     }
 
@@ -579,6 +600,9 @@ impl Workspaces {
         let _guard = lock.lock().await;
         let (_cancel, mut cancelled) = watch::channel(false);
         let allow_wt = spec.allow_worktree.unwrap_or(false) && git::supports_worktree().await;
+        if let Some(ws_id) = spec.workspace_id.clone() {
+            return self.resolve_instance(&ws_id, group, bot, &names, spec, allow_wt).await;
+        }
         let extras = self.extras(group, bot, &names, &spec.extra_repos, allow_wt, &mut || {}, &mut cancelled).await;
         add_dirs(spec, extras.map_err(|f| f.message)?);
         if let Some(path) = &spec.cd_path {
@@ -687,6 +711,9 @@ impl Workspaces {
                         );
                     }
                 }
+                for f in submodule::diagnose_existing_submodules(dir).await {
+                    tracing::warn!(dir = %dir.display(), path = %f.path, "submodule diagnostic: {}", f.reason);
+                }
             }
             Ok(false) => {
                 on_clone();
@@ -705,7 +732,6 @@ impl Workspaces {
             }
             Err(msg) => return Err(Failed::from(msg)),
         }
-        init_submodules(dir, cancel).await?;
         Ok(())
     }
 
@@ -885,6 +911,9 @@ async fn prepare(
             if current.trim() != "false" {
                 git(dir, &["config", "core.autocrlf", "false"]).await?;
             }
+            for f in submodule::diagnose_existing_submodules(dir).await {
+                tracing::warn!(dir = %dir.display(), path = %f.path, "submodule diagnostic: {}", f.reason);
+            }
         }
         Ok(false) => {
             on_clone();
@@ -898,26 +927,6 @@ async fn prepare(
             });
         }
         Err(msg) => return Err(Failed::from(msg)),
-    }
-    init_submodules(dir, cancel).await?;
-    Ok(())
-}
-
-/// Checks out the submodules not yet present in this work tree (checking `<dir>/<subpath>/.git` per worktree rather
-/// than shared `git config`), one at a time so a broken one doesn't hold back the rest.
-async fn init_submodules(dir: &Path, cancel: &mut watch::Receiver<bool>) -> Result<(), Failed> {
-    for (_name, path) in git::gitmodules(dir).await {
-        if dir.join(&path).join(".git").exists() {
-            continue;
-        }
-        let args = ["submodule", "update", "--init", "--recursive", "--", &path];
-        let result = tokio::select! {
-            _ = cancelled(cancel) => return Err(Failed::cancelled()),
-            result = repo::remote_git(dir, &args, None) => result,
-        };
-        if let Err(f) = result {
-            tracing::warn!("submodule {path} of {} not checked out: {}", dir.display(), f.detail);
-        }
     }
     Ok(())
 }
@@ -968,11 +977,12 @@ async fn clone(dir: &Path, repo: &RepoSpec, cancel: &mut watch::Receiver<bool>) 
     }
     let target = partial.to_string_lossy();
     let mut first = None;
+    let mut cloned = false;
     for url in repo::candidates(&repo.url, repo.protocol) {
         if partial.exists() {
             tokio::fs::remove_dir_all(&partial).await.map_err(io)?;
         }
-        let args = ["clone", "-q", "-c", "core.autocrlf=false", "--branch", &repo.branch, "--", &url, &target];
+        let args = ["clone", "-q", "--no-checkout", "-c", "core.autocrlf=false", "--branch", &repo.branch, "--", &url, &target];
         let result = tokio::select! {
             _ = cancelled(cancel) => {
                 let _ = tokio::fs::remove_dir_all(&partial).await;
@@ -981,7 +991,10 @@ async fn clone(dir: &Path, repo: &RepoSpec, cancel: &mut watch::Receiver<bool>) 
             result = repo::remote_git(parent, &args, None) => result,
         };
         match result {
-            Ok(_) => return Ok(tokio::fs::rename(&partial, dir).await.map_err(io)?),
+            Ok(_) => {
+                cloned = true;
+                break;
+            }
             // The repo answered, so the other protocol would not find the branch either.
             Err(f) if f.reason == RepoAccessReason::BranchMissing => {
                 first = Some(f);
@@ -992,9 +1005,40 @@ async fn clone(dir: &Path, repo: &RepoSpec, cancel: &mut watch::Receiver<bool>) 
             }
         }
     }
-    let _ = tokio::fs::remove_dir_all(&partial).await;
-    let f = first.expect("candidates is never empty");
-    Err(Failed { reason: Some(f.reason), message: t!("clone 失败：{detail}", detail = f.detail), cancelled: false })
+    if !cloned {
+        let _ = tokio::fs::remove_dir_all(&partial).await;
+        let f = first.expect("candidates is never empty");
+        return Err(Failed { reason: Some(f.reason), message: t!("clone 失败：{detail}", detail = f.detail), cancelled: false });
+    }
+    let finalize = async {
+        let target_branch = repo.work_branch.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&repo.branch);
+        let start_ref = if target_branch != repo.branch
+            && git(&partial, &["show-ref", "--verify", "--quiet", &format!("refs/remotes/origin/{target_branch}")]).await.is_ok()
+        {
+            format!("origin/{target_branch}")
+        } else {
+            format!("origin/{}", repo.branch)
+        };
+        let target_commit = submodule::resolve_target_commit(&partial, &start_ref).await?;
+        git(&partial, &["checkout", "-q", "-B", target_branch, &target_commit]).await?;
+        let report = submodule::checkout_submodules_strict(&partial, &target_commit, None, true, cancel, &mut |_, _| {}).await?;
+        if !report.is_ok() {
+            let first = report.failures.first().map(|f| format!("{}: {}", f.path, f.reason)).unwrap_or_default();
+            return Err(t!("子模块检出不完整（{n} 项失败）：{detail}", n = report.failures.len(), detail = first));
+        }
+        let verify = submodule::verify_tree_recursive(&partial, Some(target_branch), &target_commit).await?;
+        if !verify.is_ok() {
+            let first = verify.failures.first().map(|f| format!("{}: {}", f.path, f.reason)).unwrap_or_default();
+            return Err(t!("子模块检出不完整（{n} 项失败）：{detail}", n = verify.failures.len(), detail = first));
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(msg) = finalize {
+        let _ = tokio::fs::remove_dir_all(&partial).await;
+        return Err(if *cancel.borrow() { Failed::cancelled() } else { Failed::from(msg) });
+    }
+    Ok(tokio::fs::rename(&partial, dir).await.map_err(io)?)
 }
 
 async fn cancelled(cancel: &mut watch::Receiver<bool>) {
@@ -1288,6 +1332,6 @@ impl Workspaces {
     }
 }
 
-mod local_wt;
+pub mod local_wt;
 #[cfg(test)]
 mod tests;

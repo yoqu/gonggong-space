@@ -25,7 +25,7 @@ import { resolveNotifications } from '../notifications/notify.js'
 import { MASK, redactDeep } from '../runs/redact.js'
 import { groupRedactor } from '../secrets/resolve.js'
 import { currentRepo, extraRepos, onlineMachine } from '../workspaces/provision.js'
-import { splitExtras } from '../workspaces/state.js'
+import { resolveWorkspaceBinding, sanitizeWorkspaceText } from '../workspaces/state.js'
 
 export type GitOperation = typeof gitOperations.$inferSelect
 type Group = typeof groups.$inferSelect
@@ -96,38 +96,45 @@ export const featureFor = (
             ? 'gitOps2'
             : 'gitOps'
 
+/** All daemon capabilities needed by `op`; `worktree-add` also requires `worktreeSubmoduleGuard`. */
+export const featuresFor = (
+  op: Pick<Columns, 'action' | 'branch' | 'paths' | 'repo' | 'args'>,
+): DaemonFeature[] =>
+  op.action === 'worktree-add' ? ['gitWorktrees', 'worktreeSubmoduleGuard'] : [featureFor(op)]
+
 /** The bot's workspace in a partition group; the daemon checks whether it contains a Git repository. */
-export async function gitTarget(ctx: Ctx, group: Group, rawBotId: string, feature: DaemonFeature = 'gitOps') {
+export async function gitTarget(
+  ctx: Ctx,
+  group: Group,
+  rawBotId: string,
+  feature: DaemonFeature | DaemonFeature[] = 'gitOps',
+) {
   const botId = idParam(rawBotId, 'Bot 不存在')
   if (group.mode !== 'partition') return fail('conflict', '仅分区模式群可以使用 Git 操作')
   const repo = await currentRepo(ctx, group.id, botId)
   const active = (await activeBots(ctx, group.id)).find((b) => b.id === botId)
   if (!active) return fail('not_found', '该 Bot 不在群内')
-  const [row] = await ctx.db
-    .select({
-      bot: bots,
-      cdPath: groupBots.cdPath,
-      state: groupBots.workspaceState,
-      path: groupBots.workspacePath,
-      extraDirs: groupBots.extraDirs,
-      repoPaths: groupBots.repoPaths,
-    })
-    .from(groupBots)
-    .innerJoin(bots, eq(bots.id, groupBots.botId))
-    .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, active.id)))
-  if (!row) return fail('not_found', '该 Bot 不在群内')
-  if (row.state === 'unbound' || row.state === 'confirm')
-    return fail('conflict', '{bot} 尚未设置工作区', { bot: row.bot.name })
-  assertFeature(ctx, row.bot, feature)
+  const [bot] = await ctx.db.select().from(bots).where(eq(bots.id, active.id))
+  const binding = bot ? await resolveWorkspaceBinding(ctx.db, group.id, active.id) : null
+  if (!bot || !binding) return fail('not_found', '该 Bot 不在群内')
+  const { gb } = binding
+  if (binding.mode !== 'isolated' && (gb.workspaceState === 'unbound' || gb.workspaceState === 'confirm'))
+    return fail('conflict', '{bot} 尚未设置工作区', { bot: bot.name })
+  if (binding.mode === 'isolated') {
+    assertFeature(ctx, bot, 'isolatedWorkspace')
+    if (!binding.ready) return fail('conflict', '当前独立工作区未就绪，请先处理或切换其他工作区')
+  }
+  const required = Array.isArray(feature) ? feature : [feature]
+  for (const f of required) assertFeature(ctx, bot, f)
   const extras = await extraRepos(ctx, group.id, repo?.protocol)
   return {
     group,
-    bot: row.bot,
-    workspacePath: row.path,
-    workspace: { repo, cdPath: row.cdPath, ...splitExtras(extras, row) },
+    bot,
+    workspacePath: binding.instance?.path ?? gb.workspacePath,
+    workspace: binding.workspaceSpec({ repo, extras, extraReposField: true, extraDirsField: true }),
     /** Extra repos the bot works on in a local clone (in `workspace.extraDirs`), for their base branch. */
     localRepos: extras.flatMap((r) =>
-      row.repoPaths[r.id] ? [{ path: row.repoPaths[r.id] as string, branch: r.branch }] : [],
+      gb.repoPaths[r.id] ? [{ path: gb.repoPaths[r.id] as string, branch: r.branch }] : [],
     ),
   }
 }
@@ -449,7 +456,7 @@ export async function guardBase(ctx: Ctx, op: Columns, t: GitTarget) {
   if (!t.group.protectBase || !t.workspace.repo) return { op, pushesBase: false }
   // An extra repo is cloned under its own id (`…/<repoId>/<name>`), or is the owner's clone; it has its own base branch.
   const extra = op.repo
-    ? (t.workspace.extraRepos.find((r) => op.repo?.split(/[\\/]/).includes(r.id)) ??
+    ? ((t.workspace.extraRepos ?? []).find((r) => op.repo?.split(/[\\/]/).includes(r.id)) ??
       t.localRepos.find(
         (r) => op.repo === r.path || op.repo?.startsWith(`${r.path}/`) || op.repo?.startsWith(`${r.path}\\`),
       ))
@@ -546,53 +553,90 @@ export const auditDetail = (op: GitOperation) => {
   }
 }
 
-export async function operationDtos(ctx: Ctx, rows: GitOperation[]): Promise<GitOperationDto[]> {
+export async function operationDtos(
+  ctx: Ctx,
+  rows: GitOperation[],
+  viewerUserId?: string,
+): Promise<GitOperationDto[]> {
   const ids = [
     ...new Set(rows.flatMap((r) => (r.decidedBy ? [r.requestedBy, r.decidedBy] : [r.requestedBy]))),
   ]
-  const names = new Map(
+  const botIds = [...new Set(rows.map((r) => r.botId))]
+  const [userRows, botRows] = await Promise.all([
     ids.length
-      ? (
-          await ctx.db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids))
-        ).map((u) => [u.id, u.name])
+      ? ctx.db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids))
       : [],
-  )
+    viewerUserId && botIds.length
+      ? ctx.db.select({ id: bots.id, ownerId: bots.ownerId }).from(bots).where(inArray(bots.id, botIds))
+      : [],
+  ])
+  const names = new Map(userRows.map((u) => [u.id, u.name]))
+  const owners = new Map(botRows.map((b) => [b.id, b.ownerId]))
   const who = (id: string) => ({ id, name: names.get(id) ?? '' })
-  return rows.map((r) => ({
-    id: r.id,
-    groupId: r.groupId,
-    botId: r.botId,
-    repo: r.repo,
-    action: r.action as GitOperationDto['action'],
-    branch: r.branch,
-    remote: r.remote,
-    message: r.message,
-    paths: r.paths,
-    // A resolution's merged text (up to 2 MiB) and a reverted hunk's patch stay server-side: every member gets this DTO
-    // with each update.
-    args: r.args && (({ content: _, patch: __, ...rest }) => rest)(r.args),
-    pushesBase: r.pushesBase,
-    status: r.status as GitOperationStatus,
-    requestedBy: who(r.requestedBy),
-    decidedBy: r.decidedBy ? who(r.decidedBy) : null,
-    output: r.output,
-    error: r.error,
-    detail: r.detail && { ...r.detail, commands: r.detail.commands ?? null },
-    createdAt: r.createdAt.toISOString(),
-    expiresAt: r.expiresAt.toISOString(),
-    finishedAt: r.finishedAt?.toISOString() ?? null,
-  }))
+  const sanitizeDetail = (detail: GitOperation['detail']) => {
+    if (!detail) return detail
+    const hideWorktreePaths = detail.code === 'branch_in_use_by_worktree'
+    return {
+      ...detail,
+      paths: hideWorktreePaths ? [] : detail.paths.map((p) => sanitizeWorkspaceText(p) ?? p),
+      commands: detail.commands ?? null,
+    }
+  }
+  return rows.map((r) => {
+    const isOwner = !viewerUserId || owners.get(r.botId) === viewerUserId
+    return {
+      id: r.id,
+      groupId: r.groupId,
+      botId: r.botId,
+      repo: r.repo,
+      action: r.action as GitOperationDto['action'],
+      branch: r.branch,
+      remote: r.remote,
+      message: r.message,
+      paths: r.paths,
+      // A resolution's merged text (up to 2 MiB) and a reverted hunk's patch stay server-side: every member gets this DTO
+      // with each update.
+      args: r.args && (({ content: _, patch: __, ...rest }) => rest)(r.args),
+      pushesBase: r.pushesBase,
+      status: r.status as GitOperationStatus,
+      requestedBy: who(r.requestedBy),
+      decidedBy: r.decidedBy ? who(r.decidedBy) : null,
+      output: isOwner ? r.output : sanitizeWorkspaceText(r.output),
+      error: isOwner ? r.error : sanitizeWorkspaceText(r.error),
+      detail: isOwner
+        ? r.detail && { ...r.detail, commands: r.detail.commands ?? null }
+        : sanitizeDetail(r.detail),
+      createdAt: r.createdAt.toISOString(),
+      expiresAt: r.expiresAt.toISOString(),
+      finishedAt: r.finishedAt?.toISOString() ?? null,
+    }
+  })
 }
 
 export async function publishOperation(ctx: Ctx, row: GitOperation) {
-  const [operation] = await operationDtos(ctx, [row])
-  if (operation)
-    ctx.bus.publish(await memberIds(ctx, row.groupId), {
+  const [[bot], ids] = await Promise.all([
+    ctx.db.select({ ownerId: bots.ownerId }).from(bots).where(eq(bots.id, row.botId)),
+    memberIds(ctx, row.groupId),
+  ])
+  const ownerId = bot?.ownerId
+  const [ownerOp] = await operationDtos(ctx, [row])
+  const [memberOp] = await operationDtos(ctx, [row], '__member__')
+  if (ownerId && ownerOp && ids.includes(ownerId)) {
+    ctx.bus.publish([ownerId], {
       t: 'group.gitOperation',
       groupId: row.groupId,
-      operation,
+      operation: ownerOp,
     })
-  return operation as GitOperationDto
+  }
+  const others = ownerId ? ids.filter((id) => id !== ownerId) : ids
+  if (others.length && memberOp) {
+    ctx.bus.publish(others, {
+      t: 'group.gitOperation',
+      groupId: row.groupId,
+      operation: memberOp,
+    })
+  }
+  return ownerOp as GitOperationDto
 }
 
 /**

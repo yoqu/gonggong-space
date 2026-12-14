@@ -13,13 +13,23 @@ const FIND_SKIP: [&str; 9] =
 /// Work trees under `root` whose origin is `want` (a normalized remote); hidden dirs (the id-layout clones under
 /// `~/.gonggong` among them), the managed workspaces' `skip` and other work trees are not descended into. Linked
 /// worktrees registered under a matching repo or bare cache are included even when stored in hidden folders.
+#[cfg(test)]
 pub(super) fn find_clones(root: &Path, want: &str, skip: &Path) -> Vec<PathBuf> {
+    find_clones_excluding(root, want, &[skip.to_path_buf()])
+}
+
+pub(super) fn find_clones_excluding(root: &Path, want: &str, skip_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut found = vec![];
     let mut found_real = HashSet::new();
-    let skip_real = skip.canonicalize().unwrap_or_else(|_| skip.to_path_buf());
+    let skip_reals: Vec<PathBuf> =
+        skip_roots.iter().map(|s| s.canonicalize().unwrap_or_else(|_| s.clone())).collect();
+    let is_skipped = |p: &Path| {
+        let real = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        skip_reals.iter().any(|s| real.starts_with(s)) || skip_roots.iter().any(|s| p.starts_with(s))
+    };
     let mut record = |path: PathBuf| {
         let real = path.canonicalize().unwrap_or_else(|_| path.clone());
-        if !real.starts_with(&skip_real) && found_real.insert(real) {
+        if !skip_reals.iter().any(|s| real.starts_with(s)) && found_real.insert(real) {
             found.push(path);
         }
     };
@@ -29,6 +39,9 @@ pub(super) fn find_clones(root: &Path, want: &str, skip: &Path) -> Vec<PathBuf> 
         seen += 1;
         if seen > FIND_MAX_DIRS {
             break;
+        }
+        if is_skipped(&dir) {
+            continue;
         }
         if git::is_repo(&dir) {
             if origin_of(&dir).is_some_and(|url| normalize_remote(&url) == want) {
@@ -57,7 +70,7 @@ pub(super) fn find_clones(root: &Path, want: &str, skip: &Path) -> Vec<PathBuf> 
             if name.starts_with('.') || FIND_SKIP.contains(&&*name) {
                 continue;
             }
-            if e.file_type().is_ok_and(|t| t.is_dir()) && e.path() != skip {
+            if e.file_type().is_ok_and(|t| t.is_dir()) && !is_skipped(&e.path()) {
                 queue.push_back((e.path(), depth + 1));
             }
         }

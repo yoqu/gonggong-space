@@ -106,6 +106,7 @@ import { userRoutes } from './modules/users/routes.js'
 import { webhookRoutes } from './modules/webhooks/routes.js'
 import { currentRepo, startWorkspaceEngine } from './modules/workspaces/provision.js'
 import { workspaceRoutes } from './modules/workspaces/routes.js'
+import { resolveWorkspaceBinding } from './modules/workspaces/state.js'
 import { webGateway } from './realtime/gateway.js'
 import type { TlsOptions } from './tls.js'
 
@@ -208,7 +209,11 @@ export async function buildApp(ctx: Ctx, opts: { https?: TlsOptions | null; logS
         const { groupId, botId } = target
         const [bot] = await ctx.db.select().from(bots).where(eq(bots.id, botId))
         if (!bot?.machineId) return false
-        const workspace = { repo: await currentRepo(ctx, groupId, botId), cdPath: target.cdPath ?? null }
+        const repo = await currentRepo(ctx, groupId, botId)
+        const binding = await resolveWorkspaceBinding(ctx.db, groupId, botId)
+        const workspace = binding
+          ? binding.workspaceSpec({ repo, extras: [] })
+          : { repo, cdPath: target.cdPath ?? null }
         const result = await ctx.hub.request(
           bot.machineId,
           {

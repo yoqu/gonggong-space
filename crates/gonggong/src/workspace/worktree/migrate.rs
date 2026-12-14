@@ -13,6 +13,8 @@ pub(super) async fn clone_with_reference(
     group_id: &str,
     bot_id: &str,
     repo: &RepoSpec,
+    target_branch: &str,
+    target_commit: &str,
     dir: &Path,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Provisioned, WorktreeError> {
@@ -47,10 +49,9 @@ pub(super) async fn clone_with_reference(
             &cache_str,
             "--dissociate",
             "-q",
+            "--no-checkout",
             "-c",
             "core.autocrlf=false",
-            "--branch",
-            &repo.branch,
             "--",
             &url,
             &partial_str,
@@ -81,6 +82,39 @@ pub(super) async fn clone_with_reference(
         return Err(WorktreeError::Access(first_err.expect("urls is never empty")));
     }
 
+    let checkout_res: Result<(), WorktreeError> = async {
+        git(&partial, &["checkout", "-q", "-B", target_branch, target_commit])
+            .await
+            .map_err(WorktreeError::Other)?;
+        let report = crate::workspace::submodule::checkout_submodules_strict(
+            &partial,
+            target_commit,
+            None,
+            true,
+            cancel,
+            &mut |_, _| {},
+        )
+        .await
+        .map_err(WorktreeError::Other)?;
+        if !report.is_ok() {
+            let first = report.failures.first().map(|f| format!("{}: {}", f.path, f.reason)).unwrap_or_default();
+            return Err(WorktreeError::Other(t!("子模块检出不完整（{n} 项失败）：{detail}", n = report.failures.len(), detail = first)));
+        }
+        let verify = crate::workspace::submodule::verify_tree_recursive(&partial, Some(target_branch), target_commit)
+            .await
+            .map_err(WorktreeError::Other)?;
+        if !verify.is_ok() {
+            let first = verify.failures.first().map(|f| format!("{}: {}", f.path, f.reason)).unwrap_or_default();
+            return Err(WorktreeError::Other(t!("子模块检出不完整（{n} 项失败）：{detail}", n = verify.failures.len(), detail = first)));
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(err) = checkout_res {
+        let _ = tokio::fs::remove_dir_all(&partial).await;
+        return Err(err);
+    }
+
     if tokio::fs::try_exists(dir).await.unwrap_or(false) {
         tokio::fs::remove_dir_all(dir).await.map_err(|e| WorktreeError::Other(e.to_string()))?;
     }
@@ -93,7 +127,7 @@ pub(super) async fn clone_with_reference(
         bot_id: bot_id.to_string(),
         repo_id: repo.id.clone(),
         cache_key: key.to_string(),
-        assigned_branch: repo.branch.clone(),
+        assigned_branch: target_branch.to_string(),
         backing: Backing::Clone.as_str().to_string(),
         configured_work_branch: normalized_work_branch(repo),
         last_fingerprint: None,
@@ -102,7 +136,7 @@ pub(super) async fn clone_with_reference(
 
     Ok(Provisioned {
         backing: Backing::Clone,
-        branch: repo.branch.clone(),
+        branch: target_branch.to_string(),
         wt_id: id.to_string(),
         cache_key: key.to_string(),
     })
@@ -137,8 +171,14 @@ pub async fn migrate_clone_to_worktree(
     if crate::workspace::is_clone_root(dir).await != Ok(true) {
         return Err(WorktreeError::Other(t!("当前目录不是独立的 Git 克隆，无法转为工作树").into()));
     }
-    if dir.join(".gitmodules").exists() {
-        return Err(WorktreeError::Other(t!("包含子模块的仓库保持独立克隆，暂不支持转为工作树").into()));
+    let local_head = crate::workspace::submodule::resolve_target_commit(dir, "HEAD")
+        .await
+        .map_err(WorktreeError::Other)?;
+    match crate::workspace::submodule::inspect_commit(dir, &local_head).await.map_err(WorktreeError::Other)? {
+        crate::workspace::submodule::TargetLayout::SingleRepo => {}
+        crate::workspace::submodule::TargetLayout::Submodules(_) => {
+            return Err(WorktreeError::Other(t!("包含子模块的仓库保持独立克隆，暂不支持转为工作树").into()));
+        }
     }
     let dirty = !git(dir, &["status", "--porcelain"]).await?.trim().is_empty();
     if dirty {
@@ -199,11 +239,17 @@ pub async fn migrate_clone_to_worktree(
             detail: t!("分支 {branch} 不存在", branch = repo.branch),
         }));
     }
-    let gitmodules = git(&cache, &["ls-tree", "--name-only", &format!("origin/{}", repo.branch), "--", ".gitmodules"])
+    let remote_head = crate::workspace::submodule::resolve_target_commit(&cache, &format!("origin/{}", repo.branch))
         .await
-        .unwrap_or_default();
-    if !gitmodules.trim().is_empty() {
-        return Err(WorktreeError::Other(t!("包含子模块的仓库保持独立克隆，暂不支持转为工作树").into()));
+        .map_err(WorktreeError::Other)?;
+    match crate::workspace::submodule::inspect_commit(&cache, &remote_head)
+        .await
+        .map_err(WorktreeError::Other)?
+    {
+        crate::workspace::submodule::TargetLayout::SingleRepo => {}
+        crate::workspace::submodule::TargetLayout::Submodules(_) => {
+            return Err(WorktreeError::Other(t!("包含子模块的仓库保持独立克隆，暂不支持转为工作树").into()));
+        }
     }
 
     let lock = store.repo_lock(&key);

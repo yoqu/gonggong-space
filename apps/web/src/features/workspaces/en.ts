@@ -71,4 +71,35 @@ export default {
   派生工作树并选择: 'Derive worktree & choose',
   从本机仓库派生工作树: 'Derive worktree from local repo',
   派生工作树: 'Derive worktree',
+  独立工作区: 'Isolated workspace',
+  '独立工作区 · 就绪': 'Isolated workspace · Ready',
+  新建独立工作区: 'New isolated workspace',
+  '新建独立工作区…': 'New isolated workspace…',
+  '客户端版本过旧，请升级后再创建独立工作区':
+    'Client outdated; upgrade before creating an isolated workspace',
+  '含 Git 子模块 · 将创建独立克隆并完整校验':
+    'Contains Git submodules · Will create an isolated clone and verify all of them',
+  含子模块仓库请使用独立工作区: 'Use an isolated workspace for repositories with submodules',
+  '创建独立开发环境，自动选择工作树或完整克隆':
+    'Create an isolated development environment using worktrees or full clones automatically',
+  工作区来源: 'Workspace source',
+  群绑定仓库: 'Group repository',
+  本机已有目录: 'Existing local folder',
+  基于分支或提交: 'Base branch or commit',
+  创建完成后自动切换: 'Switch automatically when ready',
+  允许子模块联网拉取: 'Allow network fetches for submodules',
+  个人附加目录已暂停: 'Personal extra directories paused',
+  切回托管工作区: 'Switch back to managed workspace',
+  切回原目录: 'Switch back to previous folder',
+  '校验中 {done}/{total}': 'Verifying {done}/{total}',
+  '需处理 · 已校验 {done}/{total}': 'Needs attention · Verified {done}/{total}',
+  '{n} 个子模块异常（详情仅 Bot 主人可见）':
+    '{n} submodule {n:issue|issues} (details visible to Bot owner only)',
+  '查看 {n} 个异常子模块': 'View {n} submodule {n:issue|issues}',
+  收起异常子模块: 'Hide submodule issues',
+  '从列表移除（保留磁盘文件）': 'Remove from list (keep disk files)',
+  切换到独立工作区: 'Switch to isolated workspace',
+  '切换到分支 {branch}（将重置会话，并保留群共享附加仓库映射）':
+    'Switch to branch {branch} (starts a new session and keeps group shared extra repo mappings)',
+  '确认切换#isolated': 'Confirm switch',
 } satisfies Record<string, string>

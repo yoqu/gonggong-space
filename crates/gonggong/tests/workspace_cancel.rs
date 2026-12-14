@@ -162,6 +162,7 @@ async fn cd_cancels_a_blocked_clone_and_ignores_its_late_result() {
             derive_worktree: false,
             worktree_branch: None,
             copy_env: false,
+            allow_worktree: None,
         }),
         &out,
     );

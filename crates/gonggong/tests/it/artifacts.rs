@@ -438,6 +438,7 @@ fn run_start(run_id: &str, cwd: &Path, text: &str, artifacts: Vec<DaemonArtifact
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: None,
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,

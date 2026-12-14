@@ -389,3 +389,109 @@ button.dirpick__item:active {
     flex: none;
   }
 }
+
+/* Isolated workspaces: creation form and per-bot instance list */
+.iso-ws {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin-top: var(--space-12);
+}
+.iso-ws__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+.iso-ws__title {
+  font-size: var(--text-subheadline-size);
+  font-weight: 600;
+  color: var(--label);
+}
+.iso-ws__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: var(--radius-menu);
+  background: var(--group-bg);
+}
+.iso-ws__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-8) var(--space-12);
+}
+.iso-ws__item + .iso-ws__item {
+  border-top: 1px solid var(--separator);
+}
+.iso-ws__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.iso-ws__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.iso-ws__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+.iso-ws__branch {
+  font-family: var(--font-mono);
+  font-size: var(--text-subheadline-size);
+  font-weight: 500;
+}
+.iso-ws__sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  font-size: var(--text-footnote-size);
+  color: var(--label-secondary);
+}
+.iso-ws__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+.iso-ws__failures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-6) var(--space-8);
+  list-style: none;
+  border-radius: var(--radius-control);
+  background: var(--fill-quaternary);
+  font-size: var(--text-footnote-size);
+}
+.iso-ws__failure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  color: var(--tint-orange-text);
+}
+.iso-ws__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+.iso-ws__path-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-8);
+}
+.iso-ws__path-row > .ui-field {
+  flex: 1;
+  min-width: 0;
+}

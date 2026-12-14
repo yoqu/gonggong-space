@@ -1,0 +1,23 @@
+{
+  "t": "workspace.instance.create",
+  "requestId": "q-inst-create-1",
+  "workspaceId": "ws-1",
+  "groupId": "g1",
+  "botId": "b1",
+  "sourceKind": "group_repo",
+  "repo": {
+    "id": "r_pay",
+    "url": "git@git.corp:pay/pay-server.git",
+    "branch": "main",
+    "protocol": "auto"
+  },
+  "localPath": null,
+  "baseRef": "main",
+  "branch": "feat/task-b",
+  "newBranch": true,
+  "allowWorktree": false,
+  "allowNetwork": true,
+  "force": false,
+  "attempt": 1,
+  "names": { "group": "支付服务重构", "bot": "小王的 Claude" }
+}

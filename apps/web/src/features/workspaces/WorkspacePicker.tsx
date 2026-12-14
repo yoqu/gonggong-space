@@ -11,9 +11,10 @@ import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { toastError } from '../../lib/errors'
-import { AlertDialog, Checkbox, Icon, Input, Switch } from '../../ui'
+import { AlertDialog, Checkbox, Icon, Input, Presence, Switch } from '../../ui'
 import { repoPath } from '../repos/RepoPicker'
 import { type AllowedManagedDir, DirPicker, isManagedRoot, samePath } from './DirPicker'
+import { NewIsolatedWorkspaceDialog } from './NewIsolatedWorkspaceDialog'
 
 /** Directories on the caller's machines already holding the group repo, offered before a fresh clone. */
 function useLocalPaths(group: GroupDto) {
@@ -83,10 +84,17 @@ export function WorkspacePicker({
 }) {
   const bots = useWorkspace((s) => s.bots)
   const states = useWorkspace((s) => s.botStates[group.id])
-  const canDerive = useWorkspace(
+  const hasLocalWorktree = useWorkspace(
     (s) => s.machines.find((m) => m.id === bot.machineId)?.features.includes('localWorktree') ?? false,
   )
+  const hasSubmoduleGuard = useWorkspace(
+    (s) =>
+      s.machines.find((m) => m.id === bot.machineId)?.features.includes('worktreeSubmoduleGuard') ?? false,
+  )
   const found = useCandidates(group, bot.id)
+  const hasSubmodules = found?.hasSubmodules === true
+  const canDerive = !hasSubmodules && hasLocalWorktree && hasSubmoduleGuard
+  const [creatingIsolated, setCreatingIsolated] = useState(false)
   const remembered = useLocalPaths(group)
     .filter((p) => p.machineId === bot.machineId)
     .map((p) => p.path)
@@ -291,6 +299,29 @@ export function WorkspacePicker({
                 </span>
               </button>
             )}
+            {group.mode === 'partition' ? (
+              <button
+                type="button"
+                className="dirpick__choice"
+                disabled={busy}
+                onClick={() => setCreatingIsolated(true)}
+              >
+                <Icon name="git-branch" size={16} className="dirpick__choice-icon" />
+                <span className="dirpick__choice-text">
+                  <span className="dirpick__choice-title">
+                    {t('新建独立工作区…')}
+                    {hasSubmodules ? (
+                      <span className="dirpick__badge dirpick__badge--blue">{t('推荐')}</span>
+                    ) : null}
+                  </span>
+                  <span className="dirpick__choice-desc">
+                    {hasSubmodules
+                      ? t('含子模块仓库请使用独立工作区')
+                      : t('创建独立开发环境，自动选择工作树或完整克隆')}
+                  </span>
+                </span>
+              </button>
+            ) : null}
             {canDerive ? (
               <div className="dirpick__derive" data-open={deriveWorktree || undefined}>
                 <div className="dirpick__derive-head">
@@ -353,6 +384,20 @@ export function WorkspacePicker({
           ]}
         />
       ) : null}
+      <Presence>
+        {creatingIsolated ? (
+          <NewIsolatedWorkspaceDialog
+            group={group}
+            bot={bot}
+            hasSubmodules={hasSubmodules}
+            onCreated={() => {
+              onDone?.()
+              onClose()
+            }}
+            onClose={() => setCreatingIsolated(false)}
+          />
+        ) : null}
+      </Presence>
     </>
   )
 }

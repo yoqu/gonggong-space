@@ -397,6 +397,7 @@ export function groupRoutes(ctx: Ctx) {
               and(
                 eq(groupBots.groupId, group.id),
                 eq(groupBots.workspaceKind, 'managed'),
+                isNull(groupBots.activeWorkspaceId),
                 isNull(groupBots.removedAt),
                 eq(groupBots.guest, false),
                 isNull(bots.deletedAt),

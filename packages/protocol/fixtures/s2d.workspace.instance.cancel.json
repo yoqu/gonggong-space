@@ -1,0 +1,7 @@
+{
+  "t": "workspace.instance.cancel",
+  "requestId": "q-inst-cancel-1",
+  "workspaceId": "ws-1",
+  "groupId": "g1",
+  "botId": "b1"
+}

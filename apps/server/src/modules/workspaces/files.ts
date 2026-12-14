@@ -23,7 +23,8 @@ import { fail, HttpError } from '../../lib/errors.js'
 import { idParam } from '../../lib/ids.js'
 import { requireUser } from '../auth/session.js'
 import { activeBots, requireMember } from '../groups/service.js'
-import { currentRepo, onlineMachine } from './provision.js'
+import { currentRepo, extraRepos, onlineMachine } from './provision.js'
+import { resolveWorkspaceBinding } from './state.js'
 
 type Answer = Extract<
   DaemonToServer,
@@ -66,19 +67,31 @@ export function workspaceFileRoutes(ctx: Ctx) {
       const botId = idParam(req.params.botId, 'Bot 不存在')
       const bot = (await activeBots(ctx, group.id)).find((b) => b.id === botId)
       if (!bot) return fail('not_found', '该 Bot 不在群内')
-      const [gb] = await ctx.db
-        .select({ cdPath: groupBots.cdPath, state: groupBots.workspaceState })
-        .from(groupBots)
-        .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
-      if (gb?.state === 'unbound' || gb?.state === 'confirm')
+      const binding = await resolveWorkspaceBinding(ctx.db, group.id, bot.id)
+      if (!binding) return fail('not_found', '该 Bot 不在群内')
+      if (
+        binding.mode !== 'isolated' &&
+        (binding.gb.workspaceState === 'unbound' || binding.gb.workspaceState === 'confirm')
+      )
         return fail('conflict', '{bot} 尚未设置工作区', { bot: bot.name })
-      return { me, groupId: group.id, bot, cdPath: gb?.cdPath ?? null }
+      if (binding.mode === 'isolated' && !binding.ready) return fail('conflict', '当前独立工作区未就绪')
+      return { me, groupId: group.id, bot, binding }
     }
 
     /** The member-visible bot and its workspace. */
     async function target(req: Req) {
       const base = await memberBot(req)
-      const workspace = { repo: await currentRepo(ctx, base.groupId), cdPath: base.cdPath }
+      const repo = await currentRepo(ctx, base.groupId, base.bot.id)
+      const extras = await extraRepos(ctx, base.groupId, repo?.protocol)
+      if (base.binding.mode === 'isolated') {
+        const machineId = onlineMachine(ctx, base.bot.machineId)
+        if (machineId && !ctx.hub.features(machineId).includes('isolatedWorkspace')) {
+          return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用独立工作区', {
+            bot: base.bot.name,
+          })
+        }
+      }
+      const workspace = base.binding.workspaceSpec({ repo, extras })
       return { me: base.me, groupId: base.groupId, bot: base.bot, workspace }
     }
 

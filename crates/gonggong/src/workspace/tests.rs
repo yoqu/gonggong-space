@@ -101,6 +101,7 @@ async fn report_git_keeps_last_status_on_timeout_but_clears_for_non_git_dir() {
         extra_repos: vec![],
         protect_base: false,
         allow_worktree: None,
+        ..Default::default()
     };
     let (out, mut rx) = Outbox::channel();
     let reads = GitReads::new(1, std::time::Duration::from_secs(5));
@@ -119,6 +120,7 @@ async fn report_git_keeps_last_status_on_timeout_but_clears_for_non_git_dir() {
         extra_repos: vec![],
         protect_base: false,
         allow_worktree: None,
+        ..Default::default()
     };
     let (out, mut rx) = Outbox::channel();
     let zero_timeout = GitReads::new(1, std::time::Duration::from_nanos(0));

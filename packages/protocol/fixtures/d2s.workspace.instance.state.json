@@ -1,0 +1,34 @@
+{
+  "t": "workspace.instance.state",
+  "requestId": "q-inst-create-1",
+  "instance": {
+    "workspaceId": "ws-1",
+    "groupId": "g1",
+    "botId": "b1",
+    "repoKey": "git.corp/pay/pay-server",
+    "sourceKind": "group_repo",
+    "sourcePath": null,
+    "path": "/Users/w/.gonggong/isolated/ws-1/pay-server",
+    "branch": "feat/task-b",
+    "baseRef": "main",
+    "targetCommit": "0123456789abcdef0123456789abcdef01234567",
+    "backing": "clone",
+    "state": "attention",
+    "attempt": 1,
+    "revision": 12,
+    "verifiedTop": 10,
+    "totalTop": 11,
+    "failures": [
+      {
+        "path": "libs/billing",
+        "expectedOid": "fedcba9876543210fedcba9876543210fedcba98",
+        "actualOid": null,
+        "reason": "permission denied"
+      }
+    ],
+    "git": null,
+    "error": "10/11 已校验 · 待处理",
+    "errorCode": "submodule_incomplete",
+    "allowNetwork": true
+  }
+}

@@ -172,6 +172,7 @@ export function resetStores() {
     groups: [group()],
     botStates: {},
     gitOps: {},
+    workspaceInstances: {},
   })
   useWorkbench.setState({ groupId: 'g1', benches: {} })
   useToasts.setState({ items: [] })

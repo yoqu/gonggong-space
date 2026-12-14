@@ -42,6 +42,8 @@ export function WorktreeList({
   error,
   loading,
   selectedId,
+  submoduleBlocked = false,
+  onNewIsolated,
   onSelect,
   onReload,
 }: {
@@ -50,6 +52,8 @@ export function WorktreeList({
   error: string | null
   loading: boolean
   selectedId: string | null
+  submoduleBlocked?: boolean
+  onNewIsolated?: () => void
   onSelect: (wt: GitWorktreeDto) => void
   onReload: () => void
 }) {
@@ -109,9 +113,20 @@ export function WorktreeList({
   return (
     <div className="wt-pane">
       <div className="gc-bar">
-        <Button size="small" variant="plain" icon="git-fork" onClick={() => cmd.newWorktree()}>
+        <Button
+          size="small"
+          variant="plain"
+          icon="git-fork"
+          disabled={submoduleBlocked}
+          onClick={() => cmd.newWorktree()}
+        >
           {t('新建工作树…')}
         </Button>
+        {submoduleBlocked && onNewIsolated ? (
+          <Button size="small" variant="primary" icon="git-branch" onClick={onNewIsolated}>
+            {t('新建独立工作区…')}
+          </Button>
+        ) : null}
         <span className="spacer" />
         {hasPrunable ? (
           <Button size="small" variant="plain" onClick={() => cmd.pruneWorktrees()}>
@@ -149,9 +164,21 @@ export function WorktreeList({
           icon="git-fork"
           title={t('暂无工作树')}
           action={
-            <Button variant="primary" icon="git-fork" onClick={() => cmd.newWorktree()}>
-              {t('新建工作树…')}
-            </Button>
+            <div className="wt-empty-actions">
+              <Button
+                variant="primary"
+                icon="git-fork"
+                disabled={submoduleBlocked}
+                onClick={() => cmd.newWorktree()}
+              >
+                {t('新建工作树…')}
+              </Button>
+              {submoduleBlocked && onNewIsolated ? (
+                <Button variant="primary" icon="git-branch" onClick={onNewIsolated}>
+                  {t('新建独立工作区…')}
+                </Button>
+              ) : null}
+            </div>
           }
         />
       )}

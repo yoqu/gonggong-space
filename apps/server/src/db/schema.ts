@@ -28,6 +28,7 @@ import {
   type RunSyncDone,
   type UiPrefs,
   type WorkDocRole,
+  type WorkspaceSubmoduleFailure,
   type WorkType,
 } from '@gonggong/protocol'
 import { type AnyColumn, sql } from 'drizzle-orm'
@@ -624,6 +625,54 @@ export const groupMembers = pgTable(
   (t) => [primaryKey({ columns: [t.groupId, t.userId] }), index('group_members_user').on(t.userId)],
 )
 
+/** Isolated workspace instances (worktree or standalone clone + recursive submodules) per machine/group/bot. */
+export const workspaceInstances = pgTable(
+  'workspace_instances',
+  {
+    id: id(),
+    machineId: uuid('machine_id')
+      .notNull()
+      .references(() => machines.id),
+    groupId: uuid('group_id')
+      .notNull()
+      .references(() => groups.id),
+    botId: uuid('bot_id')
+      .notNull()
+      .references(() => bots.id),
+    repoKey: text('repo_key'),
+    /** 'group_repo' | 'local_path' */
+    sourceKind: text('source_kind').notNull(),
+    sourcePath: text('source_path'),
+    path: text('path'),
+    baseRef: text('base_ref').notNull(),
+    targetCommit: text('target_commit'),
+    branch: text('branch').notNull(),
+    newBranch: boolean('new_branch').notNull().default(true),
+    /** 'clone' | 'worktree' | null */
+    backing: text('backing'),
+    /** 'preparing' | 'verifying' | 'ready' | 'attention' | 'removed' */
+    state: text('state').notNull().default('preparing'),
+    requestId: text('request_id').notNull(),
+    attempt: integer('attempt').notNull().default(1),
+    revision: integer('revision').notNull().default(0),
+    allowNetwork: boolean('allow_network').notNull().default(true),
+    autoSwitch: boolean('auto_switch').notNull().default(false),
+    autoSwitchBindingVersion: integer('auto_switch_binding_version'),
+    verifiedTop: integer('verified_top').notNull().default(0),
+    totalTop: integer('total_top').notNull().default(0),
+    failures: jsonb('failures').$type<WorkspaceSubmoduleFailure[]>().notNull().default([]),
+    gitStatus: jsonb('git_status'),
+    error: text('error'),
+    errorCode: text('error_code'),
+    createdAt: createdAt(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('workspace_instances_req').on(t.machineId, t.groupId, t.botId, t.requestId),
+    index('workspace_instances_group_bot').on(t.groupId, t.botId),
+  ],
+)
+
 export const groupBots = pgTable(
   'group_bots',
   {
@@ -666,6 +715,10 @@ export const groupBots = pgTable(
     extraDirs: jsonb('extra_dirs').$type<string[]>().notNull().default([]),
     /** Extra repo id → the owner's local clone of it, used instead of a managed clone (set by the owner). */
     repoPaths: jsonb('repo_paths').$type<Record<string, string>>().notNull().default({}),
+    /** Bound isolated workspace instance id when active; null falls back to workspaceKind/cdPath. */
+    activeWorkspaceId: uuid('active_workspace_id').references(() => workspaceInstances.id),
+    /** Monotonically incremented on every workspace binding switch. */
+    bindingVersion: integer('binding_version').notNull().default(1),
     /** When this bot last got the group knowledge base in a run.start; later changes go to its resumed session. */
     knowledgeAt: ts('knowledge_at'),
     /** When this bot last got its bot-level memories in a run.start; later changes go to its resumed session. */
@@ -943,6 +996,10 @@ export const runs = pgTable(
     artifacts: jsonb('artifacts').$type<string[]>().notNull().default([]),
     /** Skills from the origin user's personal layer in its run.start (Skill 市场 M3); only the count is shown. */
     personalSkills: integer('personal_skills').notNull().default(0),
+    /** Snapshot of group_bots.active_workspace_id when dispatched; null for managed/cd runs. */
+    workspaceInstanceId: uuid('workspace_instance_id').references(() => workspaceInstances.id),
+    /** Snapshot of group_bots.binding_version when dispatched; stale completions never overwrite newer bindings. */
+    bindingVersion: integer('binding_version'),
   },
   (t) => [
     index('runs_bot_status').on(t.botId, t.status),

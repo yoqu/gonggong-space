@@ -13,7 +13,7 @@ import { activeBots, requireMember } from '../groups/service.js'
 import { LIVE } from '../runs/dto.js'
 import { groupRedactor, runRedactors } from '../secrets/resolve.js'
 import { currentRepo, extraRepos, onlineMachine } from './provision.js'
-import { botDirs, splitExtras } from './state.js'
+import { resolveWorkspaceBinding } from './state.js'
 
 /** Large repos take a while to write a tree and diff it. */
 const DIFF_TIMEOUT_MS = 10_000
@@ -58,18 +58,28 @@ export function workspaceDiffRoutes(ctx: Ctx) {
         }
         const machineId = onlineMachine(ctx, bot.machineId)
         if (!machineId) return fail('conflict', OFFLINE)
-        const gb = await botDirs(ctx, group.id, bot.id)
-        const repo = await currentRepo(ctx, group.id)
+        const binding = await resolveWorkspaceBinding(ctx.db, group.id, bot.id)
+        if (!binding) return fail('not_found', '该 Bot 不在群内')
+        if (binding.mode === 'isolated') {
+          if (!ctx.hub.features(machineId).includes('isolatedWorkspace')) {
+            return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用独立工作区', {
+              bot: bot.name,
+            })
+          }
+          if (!binding.ready) return fail('conflict', '当前独立工作区未就绪')
+        }
+        const repo = await currentRepo(ctx, group.id, bot.id)
         const ask = {
           t: 'workspace.diff',
           requestId: randomUUID(),
           groupId: group.id,
           botId: bot.id,
-          workspace: {
+          workspace: binding.workspaceSpec({
             repo,
-            cdPath: gb.cdPath,
-            ...splitExtras(await extraRepos(ctx, group.id), gb),
-          },
+            extras: await extraRepos(ctx, group.id, repo?.protocol),
+            extraReposField: true,
+            extraDirsField: true,
+          }),
           scope,
           runId: runId ?? null,
         } as const

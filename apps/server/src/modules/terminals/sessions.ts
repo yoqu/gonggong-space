@@ -14,7 +14,7 @@ import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Ctx } from '../../context.js'
 import type { Db } from '../../db/client.js'
-import { bots, groupBots, machines, terminalSpaces, users } from '../../db/schema.js'
+import { bots, groupBots, machines, terminalSpaces, users, workspaceInstances } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { canUseWorktree, currentRepo } from '../workspaces/provision.js'
@@ -130,7 +130,32 @@ export class TerminalService {
     const target = await this.target(userId, session.groupId, session.botId)
     this.expire(session, target)
     this.requireUsable(target)
-    return { session, target, cdPath: target.groupBot.cdPath }
+    const activeWs = target.groupBot.activeWorkspaceId
+    if (activeWs) await this.requireIsolatedReady(target.machine, target.bot.name, activeWs)
+    return {
+      session,
+      target,
+      cdPath: activeWs ? null : target.groupBot.cdPath,
+      workspaceId: activeWs,
+      bindingVersion: target.groupBot.bindingVersion,
+    }
+  }
+
+  private async requireIsolatedReady(
+    machine: typeof machines.$inferSelect,
+    botName: string,
+    workspaceId: string,
+  ) {
+    if (!this.ctx.hub.features(machine.id).includes('isolatedWorkspace')) {
+      return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用独立工作区', {
+        bot: botName,
+      })
+    }
+    const [inst] = await this.ctx.db
+      .select({ state: workspaceInstances.state })
+      .from(workspaceInstances)
+      .where(eq(workspaceInstances.id, workspaceId))
+    if (inst?.state !== 'ready') return fail('conflict', '当前独立工作区未就绪，无法打开终端')
   }
 
   /** A new session counted against the user's limit; its shell starts on the first attach. */
@@ -203,6 +228,9 @@ export class TerminalService {
       const target = await this.target(userId, groupId, botId)
       this.requireUsable(target)
       this.requireCapability(target.machine)
+      if (target.groupBot.activeWorkspaceId) {
+        await this.requireIsolatedReady(target.machine, target.bot.name, target.groupBot.activeWorkspaceId)
+      }
       const session = this.start(
         userId,
         target.machine.id,
@@ -218,7 +246,7 @@ export class TerminalService {
         action: 'create',
         workspace: {
           repo: (await currentRepo(this.ctx as Ctx, groupId, botId))?.id ?? null,
-          cdPath: target.groupBot.cdPath,
+          cdPath: target.groupBot.activeWorkspaceId ? null : target.groupBot.cdPath,
         },
         status: session.status,
         reason: session.reason,
@@ -271,7 +299,7 @@ export class TerminalService {
       groupId,
       botId,
       machineId: target.machine.id,
-      cdPath: target.groupBot.cdPath,
+      cdPath: target.groupBot.activeWorkspaceId ? null : target.groupBot.cdPath,
     }
   }
 
@@ -326,7 +354,10 @@ export class TerminalService {
 
   /** An ended session comes back without an attachment, so the socket can report how it ended. */
   async attach(userId: string, sessionId: string, after = 0) {
-    const { session, target, cdPath } = await this.owned(userId, sessionId)
+    const owned = await this.owned(userId, sessionId)
+    const { session, target, cdPath } = owned
+    const workspaceId = 'workspaceId' in owned ? owned.workspaceId : null
+    const bindingVersion = 'bindingVersion' in owned ? owned.bindingVersion : undefined
     if (session.status !== 'running') return { terminal: dto(session) }
     this.requireCapability(target.machine, session.spaceId ? TERMINAL_DIR_FEATURE : TERMINAL_FEATURE)
     const repo = session.spaceId ? null : await currentRepo(this.ctx as Ctx, session.groupId, session.botId)
@@ -342,7 +373,8 @@ export class TerminalService {
       botId: session.botId,
       workspace: {
         repo,
-        cdPath,
+        cdPath: workspaceId ? null : cdPath,
+        ...(workspaceId && { workspaceId, bindingVersion }),
         ...(allowWorktree !== undefined && { allowWorktree }),
       },
       cols: session.cols,

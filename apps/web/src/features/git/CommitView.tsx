@@ -51,6 +51,7 @@ export function CommitView({
   data,
   error,
   selected,
+  hasSubRepos,
   onSelect,
   onReload,
 }: {
@@ -58,6 +59,7 @@ export function CommitView({
   data: GitChangesDto | null
   error: string | null
   selected: string | null
+  hasSubRepos?: boolean
   onSelect: (c: TreeChange) => void
   onReload: () => void
 }) {
@@ -257,6 +259,7 @@ export function CommitView({
         total={all.length}
         ongoing={ongoing}
         conflicts={data?.conflicts.length ?? 0}
+        hasSubRepos={hasSubRepos}
       />
     </div>
   )

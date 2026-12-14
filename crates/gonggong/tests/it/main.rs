@@ -22,6 +22,7 @@ mod git_ops4_r4;
 mod git_ops5;
 mod github_update;
 mod hosted;
+mod isolated_workspace;
 mod link;
 mod native_agents;
 mod net;

@@ -207,6 +207,7 @@ fn run_start(run_id: &str, cwd: PathBuf) -> RunStart {
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: None,
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: Some("first".into()),

@@ -166,6 +166,7 @@ async function applyWorkBranch(ctx: Ctx, groupId: string, req: Req) {
       and(
         eq(groupBots.groupId, groupId),
         eq(groupBots.workspaceKind, 'managed'),
+        isNull(groupBots.activeWorkspaceId),
         isNull(groupBots.removedAt),
         eq(groupBots.guest, false),
         isNull(bots.deletedAt),

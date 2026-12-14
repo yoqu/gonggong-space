@@ -1,0 +1,9 @@
+{
+  "t": "workspace.instance.bindCheck",
+  "requestId": "q-inst-check-1",
+  "workspaceId": "ws-1",
+  "groupId": "g1",
+  "botId": "b1",
+  "leaseId": "lease-1",
+  "ttlMs": 10000
+}

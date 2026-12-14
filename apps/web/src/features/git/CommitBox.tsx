@@ -50,6 +50,7 @@ export function CommitBox({
   total,
   ongoing,
   conflicts,
+  hasSubRepos = false,
 }: {
   target: GitTarget
   paths: string[]
@@ -61,6 +62,8 @@ export function CommitBox({
   ongoing: GitOngoing | null
   /** Conflicts left: git commits nothing in progress until they are resolved. */
   conflicts: number
+  /** Show explicit repo scope badge when workspace contains sub-repos or a sub-repo is targeted. */
+  hasSubRepos?: boolean
 }) {
   const { owner } = useOwner(target.botId)
   const { draft, update, clear } = useCommitDraft(target)
@@ -135,6 +138,9 @@ export function CommitBox({
               <Icon name="warning" size={12} />
             </span>
           </Tooltip>
+        ) : null}
+        {hasSubRepos || target.repo ? (
+          <span className="gc-box__scope">{t('提交范围：{repo}', { repo: target.repo ?? t('主仓库') })}</span>
         ) : null}
         <span className="spacer" />
         <Popover

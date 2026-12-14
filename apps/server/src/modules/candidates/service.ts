@@ -17,6 +17,7 @@ import { activeBots } from '../groups/service.js'
 import { chatCommands, groupPluginList, pluginsOn } from '../plugins/service.js'
 import { enabledSkills } from '../skills/service.js'
 import { currentRepo, onlineMachine } from '../workspaces/provision.js'
+import { resolveWorkspaceBinding } from '../workspaces/state.js'
 import { pick } from './match.js'
 import type { Mirrors } from './mirror.js'
 
@@ -62,32 +63,36 @@ export async function fileCandidates(
   const mirror = repo ? mirrors.get(repo) : null
   const machineId = bot && onlineMachine(ctx, bot.machineId)
   if (bot && machineId) {
-    const [gb] = await ctx.db
-      .select({ cdPath: groupBots.cdPath })
-      .from(groupBots)
-      .where(and(eq(groupBots.groupId, groupId), eq(groupBots.botId, bot.id)))
-    const workspace = { repo, cdPath: gb?.cdPath ?? null }
-    const entries = await askDaemon(ctx, machineId, {
-      groupId,
-      botId: bot.id,
-      workspace,
-      query,
-      limit: LIMIT,
-    })
-    if (entries) {
-      const have = new Set(entries.map((e) => e.path))
-      const missing = (mirror ? (await mirror).entries : []).filter((e) => !have.has(e.path))
-      return {
-        source: 'workspace',
-        label: t('{bot} 工作区 · 含未提交', { bot: bot.name }),
-        entries: pick(
-          [
-            ...entries.map((e) => ({ ...e, notInWorkspace: false })),
-            ...missing.map((e) => ({ ...e, uncommitted: false, notInWorkspace: true })),
-          ],
-          query,
-          LIMIT,
-        ),
+    const binding = await resolveWorkspaceBinding(ctx.db, groupId, bot.id)
+    if (
+      binding?.mode === 'isolated' &&
+      (!binding.ready || !ctx.hub.features(machineId).includes('isolatedWorkspace'))
+    ) {
+      // Fall back to mirror below when daemon or isolated workspace isn't ready for files.list.
+    } else {
+      const workspace = binding ? binding.workspaceSpec({ repo, extras: [] }) : { repo, cdPath: null }
+      const entries = await askDaemon(ctx, machineId, {
+        groupId,
+        botId: bot.id,
+        workspace,
+        query,
+        limit: LIMIT,
+      })
+      if (entries) {
+        const have = new Set(entries.map((e) => e.path))
+        const missing = (mirror ? (await mirror).entries : []).filter((e) => !have.has(e.path))
+        return {
+          source: 'workspace',
+          label: t('{bot} 工作区 · 含未提交', { bot: bot.name }),
+          entries: pick(
+            [
+              ...entries.map((e) => ({ ...e, notInWorkspace: false })),
+              ...missing.map((e) => ({ ...e, uncommitted: false, notInWorkspace: true })),
+            ],
+            query,
+            LIMIT,
+          ),
+        }
       }
     }
   }

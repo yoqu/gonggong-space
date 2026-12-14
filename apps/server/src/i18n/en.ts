@@ -1265,4 +1265,45 @@ export const en = {
   '从回收站恢复作品「{title}」': 'Restored work "{title}" from recycle bin',
   '彻底删除作品「{title}」': 'Permanently deleted work "{title}"',
   '将作品「{title}」的所有权移交给 {name}': 'Transferred ownership of work "{title}" to {name}',
+  '当前独立工作区未就绪，请先处理或切换其他工作区':
+    'Current isolated workspace is not ready; resolve it or switch to another workspace first',
+  当前独立工作区未就绪: 'Current isolated workspace is not ready',
+  '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用独立工作区':
+    "{bot}'s computer is running an outdated Gonggong client; upgrade it to use isolated workspaces",
+  '{bot} 离线，无法操作独立工作区': '{bot} is offline and isolated workspaces cannot be changed',
+  不能从共工托管工作区或隔离工作区目录再派生独立工作区:
+    'Cannot create an isolated workspace from a Gonggong managed or isolated directory',
+  所选本机目录与群内附加仓库本地路径存在重叠:
+    'Selected local directory overlaps with a shared extra repository path in this group',
+  '当前已有独立工作区正在准备中，请等待完成或先取消':
+    'An isolated workspace is already being prepared; wait for it to finish or cancel it first',
+  '已存在同分支的独立工作区，请更换分支或选择强制重建':
+    'An isolated workspace for this branch already exists; pick another branch or force rebuild',
+  创建独立工作区记录失败: 'Failed to create isolated workspace record',
+  独立工作区不存在: 'Isolated workspace not found',
+  仅需处理状态的独立工作区支持重试: 'Only isolated workspaces needing attention can be retried',
+  当前已有独立工作区正在准备中: 'Another isolated workspace is already being prepared',
+  '工作区状态已变化，请重试': 'Workspace state changed; try again',
+  '当前工作区未在准备中，无法取消': 'Workspace is not being prepared and cannot be cancelled',
+  '{bot} 离线，无法切换工作区': '{bot} is offline and workspaces cannot be switched',
+  '工作区绑定已发生变化，请刷新后再试': 'Workspace binding changed; refresh and try again',
+  '{bot} 当前有正在执行或收尾的任务，完成后再切换工作区':
+    '{bot} has an active or finalizing run; wait for it to finish before switching workspaces',
+  '缺少目标工作区 ID': 'Target workspace ID is required',
+  仅已就绪且完成子模块校验的工作区可切换: 'Only ready and verified workspaces can be switched to',
+  '共享附加仓库本地路径与目标独立工作区冲突，请先调整后再切换':
+    'Shared extra repository local path conflicts with the target isolated workspace; adjust it first',
+  '当前群包含共享附加仓库，请确认后继续切换到独立工作区':
+    'Confirm continuing with shared extra repositories before switching to an isolated workspace',
+  '{bot} 未响应工作区切换校验，请稍后重试':
+    '{bot} did not respond to workspace switch verification; try again later',
+  不能将共工托管目录或独立工作区目录绑定为本机工作区:
+    'Cannot bind a Gonggong managed or isolated directory as a local workspace',
+  所选本机目录与群内附加仓库本地路径重叠:
+    'Selected local directory overlaps with a shared extra repository path',
+  '工作区状态已变更，无法切换': 'Workspace state changed and cannot be switched',
+  '{bot} 已切换到独立工作区（分支 {branch}）': '{bot} switched to isolated workspace ({branch})',
+  当前正在使用的独立工作区不能从列表移除: 'Cannot remove the active isolated workspace from the list',
+  '正在准备中的工作区不能移除，请先取消': 'Cannot remove a workspace while it is preparing; cancel it first',
+  '当前独立工作区未就绪，无法打开终端': 'Current isolated workspace is not ready to open a terminal',
 } satisfies Record<string, string>

@@ -189,6 +189,10 @@ impl Engine {
         self.0.workspaces.store().clone()
     }
 
+    pub fn workspaces(&self) -> &Workspaces {
+        &self.0.workspaces
+    }
+
     /// True once a server that serves previews welcomed this daemon.
     pub fn tunnel_offered(&self) -> tokio::sync::watch::Receiver<bool> {
         self.0.tunnel.subscribe()
@@ -293,6 +297,15 @@ impl Handler for Engine {
             ServerToDaemon::WorkspaceCd(req) => {
                 let (inner, out) = (self.0.clone(), out.clone());
                 tokio::spawn(async move { inner.workspaces.cd(req, &out).await });
+            }
+            msg @ (ServerToDaemon::WorkspaceInstanceCreate(_)
+            | ServerToDaemon::WorkspaceInstanceRetry(_)
+            | ServerToDaemon::WorkspaceInstanceCancel(_)
+            | ServerToDaemon::WorkspaceInstanceList(_)
+            | ServerToDaemon::WorkspaceInstanceBindCheck(_)
+            | ServerToDaemon::WorkspaceInstanceBindRelease { .. }
+            | ServerToDaemon::WorkspaceInstanceRemove(_)) => {
+                let _ = instance_rpc::handle(&self.0, msg, out);
             }
             ServerToDaemon::RunDiscard { run_id } => {
                 let sessions: Vec<_> = self.0.actors.lock().unwrap().values().map(|a| a.shared.clone()).collect();
@@ -817,6 +830,8 @@ impl Handler for Engine {
             features.push(crate::protocol::FEATURE_GIT_WORKTREES.into());
             features.push(crate::protocol::FEATURE_LOCAL_WORKTREE.into());
         }
+        features.push(crate::protocol::FEATURE_WORKTREE_SUBMODULE_GUARD.into());
+        features.push(crate::protocol::FEATURE_ISOLATED_WORKSPACE.into());
         features
     }
 
@@ -1214,6 +1229,8 @@ mod chdir;
 mod codex_net;
 #[path = "engine/git.rs"]
 mod git_rpc;
+#[path = "engine/instance.rs"]
+mod instance_rpc;
 mod launch;
 mod probe;
 pub(crate) use launch::Process;

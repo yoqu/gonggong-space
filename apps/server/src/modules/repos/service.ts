@@ -2,17 +2,58 @@ import { publicRepoUrl, type RepoDto, repoKey, repoName } from '@gonggong/protoc
 import { and, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import type { Db } from '../../db/client.js'
-import { groupRepos, groups, machineRepos, machines, repos, repoUsers } from '../../db/schema.js'
+import {
+  groupRepos,
+  groups,
+  machineRepos,
+  machines,
+  repos,
+  repoUsers,
+  workspaceInstances,
+} from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 
 const SEARCH_LIMIT = 20
 
+const normPath = (p: string) => p.replace(/(.)[\\/]+$/, '$1')
+
 /**
- * Paths under 共工's managed workspace roots (`~/gonggong/workspaces/…` or `~/.gonggong/workspaces/…`).
- * Reused within a group must never be saved to cross-group `machineRepos` suggestions.
+ * Paths under 共工's managed workspace roots (`workspaces`, `isolated`, `local-wt`, `worktrees`).
+ * Reused within a group must never be saved to cross-group `machineRepos` suggestions or `/cd`.
  */
 export const isManagedWorkspacePath = (path: string) =>
-  /[\\/]\.gonggong[\\/]workspaces([\\/]|$)|[\\/]gonggong[\\/]workspaces([\\/]|$)/.test(path)
+  /[\\/]\.?gonggong[\\/](workspaces|isolated|local-wt|worktrees)([\\/]|$)/.test(normPath(path))
+
+/** Paths inside any isolated/derived workspace root or registered isolated instance directory on `machineId`. */
+export async function isProtectedInstancePath(
+  db: Pick<Db, 'select'>,
+  machineId: string | null | undefined,
+  path: string,
+) {
+  const norm = normPath(path.trim())
+  if (/[\\/]\.?gonggong[\\/](isolated|local-wt|worktrees)([\\/]|$)/.test(norm)) return true
+  if (!machineId) return false
+  const rows = await db
+    .select({ path: workspaceInstances.path })
+    .from(workspaceInstances)
+    .where(and(eq(workspaceInstances.machineId, machineId), sql`${workspaceInstances.path} is not null`))
+  return rows.some((r) => {
+    if (!r.path) return false
+    const base = normPath(r.path)
+    return norm === base || norm.startsWith(`${base}/`) || norm.startsWith(`${base}\\`)
+  })
+}
+
+/** Paths inside any managed workspace root or registered isolated instance directory on `machineId`. */
+export async function isProtectedInstanceOrManagedPath(
+  db: Pick<Db, 'select'>,
+  machineId: string | null | undefined,
+  path: string,
+) {
+  const norm = normPath(path.trim())
+  if (isManagedWorkspacePath(norm)) return true
+  return isProtectedInstancePath(db, machineId, norm)
+}
 
 /**
  * Remembers a remote repo in the team's history (un-hiding it), who used it and, for /cd directories, where it lives
@@ -59,7 +100,7 @@ export async function recordRepo(
       .insert(repoUsers)
       .values({ repoId: repo.id, userId: o.userId, usedAt: now })
       .onConflictDoUpdate({ target: [repoUsers.repoId, repoUsers.userId], set: { usedAt: now } })
-  if (o.machineId && o.path)
+  if (o.machineId && o.path && !(await isProtectedInstanceOrManagedPath(ctx.db, o.machineId, o.path)))
     await ctx.db
       .insert(machineRepos)
       .values({ machineId: o.machineId, path: o.path, repoId: repo.id, seenAt: now })
@@ -113,7 +154,7 @@ async function groupCounts(ctx: Ctx, teamId: string, keys: Set<string>) {
   return counts
 }
 
-/** Local directories of these repos on the user's machines (excluding managed workspace roots). */
+/** Local directories of these repos on the user's machines (excluding managed/isolated workspace roots). */
 async function localPaths(ctx: Ctx, userId: string, repoIds: string[]) {
   if (!repoIds.length) return []
   const rows = await ctx.db
@@ -123,7 +164,29 @@ async function localPaths(ctx: Ctx, userId: string, repoIds: string[]) {
     .where(
       and(inArray(machineRepos.repoId, repoIds), eq(machines.ownerId, userId), isNull(machines.revokedAt)),
     )
-  return rows.filter((r) => !isManagedWorkspacePath(r.path))
+  const machineIds = [...new Set(rows.map((r) => r.machineId))]
+  const instances = machineIds.length
+    ? await ctx.db
+        .select({ machineId: workspaceInstances.machineId, path: workspaceInstances.path })
+        .from(workspaceInstances)
+        .where(
+          and(inArray(workspaceInstances.machineId, machineIds), sql`${workspaceInstances.path} is not null`),
+        )
+    : []
+  const blocked = new Map<string, string[]>()
+  for (const inst of instances) {
+    if (!inst.path) continue
+    const list = blocked.get(inst.machineId) ?? []
+    list.push(normPath(inst.path))
+    blocked.set(inst.machineId, list)
+  }
+  return rows.filter((r) => {
+    const norm = normPath(r.path)
+    if (isManagedWorkspacePath(norm)) return false
+    return !(blocked.get(r.machineId) ?? []).some(
+      (b) => norm === b || norm.startsWith(`${b}/`) || norm.startsWith(`${b}\\`),
+    )
+  })
 }
 
 /** The team repo each group's primary repo is, by group id (groups without one left out). */

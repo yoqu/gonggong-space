@@ -559,6 +559,7 @@ async fn repair_worktree_fixes_broken_link_and_rebuilds_deleted_cache_preserving
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: Some(true),
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,
@@ -696,6 +697,7 @@ async fn default_branch_collision_adds_numeric_suffix_and_resolve_provisions_wor
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: Some(true),
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,
@@ -734,10 +736,24 @@ async fn default_branch_collision_adds_numeric_suffix_and_resolve_provisions_wor
 
 #[tokio::test]
 async fn submodule_repo_falls_back_to_reference_dissociate_clone() {
-    // Prepare a remote with a submodule (inline .gitmodules entry in tree is enough to trigger detection;
-    // real submodule test lives in workspace_submodules.rs).
+    unsafe {
+        std::env::set_var("GIT_CONFIG_COUNT", "1");
+        std::env::set_var("GIT_CONFIG_KEY_0", "protocol.file.allow");
+        std::env::set_var("GIT_CONFIG_VALUE_0", "always");
+    }
     let remote = TestRemote::new();
-    remote.commit(".gitmodules", "[submodule \"lib\"]\n\tpath = lib\n\turl = https://example.com/lib.git\n");
+    let sub_root = tempfile::tempdir().unwrap();
+    run_git(sub_root.path(), &["init", "-q", "--bare", "-b", "main", "lib.git"]);
+    run_git(sub_root.path(), &["clone", "-q", "lib.git", "lib-seed"]);
+    std::fs::write(sub_root.path().join("lib-seed/lib.txt"), "lib v1\n").unwrap();
+    run_git(&sub_root.path().join("lib-seed"), &["add", "-A"]);
+    run_git(&sub_root.path().join("lib-seed"), &["commit", "-qm", "lib init"]);
+    run_git(&sub_root.path().join("lib-seed"), &["push", "-q", "origin", "main"]);
+    let lib_url = format!("file://{}", sub_root.path().join("lib.git").display());
+    run_git(&remote.seed(), &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &lib_url, "lib"]);
+    run_git(&remote.seed(), &["commit", "-qm", "add lib submodule"]);
+    run_git(&remote.seed(), &["push", "-q", "origin", "HEAD:main"]);
+
     let home = tempfile::tempdir().unwrap();
     let store = RepoStore::default();
     let (_tx, mut cancel) = watch::channel(false);
@@ -758,6 +774,7 @@ async fn submodule_repo_falls_back_to_reference_dissociate_clone() {
     assert!(dir.join(".git").is_dir(), "fallback must be a full standalone clone");
     assert!(!git::is_linked_worktree(&dir));
     assert!(!dir.join(".git/objects/info/alternates").exists(), "--dissociate removes alternates");
+    assert_eq!(std::fs::read_to_string(dir.join("lib/lib.txt")).unwrap(), "lib v1\n");
 }
 
 #[tokio::test]
@@ -825,6 +842,7 @@ fn action_req(action: GitActionKind, repo: Option<RepoSpec>) -> GitAction {
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: Some(true),
+            ..Default::default()
         },
         repo: None,
         action,
@@ -1374,6 +1392,7 @@ async fn cr_b1_second_bot_stays_on_assigned_branch_across_clean_resolves_and_aft
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: Some(true),
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,
@@ -1573,6 +1592,7 @@ async fn m7_reprovisioning_missing_worktree_dir_reuses_assigned_branch_and_keeps
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: Some(true),
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,
@@ -2199,6 +2219,7 @@ async fn x_m1_resolve_stays_non_fatal_when_dirty_on_work_branch_change_while_ens
             extra_dirs: vec![],
             extra_repos: vec![],
             allow_worktree: Some(true),
+            ..Default::default()
         },
         resume_session_id: None,
         new_session_reason: None,
