@@ -1,11 +1,25 @@
-import type { GroupDto, GroupThreadsDto, MessageDto, ThreadInboxDto } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { GroupDto, GroupThreadsDto, MessageDto, ThreadInboxDto, WebEvent } from '@gonggong/protocol'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkspace } from '../src/app/workspace'
 import { ActivityThreads } from '../src/features/activity/ActivityThreads'
 import { GroupThreads } from '../src/features/chat/GroupThreads'
 import { api } from '../src/lib/api'
+import { realtime } from '../src/lib/realtime'
+
+class FakeSocket {
+  static last: FakeSocket | undefined
+  onmessage: ((e: { data: string }) => void) | null = null
+  onopen: (() => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: (() => void) | null = null
+  constructor(_url: string) {
+    FakeSocket.last = this
+  }
+  close() {}
+}
+const push = (e: WebEvent) => act(() => FakeSocket.last!.onmessage!({ data: JSON.stringify(e) }))
 
 const GROUP: GroupDto = {
   id: 'g1',
@@ -59,6 +73,7 @@ describe('ThreadInbox & GroupThreads UX', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('strips Markdown in ActivityThreads and avoids <p> inside <button>', async () => {
@@ -94,6 +109,77 @@ describe('ThreadInbox & GroupThreads UX', () => {
     expect(container.textContent).not.toContain('`pnpm check`')
     expect(container.textContent).not.toContain('https://example.com')
     expect(container.querySelector('button.notif__item p')).toBeNull()
+  })
+
+  it('clears ActivityThreads unread dot immediately on thread.state without dropping loaded pages', async () => {
+    const page1: ThreadInboxDto = {
+      threads: Array.from({ length: 20 }, (_, i) => ({
+        groupId: 'g1',
+        groupName: '开发群',
+        root: msg(`p1-${i}`, `话题 ${i}`, 100 - i * 2),
+        latest: [msg(`p1-r-${i}`, `最新回复 ${i}`, 101 - i * 2)],
+        state: {
+          rootId: `p1-${i}`,
+          groupId: 'g1',
+          following: true,
+          lastReadSeq: 101 - i * 2,
+          unread: 0,
+          mentioned: false,
+        },
+      })),
+    }
+    const page2: ThreadInboxDto = {
+      threads: [
+        {
+          groupId: 'g1',
+          groupName: '开发群',
+          root: msg('p2-0', '第二页未读话题', 10),
+          latest: [msg('p2-r-0', '第二页新回复', 11)],
+          state: {
+            rootId: 'p2-0',
+            groupId: 'g1',
+            following: true,
+            lastReadSeq: 10,
+            unread: 2,
+            mentioned: false,
+          },
+        },
+      ],
+    }
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) =>
+      path.includes('before=') ? page2 : page1,
+    )
+    vi.stubGlobal('WebSocket', FakeSocket)
+    realtime.start()
+    try {
+      render(
+        <MemoryRouter>
+          <ActivityThreads />
+        </MemoryRouter>,
+      )
+      await screen.findByText('话题 0')
+      fireEvent.click(screen.getByRole('button', { name: '加载更多' }))
+      const card = (await screen.findByText('第二页未读话题')).closest('button') as HTMLElement
+      expect(card.className).toContain('notif__item--unread')
+
+      push({
+        t: 'thread.state',
+        rootId: 'p2-0',
+        groupId: 'g1',
+        following: true,
+        lastReadSeq: 11,
+        unread: 0,
+        mentioned: false,
+      })
+
+      expect(card.className).not.toContain('notif__item--unread')
+      // Page 2 stays mounted instead of being wiped by a page-1 reload.
+      await new Promise((r) => setTimeout(r, 350))
+      expect(screen.getByText('第二页未读话题')).toBeTruthy()
+      expect(card.className).not.toContain('notif__item--unread')
+    } finally {
+      realtime.stop()
+    }
   })
 
   it('strips Markdown in GroupThreads and shows retry when loading more fails', async () => {

@@ -41,7 +41,9 @@ type Item =
   | { kind: 'n'; key: string; at: string; n: NotificationDto }
   | { kind: 't'; key: string; at: string; thread: ThreadInboxItemDto; mentions: NotificationDto[] }
 
+const THREAD_LIMIT = 50
 const threadAt = (x: ThreadInboxItemDto) => x.latest.at(-1)?.createdAt ?? x.root.createdAt
+const threadLastSeq = (x: ThreadInboxItemDto) => x.latest.at(-1)?.seq ?? x.root.seq
 const threadOf = (n: NotificationDto) =>
   n.type === 'mention' && typeof n.payload.threadRootId === 'string' ? n.payload.threadRootId : null
 const isUrgent = (it: Item) =>
@@ -81,11 +83,25 @@ export function ActivityList({
   const { due: savedDue } = useSaved()
 
   const loadThreads = useCallback(async () => {
-    const { threads: list } = await api.get<ThreadInboxDto>('/threads?unread=true&limit=50')
+    const { threads: list } = await api.get<ThreadInboxDto>(`/threads?unread=true&limit=${THREAD_LIMIT}`)
     // Listed once, a thread stays for this visit; new ones join while they have something new.
+    // The endpoint only returns unread threads, so a listed thread absent from a complete response
+    // (or newer than the page cutoff) has been read or unfollowed elsewhere.
+    const tail = list.length >= THREAD_LIMIT ? list.at(-1) : undefined
+    const cutoff = tail ? threadLastSeq(tail) : -1
     setThreads((prev) => {
       const fresh = new Map(list.map((x) => [x.root.id, x]))
-      const kept = prev.map((x) => fresh.get(x.root.id) ?? x)
+      const kept = prev.map((x) => {
+        const hit = fresh.get(x.root.id)
+        if (hit) {
+          if (x.state.lastReadSeq > hit.state.lastReadSeq && threadLastSeq(hit) <= x.state.lastReadSeq)
+            return { ...hit, state: x.state }
+          return hit
+        }
+        if (x.state.unread > 0 && (cutoff < 0 || threadLastSeq(x) > cutoff))
+          return { ...x, state: { ...x.state, unread: 0, mentioned: false } }
+        return x
+      })
       const added = list.filter((x) => x.state.unread > 0 && !prev.some((p) => p.root.id === x.root.id))
       return [...added, ...kept]
     })
@@ -116,8 +132,12 @@ export function ActivityList({
         const gone = new Set(e.ids)
         setNotes((list) => list?.filter((n) => !gone.has(n.id)) ?? null)
       } else if (e.t === 'thread.state') {
-        clearTimeout(timer)
-        timer = setTimeout(() => void loadThreads().catch(() => {}), 300)
+        const { t: _, ...state } = e
+        setThreads((prev) => prev.map((x) => (x.root.id === state.rootId ? { ...x, state } : x)))
+        if (state.unread > 0) {
+          clearTimeout(timer)
+          timer = setTimeout(() => void loadThreads().catch(() => {}), 300)
+        }
       }
     })
     const offReconnect = realtime.onReconnect(load)
