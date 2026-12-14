@@ -98,17 +98,29 @@
     transform var(--spring-interactive),
     scale var(--spring-interactive);
 }
-/* Hover lift only where a pointer hovers: on touch it would stick after a tap. */
+/* Hover lift + selection ring only where a pointer hovers: on touch it would stick after a tap. */
 @media (hover: hover) {
   .works__card:hover {
     box-shadow:
-      inset 0 0 0 0.5px var(--control-stroke),
-      0 12px 28px -8px rgba(0, 0, 0, 0.1),
-      0 2px 6px rgba(0, 0, 0, 0.04);
+      inset 0 0 0 1.5px var(--accent),
+      0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent),
+      0 10px 24px -8px rgba(0, 0, 0, 0.09);
     transform: translateY(-2px);
   }
+  .works__card:hover .works__name {
+    color: var(--accent-text);
+  }
+  .works__card:hover .works__card-actions {
+    background: var(--content-bg);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, var(--control-stroke)),
+      0 2px 6px rgba(0, 0, 0, 0.1);
+  }
+  .works__card:hover .works__card-action {
+    color: var(--label);
+  }
   .works__card:hover .works__shot img {
-    transform: scale(1.02);
+    transform: scale(1.025);
   }
 }
 /* Cards rise in one after another (first six only, so a long grid is not kept waiting); filters keep their keys,
@@ -218,36 +230,46 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-4);
-  max-width: calc(100% - 108px);
+  max-width: calc(100% - 102px);
   pointer-events: none;
 }
 .works__badge {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: 3px;
+  height: 22px;
   width: fit-content;
-  padding: 3px var(--space-8);
-  border-radius: var(--radius-capsule);
-  background: rgba(15, 23, 42, 0.78);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  padding: 0 7px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--content-bg) 92%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   box-shadow:
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.2),
-    0 2px 6px rgba(0, 0, 0, 0.18);
-  color: #fff;
+    inset 0 0 0 1px color-mix(in srgb, var(--control-stroke) 85%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.07);
+  color: var(--label);
   font-size: var(--text-caption-1-size);
-  line-height: 1.25;
+  line-height: 1;
   font-weight: 500;
   white-space: nowrap;
 }
 .works__badge--vis[data-vis="team"] {
-  background: color-mix(in srgb, var(--system-blue) 88%, #0f172a);
+  background: color-mix(in srgb, var(--tint-blue) 94%, var(--content-bg));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+  color: var(--tint-blue-text);
 }
 .works__badge--vis[data-vis="private"] {
-  background: rgba(30, 41, 59, 0.84);
+  background: color-mix(in srgb, var(--control-track) 94%, var(--content-bg));
+  color: var(--label-secondary);
 }
 .works__badge--readonly {
-  background: color-mix(in srgb, var(--system-orange) 86%, #0f172a);
+  background: color-mix(in srgb, var(--tint-orange) 95%, var(--content-bg));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--system-orange) 26%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+  color: var(--tint-orange-text);
 }
 .works__creator {
   overflow: hidden;
@@ -268,6 +290,7 @@
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color var(--fade-fast);
 }
 .works__meta {
   overflow: hidden;
@@ -329,46 +352,53 @@
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: var(--radius-capsule);
-  background: rgba(15, 23, 42, 0.78);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--content-bg) 92%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   box-shadow:
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.22),
-    0 2px 8px rgba(0, 0, 0, 0.22);
+    inset 0 0 0 1px color-mix(in srgb, var(--control-stroke) 85%, transparent),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+  transition:
+    background-color var(--fade-fast),
+    box-shadow var(--fade-fast);
 }
 .works__card-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  height: 22px;
-  padding: 0 var(--space-6);
+  height: 20px;
+  padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-capsule);
+  border-radius: var(--radius-small);
   background: transparent;
-  color: #fff;
+  color: var(--label-secondary);
   font: inherit;
   font-size: var(--text-caption-1-size);
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
-  transition: background-color var(--fade-fast);
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast);
 }
 .works__card-action:hover {
-  background: var(--system-blue);
+  background: var(--tint-blue);
+  color: var(--tint-blue-text);
 }
 .works__card-action--danger {
-  width: 24px;
+  width: 22px;
   padding: 0;
 }
 .works__card-action--danger:hover {
-  background: var(--system-red);
+  background: color-mix(in srgb, var(--system-red) 12%, transparent);
+  color: var(--system-red);
 }
 .works__card-divider {
   width: 1px;
   height: 12px;
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--separator);
   margin-inline: 1px;
 }
 .works__row {
