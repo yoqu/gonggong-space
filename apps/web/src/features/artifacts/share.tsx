@@ -292,13 +292,13 @@ export function ShareDialog({
   }
   const scopeItems = noGroup
     ? [
-        { value: 'private' as const, label: t('仅自己'), disabled: !canScope || saving },
-        { value: 'team' as const, label: t('团队'), disabled: !canScope || saving },
+        { value: 'private' as const, label: t('部分人员'), disabled: !canScope || saving },
+        { value: 'team' as const, label: t('公开#scope'), disabled: !canScope || saving },
       ]
     : [
-        { value: 'private' as const, label: t('仅自己'), disabled: !canScope || saving },
-        { value: 'group' as const, label: t('本群'), disabled: !canScope || saving },
-        { value: 'team' as const, label: t('团队'), disabled: !canScope || saving },
+        { value: 'private' as const, label: t('部分人员'), disabled: !canScope || saving },
+        { value: 'group' as const, label: t('项目组'), disabled: !canScope || saving },
+        { value: 'team' as const, label: t('公开#scope'), disabled: !canScope || saving },
       ]
   const scopeNote = standalone
     ? WORKS_VISIBILITY_NOTE[effectiveScope === 'team' ? 'team' : 'private']

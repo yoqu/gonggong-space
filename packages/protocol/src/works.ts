@@ -44,6 +44,21 @@ export const UpdateWorkMemberReq = z.object({
 })
 export type UpdateWorkMemberReq = z.infer<typeof UpdateWorkMemberReq>
 
+/** Compact avatar preview shown beside the creator on a work card. */
+export const WorkViewerBriefDto = z.object({
+  userId: z.string(),
+  name: z.string(),
+  avatar: z.string().nullable(),
+})
+export type WorkViewerBriefDto = z.infer<typeof WorkViewerBriefDto>
+
+/** GET /api/artifacts/:id/viewers — full list of people who can access a work. */
+export const WorkViewerDto = WorkViewerBriefDto.extend({
+  access: z.enum(['owner', 'edit', 'view']),
+  source: z.enum(['owner', 'member', 'group', 'team']),
+})
+export type WorkViewerDto = z.infer<typeof WorkViewerDto>
+
 /** GET /api/works — every artifact the caller may open in the current team (作品), latest first. */
 export const WorkDto = z.object({
   id: z.string(),
@@ -62,6 +77,10 @@ export const WorkDto = z.object({
   createdBy: z.string().nullable(),
   creatorName: z.string().nullable(),
   creatorAvatar: z.string().nullable().optional(),
+  /** Up to 3 visible people (excluding creator) for the card avatar stack. */
+  viewers: z.array(WorkViewerBriefDto).optional(),
+  /** Total number of visible people (excluding creator) so the card can render `+N`. */
+  viewerCount: z.number().int().nonnegative().optional(),
   thumbnailUrl: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

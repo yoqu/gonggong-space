@@ -9,6 +9,7 @@ import {
   type MeDto,
   type TrashWorkDto,
   type WorkDto,
+  type WorkViewerDto,
 } from '@gonggong/protocol'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -248,5 +249,51 @@ describe('work governance: member doc roles, allowed types, recycle bin, and cre
     expect((await s.req('workAdmin', 'DELETE', `/api/artifacts/${s.proto.id}`)).statusCode).toBe(204)
     const [gone] = await t.db.select().from(artifacts).where(eq(artifacts.id, s.proto.id))
     expect(gone).toBeUndefined()
+  })
+
+  it('returns viewer avatar previews (max 3) and total count on /api/works, plus full list on /api/artifacts/:id/viewers', async () => {
+    const s = await setup()
+    // Initially proto is private with no grants -> 0 other viewers.
+    const works0 = (await s.req('li', 'GET', '/api/works')).json() as WorkDto[]
+    expect(works0.find((x) => x.id === s.proto.id)).toMatchObject({ viewerCount: 0, viewers: [] })
+    // deck is group-visible (design group has wang & li -> 1 other viewer: wang).
+    expect(works0.find((x) => x.id === s.deck.id)).toMatchObject({
+      viewerCount: 1,
+      viewers: [{ userId: s.wang.id, name: '王磊' }],
+    })
+
+    // Share private proto with workAdmin (edit) and reader (view).
+    await s.req('li', 'PUT', `/api/artifacts/${s.proto.id}/members/${s.workAdmin.id}`, { role: 'edit' })
+    await s.req('li', 'PUT', `/api/artifacts/${s.proto.id}/members/${s.reader.id}`, { role: 'view' })
+    const works1 = (await s.req('li', 'GET', '/api/works')).json() as WorkDto[]
+    expect(works1.find((x) => x.id === s.proto.id)).toMatchObject({
+      viewerCount: 2,
+      viewers: [
+        { userId: s.workAdmin.id, name: '陈超管', avatar: '/api/avatars/admin.png' },
+        { userId: s.reader.id, name: '赵阅读', avatar: null },
+      ],
+    })
+
+    // Make proto public ('team'): team has 6 members (wang, li, outsider, sysadmin, workAdmin, reader) -> 5 excluding li, preview capped at 3.
+    await s.req('li', 'PUT', `/api/artifacts/${s.proto.id}/visibility`, { visibility: 'team' })
+    const works2 = (await s.req('li', 'GET', '/api/works')).json() as WorkDto[]
+    const pub = works2.find((x) => x.id === s.proto.id)!
+    expect(pub.viewerCount).toBe(5)
+    expect(pub.viewers).toHaveLength(3)
+
+    // Full viewers endpoint includes owner first + all other accessible team members with accurate sources.
+    const viewersRes = await s.req('li', 'GET', `/api/artifacts/${s.proto.id}/viewers`)
+    expect(viewersRes.statusCode).toBe(200)
+    const viewers = viewersRes.json() as WorkViewerDto[]
+    expect(viewers).toHaveLength(6)
+    expect(viewers[0]).toMatchObject({ userId: s.li.id, access: 'owner', source: 'owner' })
+    expect(viewers.find((v) => v.userId === s.workAdmin.id)).toMatchObject({
+      access: 'edit',
+      source: 'member',
+    })
+    expect(viewers.find((v) => v.userId === s.sysadmin.id)).toMatchObject({
+      access: 'view',
+      source: 'team',
+    })
   })
 })

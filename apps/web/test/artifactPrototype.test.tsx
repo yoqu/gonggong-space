@@ -840,9 +840,9 @@ describe('visibility', () => {
       within(scope)
         .getAllByRole('radio')
         .map((r) => r.textContent),
-    ).toEqual(['仅自己', '本群', '团队'])
-    expect(within(scope).getByRole('radio', { name: '本群' }).getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(within(scope).getByRole('radio', { name: '团队' }))
+    ).toEqual(['部分人员', '项目组', '公开'])
+    expect(within(scope).getByRole('radio', { name: '项目组' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(within(scope).getByRole('radio', { name: '公开' }))
     await waitFor(() =>
       expect(bodies(calls, 'PUT', '/artifacts/a1/visibility')).toEqual([{ visibility: 'team' }]),
     )
@@ -867,10 +867,10 @@ describe('visibility', () => {
       within(scope)
         .getAllByRole('radio')
         .map((r) => r.textContent),
-    ).toEqual(['仅自己', '团队'])
-    expect(within(scope).getByRole('radio', { name: '仅自己' }).getAttribute('aria-checked')).toBe('true')
+    ).toEqual(['部分人员', '公开'])
+    expect(within(scope).getByRole('radio', { name: '部分人员' }).getAttribute('aria-checked')).toBe('true')
     expect(within(dialog).getByText('仅你本人能打开')).toBeTruthy()
-    fireEvent.click(within(scope).getByRole('radio', { name: '团队' }))
+    fireEvent.click(within(scope).getByRole('radio', { name: '公开' }))
     await waitFor(() =>
       expect(bodies(calls, 'PUT', '/artifacts/a1/visibility')).toEqual([{ visibility: 'team' }]),
     )

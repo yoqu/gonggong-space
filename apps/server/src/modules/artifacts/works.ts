@@ -9,6 +9,8 @@ import {
   type TrashWorkDto,
   type WorkDto,
   type WorkGroupDto,
+  type WorkViewerBriefDto,
+  type WorkViewerDto,
 } from '@gonggong/protocol'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
@@ -72,6 +74,59 @@ export async function setVisibility(
   if (g?.kind === 'group')
     await postEvent(ctx, a.groupId, EVENT[visibility], { user: me.name, title: a.title })
   return updated as Artifact
+}
+
+/** GET /api/artifacts/:id/viewers — full list of people who can open `a`, owner first then explicit grants, group, team. */
+export async function listArtifactViewers(ctx: Ctx, a: Artifact, teamId: string): Promise<WorkViewerDto[]> {
+  const [groupRow] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
+  const [ownerRow, explicitRows, groupRows, teamRows] = await Promise.all([
+    a.createdBy
+      ? ctx.db
+          .select({ userId: users.id, name: users.name, avatar: users.avatar })
+          .from(users)
+          .where(and(eq(users.id, a.createdBy), isNull(users.disabledAt)))
+      : Promise.resolve([]),
+    ctx.db
+      .select({ userId: users.id, name: users.name, avatar: users.avatar, role: artifactMembers.role })
+      .from(artifactMembers)
+      .innerJoin(users, and(eq(users.id, artifactMembers.userId), isNull(users.disabledAt)))
+      .where(eq(artifactMembers.artifactId, a.id))
+      .orderBy(asc(artifactMembers.createdAt)),
+    a.visibility === 'group' && groupRow?.kind === 'group'
+      ? ctx.db
+          .select({ userId: users.id, name: users.name, avatar: users.avatar })
+          .from(groupMembers)
+          .innerJoin(users, and(eq(users.id, groupMembers.userId), isNull(users.disabledAt)))
+          .where(eq(groupMembers.groupId, a.groupId))
+          .orderBy(asc(groupMembers.joinedAt))
+      : Promise.resolve([]),
+    a.visibility === 'team'
+      ? ctx.db
+          .select({ userId: users.id, name: users.name, avatar: users.avatar })
+          .from(teamMembers)
+          .innerJoin(users, and(eq(users.id, teamMembers.userId), isNull(users.disabledAt)))
+          .where(eq(teamMembers.teamId, teamId))
+          .orderBy(asc(teamMembers.joinedAt))
+      : Promise.resolve([]),
+  ])
+
+  const out: WorkViewerDto[] = []
+  const seen = new Set<string>()
+  const push = (
+    u: { userId: string; name: string; avatar: string | null },
+    access: WorkViewerDto['access'],
+    source: WorkViewerDto['source'],
+  ) => {
+    if (seen.has(u.userId)) return
+    seen.add(u.userId)
+    out.push({ userId: u.userId, name: u.name, avatar: avatarUrl(u.avatar), access, source })
+  }
+
+  for (const o of ownerRow) push(o, 'owner', 'owner')
+  for (const m of explicitRows) push(m, m.role as ArtifactAccess, 'member')
+  for (const g of groupRows) push(g, 'view', 'group')
+  for (const tm of teamRows) push(tm, 'view', 'team')
+  return out
 }
 
 /** 作品权限: who was given access beyond its group, earliest first. */
@@ -336,7 +391,7 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
     )
     .orderBy(desc(artifacts.updatedAt))
   // As artifactAccess: work admins manage their allowed types; owners edit & manage; collaborators follow role/types; bound group members get view.
-  return rows.flatMap((r) => {
+  const visible = rows.flatMap((r) => {
     const type = workType(r.a.kind as ArtifactKind, r.a.siteDir !== null, r.manifest as PluginManifest | null)
     const adminForType = isWorkAdminForType(perm, type)
     const editable = canEditWorkType(perm, type)
@@ -357,30 +412,112 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
     const access: ArtifactAccess = adminForType || editable ? baseAccess : 'view'
     const groupKind = r.groupKind as WorkDto['groupKind']
     const groupVisibility = r.groupVisibility as WorkDto['groupVisibility']
-    return [
-      {
-        id: r.a.id,
-        groupId: r.a.groupId,
-        // Mask standalone works spaces and other members' DM names so internal/private titles never leak.
-        groupTitle:
-          groupKind === 'works' || (groupKind === 'dm' && !r.member) ? '' : translateGroupTitle(r.groupTitle),
-        groupKind,
-        groupVisibility,
-        title: r.a.title,
-        pluginTitle: (r.manifest as PluginManifest | null)?.title ?? null,
-        site: r.a.siteDir !== null,
-        type,
-        visibility: r.a.visibility as ArtifactVisibility,
-        createdBy: r.a.createdBy,
-        creatorName: r.creatorName,
-        creatorAvatar: avatarUrl(r.creatorAvatar),
-        thumbnailUrl: r.head ? thumbnailUrl(r.head) : null,
-        createdAt: r.a.createdAt.toISOString(),
-        updatedAt: r.a.updatedAt.toISOString(),
-        access,
-        canManage: manager,
-      },
-    ]
+    return [{ r, type, access, manager, groupKind, groupVisibility }]
+  })
+
+  const artifactIds = visible.map((v) => v.r.a.id)
+  const groupVisIds = [
+    ...new Set(
+      visible
+        .filter((v) => v.r.a.visibility === 'group' && v.groupKind === 'group')
+        .map((v) => v.r.a.groupId),
+    ),
+  ]
+  const hasTeamVis = visible.some((v) => v.r.a.visibility === 'team')
+  const [explicitPeople, groupPeople, teamPeople] = await Promise.all([
+    artifactIds.length
+      ? ctx.db
+          .select({
+            artifactId: artifactMembers.artifactId,
+            userId: users.id,
+            name: users.name,
+            avatar: users.avatar,
+          })
+          .from(artifactMembers)
+          .innerJoin(users, and(eq(users.id, artifactMembers.userId), isNull(users.disabledAt)))
+          .where(inArray(artifactMembers.artifactId, artifactIds))
+          .orderBy(asc(artifactMembers.createdAt))
+      : Promise.resolve([]),
+    groupVisIds.length
+      ? ctx.db
+          .select({
+            groupId: groupMembers.groupId,
+            userId: users.id,
+            name: users.name,
+            avatar: users.avatar,
+          })
+          .from(groupMembers)
+          .innerJoin(users, and(eq(users.id, groupMembers.userId), isNull(users.disabledAt)))
+          .where(inArray(groupMembers.groupId, groupVisIds))
+          .orderBy(asc(groupMembers.joinedAt))
+      : Promise.resolve([]),
+    hasTeamVis
+      ? ctx.db
+          .select({ userId: users.id, name: users.name, avatar: users.avatar })
+          .from(teamMembers)
+          .innerJoin(users, and(eq(users.id, teamMembers.userId), isNull(users.disabledAt)))
+          .where(eq(teamMembers.teamId, teamId))
+          .orderBy(asc(teamMembers.joinedAt))
+      : Promise.resolve([]),
+  ])
+
+  const explicitByArtifact = new Map<string, WorkViewerBriefDto[]>()
+  for (const p of explicitPeople) {
+    const arr = explicitByArtifact.get(p.artifactId) ?? []
+    arr.push({ userId: p.userId, name: p.name, avatar: avatarUrl(p.avatar) })
+    explicitByArtifact.set(p.artifactId, arr)
+  }
+  const groupByGroup = new Map<string, WorkViewerBriefDto[]>()
+  for (const p of groupPeople) {
+    const arr = groupByGroup.get(p.groupId) ?? []
+    arr.push({ userId: p.userId, name: p.name, avatar: avatarUrl(p.avatar) })
+    groupByGroup.set(p.groupId, arr)
+  }
+  const teamList: WorkViewerBriefDto[] = teamPeople.map((p) => ({
+    userId: p.userId,
+    name: p.name,
+    avatar: avatarUrl(p.avatar),
+  }))
+
+  return visible.map(({ r, type, access, manager, groupKind, groupVisibility }) => {
+    const seen = new Set<string>(r.a.createdBy ? [r.a.createdBy] : [])
+    const others: WorkViewerBriefDto[] = []
+    const addList = (list: WorkViewerBriefDto[] | undefined) => {
+      if (!list) return
+      for (const p of list) {
+        if (seen.has(p.userId)) continue
+        seen.add(p.userId)
+        others.push(p)
+      }
+    }
+    addList(explicitByArtifact.get(r.a.id))
+    if (r.a.visibility === 'group' && groupKind === 'group') addList(groupByGroup.get(r.a.groupId))
+    else if (r.a.visibility === 'team') addList(teamList)
+
+    return {
+      id: r.a.id,
+      groupId: r.a.groupId,
+      // Mask standalone works spaces and other members' DM names so internal/private titles never leak.
+      groupTitle:
+        groupKind === 'works' || (groupKind === 'dm' && !r.member) ? '' : translateGroupTitle(r.groupTitle),
+      groupKind,
+      groupVisibility,
+      title: r.a.title,
+      pluginTitle: (r.manifest as PluginManifest | null)?.title ?? null,
+      site: r.a.siteDir !== null,
+      type,
+      visibility: r.a.visibility as ArtifactVisibility,
+      createdBy: r.a.createdBy,
+      creatorName: r.creatorName,
+      creatorAvatar: avatarUrl(r.creatorAvatar),
+      viewers: others.slice(0, 3),
+      viewerCount: others.length,
+      thumbnailUrl: r.head ? thumbnailUrl(r.head) : null,
+      createdAt: r.a.createdAt.toISOString(),
+      updatedAt: r.a.updatedAt.toISOString(),
+      access,
+      canManage: manager,
+    }
   })
 }
 

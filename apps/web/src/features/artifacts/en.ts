@@ -294,4 +294,7 @@ export default {
   已取消关联群: 'Unbound from group',
   已更新关联群: 'Updated bound group',
   应用: 'Apply',
+  部分人员: 'Selected people',
+  项目组: 'Project group',
+  '公开#scope': 'Public',
 }

@@ -43,6 +43,7 @@ import { DesignSystemsView } from './DesignSystemsView'
 import { type NewChoice, NewWorkDialog, useNewWork } from './NewWork'
 import { WorkEditor } from './WorkEditor'
 import { WorkTrashView } from './WorkTrashView'
+import { WorkViewersDialog } from './WorkViewersDialog'
 import './works.css'
 
 interface Works {
@@ -84,15 +85,14 @@ export function useWorksShown() {
   return !!bots.length || !!groups?.length || !!list?.length
 }
 
-const VISIBILITY_LABEL: Record<ArtifactVisibility, string> = {
-  private: t('仅自己可见'),
-  group: t('本群可见'),
-  team: t('团队可见'),
-}
-const VISIBILITY_ICON: Record<ArtifactVisibility, IconName> = {
-  private: 'lock',
-  group: 'person-2',
-  team: 'globe',
+type WorkScopeDisplay = { kind: 'public' | 'group' | 'partial' | 'private'; label: string; icon: IconName }
+
+function workVisibilityInfo(w: WorkDto): WorkScopeDisplay {
+  const vis = cardVisibility(w)
+  if (vis === 'team') return { kind: 'public', label: t('公开#work'), icon: 'globe' }
+  if (vis === 'group') return { kind: 'group', label: t('项目组可见'), icon: 'person-2' }
+  if ((w.viewerCount ?? 0) > 0) return { kind: 'partial', label: t('部分人员可见'), icon: 'contacts' }
+  return { kind: 'private', label: t('仅自己可见'), icon: 'lock' }
 }
 
 type Scope = 'all' | 'mine' | 'team'
@@ -191,6 +191,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   const [query, setQuery] = useState('')
   const [trashCount, setTrashCount] = useState<number>(0)
   const [managing, setManaging] = useState<WorkDto | null>(null)
+  const [viewingPeople, setViewingPeople] = useState<WorkDto | null>(null)
   const [deleting, setDeleting] = useState<WorkDto | null>(null)
   const initialSection: Section =
     searchParams.get('section') === 'design-systems'
@@ -505,6 +506,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                         index={i}
                         onOpen={open}
                         onManage={setManaging}
+                        onViewers={setViewingPeople}
                         onDelete={setDeleting}
                       />
                     ))}
@@ -517,6 +519,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                         work={w}
                         onOpen={open}
                         onManage={setManaging}
+                        onViewers={setViewingPeople}
                         onDelete={setDeleting}
                       />
                     ))}
@@ -595,6 +598,16 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
         ) : null}
       </Presence>
       <Presence>
+        {viewingPeople ? (
+          <WorkViewersDialog
+            work={viewingPeople}
+            scopeLabel={workVisibilityInfo(viewingPeople).label}
+            onManage={viewingPeople.canManage ? () => setManaging(viewingPeople) : undefined}
+            onClose={() => setViewingPeople(null)}
+          />
+        ) : null}
+      </Presence>
+      <Presence>
         {deleting ? (
           <ConfirmActionDialog
             title={t('将「{title}」移入回收站？', { title: deleting.title })}
@@ -616,21 +629,49 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   )
 }
 
+function ViewerStack({ work: w, onClick }: { work: WorkDto; onClick: (w: WorkDto) => void }) {
+  const count = w.viewerCount ?? 0
+  const list = w.viewers ?? []
+  if (!count || !list.length) return null
+  const extra = count - list.length
+  return (
+    <button
+      type="button"
+      className="works__viewers"
+      aria-label={t('查看 {n} 位可见人员', { n: count })}
+      title={t('查看全部可见人员')}
+      onClick={() => onClick(w)}
+    >
+      <span className="works__viewers-stack">
+        {list.map((v) => (
+          <span key={v.userId} className="works__viewers-av" title={v.name}>
+            <Avatar name={v.name} src={v.avatar ?? undefined} size={18} />
+          </span>
+        ))}
+      </span>
+      {extra > 0 ? <span className="works__viewers-more">+{extra}</span> : null}
+    </button>
+  )
+}
+
 function WorkCard({
   work: w,
   index,
   onOpen,
   onManage,
+  onViewers,
   onDelete,
 }: {
   work: WorkDto
   index: number
   onOpen: (w: WorkDto) => void
   onManage: (w: WorkDto) => void
+  onViewers: (w: WorkDto) => void
   onDelete: (w: WorkDto) => void
 }) {
-  const vis = cardVisibility(w)
+  const scopeInfo = workVisibilityInfo(w)
   const source = sourceTitle(w)
+  const hasViewers = (w.viewerCount ?? 0) > 0 && (w.viewers?.length ?? 0) > 0
   return (
     <li className="works__card" style={{ '--i': index } as CSSProperties}>
       <button
@@ -648,9 +689,9 @@ function WorkCard({
             </span>
           )}
           <span className="works__cover-perms">
-            <span className="works__badge works__badge--vis" data-vis={vis}>
-              <Icon name={VISIBILITY_ICON[vis]} size={11} />
-              <span>{VISIBILITY_LABEL[vis]}</span>
+            <span className="works__badge works__badge--vis" data-vis={scopeInfo.kind}>
+              <Icon name={scopeInfo.icon} size={11} />
+              <span>{scopeInfo.label}</span>
             </span>
             {w.access === 'view' ? (
               <span className="works__badge works__badge--readonly">
@@ -676,21 +717,29 @@ function WorkCard({
               {w.site ? <Tag>{t('托管网页')}</Tag> : w.pluginTitle ? <Tag>{w.pluginTitle}</Tag> : null}
             </span>
           ) : null}
-          <span className="works__footer">
-            {w.creatorName ? (
-              <span className="works__owner" title={w.creatorName}>
-                <Avatar name={w.creatorName} src={w.creatorAvatar ?? undefined} size={20} />
-                <span className="works__creator">{w.creatorName}</span>
-              </span>
-            ) : (
-              <span className="works__owner works__owner--empty">{t('未归属')}</span>
-            )}
-            <time className="works__time" dateTime={w.updatedAt} title={fullTime(w.updatedAt)}>
-              {ago(w.updatedAt)}
-            </time>
-          </span>
         </span>
       </button>
+      <div className="works__footer">
+        <div className="works__people">
+          {w.creatorName ? (
+            <span className="works__owner" title={w.creatorName}>
+              <Avatar name={w.creatorName} src={w.creatorAvatar ?? undefined} size={20} />
+              <span className="works__creator">{w.creatorName}</span>
+            </span>
+          ) : (
+            <span className="works__owner works__owner--empty">{t('未归属')}</span>
+          )}
+          {hasViewers ? (
+            <>
+              <span className="works__people-sep" aria-hidden="true" />
+              <ViewerStack work={w} onClick={onViewers} />
+            </>
+          ) : null}
+        </div>
+        <time className="works__time" dateTime={w.updatedAt} title={fullTime(w.updatedAt)}>
+          {ago(w.updatedAt)}
+        </time>
+      </div>
       {w.canManage ? (
         <div className="works__card-actions">
           <button
@@ -724,14 +773,16 @@ function WorkRow({
   work: w,
   onOpen,
   onManage,
+  onViewers,
   onDelete,
 }: {
   work: WorkDto
   onOpen: (w: WorkDto) => void
   onManage: (w: WorkDto) => void
+  onViewers: (w: WorkDto) => void
   onDelete: (w: WorkDto) => void
 }) {
-  const vis = cardVisibility(w)
+  const scopeInfo = workVisibilityInfo(w)
   const source = sourceLabel(w)
   return (
     <li className="works__row">
@@ -760,14 +811,15 @@ function WorkRow({
           ) : null}
         </span>
         <span className="works__cell">
-          <Tag tone={vis === 'team' ? 'blue' : 'gray'} icon={vis === 'private' ? 'lock' : undefined}>
-            {w.access === 'view' ? t('只读') : VISIBILITY_LABEL[vis]}
+          <Tag tone={scopeInfo.kind === 'public' ? 'blue' : 'gray'} icon={scopeInfo.icon}>
+            {w.access === 'view' ? t('只读') : scopeInfo.label}
           </Tag>
         </span>
         <time className="works__time" dateTime={w.updatedAt} title={fullTime(w.updatedAt)}>
           {ago(w.updatedAt)}
         </time>
       </button>
+      <ViewerStack work={w} onClick={onViewers} />
       {w.canManage ? (
         <div className="works__row-actions">
           <button

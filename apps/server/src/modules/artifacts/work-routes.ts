@@ -10,6 +10,7 @@ import {
   type WorkDto,
   type WorkGroupDto,
   type WorkStarterDto,
+  type WorkViewerDto,
 } from '@gonggong/protocol'
 import type { FastifyInstance } from 'fastify'
 import type { Ctx } from '../../context.js'
@@ -21,6 +22,7 @@ import {
   archiveWork,
   deleteWorkPermanently,
   listArtifactMembers,
+  listArtifactViewers,
   listTrashWorks,
   listWorks,
   setArtifactMember,
@@ -60,6 +62,12 @@ export function registerWorkRoutes(app: FastifyInstance, ctx: Ctx) {
       return listArtifactMembers(ctx, (await viewArtifact(ctx, req.params.id, me.id)).a)
     },
   )
+
+  app.get<{ Params: { id: string } }>('/api/artifacts/:id/viewers', async (req): Promise<WorkViewerDto[]> => {
+    const me = await requireUser(ctx, req)
+    const view = await viewArtifact(ctx, req.params.id, me.id)
+    return listArtifactViewers(ctx, view.a, view.teamId)
+  })
 
   app.put<{ Params: { id: string; userId: string } }>(
     '/api/artifacts/:id/members/:userId',

@@ -86,6 +86,7 @@
 .works__card {
   position: relative;
   display: flex;
+  flex-direction: column;
   min-width: 0;
   border-radius: var(--radius-menu);
   background: var(--content-bg);
@@ -253,12 +254,19 @@
   font-weight: 500;
   white-space: nowrap;
 }
-.works__badge--vis[data-vis="team"] {
+.works__badge--vis[data-vis="public"] {
   background: color-mix(in srgb, var(--tint-blue) 94%, var(--content-bg));
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent),
     0 1px 2px rgba(0, 0, 0, 0.06);
   color: var(--tint-blue-text);
+}
+.works__badge--vis[data-vis="partial"] {
+  background: color-mix(in srgb, var(--content-bg) 94%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, var(--control-stroke)),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+  color: var(--label);
 }
 .works__badge--vis[data-vis="private"] {
   background: color-mix(in srgb, var(--control-track) 94%, var(--content-bg));
@@ -324,14 +332,27 @@
   gap: var(--space-4);
 }
 .works__footer {
-  margin-top: auto;
-  padding-top: var(--space-8);
+  flex: none;
+  padding: var(--space-8) var(--space-12) var(--space-10);
   border-top: 1px solid color-mix(in srgb, var(--separator) 55%, transparent);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-8);
   min-width: 0;
+}
+.works__people {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  flex: 1;
+}
+.works__people-sep {
+  flex: none;
+  width: 1px;
+  height: 12px;
+  background: var(--separator);
 }
 .works__owner {
   display: inline-flex;
@@ -343,6 +364,82 @@
 }
 .works__owner--empty {
   color: var(--label-tertiary);
+}
+.works__viewers {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: transparent;
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: var(--text-caption-1-size);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--fade-fast);
+}
+.works__viewers:hover {
+  background: var(--control-track);
+  color: var(--label);
+}
+.works__viewers-stack {
+  display: inline-flex;
+  align-items: center;
+}
+.works__viewers-av {
+  display: inline-flex;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--content-bg);
+}
+.works__viewers-av + .works__viewers-av {
+  margin-left: -6px;
+}
+.works__viewers-more {
+  padding-inline: 2px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.works__viewers-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+.works__viewers-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.works__viewers-loading {
+  display: grid;
+  place-items: center;
+  padding: var(--space-24);
+}
+.works__viewers-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.works__viewers-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) 0;
+}
+.works__viewers-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
 }
 .works__card-actions {
   position: absolute;

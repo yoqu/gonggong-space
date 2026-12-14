@@ -212,8 +212,8 @@ describe('作品 page', () => {
     expect(
       within(grid).getAllByRole('listitem')[1]!.querySelector('.works__footer .works__creator')?.textContent,
     ).toBe('王芳')
-    expect(within(grid).getAllByRole('listitem')[1]!.textContent).toContain('团队可见')
-    expect(within(grid).getAllByRole('listitem')[2]!.textContent).toContain('团队可见')
+    expect(within(grid).getAllByRole('listitem')[1]!.textContent).toContain('公开')
+    expect(within(grid).getAllByRole('listitem')[2]!.textContent).toContain('公开')
     expect(within(grid).getAllByRole('listitem')[2]!.textContent).toContain('只读')
 
     fireEvent.click(screen.getByRole('radio', { name: '我创建的' }))

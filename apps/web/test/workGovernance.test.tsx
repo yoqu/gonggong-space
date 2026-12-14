@@ -5,6 +5,7 @@ import {
   type TrashWorkDto,
   type UserDto,
   type WorkDto,
+  type WorkViewerDto,
 } from '@gonggong/protocol'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
@@ -38,6 +39,12 @@ const sampleWork: WorkDto = {
   createdBy: 'u2',
   creatorName: '李建国',
   creatorAvatar: '/api/avatars/li.png',
+  viewers: [
+    { userId: 'u3', name: '王芳', avatar: null },
+    { userId: 'u4', name: '赵明', avatar: null },
+    { userId: 'u5', name: '钱丽', avatar: null },
+  ],
+  viewerCount: 5,
   thumbnailUrl: null,
   createdAt: '2026-10-30T05:28:00.000Z',
   updatedAt: '2026-10-31T05:28:00.000Z',
@@ -166,10 +173,16 @@ describe('作品列表归属头像与专属回收站', () => {
       status: 'ready',
     })
     let trash = [sampleTrash]
+    const fullViewers: WorkViewerDto[] = [
+      { userId: 'u2', name: '李建国', avatar: '/api/avatars/li.png', access: 'owner', source: 'owner' },
+      { userId: 'u3', name: '王芳', avatar: null, access: 'edit', source: 'member' },
+      { userId: 'u4', name: '赵明', avatar: null, access: 'view', source: 'group' },
+    ]
     const calls = mockApi({
       'GET /works': [sampleWork],
       'GET /works/groups': [],
       'GET /works/trash': () => trash,
+      'GET /artifacts/w1/viewers': fullViewers,
       'POST /artifacts/w2/unarchive': () => {
         trash = []
         return { ...sampleTrash, archivedAt: null }
@@ -184,12 +197,19 @@ describe('作品列表归属头像与专属回收站', () => {
 
     await screen.findByText('活动页原型')
     // Top-left permission badge and always-visible top-right action buttons render clearly.
-    expect(document.querySelector('.works__cover-perms .works__badge--vis')?.textContent).toBe('本群可见')
+    expect(document.querySelector('.works__cover-perms .works__badge--vis')?.textContent).toBe('项目组可见')
     expect(screen.getByRole('button', { name: '分配权限' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '移入回收站' })).toBeTruthy()
-    // Creator avatar renders inside card footer.
+    // Creator avatar and viewer avatar stack (+2) render inside card footer; clicking opens viewers dialog.
     const avatarImg = document.querySelector('.works__footer img[src="/api/avatars/li.png"]')
     expect(avatarImg).not.toBeNull()
+    const viewersBtn = screen.getByRole('button', { name: '查看 5 位可见人员' })
+    expect(viewersBtn.textContent).toContain('+2')
+    fireEvent.click(viewersBtn)
+    const dialog = await screen.findByRole('dialog', { name: '可见人员 · 活动页原型' })
+    await waitFor(() => expect(dialog.querySelector('.works__viewers-list')?.textContent).toContain('王芳'))
+    expect(dialog.textContent).toContain('项目组成员')
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
 
     // Work admin sees Recycle Bin and can restore a work.
     fireEvent.click(await screen.findByRole('button', { name: /^回收站/ }))
