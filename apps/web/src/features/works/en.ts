@@ -131,9 +131,9 @@ export default {
   归属人: 'Owner',
   全部归属人: 'All owners',
   未归属: 'Unassigned',
-  更多操作: 'More actions',
-  '权限与分享…': 'Permissions & sharing…',
-  '移入回收站…': 'Move to recycle bin…',
+  分配权限: 'Manage access',
+  分配权限与分享: 'Permissions & sharing',
+  权限: 'Access',
   '将「{title}」移入回收站？': 'Move "{title}" to recycle bin?',
   '移入回收站后将停止公开链接访问，仅文档管理员可在回收站中查看或恢复。':
     'Public share links will be revoked. Only document admins can view or restore it from the recycle bin.',

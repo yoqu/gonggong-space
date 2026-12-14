@@ -183,12 +183,16 @@ describe('作品列表归属头像与专属回收站', () => {
     )
 
     await screen.findByText('活动页原型')
+    // Top-left permission badge and always-visible top-right action buttons render clearly.
+    expect(document.querySelector('.works__cover-perms .works__badge--vis')?.textContent).toBe('本群可见')
+    expect(screen.getByRole('button', { name: '分配权限' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '移入回收站' })).toBeTruthy()
     // Creator avatar renders inside card footer.
     const avatarImg = document.querySelector('.works__footer img[src="/api/avatars/li.png"]')
     expect(avatarImg).not.toBeNull()
 
     // Work admin sees Recycle Bin and can restore a work.
-    fireEvent.click(await screen.findByRole('button', { name: /回收站/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^回收站/ }))
     await screen.findByText('旧版汇报')
     expect(screen.getByText('原所有者：李建国')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '恢复' }))

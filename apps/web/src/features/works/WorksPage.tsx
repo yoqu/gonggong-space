@@ -22,8 +22,6 @@ import {
   EmptyState,
   Icon,
   type IconName,
-  MenuButton,
-  type MenuItem,
   NoResultsArt,
   NoWorksArt,
   PopUpButton,
@@ -90,6 +88,11 @@ const VISIBILITY_LABEL: Record<ArtifactVisibility, string> = {
   private: t('仅自己可见'),
   group: t('本群可见'),
   team: t('团队可见'),
+}
+const VISIBILITY_ICON: Record<ArtifactVisibility, IconName> = {
+  private: 'lock',
+  group: 'person-2',
+  team: 'globe',
 }
 
 type Scope = 'all' | 'mine' | 'team'
@@ -613,15 +616,6 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   )
 }
 
-function workMenuItems(w: WorkDto): MenuItem[] {
-  if (!w.canManage) return []
-  return [
-    { label: t('权限与分享…'), value: 'manage', icon: 'share' },
-    { separator: true },
-    { label: t('移入回收站…'), value: 'delete', icon: 'trash', destructive: true },
-  ]
-}
-
 function WorkCard({
   work: w,
   index,
@@ -637,7 +631,6 @@ function WorkCard({
 }) {
   const vis = cardVisibility(w)
   const source = sourceTitle(w)
-  const items = workMenuItems(w)
   return (
     <li className="works__card" style={{ '--i': index } as CSSProperties}>
       <button
@@ -654,12 +647,18 @@ function WorkCard({
               {[...w.title][0]}
             </span>
           )}
-          {w.access === 'view' ? (
-            <span className="works__badge">
-              <Icon name="eye" size={12} />
-              {t('只读')}
+          <span className="works__cover-perms">
+            <span className="works__badge works__badge--vis" data-vis={vis}>
+              <Icon name={VISIBILITY_ICON[vis]} size={11} />
+              <span>{VISIBILITY_LABEL[vis]}</span>
             </span>
-          ) : null}
+            {w.access === 'view' ? (
+              <span className="works__badge works__badge--readonly">
+                <Icon name="eye" size={11} />
+                <span>{t('只读')}</span>
+              </span>
+            ) : null}
+          </span>
         </span>
         <span className="works__body">
           <strong className="works__name" title={w.title}>
@@ -672,12 +671,11 @@ function WorkCard({
               </span>
             </span>
           ) : null}
-          <span className="works__tags">
-            {w.site ? <Tag>{t('托管网页')}</Tag> : w.pluginTitle ? <Tag>{w.pluginTitle}</Tag> : null}
-            <Tag tone={vis === 'team' ? 'blue' : 'gray'} icon={vis === 'private' ? 'lock' : undefined}>
-              {VISIBILITY_LABEL[vis]}
-            </Tag>
-          </span>
+          {w.site || w.pluginTitle ? (
+            <span className="works__tags">
+              {w.site ? <Tag>{t('托管网页')}</Tag> : w.pluginTitle ? <Tag>{w.pluginTitle}</Tag> : null}
+            </span>
+          ) : null}
           <span className="works__footer">
             {w.creatorName ? (
               <span className="works__owner" title={w.creatorName}>
@@ -693,18 +691,28 @@ function WorkCard({
           </span>
         </span>
       </button>
-      {items.length ? (
-        <div className="works__card-menu">
-          <MenuButton
-            aria-label={t('更多操作')}
-            title={t('更多操作')}
-            align="end"
-            portal
-            items={items}
-            onSelect={(v) => (v === 'manage' ? onManage(w) : onDelete(w))}
+      {w.canManage ? (
+        <div className="works__card-actions">
+          <button
+            type="button"
+            className="works__card-action"
+            aria-label={t('分配权限')}
+            title={t('分配权限与分享')}
+            onClick={() => onManage(w)}
           >
-            <Icon name="more" size={14} />
-          </MenuButton>
+            <Icon name="share" size={12} />
+            <span>{t('权限')}</span>
+          </button>
+          <span className="works__card-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="works__card-action works__card-action--danger"
+            aria-label={t('移入回收站')}
+            title={t('移入回收站')}
+            onClick={() => onDelete(w)}
+          >
+            <Icon name="trash" size={12} />
+          </button>
         </div>
       ) : null}
     </li>
@@ -725,7 +733,6 @@ function WorkRow({
 }) {
   const vis = cardVisibility(w)
   const source = sourceLabel(w)
-  const items = workMenuItems(w)
   return (
     <li className="works__row">
       <button
@@ -761,18 +768,27 @@ function WorkRow({
           {ago(w.updatedAt)}
         </time>
       </button>
-      {items.length ? (
-        <div className="works__row-menu">
-          <MenuButton
-            aria-label={t('更多操作')}
-            title={t('更多操作')}
-            align="end"
-            portal
-            items={items}
-            onSelect={(v) => (v === 'manage' ? onManage(w) : onDelete(w))}
+      {w.canManage ? (
+        <div className="works__row-actions">
+          <button
+            type="button"
+            className="works__row-action"
+            aria-label={t('分配权限')}
+            title={t('分配权限与分享')}
+            onClick={() => onManage(w)}
           >
-            <Icon name="more" size={14} />
-          </MenuButton>
+            <Icon name="share" size={13} />
+            <span>{t('权限')}</span>
+          </button>
+          <button
+            type="button"
+            className="works__row-action works__row-action--danger"
+            aria-label={t('移入回收站')}
+            title={t('移入回收站')}
+            onClick={() => onDelete(w)}
+          >
+            <Icon name="trash" size={13} />
+          </button>
         </div>
       ) : null}
     </li>

@@ -210,28 +210,44 @@
   font-weight: 600;
   opacity: 0.85;
 }
-.works__badge {
+.works__cover-perms {
   position: absolute;
   top: var(--space-8);
-  right: var(--space-8);
+  left: var(--space-8);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: calc(100% - 108px);
+  pointer-events: none;
+}
+.works__badge {
   display: inline-flex;
   align-items: center;
   gap: var(--space-4);
   width: fit-content;
-  padding: 2px var(--space-6);
+  padding: 3px var(--space-8);
   border-radius: var(--radius-capsule);
-  background: var(--glass-fill);
+  background: rgba(15, 23, 42, 0.78);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  box-shadow: 0 0 0 0.5px var(--glass-edge);
-  color: var(--label-secondary);
-  font-size: var(--text-subheadline-size);
-  line-height: var(--text-subheadline-line);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.2),
+    0 2px 6px rgba(0, 0, 0, 0.18);
+  color: #fff;
+  font-size: var(--text-caption-1-size);
+  line-height: 1.25;
+  font-weight: 500;
+  white-space: nowrap;
 }
-.works__badge--creator {
-  right: auto;
-  left: var(--space-8);
-  max-width: calc(100% - 96px);
+.works__badge--vis[data-vis="team"] {
+  background: color-mix(in srgb, var(--system-blue) 88%, #0f172a);
+}
+.works__badge--vis[data-vis="private"] {
+  background: rgba(30, 41, 59, 0.84);
+}
+.works__badge--readonly {
+  background: color-mix(in srgb, var(--system-orange) 86%, #0f172a);
 }
 .works__creator {
   overflow: hidden;
@@ -305,66 +321,99 @@
 .works__owner--empty {
   color: var(--label-tertiary);
 }
-.works__card-menu {
+.works__card-actions {
   position: absolute;
   top: var(--space-8);
   right: var(--space-8);
-  opacity: 0;
-  transition: opacity var(--fade-fast);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-capsule);
+  background: rgba(15, 23, 42, 0.78);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.22),
+    0 2px 8px rgba(0, 0, 0, 0.22);
 }
-.works__card:hover .works__card-menu,
-.works__card:focus-within .works__card-menu {
-  opacity: 1;
-}
-@media (hover: none) {
-  .works__card-menu {
-    opacity: 1;
-  }
-}
-.works__card-menu > button {
+.works__card-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
+  gap: 3px;
+  height: 22px;
+  padding: 0 var(--space-6);
   border: 0;
   border-radius: var(--radius-capsule);
-  background: var(--glass-fill);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 0 0 0.5px var(--glass-edge);
-  color: var(--label);
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: var(--text-caption-1-size);
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
+  transition: background-color var(--fade-fast);
+}
+.works__card-action:hover {
+  background: var(--system-blue);
+}
+.works__card-action--danger {
+  width: 24px;
+  padding: 0;
+}
+.works__card-action--danger:hover {
+  background: var(--system-red);
+}
+.works__card-divider {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.22);
+  margin-inline: 1px;
 }
 .works__row {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-6);
 }
 .works__row-open {
   flex: 1;
   min-width: 0;
 }
-.works__row-menu {
+.works__row-actions {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
 }
-.works__row-menu > button {
+.works__row-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
+  gap: var(--space-4);
   height: 26px;
-  padding: 0;
-  border: 0;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--separator);
   border-radius: var(--radius-control);
-  background: none;
+  background: var(--content-bg);
   color: var(--label-secondary);
+  font: inherit;
+  font-size: var(--text-caption-1-size);
+  font-weight: 500;
   cursor: pointer;
 }
-.works__row-menu > button:hover {
+.works__row-action:hover {
   background: var(--control-track);
   color: var(--label);
+}
+.works__row-action--danger {
+  width: 26px;
+  padding: 0;
+}
+.works__row-action--danger:hover {
+  border-color: color-mix(in srgb, var(--system-red) 45%, transparent);
+  background: color-mix(in srgb, var(--system-red) 12%, transparent);
+  color: var(--system-red);
 }
 .works__trash-row {
   padding: var(--space-10) var(--space-8);
