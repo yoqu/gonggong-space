@@ -156,9 +156,14 @@ export const FeishuProjectChatReq = z.object({
   section: z.string().trim().min(1).max(60).optional(),
   /** Name of the team's 团队分区 the group is filed under (seen by the whole team); unknown names are refused. */
   teamSection: z.string().trim().min(1).max(60).optional(),
-  /** Main repo of a newly created group. */
+  /** Main repo of a newly created group (and workBranch updates for an existing group with the same repo). */
   repo: z
-    .object({ url: z.string().trim().min(1).max(2000), branch: z.string().trim().min(1).max(200) })
+    .object({
+      url: z.string().trim().min(1).max(2000),
+      branch: z.string().trim().min(1).max(200),
+      /** Optional fixed work branch (primary repo worktree); validated against `branch` and `gg/` prefix. */
+      workBranch: z.string().trim().min(1).max(255).nullable().optional(),
+    })
     .optional(),
   /** Team bots pulled into a newly created group by name, besides the ones already in the chat; unknown names are skipped. */
   botNames: z.array(z.string().trim().min(1).max(60)).max(10).optional(),
@@ -171,6 +176,11 @@ export const FeishuProjectChatReq = z.object({
     .optional(),
   /** Bots of a new group start on a workspace right away instead of waiting for their owners to confirm one. */
   autoPrepareWorkspace: z.boolean().default(true),
+  /**
+   * Prefer isolated managed worktrees instead of reusing an existing local clone on the bot's machine.
+   * Defaults to true when `repo.workBranch` is set, otherwise false to keep local-clone reuse.
+   */
+  useWorktree: z.boolean().optional(),
   /** Group settings, applied on every call. */
   botRepliesInThread: z.boolean().optional(),
   replyStyle: ReplyStyle.optional(),

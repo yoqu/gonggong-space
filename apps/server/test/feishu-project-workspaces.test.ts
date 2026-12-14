@@ -3,6 +3,7 @@ import {
   type FeishuProjectChatDto,
   type FeishuProjectDirsDto,
   type GroupBotStateDto,
+  type GroupDto,
   PROTOCOL_VERSION,
   type TimelineDto,
 } from '@gonggong/protocol'
@@ -38,7 +39,7 @@ async function until(check: () => Promise<boolean> | boolean, ms = 3000) {
   }
 }
 
-async function daemon(token: string, machineId: string) {
+async function daemon(token: string, machineId: string, features?: string[]) {
   const ws = t.ws('/ws/daemon')
   const box = inbox(ws)
   await box.opened
@@ -50,6 +51,7 @@ async function daemon(token: string, machineId: string) {
       daemonVersion: '0.1.0',
       machine: { name: 'mbp', os: 'macos', arch: 'aarch64' },
       agents: [],
+      ...(features ? { features } : {}),
     }),
   )
   expect(await box.next()).toMatchObject({ t: 'welcome' })
@@ -180,6 +182,84 @@ describe('需求群建群自动绑定工作区', () => {
     expect(again.body).toEqual({ groupId: first.body.groupId, created: false })
     const rows = await t.db.select().from(groupBots).where(eq(groupBots.groupId, first.body.groupId))
     expect(rows).toEqual([])
+  })
+
+  it('uses isolated managed worktree with workBranch even when a local clone exists on the machine', async () => {
+    const s = await setup()
+    const d = await daemon(s.token, s.machine.id, ['worktree'])
+    await recordRepo(t.ctx, {
+      url: REPO.url,
+      teamId: s.teamId,
+      machineId: s.machine.id,
+      path: '/Users/z/code/app',
+    })
+
+    const res = await create({
+      repo: { ...REPO, workBranch: 'feature-101' },
+      botNames: ['工作Bot'],
+      useWorktree: true,
+    })
+    expect(res).toMatchObject({ status: 200, body: { created: true } })
+    const req = await d.next()
+    expect(req).toMatchObject({
+      t: 'workspace.ensure',
+      groupId: res.body.groupId,
+      allowWorktree: true,
+      repo: { url: REPO.url, branch: REPO.branch, workBranch: 'feature-101' },
+    })
+    const group = (await s.asZhao.get<GroupDto>(`/api/groups/${res.body.groupId}`)).body
+    expect(group.repo).toEqual({ ...REPO, workBranch: 'feature-101' })
+  })
+
+  it('skips local clone reuse when useWorktree is true even without a fixed workBranch', async () => {
+    const s = await setup()
+    const d = await daemon(s.token, s.machine.id, ['worktree'])
+    await recordRepo(t.ctx, {
+      url: REPO.url,
+      teamId: s.teamId,
+      machineId: s.machine.id,
+      path: '/Users/z/code/app',
+    })
+
+    const res = await create({ repo: REPO, botNames: ['工作Bot'], useWorktree: true })
+    expect(res).toMatchObject({ status: 200, body: { created: true } })
+    expect(await d.next()).toMatchObject({
+      t: 'workspace.ensure',
+      groupId: res.body.groupId,
+      allowWorktree: true,
+      repo: { url: REPO.url, branch: REPO.branch },
+    })
+  })
+
+  it('updates workBranch in place on an existing group with the same repo and re-ensures managed bots', async () => {
+    const s = await setup()
+    const d = await daemon(s.token, s.machine.id, ['worktree'])
+    const first = await create({ repo: REPO, botNames: ['工作Bot'], useWorktree: true })
+    const firstReq = await d.next()
+    expect(firstReq).toMatchObject({ t: 'workspace.ensure', allowWorktree: true })
+    d.send({ ...ready(firstReq), path: '/Users/z/gonggong/workspaces/g/b/app' })
+    await until(async () => (await s.stateOf(first.body.groupId)).state === 'ready')
+
+    const second = await create({
+      repo: { ...REPO, workBranch: 'feature-202' },
+      botNames: ['工作Bot'],
+      useWorktree: true,
+    })
+    expect(second).toEqual({ status: 200, body: { groupId: first.body.groupId, created: false } })
+    expect(await d.next()).toMatchObject({
+      t: 'workspace.ensure',
+      groupId: first.body.groupId,
+      allowWorktree: true,
+      repo: { url: REPO.url, branch: REPO.branch, workBranch: 'feature-202' },
+    })
+    const group = (await s.asZhao.get<GroupDto>(`/api/groups/${first.body.groupId}`)).body
+    expect(group.repo).toEqual({ ...REPO, workBranch: 'feature-202' })
+  })
+
+  it('rejects an invalid workBranch on create', async () => {
+    await setup()
+    expect((await create({ repo: { ...REPO, workBranch: 'main' }, useWorktree: true })).status).toBe(400)
+    expect((await create({ repo: { ...REPO, workBranch: 'gg/auto' }, useWorktree: true })).status).toBe(400)
   })
 })
 
