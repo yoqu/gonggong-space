@@ -1251,4 +1251,18 @@ export const en = {
   派生工作树需要指定本机仓库目录: 'Specify a local repository folder to derive a worktree',
   '{bot} 所在电脑的共工客户端版本过旧，升级后才能从本机目录派生工作树':
     "{bot}'s computer is running an outdated Gonggong client; upgrade it to derive a worktree from a local folder",
+  没有该类型文档的创建权限: 'You do not have permission to create documents of this type',
+  只有作品所有者或文档管理员能删除作品: 'Only the work owner or a document admin can delete this work',
+  只有文档管理员可以查看回收站: 'Only document admins can view the recycle bin',
+  只有文档管理员可以恢复已删除作品: 'Only document admins can restore deleted works',
+  只有文档管理员可以彻底删除作品: 'Only document admins can permanently delete works',
+  请先将作品移入回收站后再彻底删除: 'Move the work to the recycle bin before permanently deleting it',
+  文档管理员: 'Document admin',
+  协作者: 'Collaborator',
+  阅读者: 'Reader',
+  '调整 {name} 的文档权限为{role}': 'Updated document role of {name} to {role}',
+  '删除作品「{title}」至回收站': 'Moved work "{title}" to recycle bin',
+  '从回收站恢复作品「{title}」': 'Restored work "{title}" from recycle bin',
+  '彻底删除作品「{title}」': 'Permanently deleted work "{title}"',
+  '将作品「{title}」的所有权移交给 {name}': 'Transferred ownership of work "{title}" to {name}',
 } satisfies Record<string, string>

@@ -15,6 +15,7 @@ import { fail } from '../../lib/errors.js'
 import { designSource, instructions, resolve } from '../plugins/creations.js'
 import { groupPluginList, requirePluginsOn } from '../plugins/service.js'
 import { artifactChatRoot, artifactGuestBot } from './chat.js'
+import { canEditWorkType, getWorkPermission } from './doc-permissions.js'
 import { editorVersionFor } from './editors.js'
 import { pluginKit } from './kit.js'
 import { type Artifact, newArtifactDir } from './service.js'
@@ -71,8 +72,11 @@ function starterPlugin(list: PluginRow[], type: NewWorkType) {
 /** GET /api/works/starters: the types 作品 新建 offers the caller, each with the templates it can start from. */
 export async function workStarters(ctx: Ctx, me: { id: string }, teamId: string): Promise<WorkStarterDto[]> {
   await requirePluginsOn(ctx.db)
+  const perm = await getWorkPermission(ctx.db, me.id)
+  if (perm.role === 'reader') return []
   const list = await groupPluginList(ctx.db, (await worksSpace(ctx, me.id, teamId)).id)
   return NewWorkType.options.flatMap((type) => {
+    if (!canEditWorkType(perm, type)) return []
     const found = starterPlugin(list, type)
     if (!found) return []
     const m = found.version.manifest
@@ -111,6 +115,8 @@ export async function workStarters(ctx: Ctx, me: { id: string }, teamId: string)
  */
 export async function newWork(ctx: Ctx, me: { id: string }, teamId: string, req: NewWorkReq) {
   await requirePluginsOn(ctx.db)
+  const perm = await getWorkPermission(ctx.db, me.id)
+  if (!canEditWorkType(perm, req.type)) return fail('forbidden', '没有该类型文档的创建权限')
   const space = await worksSpace(ctx, me.id, teamId)
   const bot =
     (await artifactGuestBot(ctx, space, req.botId)) ??

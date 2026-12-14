@@ -273,4 +273,25 @@ export default {
     'Describe your requirements in chat and AI will generate v1 using this design system.',
   '套用预设或导入设计系统后，可直接在此微调色板、字体与圆角。':
     'Apply a preset or import a design system to fine-tune colors, fonts and radii here.',
+  只有作品所有者或文档管理员能开关分享: 'Only the work owner or a document admin can toggle sharing',
+  '仅所有者、文档管理员和已授权成员能打开': 'Only the owner, document admins and invited members can open it',
+  '本群成员默认可只读查看，所有者、文档管理员和协作者可修改':
+    'Group members can view by default; the owner, document admins and collaborators can edit',
+  '本团队成员都能查看和演示，所有者、文档管理员和协作者可修改':
+    'Team members can view and present; the owner, document admins and collaborators can edit',
+  只有作品所有者或文档管理员能修改可见范围: 'Only the work owner or a document admin can change visibility',
+  权限与分享: 'Permissions & sharing',
+  所有者: 'Owner',
+  未指定所有者: 'No owner assigned',
+  移交所有权: 'Transfer ownership',
+  新所有者: 'New owner',
+  选择新所有者: 'Choose a new owner',
+  保留原所有者为协作者: 'Keep previous owner as collaborator',
+  确认移交: 'Confirm transfer',
+  '已将所有权移交给 {name}': 'Transferred ownership to {name}',
+  关联群: 'Bound group',
+  '不关联群（独立作品）': 'No bound group (standalone work)',
+  已取消关联群: 'Unbound from group',
+  已更新关联群: 'Updated bound group',
+  应用: 'Apply',
 }

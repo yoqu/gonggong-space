@@ -14,6 +14,12 @@ import {
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { findMember, inTeamOfGroup } from '../groups/service.js'
+import {
+  artifactWorkType,
+  canEditWorkType,
+  getWorkPermission,
+  isWorkAdminForType,
+} from './doc-permissions.js'
 
 export type Artifact = typeof artifacts.$inferSelect
 type Read = Pick<Db, 'select'>
@@ -24,8 +30,11 @@ export async function findArtifact(db: Read, id: string) {
   return a
 }
 
-/** Who manages an artifact: its owner (`createdBy`), or for legacy unowned rows, its bot owner or group admin. */
+/** Who manages an artifact: a work admin for its type in the team, its owner, or for legacy unowned rows, its bot owner / group admin. */
 export async function isArtifactManager(ctx: Ctx, a: Artifact, userId: string, isAdmin: boolean) {
+  const [perm, type] = await Promise.all([getWorkPermission(ctx.db, userId), artifactWorkType(ctx.db, a)])
+  if (isWorkAdminForType(perm, type) && (await inTeamOfGroup(ctx, a.groupId, userId))) return true
+  if (!canEditWorkType(perm, type)) return false
   if (a.createdBy) return a.createdBy === userId
   if (isAdmin) return true
   if (!a.botId) return false
@@ -65,19 +74,24 @@ export async function artifactAccess(
   const m = await findMember(ctx, a.groupId, userId)
   const teamId = m?.group.teamId ?? (await inTeamOfGroup(ctx, a.groupId, userId))
   if (!teamId) return null
+  const [perm, type] = await Promise.all([getWorkPermission(ctx.db, userId), artifactWorkType(ctx.db, a)])
+  if (isWorkAdminForType(perm, type)) return { access: 'edit', teamId, manager: true }
+  const editable = canEditWorkType(perm, type)
+  const cap = (access: ArtifactAccess, manager: boolean): Access =>
+    editable ? { access, teamId, manager } : { access: 'view', teamId, manager: false }
   const manager = await isArtifactManager(ctx, a, userId, !!m?.member.isAdmin)
   if (a.createdBy) {
-    if (a.createdBy === userId) return { access: 'edit', teamId, manager: true }
+    if (a.createdBy === userId) return cap('edit', true)
     const grant = await grantOf(ctx.db, a.id, userId)
-    if (grant) return { access: grant, teamId, manager: false }
+    if (grant) return cap(grant, false)
     if (m) return a.visibility === 'private' ? 'private' : { access: 'view', teamId, manager: false }
     return a.visibility === 'team' ? { access: 'view', teamId, manager: false } : null
   }
-  if (m && (a.visibility !== 'private' || manager)) return { access: 'edit', teamId, manager }
+  if (m && (a.visibility !== 'private' || manager)) return cap('edit', manager)
   const grant = await grantOf(ctx.db, a.id, userId)
-  if (grant) return { access: grant, teamId, manager }
+  if (grant) return cap(grant, manager)
   if (m) return 'private'
-  return a.visibility === 'team' ? { access: 'view', teamId, manager } : null
+  return a.visibility === 'team' ? { access: 'view', teamId, manager: editable && manager } : null
 }
 
 /** SendMessageReq.foregroundArtifactId kept for any live artifact of the group the sender can view or edit. */

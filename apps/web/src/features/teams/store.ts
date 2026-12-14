@@ -109,6 +109,7 @@ export function refreshTeamsSoon() {
 
 export function applyTeamEvent(e: WebEvent) {
   if (e.t === 'team.updated') upsertTeam(e.team)
+  else if (e.t === 'work.permission_updated') useSession.getState().setWorkPermission(e.permission)
   else if (e.t === 'team.removed') {
     const rest = (useSession.getState().tenancy?.teams ?? []).filter((x) => x.id !== e.teamId)
     useSession.getState().setTeams(() => rest)

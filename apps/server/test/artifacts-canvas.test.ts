@@ -330,6 +330,7 @@ describe('artifact menu (G18)', () => {
 
   it('drops an archived artifact from the list and from what runs check out', async () => {
     const s = await setup()
+    await t.db.update(artifacts).set({ createdBy: s.li.id }).where(eq(artifacts.id, s.a.id))
     expect((await s.req('POST', `/api/artifacts/${s.a.id}/archive`)).statusCode).toBe(200)
     const list = (await s.req('GET', `/api/groups/${s.g.id}/artifacts`)).json() as ArtifactDto[]
     expect(list.map((x) => x.id)).not.toContain(s.a.id)

@@ -27,6 +27,8 @@ import {
   type RunSettingsSnapshot,
   type RunSyncDone,
   type UiPrefs,
+  type WorkDocRole,
+  type WorkType,
 } from '@gonggong/protocol'
 import { type AnyColumn, sql } from 'drizzle-orm'
 import {
@@ -2080,6 +2082,7 @@ export const artifacts = pgTable(
     /** ArtifactVisibility: 'private' | 'group' | 'team'. */
     visibility: text('visibility').notNull().default('group'),
     archivedAt: ts('archived_at'),
+    archivedBy: uuid('archived_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -2103,6 +2106,22 @@ export const artifactMembers = pgTable(
   },
   (t) => [primaryKey({ columns: [t.artifactId, t.userId] }), index('artifact_members_user').on(t.userId)],
 )
+
+/** Per-member document governance role and allowed work types, configured by sysadmin in 人员管理. */
+export const workMemberPermissions = pgTable('work_member_permissions', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  /** WorkDocRole: 'admin' | 'collaborator' | 'reader'. */
+  role: text('role').$type<WorkDocRole>().notNull().default('collaborator'),
+  /** WorkType[] the member may manage (admin) or create/edit (collaborator); empty for reader. */
+  allowedTypes: jsonb('allowed_types')
+    .$type<WorkType[]>()
+    .notNull()
+    .default(['prototype', 'slides', 'site', 'whiteboard', 'motion', 'other']),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
 
 /** Immutable. */
 export const artifactVersions = pgTable(

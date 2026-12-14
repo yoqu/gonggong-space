@@ -15,6 +15,7 @@ import { ReleasesPage } from './ReleasesPage'
 import { SchedulesPage } from './SchedulesPage'
 import { TeamsPage } from './TeamsPage'
 import { UsersPage } from './UsersPage'
+import { WorkMembersPage } from './WorkMembersPage'
 
 export interface AdminItem {
   /** Route under /admin. */
@@ -71,6 +72,13 @@ export const ADMIN_NAV: { head: string; items: AdminItem[] }[] = [
   {
     head: t('配置'),
     items: [
+      {
+        path: 'work-members',
+        label: t('人员管理'),
+        icon: 'shield-check',
+        color: 'var(--system-blue)',
+        element: <WorkMembersPage />,
+      },
       {
         path: 'config',
         label: t('配置中心'),

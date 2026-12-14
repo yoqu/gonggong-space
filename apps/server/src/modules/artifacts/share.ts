@@ -99,6 +99,22 @@ export async function shareState(ctx: Ctx, a: Artifact, req: FastifyRequest): Pr
   }
 }
 
+/** Revokes the artifact's active public share link (if any) and clears `shareToken`. */
+export async function revokeArtifactShare(ctx: Ctx, a: Artifact, actorUserId: string) {
+  const live = await liveShare(ctx, a)
+  if (live) {
+    await ctx.db.update(previewShares).set({ revokedAt: ctx.now() }).where(eq(previewShares.id, live.s.id))
+    await audit(ctx, {
+      category: 'preview',
+      actorUserId,
+      action: 'share.revoke',
+      groupId: a.groupId,
+      detail: { shareId: live.s.id, previewId: live.p.id, title: live.p.title },
+    })
+  }
+  if (a.shareToken) await ctx.db.update(artifacts).set({ shareToken: null }).where(eq(artifacts.id, a.id))
+}
+
 /**
  * POST /api/artifacts/:id/share (managers of the artifact's bot, like preview shares): on reuses the live link or
  * makes one to the head preview for the default days (capped by the system limit), pinned to the head version unless
@@ -116,18 +132,7 @@ export async function setShare(
   if (!(await isArtifactManager(ctx, a, me.id, !!m?.member.isAdmin)))
     fail('forbidden', enabled ? '只有作品所有者能管理公开链接' : '只有作品所有者能关闭公开链接')
   if (!enabled) {
-    const live = await liveShare(ctx, a)
-    if (live) {
-      await ctx.db.update(previewShares).set({ revokedAt: ctx.now() }).where(eq(previewShares.id, live.s.id))
-      await audit(ctx, {
-        category: 'preview',
-        actorUserId: me.id,
-        action: 'share.revoke',
-        groupId: a.groupId,
-        detail: { shareId: live.s.id, previewId: live.p.id, title: live.p.title },
-      })
-    }
-    await ctx.db.update(artifacts).set({ shareToken: null }).where(eq(artifacts.id, a.id))
+    await revokeArtifactShare(ctx, a, me.id)
     return OFF
   }
   const { previewShareMaxDays, demoMode } = await sysParams(ctx.db)

@@ -234,7 +234,10 @@ export type ArtifactPatchReq = z.infer<typeof ArtifactPatchReq>
 export const ArtifactMoveReq = z.object({ groupId: z.uuid().nullable() })
 export type ArtifactMoveReq = z.infer<typeof ArtifactMoveReq>
 /** PUT /api/artifacts/:id/owner — transfers ownership to another member of the same team (owner only). */
-export const ArtifactOwnerReq = z.object({ userId: z.uuid() })
+export const ArtifactOwnerReq = z.object({
+  userId: z.uuid(),
+  keepCollaborator: z.boolean().optional(),
+})
 export type ArtifactOwnerReq = z.infer<typeof ArtifactOwnerReq>
 /**
  * POST /api/artifacts/:id/post — shares the work into a group chat the caller is in, as a card for discussion: its own

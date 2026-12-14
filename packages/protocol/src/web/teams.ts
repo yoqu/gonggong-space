@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { WorkPermissionDto } from '../works.js'
 import { TeamParams, UserOnboarding } from './admin.js'
 import { NotifyPrefs, UiPrefs, UserDto } from './errors-auth.js'
 
@@ -31,6 +32,7 @@ export const MeDto = UserDto.extend({
   notifyPrefs: NotifyPrefs,
   uiPrefs: UiPrefs.optional(),
   onboarding: UserOnboarding.optional(),
+  workPermission: WorkPermissionDto.optional(),
 })
 export type MeDto = z.infer<typeof MeDto>
 const TeamName = z.string().trim().min(1).max(40)

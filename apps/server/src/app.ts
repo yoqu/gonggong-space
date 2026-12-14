@@ -15,6 +15,7 @@ import { HttpError } from './lib/errors.js'
 import { originCheck } from './lib/origin.js'
 import { adminRoutes } from './modules/admin/routes.js'
 import { adminTeamRoutes } from './modules/admin/teams.js'
+import { adminWorkMemberRoutes } from './modules/admin/work-members.js'
 import { agentToolRoutes } from './modules/agent-tools/routes.js'
 import { approvalRoutes } from './modules/approvals/routes.js'
 import { startApprovalTimer } from './modules/approvals/service.js'
@@ -244,6 +245,7 @@ export async function buildApp(ctx: Ctx, opts: { https?: TlsOptions | null; logS
   await app.register(releaseRoutes(ctx))
   await app.register(adminRoutes(ctx))
   await app.register(adminTeamRoutes(ctx))
+  await app.register(adminWorkMemberRoutes(ctx))
   await app.register(feishuRoutes(ctx))
   await app.register(feishuCardRoutes(ctx))
   await app.register(feishuChatRoutes(ctx))

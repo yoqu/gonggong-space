@@ -6,24 +6,29 @@ import {
   createsArtifacts,
   type PluginManifest,
   type ProtocolKey,
+  type TrashWorkDto,
   type WorkDto,
   type WorkGroupDto,
-  type WorkType,
 } from '@gonggong/protocol'
-import { and, asc, desc, eq, isNull, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import {
+  artifactAnnotations,
   artifactMembers,
   artifacts,
+  artifactThreads,
   artifactVersions,
   bots,
   groupMembers,
   groups,
   pluginVersions,
+  previewShares,
+  previews,
   teamMembers,
   teams,
   users,
 } from '../../db/schema.js'
+import { audit } from '../../lib/audit.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { findMember, inTeamOfGroup } from '../groups/service.js'
@@ -32,7 +37,15 @@ import { forgetGuests } from '../messages/guests.js'
 import { postEvent } from '../messages/service.js'
 import { groupPluginLists, pluginsOn } from '../plugins/service.js'
 import { avatarUrl } from '../users/dto.js'
-import { type Artifact, cardOf, refreshCard, thumbnailUrl } from './service.js'
+import {
+  artifactWorkType,
+  canEditWorkType,
+  getWorkPermission,
+  isWorkAdminForType,
+  resolveWorkType,
+} from './doc-permissions.js'
+import { type Artifact, cardOf, findArtifact, refreshCard, thumbnailUrl, viewArtifact } from './service.js'
+import { revokeArtifactShare } from './share.js'
 
 const EVENT: Record<ArtifactVisibility, ProtocolKey> = {
   private: '{user} 把「{title}」设为仅所有者可见',
@@ -100,12 +113,13 @@ export async function setArtifactMember(
   return listArtifactMembers(ctx, a)
 }
 
-/** Transfers work ownership (`createdBy`) to another member of its team; previous owner stays as collaborator. */
+/** Transfers work ownership (`createdBy`) to another member of its team; previous owner optionally stays as collaborator. */
 export async function setArtifactOwner(
   ctx: Ctx,
   me: { id: string; name: string },
-  { a, manager }: { a: Artifact; manager: boolean },
+  { a, manager, teamId }: { a: Artifact; manager: boolean; teamId: string },
   userId: string,
+  keepCollaborator = true,
 ) {
   if (!manager) return fail('forbidden', '只有作品所有者能转让所有权')
   if (!isUuid(userId) || !(await inTeamOfGroup(ctx, a.groupId, userId)))
@@ -122,18 +136,39 @@ export async function setArtifactOwner(
     await tx
       .delete(artifactMembers)
       .where(and(eq(artifactMembers.artifactId, a.id), eq(artifactMembers.userId, userId)))
-    if (a.createdBy)
-      await tx
-        .insert(artifactMembers)
-        .values({ artifactId: a.id, userId: a.createdBy, role: 'edit', grantedBy: me.id })
-        .onConflictDoUpdate({
-          target: [artifactMembers.artifactId, artifactMembers.userId],
-          set: { role: 'edit', grantedBy: me.id },
-        })
+    if (a.createdBy) {
+      if (keepCollaborator)
+        await tx
+          .insert(artifactMembers)
+          .values({ artifactId: a.id, userId: a.createdBy, role: 'edit', grantedBy: me.id })
+          .onConflictDoUpdate({
+            target: [artifactMembers.artifactId, artifactMembers.userId],
+            set: { role: 'edit', grantedBy: me.id },
+          })
+      else
+        await tx
+          .delete(artifactMembers)
+          .where(and(eq(artifactMembers.artifactId, a.id), eq(artifactMembers.userId, a.createdBy)))
+    }
     return row as Artifact
   })
   forgetGuests()
   await refreshCard(ctx, a.id)
+  await audit(ctx, {
+    category: 'admin',
+    actorUserId: me.id,
+    teamId,
+    groupId: a.groupId,
+    action: 'artifact.transfer_owner',
+    detail: {
+      artifactId: a.id,
+      title: a.title,
+      fromUserId: a.createdBy,
+      toUserId: userId,
+      toUserName: nextOwner.name,
+      keepCollaborator,
+    },
+  })
   const [g] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
   if (g?.kind === 'group')
     await postEvent(ctx, a.groupId, '{user} 把「{title}」的所有者转让给 {owner}', {
@@ -142,6 +177,86 @@ export async function setArtifactOwner(
       owner: nextOwner.name,
     })
   return updated
+}
+
+/** Moves a work to the recycle bin (owner or work admin for its type) and revokes any public share link. */
+export async function archiveWork(ctx: Ctx, me: { id: string }, artifactId: string): Promise<Artifact> {
+  const { a, manager, teamId } = await viewArtifact(ctx, artifactId, me.id)
+  if (!manager) return fail('forbidden', '只有作品所有者或文档管理员能删除作品')
+  if (a.archivedAt) return a
+  await revokeArtifactShare(ctx, a, me.id)
+  const [updated] = await ctx.db
+    .update(artifacts)
+    .set({ archivedAt: ctx.now(), archivedBy: me.id, shareToken: null })
+    .where(eq(artifacts.id, a.id))
+    .returning()
+  await audit(ctx, {
+    category: 'admin',
+    actorUserId: me.id,
+    teamId,
+    groupId: a.groupId,
+    action: 'artifact.archive',
+    detail: { artifactId: a.id, title: a.title },
+  })
+  return updated as Artifact
+}
+
+/** Restores a work from the recycle bin (work admin for its type only). */
+export async function unarchiveWork(ctx: Ctx, me: { id: string }, artifactId: string): Promise<Artifact> {
+  const a = (await findArtifact(ctx.db, artifactId)) ?? fail('not_found', '产物不存在')
+  const teamId = await inTeamOfGroup(ctx, a.groupId, me.id)
+  if (!teamId) return fail('not_found', '产物不存在')
+  const [perm, type] = await Promise.all([getWorkPermission(ctx.db, me.id), artifactWorkType(ctx.db, a)])
+  if (!isWorkAdminForType(perm, type)) return fail('forbidden', '只有文档管理员可以恢复已删除作品')
+  if (!a.archivedAt) return a
+  const [updated] = await ctx.db
+    .update(artifacts)
+    .set({ archivedAt: null, archivedBy: null, updatedAt: ctx.now() })
+    .where(eq(artifacts.id, a.id))
+    .returning()
+  await refreshCard(ctx, a.id)
+  await audit(ctx, {
+    category: 'admin',
+    actorUserId: me.id,
+    teamId,
+    groupId: a.groupId,
+    action: 'artifact.unarchive',
+    detail: { artifactId: a.id, title: a.title },
+  })
+  return updated as Artifact
+}
+
+/** Permanently deletes a work already in the recycle bin (work admin for its type only). */
+export async function deleteWorkPermanently(ctx: Ctx, me: { id: string }, artifactId: string): Promise<void> {
+  const a = (await findArtifact(ctx.db, artifactId)) ?? fail('not_found', '产物不存在')
+  const teamId = await inTeamOfGroup(ctx, a.groupId, me.id)
+  if (!teamId) return fail('not_found', '产物不存在')
+  const [perm, type] = await Promise.all([getWorkPermission(ctx.db, me.id), artifactWorkType(ctx.db, a)])
+  if (!isWorkAdminForType(perm, type)) return fail('forbidden', '只有文档管理员可以彻底删除作品')
+  if (!a.archivedAt) return fail('conflict', '请先将作品移入回收站后再彻底删除')
+  await revokeArtifactShare(ctx, a, me.id)
+  await ctx.db.transaction(async (tx) => {
+    await tx.delete(artifactThreads).where(eq(artifactThreads.artifactId, a.id))
+    await tx.delete(artifactAnnotations).where(eq(artifactAnnotations.artifactId, a.id))
+    const ps = await tx.select({ id: previews.id }).from(previews).where(eq(previews.artifactId, a.id))
+    if (ps.length) {
+      const pIds = ps.map((p) => p.id)
+      await tx.delete(previewShares).where(inArray(previewShares.previewId, pIds))
+      await tx.delete(previews).where(inArray(previews.id, pIds))
+    }
+    await tx.delete(artifactMembers).where(eq(artifactMembers.artifactId, a.id))
+    await tx.delete(artifactVersions).where(eq(artifactVersions.artifactId, a.id))
+    await tx.delete(artifacts).where(eq(artifacts.id, a.id))
+  })
+  forgetGuests()
+  await audit(ctx, {
+    category: 'admin',
+    actorUserId: me.id,
+    teamId,
+    groupId: a.groupId,
+    action: 'artifact.delete',
+    detail: { artifactId: a.id, title: a.title },
+  })
 }
 
 /**
@@ -165,15 +280,12 @@ export async function postWork(ctx: Ctx, me: { id: string; name: string }, a: Ar
   )
 }
 
-export function workType(kind: ArtifactKind, site: boolean, m: PluginManifest | null): WorkType {
-  if (site || kind === 'site') return 'site'
-  if (kind !== 'prototype') return kind
-  const category = m?.category ?? 'web'
-  return category === 'web' ? 'prototype' : category === 'deck' ? 'slides' : 'other'
-}
+export const workType = resolveWorkType
 
-/** Every artifact `userId` may open in `teamId` (作品): their groups' works plus those shared with the team. */
+/** Every artifact `userId` may open in `teamId` (作品): their groups' works, team-shared works, and all works for assigned work admins. */
 export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promise<WorkDto[]> {
+  const perm = await getWorkPermission(ctx.db, userId)
+  const isAdminAny = perm.role === 'admin' && perm.allowedTypes.length > 0
   const rows = await ctx.db
     .select({
       a: artifacts,
@@ -185,6 +297,7 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
       grant: artifactMembers.role,
       owner: bots.ownerId,
       creatorName: users.name,
+      creatorAvatar: users.avatar,
       manifest: pluginVersions.manifest,
       head: {
         id: artifactVersions.id,
@@ -209,30 +322,39 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
     .leftJoin(pluginVersions, eq(pluginVersions.id, artifacts.pluginVersionId))
     .leftJoin(artifactVersions, eq(artifactVersions.id, artifacts.headVersionId))
     .where(
-      and(
-        isNull(artifacts.archivedAt),
-        or(
-          eq(artifacts.visibility, 'team'),
-          eq(groupMembers.userId, userId),
-          eq(artifacts.createdBy, userId),
-          eq(artifactMembers.userId, userId),
-        ),
-      ),
+      isAdminAny
+        ? isNull(artifacts.archivedAt)
+        : and(
+            isNull(artifacts.archivedAt),
+            or(
+              eq(artifacts.visibility, 'team'),
+              eq(groupMembers.userId, userId),
+              eq(artifacts.createdBy, userId),
+              eq(artifactMembers.userId, userId),
+            ),
+          ),
     )
     .orderBy(desc(artifacts.updatedAt))
-  // As artifactAccess: owner edits & manages; designated collaborators get their role; bound group members get view.
+  // As artifactAccess: work admins manage their allowed types; owners edit & manage; collaborators follow role/types; bound group members get view.
   return rows.flatMap((r) => {
+    const type = workType(r.a.kind as ArtifactKind, r.a.siteDir !== null, r.manifest as PluginManifest | null)
+    const adminForType = isWorkAdminForType(perm, type)
+    const editable = canEditWorkType(perm, type)
     const owned = !!r.a.createdBy
-    const manager = owned ? r.a.createdBy === userId : Boolean(r.isAdmin || r.owner === userId)
-    const access: ArtifactAccess | null = owned
-      ? r.a.createdBy === userId
-        ? 'edit'
-        : ((r.grant as ArtifactAccess | null) ??
-          (r.member && r.a.visibility !== 'private' ? 'view' : r.a.visibility === 'team' ? 'view' : null))
-      : r.member && (r.a.visibility !== 'private' || manager)
-        ? 'edit'
-        : ((r.grant as ArtifactAccess | null) ?? (r.a.visibility === 'team' ? 'view' : null))
-    if (!access) return []
+    const baseManager = owned ? r.a.createdBy === userId : Boolean(r.isAdmin || r.owner === userId)
+    const manager = adminForType || (editable && baseManager)
+    const baseAccess: ArtifactAccess | null = adminForType
+      ? 'edit'
+      : owned
+        ? r.a.createdBy === userId
+          ? 'edit'
+          : ((r.grant as ArtifactAccess | null) ??
+            (r.member && r.a.visibility !== 'private' ? 'view' : r.a.visibility === 'team' ? 'view' : null))
+        : r.member && (r.a.visibility !== 'private' || baseManager)
+          ? 'edit'
+          : ((r.grant as ArtifactAccess | null) ?? (r.a.visibility === 'team' ? 'view' : null))
+    if (!baseAccess) return []
+    const access: ArtifactAccess = adminForType || editable ? baseAccess : 'view'
     const groupKind = r.groupKind as WorkDto['groupKind']
     const groupVisibility = r.groupVisibility as WorkDto['groupVisibility']
     return [
@@ -247,15 +369,96 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
         title: r.a.title,
         pluginTitle: (r.manifest as PluginManifest | null)?.title ?? null,
         site: r.a.siteDir !== null,
-        type: workType(r.a.kind as ArtifactKind, r.a.siteDir !== null, r.manifest as PluginManifest | null),
+        type,
         visibility: r.a.visibility as ArtifactVisibility,
         createdBy: r.a.createdBy,
         creatorName: r.creatorName,
+        creatorAvatar: avatarUrl(r.creatorAvatar),
         thumbnailUrl: r.head ? thumbnailUrl(r.head) : null,
         createdAt: r.a.createdAt.toISOString(),
         updatedAt: r.a.updatedAt.toISOString(),
         access,
         canManage: manager,
+      },
+    ]
+  })
+}
+
+/** GET /api/works/trash — archived works in `teamId` for the caller's allowed admin work types. */
+export async function listTrashWorks(ctx: Ctx, userId: string, teamId: string): Promise<TrashWorkDto[]> {
+  const perm = await getWorkPermission(ctx.db, userId)
+  if (perm.role !== 'admin') return fail('forbidden', '只有文档管理员可以查看回收站')
+  if (!perm.allowedTypes.length) return []
+  const rows = await ctx.db
+    .select({
+      a: artifacts,
+      groupTitle,
+      groupKind: groups.kind,
+      groupVisibility: groups.visibility,
+      member: groupMembers.userId,
+      creatorName: users.name,
+      creatorAvatar: users.avatar,
+      manifest: pluginVersions.manifest,
+      head: {
+        id: artifactVersions.id,
+        artifactId: artifactVersions.artifactId,
+        thumbnailHash: artifactVersions.thumbnailHash,
+      },
+    })
+    .from(artifacts)
+    .innerJoin(
+      groups,
+      and(eq(groups.id, artifacts.groupId), eq(groups.teamId, teamId), isNull(groups.archivedAt)),
+    )
+    .innerJoin(teams, and(eq(teams.id, groups.teamId), isNull(teams.archivedAt)))
+    .innerJoin(teamMembers, and(eq(teamMembers.teamId, groups.teamId), eq(teamMembers.userId, userId)))
+    .leftJoin(groupMembers, and(eq(groupMembers.groupId, groups.id), eq(groupMembers.userId, userId)))
+    .leftJoin(users, eq(users.id, artifacts.createdBy))
+    .leftJoin(pluginVersions, eq(pluginVersions.id, artifacts.pluginVersionId))
+    .leftJoin(artifactVersions, eq(artifactVersions.id, artifacts.headVersionId))
+    .where(isNotNull(artifacts.archivedAt))
+    .orderBy(desc(artifacts.archivedAt))
+
+  const archiverIds = [...new Set(rows.map((r) => r.a.archivedBy).filter((x): x is string => !!x))]
+  const archivers = archiverIds.length
+    ? await ctx.db
+        .select({ id: users.id, name: users.name, avatar: users.avatar })
+        .from(users)
+        .where(inArray(users.id, archiverIds))
+    : []
+  const archiverById = new Map(archivers.map((u) => [u.id, u]))
+
+  return rows.flatMap((r) => {
+    const type = workType(r.a.kind as ArtifactKind, r.a.siteDir !== null, r.manifest as PluginManifest | null)
+    if (!isWorkAdminForType(perm, type) || !r.a.archivedAt) return []
+    const groupKind = r.groupKind as WorkDto['groupKind']
+    const groupVisibility = r.groupVisibility as WorkDto['groupVisibility']
+    const archiver = r.a.archivedBy ? archiverById.get(r.a.archivedBy) : undefined
+    return [
+      {
+        id: r.a.id,
+        groupId: r.a.groupId,
+        groupTitle:
+          groupKind === 'works' || (groupKind === 'dm' && !r.member) ? '' : translateGroupTitle(r.groupTitle),
+        groupKind,
+        groupVisibility,
+        title: r.a.title,
+        pluginTitle: (r.manifest as PluginManifest | null)?.title ?? null,
+        site: r.a.siteDir !== null,
+        type,
+        visibility: r.a.visibility as ArtifactVisibility,
+        createdBy: r.a.createdBy,
+        creatorName: r.creatorName,
+        creatorAvatar: avatarUrl(r.creatorAvatar),
+        thumbnailUrl: r.head ? thumbnailUrl(r.head) : null,
+        createdAt: r.a.createdAt.toISOString(),
+        updatedAt: r.a.updatedAt.toISOString(),
+        access: 'edit' as const,
+        canManage: true,
+        archivedAt: r.a.archivedAt.toISOString(),
+        archivedBy: r.a.archivedBy,
+        archivedByName: archiver?.name ?? null,
+        archivedByAvatar: avatarUrl(archiver?.avatar ?? null),
       },
     ]
   })

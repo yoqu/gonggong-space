@@ -1,4 +1,11 @@
-import type { ArtifactDto, ArtifactVisibility, WorkDto, WorkGroupDto, WorkType } from '@gonggong/protocol'
+import type {
+  ArtifactDto,
+  ArtifactVisibility,
+  TrashWorkDto,
+  WorkDto,
+  WorkGroupDto,
+  WorkType,
+} from '@gonggong/protocol'
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { create } from 'zustand'
@@ -9,13 +16,18 @@ import { attempt } from '../../lib/errors'
 import { ago, fullTime } from '../../lib/time'
 import {
   Alert,
+  Avatar,
   Button,
+  ConfirmActionDialog,
   EmptyState,
   Icon,
   type IconName,
+  MenuButton,
+  type MenuItem,
   NoResultsArt,
   NoWorksArt,
   PopUpButton,
+  Presence,
   SearchField,
   SegmentedControl,
   Sidebar,
@@ -24,13 +36,15 @@ import {
   Tag,
 } from '../../ui'
 import { useArtifactBots } from '../artifacts/CanvasBotPicker'
-import { useArtifactPreview } from '../artifacts/store'
+import { ShareDialog } from '../artifacts/share'
+import { archiveArtifact, useArtifactPreview } from '../artifacts/store'
 import { channelsApi } from '../groups/sections'
 import { otherTeam, switchTeam } from '../teams/store'
 import { TeamSwitcher } from '../teams/TeamSwitcher'
 import { DesignSystemsView } from './DesignSystemsView'
 import { type NewChoice, NewWorkDialog, useNewWork } from './NewWork'
 import { WorkEditor } from './WorkEditor'
+import { WorkTrashView } from './WorkTrashView'
 import './works.css'
 
 interface Works {
@@ -81,7 +95,7 @@ const VISIBILITY_LABEL: Record<ArtifactVisibility, string> = {
 type Scope = 'all' | 'mine' | 'team'
 type Sort = 'recent' | 'created' | 'title'
 type Layout = 'grid' | 'list'
-type Section = 'all' | WorkType | 'design-systems'
+type Section = 'all' | WorkType | 'design-systems' | 'trash'
 
 const TYPES: { value: WorkType; label: string; icon: IconName; always?: boolean }[] = [
   { value: 'prototype', label: t('产品原型'), icon: 'smartphone', always: true },
@@ -162,19 +176,33 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const me = useSession((s) => s.user?.id)
+  const workPerm = useSession((s) => s.tenancy?.workPermission)
+  const isWorkAdmin = workPerm?.role === 'admin' && workPerm.allowedTypes.length > 0
+  const canCreate = !workPerm || (workPerm.role !== 'reader' && workPerm.allowedTypes.length > 0)
+  const activeTeamId = useSession((s) => s.tenancy?.teams[0]?.id)
   const { list, error } = useWorks()
   const [scope, setScope] = useState<Scope>('all')
   const [group, setGroup] = useState('all')
+  const [ownerFilter, setOwnerFilter] = useState('all')
   const [sort, setSort] = useState<Sort>('recent')
   const [query, setQuery] = useState('')
-  const initialSection: Section = searchParams.get('section') === 'design-systems' ? 'design-systems' : 'all'
+  const [trashCount, setTrashCount] = useState<number>(0)
+  const [managing, setManaging] = useState<WorkDto | null>(null)
+  const [deleting, setDeleting] = useState<WorkDto | null>(null)
+  const initialSection: Section =
+    searchParams.get('section') === 'design-systems'
+      ? 'design-systems'
+      : searchParams.get('section') === 'trash' && isWorkAdmin
+        ? 'trash'
+        : 'all'
   const [picked, setPicked] = useState<Section>(initialSection)
   useEffect(() => {
     if (searchParams.get('section') === 'design-systems') setPicked('design-systems')
-  }, [searchParams])
+    else if (searchParams.get('section') === 'trash' && isWorkAdmin) setPicked('trash')
+  }, [searchParams, isWorkAdmin])
   const setSection = (next: Section) => {
     setPicked(next)
-    if (next === 'design-systems') setSearchParams({ section: 'design-systems' }, { replace: true })
+    if (next === 'design-systems' || next === 'trash') setSearchParams({ section: next }, { replace: true })
     else if (searchParams.has('section')) setSearchParams({}, { replace: true })
   }
   const [layout, setLayoutState] = useState<Layout>(storedLayout)
@@ -189,6 +217,20 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
     void loadWorks()
     if (useWorks.getState().groups === null) void loadWorkGroups()
   }, [])
+  useEffect(() => {
+    if (!isWorkAdmin) {
+      setTrashCount(0)
+      return
+    }
+    let live = true
+    api.get<TrashWorkDto[]>('/works/trash').then(
+      (rows) => live && setTrashCount(rows.length),
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [isWorkAdmin])
 
   const viewing = artifactId ? list?.find((w) => w.id === artifactId) : undefined
   const checkingForeign = useForeignWork(artifactId, list !== null && !viewing)
@@ -227,29 +269,46 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
       all.map((w) => [sourceKey(w), sourceLabel(w)] as const).filter(([, label]) => !!label),
     ).entries(),
   ]
+  const owners = [
+    ...new Map(
+      all
+        .filter(
+          (w): w is WorkDto & { createdBy: string; creatorName: string } => !!w.createdBy && !!w.creatorName,
+        )
+        .map((w) => [w.createdBy, w.creatorName] as const),
+    ).entries(),
+  ]
   const q = query.trim().toLowerCase()
   const counts = new Map<WorkType, number>()
   for (const w of all) counts.set(w.type, (counts.get(w.type) ?? 0) + 1)
   const navTypes = TYPES.filter((x) => x.always || counts.get(x.value))
   // A type only listed while it has works falls back to 全部 once its last one is gone.
   const section: Section =
-    picked === 'all' || picked === 'design-systems' || navTypes.some((x) => x.value === picked)
+    picked === 'all' ||
+    picked === 'design-systems' ||
+    (picked === 'trash' && isWorkAdmin) ||
+    navTypes.some((x) => x.value === picked)
       ? picked
       : 'all'
   const shown = all
     .filter(
       (w) =>
-        (section === 'all' || section === 'design-systems' || w.type === section) &&
+        (section === 'all' || section === 'design-systems' || section === 'trash' || w.type === section) &&
         (scope === 'all' || (scope === 'mine' ? w.createdBy === me : w.visibility === 'team')) &&
         (group === 'all' || sourceKey(w) === group) &&
+        (ownerFilter === 'all' || w.createdBy === ownerFilter) &&
         (!q || `${w.title} ${sourceTitle(w)} ${w.creatorName ?? ''}`.toLowerCase().includes(q)),
     )
     .sort(SORTS[sort])
-  const filtered = group !== 'all' || !!q
-  const sectionEmpty = section === 'all' || section === 'design-systems' ? undefined : EMPTY_SECTION[section]
+  const filtered = group !== 'all' || ownerFilter !== 'all' || !!q
+  const sectionEmpty =
+    section === 'all' || section === 'design-systems' || section === 'trash'
+      ? undefined
+      : EMPTY_SECTION[section]
   const newChoice: NewChoice = section === 'slides' || section === 'site' ? section : 'prototype'
   const clear = () => {
     setGroup('all')
+    setOwnerFilter('all')
     setQuery('')
   }
   const open = (w: WorkDto) => navigate(`/works/${w.id}`)
@@ -266,7 +325,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
         <h1 className="works__title">{t('作品')}</h1>
         {list?.length ? <span className="works__count">{list.length}</span> : null}
         <span className="spacer" />
-        {list?.length || (error && !list) ? (
+        {canCreate && (list?.length || (error && !list)) ? (
           <Button size="small" variant="primary" icon="plus" onClick={startNew}>
             {t('新建')}
           </Button>
@@ -323,23 +382,44 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                 title: t('资产'),
                 items: [{ id: 'design-systems', label: t('设计系统'), icon: 'palette' }],
               },
+              ...(isWorkAdmin
+                ? [
+                    {
+                      title: t('管理#works'),
+                      items: [
+                        {
+                          id: 'trash',
+                          label: t('回收站'),
+                          icon: 'trash' as IconName,
+                          badge: trashCount || undefined,
+                        },
+                      ],
+                    },
+                  ]
+                : []),
             ]}
           />
           {section === 'design-systems' ? (
             <DesignSystemsView />
+          ) : section === 'trash' ? (
+            <WorkTrashView onRestored={() => void loadWorks()} onCountChange={setTrashCount} />
           ) : !list.length ? (
             <div className="works__pane">
               <div className="works__center">
                 <EmptyState
                   illustration={<NoWorksArt />}
                   title={t('还没有作品')}
-                  description={t(
-                    '点下方「新建」直接开始创作，或在群里发起创作，产出的原型和幻灯片会汇总到这里',
-                  )}
+                  description={
+                    canCreate
+                      ? t('点下方「新建」直接开始创作，或在群里发起创作，产出的原型和幻灯片会汇总到这里')
+                      : undefined
+                  }
                   action={
-                    <Button size="small" variant="primary" icon="plus" onClick={startNew}>
-                      {t('新建')}
-                    </Button>
+                    canCreate ? (
+                      <Button size="small" variant="primary" icon="plus" onClick={startNew}>
+                        {t('新建')}
+                      </Button>
+                    ) : undefined
                   }
                 />
               </div>
@@ -367,6 +447,18 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                     options={[
                       { value: 'all', label: t('全部来源') },
                       ...sources.map(([id, title]) => ({ value: id, label: title })),
+                    ]}
+                  />
+                ) : null}
+                {owners.length > 1 ? (
+                  <PopUpButton
+                    aria-label={t('归属人')}
+                    size="small"
+                    value={ownerFilter}
+                    onChange={setOwnerFilter}
+                    options={[
+                      { value: 'all', label: t('全部归属人') },
+                      ...owners.map(([id, name]) => ({ value: id, label: name })),
                     ]}
                   />
                 ) : null}
@@ -404,13 +496,26 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                 layout === 'grid' ? (
                   <ul className="works__grid" aria-label={t('作品')}>
                     {shown.map((w, i) => (
-                      <WorkCard key={w.id} work={w} index={i} onOpen={open} />
+                      <WorkCard
+                        key={w.id}
+                        work={w}
+                        index={i}
+                        onOpen={open}
+                        onManage={setManaging}
+                        onDelete={setDeleting}
+                      />
                     ))}
                   </ul>
                 ) : (
                   <ul className="works__list" aria-label={t('作品')}>
                     {shown.map((w) => (
-                      <WorkRow key={w.id} work={w} onOpen={open} />
+                      <WorkRow
+                        key={w.id}
+                        work={w}
+                        onOpen={open}
+                        onManage={setManaging}
+                        onDelete={setDeleting}
+                      />
                     ))}
                   </ul>
                 )
@@ -443,7 +548,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                         <Button size="small" onClick={clear}>
                           {t('清除筛选')}
                         </Button>
-                      ) : scope === 'all' && section !== 'all' ? (
+                      ) : canCreate && scope === 'all' && section !== 'all' ? (
                         <Button
                           size="small"
                           variant="primary"
@@ -467,21 +572,72 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
           )}
         </div>
       )}
+      <Presence>
+        {managing ? (
+          <ShareDialog
+            title={t('权限与分享')}
+            artifactId={managing.id}
+            groupId={managing.groupId}
+            botId={null}
+            visibility={managing.visibility}
+            createdBy={managing.createdBy}
+            canManage={managing.canManage}
+            teamId={activeTeamId}
+            groupKind={managing.groupKind}
+            creatorName={managing.creatorName}
+            creatorAvatar={managing.creatorAvatar}
+            onChanged={() => void loadWorks()}
+            onClose={() => setManaging(null)}
+          />
+        ) : null}
+      </Presence>
+      <Presence>
+        {deleting ? (
+          <ConfirmActionDialog
+            title={t('将「{title}」移入回收站？', { title: deleting.title })}
+            message={t('移入回收站后将停止公开链接访问，仅文档管理员可在回收站中查看或恢复。')}
+            consequences={[]}
+            label={t('移入回收站')}
+            done={t('已将「{title}」移入回收站', { title: deleting.title })}
+            run={() => archiveArtifact(deleting.id)}
+            onDone={() => {
+              setDeleting(null)
+              void loadWorks()
+              if (isWorkAdmin) setTrashCount((n) => n + 1)
+            }}
+            onClose={() => setDeleting(null)}
+          />
+        ) : null}
+      </Presence>
     </section>
   )
+}
+
+function workMenuItems(w: WorkDto): MenuItem[] {
+  if (!w.canManage) return []
+  return [
+    { label: t('权限与分享…'), value: 'manage', icon: 'share' },
+    { separator: true },
+    { label: t('移入回收站…'), value: 'delete', icon: 'trash', destructive: true },
+  ]
 }
 
 function WorkCard({
   work: w,
   index,
   onOpen,
+  onManage,
+  onDelete,
 }: {
   work: WorkDto
   index: number
   onOpen: (w: WorkDto) => void
+  onManage: (w: WorkDto) => void
+  onDelete: (w: WorkDto) => void
 }) {
   const vis = cardVisibility(w)
   const source = sourceTitle(w)
+  const items = workMenuItems(w)
   return (
     <li className="works__card" style={{ '--i': index } as CSSProperties}>
       <button
@@ -498,12 +654,6 @@ function WorkCard({
               {[...w.title][0]}
             </span>
           )}
-          {w.creatorName ? (
-            <span className="works__badge works__badge--creator" title={t('创建者')}>
-              <Icon name="person" size={12} />
-              <span className="works__creator">{w.creatorName}</span>
-            </span>
-          ) : null}
           {w.access === 'view' ? (
             <span className="works__badge">
               <Icon name="eye" size={12} />
@@ -515,37 +665,67 @@ function WorkCard({
           <strong className="works__name" title={w.title}>
             {w.title}
           </strong>
-          <span className="works__meta works__meta--row">
-            {source ? (
-              <>
-                <span className="works__source" title={source}>
-                  {source}
-                </span>
-                <span className="works__sep" aria-hidden="true">
-                  ·
-                </span>
-              </>
-            ) : null}
-            <time className="works__time" dateTime={w.updatedAt} title={fullTime(w.updatedAt)}>
-              {ago(w.updatedAt)}
-            </time>
-          </span>
+          {source ? (
+            <span className="works__meta">
+              <span className="works__source" title={source}>
+                {source}
+              </span>
+            </span>
+          ) : null}
           <span className="works__tags">
             {w.site ? <Tag>{t('托管网页')}</Tag> : w.pluginTitle ? <Tag>{w.pluginTitle}</Tag> : null}
             <Tag tone={vis === 'team' ? 'blue' : 'gray'} icon={vis === 'private' ? 'lock' : undefined}>
               {VISIBILITY_LABEL[vis]}
             </Tag>
           </span>
+          <span className="works__footer">
+            {w.creatorName ? (
+              <span className="works__owner" title={w.creatorName}>
+                <Avatar name={w.creatorName} src={w.creatorAvatar ?? undefined} size={20} />
+                <span className="works__creator">{w.creatorName}</span>
+              </span>
+            ) : (
+              <span className="works__owner works__owner--empty">{t('未归属')}</span>
+            )}
+            <time className="works__time" dateTime={w.updatedAt} title={fullTime(w.updatedAt)}>
+              {ago(w.updatedAt)}
+            </time>
+          </span>
         </span>
       </button>
+      {items.length ? (
+        <div className="works__card-menu">
+          <MenuButton
+            aria-label={t('更多操作')}
+            title={t('更多操作')}
+            align="end"
+            portal
+            items={items}
+            onSelect={(v) => (v === 'manage' ? onManage(w) : onDelete(w))}
+          >
+            <Icon name="more" size={14} />
+          </MenuButton>
+        </div>
+      ) : null}
     </li>
   )
 }
 
 /** 列表 layout: one compact row a work, for scanning many. */
-function WorkRow({ work: w, onOpen }: { work: WorkDto; onOpen: (w: WorkDto) => void }) {
+function WorkRow({
+  work: w,
+  onOpen,
+  onManage,
+  onDelete,
+}: {
+  work: WorkDto
+  onOpen: (w: WorkDto) => void
+  onManage: (w: WorkDto) => void
+  onDelete: (w: WorkDto) => void
+}) {
   const vis = cardVisibility(w)
   const source = sourceLabel(w)
+  const items = workMenuItems(w)
   return (
     <li className="works__row">
       <button
@@ -564,7 +744,14 @@ function WorkRow({ work: w, onOpen }: { work: WorkDto; onOpen: (w: WorkDto) => v
         <span className="works__cell works__cell--wide" title={source}>
           {source}
         </span>
-        <span className="works__cell">{w.creatorName ?? ''}</span>
+        <span className="works__cell">
+          {w.creatorName ? (
+            <span className="works__owner" title={w.creatorName}>
+              <Avatar name={w.creatorName} src={w.creatorAvatar ?? undefined} size={18} />
+              <span className="works__creator">{w.creatorName}</span>
+            </span>
+          ) : null}
+        </span>
         <span className="works__cell">
           <Tag tone={vis === 'team' ? 'blue' : 'gray'} icon={vis === 'private' ? 'lock' : undefined}>
             {w.access === 'view' ? t('只读') : VISIBILITY_LABEL[vis]}
@@ -574,6 +761,20 @@ function WorkRow({ work: w, onOpen }: { work: WorkDto; onOpen: (w: WorkDto) => v
           {ago(w.updatedAt)}
         </time>
       </button>
+      {items.length ? (
+        <div className="works__row-menu">
+          <MenuButton
+            aria-label={t('更多操作')}
+            title={t('更多操作')}
+            align="end"
+            portal
+            items={items}
+            onSelect={(v) => (v === 'manage' ? onManage(w) : onDelete(w))}
+          >
+            <Icon name="more" size={14} />
+          </MenuButton>
+        </div>
+      ) : null}
     </li>
   )
 }

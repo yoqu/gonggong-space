@@ -11,6 +11,7 @@ import type { Ctx } from '../../context.js'
 import { notifications, type teamInvites, teamMembers, teams, users } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { sysParams } from '../admin/params.js'
+import { getWorkPermission } from '../artifacts/doc-permissions.js'
 import { unreadByTeam } from '../groups/service.js'
 import { badgeNotification } from '../notifications/notify.js'
 import { avatarUrl, toUserDto } from '../users/dto.js'
@@ -53,7 +54,7 @@ export async function myTeam(ctx: Ctx, userId: string, teamId: string) {
 }
 
 export async function meDto(ctx: Ctx, user: typeof users.$inferSelect): Promise<MeDto> {
-  const params = await sysParams(ctx.db)
+  const [params, workPermission] = await Promise.all([sysParams(ctx.db), getWorkPermission(ctx.db, user.id)])
   return {
     ...toUserDto(user),
     teams: await myTeams(ctx, user.id),
@@ -64,6 +65,7 @@ export async function meDto(ctx: Ctx, user: typeof users.$inferSelect): Promise<
     notifyPrefs: user.notifyPrefs,
     uiPrefs: user.uiPrefs,
     onboarding: (user.onboarding ?? {}) as UserOnboarding,
+    workPermission,
   }
 }
 

@@ -17,10 +17,7 @@ import {
   ArtifactLinkMetaReq,
   type ArtifactLinkMetaRes,
   type ArtifactManifestRes,
-  type ArtifactMemberDto,
-  ArtifactMemberReq,
   ArtifactMoveReq,
-  ArtifactOwnerReq,
   ArtifactPatchReq,
   type ArtifactPluginCommandDto,
   ArtifactPostReq,
@@ -38,13 +35,10 @@ import {
   type ArtifactUploadRes,
   type ArtifactVersionDetail,
   type ArtifactVersionSummary,
-  ArtifactVisibilityReq,
   CreateAnnotationReq,
   CreateArtifactThreadReq,
   EditArtifactThreadMessageReq,
   type MessageDto,
-  NewWorkReq,
-  type NewWorkRes,
   ReactArtifactThreadMessageReq,
   SendAnnotationsReq,
   SendArtifactThreadsReq,
@@ -54,9 +48,6 @@ import {
   type SyncMissingRes,
   UpdateAnnotationReq,
   UpdateArtifactThreadReq,
-  type WorkDto,
-  type WorkGroupDto,
-  type WorkStarterDto,
 } from '@gonggong/protocol'
 import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -73,7 +64,6 @@ import { findMember, readerGroupDto, requireMember } from '../groups/service.js'
 import { previewOrigin } from '../previews/routes.js'
 import { publishRun } from '../runs/dto.js'
 import { machineRun } from '../runs/machine-run.js'
-import { currentTeam } from '../teams/service.js'
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from './annotations.js'
 import { artifactBlobs, artifactQuota, readBlob } from './blobs.js'
 import { artifactChatRoot } from './chat.js'
@@ -84,7 +74,7 @@ import { artifactHistory } from './history.js'
 import { pluginCommands, pluginDesignSystems } from './kit.js'
 import { artifactLinkMeta } from './link-meta.js'
 import { moveArtifact } from './move.js'
-import { newWork, setArtifactDesignSystem, workStarters } from './new-work.js'
+import { setArtifactDesignSystem } from './new-work.js'
 import {
   ASSET_UPLOAD_MAX_BYTES,
   diffVersionFile,
@@ -128,15 +118,8 @@ import {
   replyThread,
   updateThread,
 } from './threads.js'
-import {
-  listArtifactMembers,
-  listWorks,
-  postWork,
-  setArtifactMember,
-  setArtifactOwner,
-  setVisibility,
-  workGroups,
-} from './works.js'
+import { registerWorkRoutes } from './work-routes.js'
+import { postWork } from './works.js'
 
 const THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024
 
@@ -415,94 +398,12 @@ export function artifactRoutes(ctx: Ctx) {
       return listArtifacts(ctx, req.params.id, { userId: me.id, isAdmin: member.isAdmin })
     })
 
-    app.get('/api/works', async (req): Promise<WorkDto[]> => {
-      const me = await requireUser(ctx, req)
-      return listWorks(ctx, me.id, await currentTeam(ctx, req, me.id))
-    })
-    app.post('/api/works', async (req): Promise<NewWorkRes> => {
-      const me = await requireUser(ctx, req)
-      return newWork(ctx, me, await currentTeam(ctx, req, me.id), NewWorkReq.parse(req.body))
-    })
-    app.get('/api/works/starters', async (req): Promise<WorkStarterDto[]> => {
-      const me = await requireUser(ctx, req)
-      return workStarters(ctx, me, await currentTeam(ctx, req, me.id))
-    })
-    app.get('/api/works/groups', async (req): Promise<WorkGroupDto[]> => {
-      const me = await requireUser(ctx, req)
-      return workGroups(ctx, me.id, await currentTeam(ctx, req, me.id))
-    })
+    registerWorkRoutes(app, ctx)
 
     app.get<{ Params: { id: string } }>('/api/artifacts/:id', async (req): Promise<ArtifactDto> => {
       const me = await requireUser(ctx, req)
       const { a, access, teamId, manager } = await viewArtifact(ctx, req.params.id, me.id)
       return { ...(await artifactDetail(ctx, a)), access, canManage: manager, teamId }
-    })
-
-    app.get<{ Params: { id: string } }>(
-      '/api/artifacts/:id/members',
-      async (req): Promise<ArtifactMemberDto[]> => {
-        const me = await requireUser(ctx, req)
-        return listArtifactMembers(ctx, (await viewArtifact(ctx, req.params.id, me.id)).a)
-      },
-    )
-
-    app.put<{ Params: { id: string; userId: string } }>(
-      '/api/artifacts/:id/members/:userId',
-      async (req): Promise<ArtifactMemberDto[]> => {
-        const me = await requireUser(ctx, req)
-        const { role } = ArtifactMemberReq.parse(req.body)
-        return setArtifactMember(
-          ctx,
-          me.id,
-          await viewArtifact(ctx, req.params.id, me.id),
-          req.params.userId,
-          role,
-        )
-      },
-    )
-
-    app.delete<{ Params: { id: string; userId: string } }>(
-      '/api/artifacts/:id/members/:userId',
-      async (req): Promise<ArtifactMemberDto[]> => {
-        const me = await requireUser(ctx, req)
-        return setArtifactMember(
-          ctx,
-          me.id,
-          await viewArtifact(ctx, req.params.id, me.id),
-          req.params.userId,
-          null,
-        )
-      },
-    )
-
-    app.put<{ Params: { id: string } }>(
-      '/api/artifacts/:id/visibility',
-      async (req): Promise<ArtifactDto> => {
-        const me = await requireUser(ctx, req)
-        const { visibility } = ArtifactVisibilityReq.parse(req.body)
-        const view = await viewArtifact(ctx, req.params.id, me.id)
-        const updated = await setVisibility(ctx, me, view, visibility)
-        return {
-          ...(await artifactDetail(ctx, updated)),
-          access: view.access,
-          canManage: view.manager,
-          teamId: view.teamId,
-        }
-      },
-    )
-
-    app.put<{ Params: { id: string } }>('/api/artifacts/:id/owner', async (req): Promise<ArtifactDto> => {
-      const me = await requireUser(ctx, req)
-      const { userId } = ArtifactOwnerReq.parse(req.body)
-      const view = await viewArtifact(ctx, req.params.id, me.id)
-      const updated = await setArtifactOwner(ctx, me, view, userId)
-      const after = await viewArtifact(ctx, updated.id, me.id)
-      return {
-        ...(await artifactDetail(ctx, after.a)),
-        access: after.access,
-        canManage: after.manager,
-        teamId: after.teamId,
-      }
     })
 
     app.get<{ Params: { id: string } }>(
@@ -863,17 +764,6 @@ export function artifactRoutes(ctx: Ctx) {
       const [updated] = await ctx.db
         .update(artifacts)
         .set({ favorites: [...new Set(screenIds)] })
-        .where(eq(artifacts.id, a.id))
-        .returning()
-      return artifactDetail(ctx, updated as Artifact)
-    })
-
-    app.post<{ Params: { id: string } }>('/api/artifacts/:id/archive', async (req): Promise<ArtifactDto> => {
-      const me = await requireUser(ctx, req)
-      const a = await requireArtifact(ctx, req.params.id, me.id)
-      const [updated] = await ctx.db
-        .update(artifacts)
-        .set({ archivedAt: a.archivedAt ?? ctx.now() })
         .where(eq(artifacts.id, a.id))
         .returning()
       return artifactDetail(ctx, updated as Artifact)

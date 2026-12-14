@@ -126,4 +126,35 @@ export default {
   '没有 tokens.css': 'No tokens.css',
   '删除后将从团队设计系统列表中移除，不影响已生成的作品。':
     'Removes it from the team design systems library. Existing works are not affected.',
+  '管理#works': 'Governance',
+  回收站: 'Recycle bin',
+  归属人: 'Owner',
+  全部归属人: 'All owners',
+  未归属: 'Unassigned',
+  更多操作: 'More actions',
+  '权限与分享…': 'Permissions & sharing…',
+  '移入回收站…': 'Move to recycle bin…',
+  '将「{title}」移入回收站？': 'Move "{title}" to recycle bin?',
+  '移入回收站后将停止公开链接访问，仅文档管理员可在回收站中查看或恢复。':
+    'Public share links will be revoked. Only document admins can view or restore it from the recycle bin.',
+  移入回收站: 'Move to recycle bin',
+  '已将「{title}」移入回收站': 'Moved "{title}" to recycle bin',
+  '仅文档管理员可见，可恢复或彻底删除':
+    'Visible to document admins only; items can be restored or permanently deleted',
+  '搜索已删作品、所有者或删除人': 'Search deleted works, owners or deleters',
+  搜索回收站: 'Search recycle bin',
+  '原所有者：{name}': 'Owner: {name}',
+  '删除人：{name}': 'Deleted by: {name}',
+  '删除于 {time}': 'Deleted {time}',
+  '恢复#trash': 'Restore',
+  彻底删除: 'Delete permanently',
+  '已恢复作品「{title}」': 'Restored "{title}"',
+  '已彻底删除「{title}」': 'Permanently deleted "{title}"',
+  回收站中没有匹配的作品: 'No matching works in recycle bin',
+  回收站是空的: 'Recycle bin is empty',
+  '删除的作品会保留在这里，直到文档管理员恢复或彻底删除':
+    'Deleted works stay here until a document admin restores or permanently deletes them',
+  '彻底删除「{title}」？': 'Permanently delete "{title}"?',
+  '彻底删除后将清除所有历史版本与批注记录，无法恢复。':
+    'All version history and comments will be permanently erased and cannot be undone.',
 }

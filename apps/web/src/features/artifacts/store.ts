@@ -187,13 +187,33 @@ export async function setArtifactVisibility(artifactId: string, visibility: Arti
 export const duplicateArtifact = (artifactId: string) =>
   api.post<ArtifactDto>(`/artifacts/${artifactId}/duplicate`)
 
-/** POST /api/artifacts/:id/move — to another group, with its versions and share link. */
-export const moveArtifact = (artifactId: string, groupId: string) =>
-  api.post<ArtifactDto>(`/artifacts/${artifactId}/move`, { groupId })
+/** POST /api/artifacts/:id/move — to another group (or null to unbind to standalone), preserving versions and share link. */
+export async function moveArtifact(artifactId: string, groupId: string | null) {
+  const artifact = await api.post<ArtifactDto>(`/artifacts/${artifactId}/move`, { groupId })
+  useStore.setState((s) => (s[artifactId] ? { [artifactId]: { ...s[artifactId], artifact } } : {}))
+  return artifact
+}
 
-/** POST /api/artifacts/:id/archive — gone from the group; its files stay and it can be restored. */
+/** PUT /api/artifacts/:id/owner — transfers work ownership; previous owner optionally stays as collaborator. */
+export async function transferArtifactOwner(artifactId: string, userId: string, keepCollaborator = true) {
+  const artifact = await api.put<ArtifactDto>(`/artifacts/${artifactId}/owner`, {
+    userId,
+    keepCollaborator,
+  })
+  useStore.setState((s) => (s[artifactId] ? { [artifactId]: { ...s[artifactId], artifact } } : {}))
+  return artifact
+}
+
+/** POST /api/artifacts/:id/archive — moves work to the recycle bin and revokes public share. */
 export const archiveArtifact = (artifactId: string) =>
   api.post<ArtifactDto>(`/artifacts/${artifactId}/archive`)
+
+/** POST /api/artifacts/:id/unarchive — restores a work from the recycle bin (work admin only). */
+export const unarchiveArtifact = (artifactId: string) =>
+  api.post<ArtifactDto>(`/artifacts/${artifactId}/unarchive`)
+
+/** DELETE /api/artifacts/:id — permanently deletes a work already in the recycle bin (work admin only). */
+export const deleteArtifactPermanently = (artifactId: string) => api.del<void>(`/artifacts/${artifactId}`)
 
 /** Artifacts shown on their own page (作品 `/works/:id`): their canvas is already open, outside any workbench. */
 const hosted = new Map<string, number>()

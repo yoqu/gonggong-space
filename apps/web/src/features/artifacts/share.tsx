@@ -1,4 +1,4 @@
-import type { ArtifactShareDto, ArtifactVisibility } from '@gonggong/protocol'
+import type { ArtifactShareDto, ArtifactVisibility, TeamMemberDto, WorkDto } from '@gonggong/protocol'
 import { QRCodeSVG } from 'qrcode.react'
 import { useCallback, useEffect, useState } from 'react'
 import { create } from 'zustand'
@@ -9,11 +9,12 @@ import { api } from '../../lib/api'
 import { copyWithToast } from '../../lib/clipboard'
 import { toastError } from '../../lib/errors'
 import { localDate } from '../../lib/time'
-import { Button, Dialog, Icon, SegmentedControl, Switch } from '../../ui'
+import { useGet } from '../../lib/useGet'
+import { Avatar, Button, Checkbox, Dialog, Icon, SegmentedControl, Select, Switch, toast } from '../../ui'
 import { isGroupAdmin } from '../groups/GroupNotice'
 import { ArtifactMembers } from './ArtifactMembers'
 import { useArtifactPage } from './host'
-import { setArtifactVisibility, useArtifactEntry } from './store'
+import { moveArtifact, setArtifactVisibility, transferArtifactOwner, useArtifactEntry } from './store'
 
 // Stitch's Share (capability list §9) on 共工's preview shares: one public link to the artifact's head, read-only.
 
@@ -70,7 +71,7 @@ export function useArtifactShare(artifactId: string) {
 /** Tests: forget loaded shares. */
 export const resetShares = () => useShares.setState({}, true)
 
-/** Who may turn the link on or off: its creator, the owner of its bot, or a group admin, never in demo mode. */
+/** Who may turn the link on or off: the server-computed `canManage` (owner or work admin), never in demo mode. */
 export function useShareAccess(
   groupId: string,
   botId: string | null | undefined,
@@ -82,12 +83,13 @@ export function useShareAccess(
   const group = useWorkspace((s) => s.groups.find((g) => g.id === groupId))
   const owner = useWorkspace((s) => s.bots.find((b) => b.id === botId)?.ownerId)
   if (demo) return t('演示模式下不能开启分享')
-  if (canManage || (me && (createdBy === me || owner === me || (group && isGroupAdmin(group, me)))))
+  if (canManage !== undefined) return canManage ? null : t('只有作品所有者或文档管理员能开关分享')
+  if (me && (createdBy === me || (!createdBy && (owner === me || (group && isGroupAdmin(group, me))))))
     return null
-  return t('只有创建人、Bot 主人或群管理员能开关分享')
+  return t('只有作品所有者或文档管理员能开关分享')
 }
 
-/** Who manages it (sets who sees it, moves it): its creator, the owner of its bot or a group admin. */
+/** Who manages it (sets visibility, members, bound group, transfer): server `canManage` when known. */
 export function useArtifactManager(
   groupId: string,
   botId: string | null | undefined,
@@ -97,13 +99,14 @@ export function useArtifactManager(
   const me = useSession((s) => s.user?.id)
   const group = useWorkspace((s) => s.groups.find((g) => g.id === groupId))
   const owner = useWorkspace((s) => s.bots.find((b) => b.id === botId)?.ownerId)
-  return !!canManage || (!!me && (createdBy === me || owner === me || (!!group && isGroupAdmin(group, me))))
+  if (canManage !== undefined) return canManage
+  return !!me && (createdBy === me || (!createdBy && (owner === me || (!!group && isGroupAdmin(group, me)))))
 }
 
 const VISIBILITY_NOTE: Record<ArtifactVisibility, string> = {
-  private: t('只有创建人、Bot 主人和群管理员能打开'),
-  group: t('群成员都能查看和修改'),
-  team: t('本团队成员都能查看和演示，群成员可修改'),
+  private: t('仅所有者、文档管理员和已授权成员能打开'),
+  group: t('本群成员默认可只读查看，所有者、文档管理员和协作者可修改'),
+  team: t('本团队成员都能查看和演示，所有者、文档管理员和协作者可修改'),
 }
 
 const DM_VISIBILITY_NOTE: Record<'private' | 'team', string> = {
@@ -139,35 +142,70 @@ function Password({ value }: { value: string }) {
   )
 }
 
-/** 分享: the switch, what it means, and the link. */
+/** 权限与分享: ownership transfer, bound group, visibility, collaborators, and public share link in one dialog. */
 export function ShareDialog({
+  title,
   artifactId,
   groupId,
   botId,
   visibility,
   createdBy,
   canManage,
+  teamId: teamIdProp,
+  groupKind: groupKindProp,
+  creatorName,
+  creatorAvatar,
+  onChanged,
   onClose,
 }: {
+  title?: string
   artifactId: string
   groupId: string
   botId: string | null | undefined
   visibility: ArtifactVisibility
   createdBy: string | null
   canManage?: boolean
+  teamId?: string
+  groupKind?: WorkDto['groupKind']
+  creatorName?: string | null
+  creatorAvatar?: string | null
+  onChanged?: () => void
   onClose: () => void
 }) {
   const { share, busy, set } = useArtifactShare(artifactId)
   const detail = useArtifactEntry(artifactId)?.artifact
+  const groups = useWorkspace((s) => s.groups)
   const managed = canManage ?? detail?.canManage
+  const resolvedTeamId = teamIdProp ?? detail?.teamId ?? groups.find((g) => g.id === groupId)?.teamId
   const denied = useShareAccess(groupId, botId, createdBy, managed)
   const canScope = useArtifactManager(groupId, botId, createdBy, managed)
   const page = useArtifactPage()
-  const dm = useWorkspace((s) => s.groups.find((g) => g.id === groupId)?.kind === 'dm')
-  const standalone = page?.groupKind === 'works'
+  const resolvedGroupKind =
+    groupKindProp ??
+    page?.groupKind ??
+    (groups.find((g) => g.id === groupId)?.kind as WorkDto['groupKind'] | undefined)
+  const [curGroupId, setCurGroupId] = useState(groupId)
+  const [curGroupKind, setCurGroupKind] = useState<WorkDto['groupKind'] | undefined>(resolvedGroupKind)
+  const [curOwnerId, setCurOwnerId] = useState<string | null>(createdBy)
+  const [curOwnerName, setCurOwnerName] = useState<string | null>(creatorName ?? detail?.creatorName ?? null)
+  const [curOwnerAvatar, setCurOwnerAvatar] = useState<string | null>(creatorAvatar ?? null)
+  const teamMembersRes = useGet<TeamMemberDto[]>(
+    canScope && resolvedTeamId ? `/teams/${resolvedTeamId}/members` : null,
+  )
+
+  const dm = curGroupKind === 'dm'
+  const standalone = curGroupKind === 'works'
   const noGroup = dm || standalone
   const [scope, setScope] = useState(visibility)
   const [saving, setSaving] = useState(false)
+  const [transferring, setTransferring] = useState(false)
+  const [nextOwner, setNextOwner] = useState<string | null>(null)
+  const [keepCollaborator, setKeepCollaborator] = useState(true)
+  const [transferBusy, setTransferBusy] = useState(false)
+  const [moveBusy, setMoveBusy] = useState(false)
+  const UNBIND = '__standalone__'
+  const [pickedGroup, setPickedGroup] = useState<string>(standalone ? UNBIND : curGroupId)
+
   const effectiveScope: ArtifactVisibility = noGroup && scope === 'group' ? 'private' : scope
   const changeScope = async (next: ArtifactVisibility) => {
     const was = scope
@@ -175,6 +213,7 @@ export function ShareDialog({
     setSaving(true)
     try {
       await setArtifactVisibility(artifactId, next)
+      onChanged?.()
     } catch (e) {
       setScope(was)
       toastError(e)
@@ -182,6 +221,67 @@ export function ShareDialog({
       setSaving(false)
     }
   }
+
+  const ownerCandidate = teamMembersRes.data?.find((m) => m.userId === curOwnerId)
+  const displayOwnerName = curOwnerName ?? ownerCandidate?.name ?? null
+  const displayOwnerAvatar = curOwnerAvatar ?? ownerCandidate?.avatar ?? null
+  const transferOptions = (teamMembersRes.data ?? [])
+    .filter((m) => m.userId !== curOwnerId)
+    .map((m) => ({ value: m.userId, label: m.name }))
+
+  const doTransfer = async () => {
+    if (!nextOwner) return
+    setTransferBusy(true)
+    try {
+      const updated = await transferArtifactOwner(artifactId, nextOwner, keepCollaborator)
+      const pickedMember = teamMembersRes.data?.find((m) => m.userId === nextOwner)
+      setCurOwnerId(updated.createdBy ?? nextOwner)
+      setCurOwnerName(pickedMember?.name ?? updated.creatorName ?? null)
+      setCurOwnerAvatar(pickedMember?.avatar ?? null)
+      setTransferring(false)
+      setNextOwner(null)
+      toast({
+        type: 'success',
+        message: t('已将所有权移交给 {name}', { name: pickedMember?.name ?? '' }),
+      })
+      onChanged?.()
+    } catch (e) {
+      toastError(e)
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  const groupOptions = [
+    { value: UNBIND, label: t('不关联群（独立作品）') },
+    ...groups
+      .filter((g) => g.kind === 'group' && (!resolvedTeamId || g.teamId === resolvedTeamId))
+      .map((g) => ({ value: g.id, label: g.name })),
+  ]
+  const currentGroupKey = standalone ? UNBIND : curGroupId
+  const groupDirty = !dm && pickedGroup !== currentGroupKey
+
+  const doMove = async () => {
+    if (!groupDirty) return
+    setMoveBusy(true)
+    try {
+      const targetId = pickedGroup === UNBIND ? null : pickedGroup
+      const moved = await moveArtifact(artifactId, targetId)
+      setCurGroupId(moved.groupId)
+      setCurGroupKind(targetId === null ? 'works' : 'group')
+      setScope(moved.visibility)
+      toast({
+        type: 'success',
+        message: targetId === null ? t('已取消关联群') : t('已更新关联群'),
+      })
+      onChanged?.()
+    } catch (e) {
+      toastError(e)
+    } finally {
+      setMoveBusy(false)
+    }
+  }
+
   const on = !!share?.enabled
   // Before the link exists the password switch is an option of turning it on, so no unlocked link ever goes out.
   const [lockFirst, setLockFirst] = useState(false)
@@ -206,8 +306,88 @@ export function ShareDialog({
       ? DM_VISIBILITY_NOTE[effectiveScope === 'team' ? 'team' : 'private']
       : VISIBILITY_NOTE[scope]
   return (
-    <Dialog open onClose={onClose} title={t('分享产物')} width={440}>
+    <Dialog open onClose={onClose} title={title ?? t('分享产物')} width={460}>
       <div className="art-share">
+        {displayOwnerName || canScope ? (
+          <div className="art-share__scope art-owner">
+            <div className="art-owner__row">
+              <div className="art-owner__who">
+                <strong>{t('所有者')}</strong>
+                {displayOwnerName ? (
+                  <span className="art-owner__person">
+                    <Avatar name={displayOwnerName} src={displayOwnerAvatar ?? undefined} size={22} />
+                    <span>{displayOwnerName}</span>
+                  </span>
+                ) : (
+                  <small>{t('未指定所有者')}</small>
+                )}
+              </div>
+              {canScope && !transferring ? (
+                <Button size="small" onClick={() => setTransferring(true)}>
+                  {t('移交所有权')}
+                </Button>
+              ) : null}
+            </div>
+            {canScope && transferring ? (
+              <div className="art-owner__transfer">
+                <Select
+                  label={t('新所有者')}
+                  placeholder={t('选择新所有者')}
+                  options={transferOptions}
+                  value={nextOwner}
+                  disabled={transferBusy || !transferOptions.length}
+                  onChange={setNextOwner}
+                />
+                <Checkbox
+                  checked={keepCollaborator}
+                  disabled={transferBusy}
+                  onChange={setKeepCollaborator}
+                  label={t('保留原所有者为协作者')}
+                />
+                <div className="art-owner__actions">
+                  <Button
+                    size="small"
+                    disabled={transferBusy}
+                    onClick={() => {
+                      setTransferring(false)
+                      setNextOwner(null)
+                    }}
+                  >
+                    {t('取消')}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="primary"
+                    loading={transferBusy}
+                    disabled={!nextOwner || transferBusy}
+                    onClick={() => void doTransfer()}
+                  >
+                    {t('确认移交')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {canScope && !dm ? (
+          <div className="art-share__scope">
+            <strong>{t('关联群')}</strong>
+            <div className="art-members__add">
+              <Select
+                label={t('关联群')}
+                options={groupOptions}
+                value={pickedGroup}
+                disabled={moveBusy}
+                onChange={(v) => v && setPickedGroup(v)}
+              />
+              {groupDirty ? (
+                <Button size="small" variant="primary" loading={moveBusy} onClick={() => void doMove()}>
+                  {t('应用')}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
         <div className="art-share__scope">
           <strong>{t('可见范围')}</strong>
           <SegmentedControl<ArtifactVisibility>
@@ -217,12 +397,12 @@ export function ShareDialog({
             onChange={(v) => void changeScope(v)}
             items={scopeItems}
           />
-          <small>{canScope ? scopeNote : t('只有创建人、Bot 主人或群管理员能修改可见范围')}</small>
+          <small>{canScope ? scopeNote : t('只有作品所有者或文档管理员能修改可见范围')}</small>
         </div>
         <ArtifactMembers
           artifactId={artifactId}
-          teamId={detail?.teamId}
-          createdBy={createdBy}
+          teamId={resolvedTeamId}
+          createdBy={curOwnerId}
           canManage={canScope}
         />
         <div className="art-share__row">

@@ -14,6 +14,7 @@ import { RepoAccessReason } from '../daemon.js'
 import { GroupSchedulesDto } from '../schedules.js'
 import { SyncStatusDto } from '../sync.js'
 import { GroupWebhooksDto } from '../webhooks.js'
+import { WorkPermissionDto } from '../works.js'
 import { GitOperationDto } from './git.js'
 import { GroupDto, GroupTabsDto } from './groups.js'
 import {
@@ -240,6 +241,8 @@ export const WebEvent = z.discriminatedUnion('t', [
   /** Team members: someone joined or their role changed. */
   z.object({ t: z.literal('team.member_updated'), teamId: z.string(), member: TeamMemberDto }),
   z.object({ t: z.literal('team.member_removed'), teamId: z.string(), userId: z.string() }),
+  /** The receiving user's document governance role / allowed work types changed. */
+  z.object({ t: z.literal('work.permission_updated'), permission: WorkPermissionDto }),
 ])
 export type WebEvent = z.infer<typeof WebEvent>
 

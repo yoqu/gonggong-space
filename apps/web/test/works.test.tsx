@@ -210,7 +210,7 @@ describe('作品 page', () => {
       '私聊',
     )
     expect(
-      within(grid).getAllByRole('listitem')[1]!.querySelector('.works__badge--creator')?.textContent,
+      within(grid).getAllByRole('listitem')[1]!.querySelector('.works__footer .works__creator')?.textContent,
     ).toBe('王芳')
     expect(within(grid).getAllByRole('listitem')[1]!.textContent).toContain('团队可见')
     expect(within(grid).getAllByRole('listitem')[2]!.textContent).toContain('团队可见')
@@ -332,11 +332,18 @@ describe('作品 page', () => {
     expect(within(grid).getByRole('listitem').textContent).toContain('托管网页')
   })
 
-  it('shows the creator over the cover and the relative time inside .works__meta', async () => {
+  it('shows the creator avatar and relative time in .works__footer without covering the shot', async () => {
     mockApi({
       'GET /works/groups': GROUPS,
       'GET /works': [
-        work({ id: 'a1', title: '活动官网', groupTitle: '麓客产品群', creatorName: '姜维川', site: true }),
+        work({
+          id: 'a1',
+          title: '活动官网',
+          groupTitle: '麓客产品群',
+          creatorName: '姜维川',
+          creatorAvatar: '/api/avatars/jwc.png',
+          site: true,
+        }),
         work({ id: 'a2', title: '无来源作品', groupTitle: '', creatorName: null }),
       ],
     })
@@ -345,16 +352,19 @@ describe('作品 page', () => {
     const items = within(grid).getAllByRole('listitem')
     const meta0 = items[0]!.querySelector('.works__meta')!
     expect(meta0.querySelector('.works__source')?.textContent).toBe('麓客产品群')
-    expect(items[0]!.querySelector('.works__shot .works__badge--creator')?.textContent).toBe('姜维川')
-    expect(items[1]!.querySelector('.works__badge--creator')).toBeNull()
-    expect(meta0.querySelector('.works__sep')?.textContent).toBe('·')
-    expect(meta0.querySelector('time.works__time')?.getAttribute('datetime')).toBe('2026-10-31T05:28:00.000Z')
+    expect(items[0]!.querySelector('.works__shot .works__badge--creator')).toBeNull()
+    const footer0 = items[0]!.querySelector('.works__footer')!
+    expect(footer0.querySelector('.works__creator')?.textContent).toBe('姜维川')
+    expect(footer0.querySelector('img[src="/api/avatars/jwc.png"]')).not.toBeNull()
+    expect(footer0.querySelector('time.works__time')?.getAttribute('datetime')).toBe(
+      '2026-10-31T05:28:00.000Z',
+    )
     expect(items[0]!.querySelector('.works__tags time')).toBeNull()
 
-    const meta1 = items[1]!.querySelector('.works__meta')!
-    expect(meta1.querySelector('.works__source')).toBeNull()
-    expect(meta1.querySelector('.works__sep')).toBeNull()
-    expect(meta1.querySelector('time.works__time')).toBeTruthy()
+    expect(items[1]!.querySelector('.works__meta')).toBeNull()
+    const footer1 = items[1]!.querySelector('.works__footer')!
+    expect(footer1.querySelector('.works__owner--empty')?.textContent).toBe('未归属')
+    expect(footer1.querySelector('time.works__time')).toBeTruthy()
   })
 
   it('filters by source (including grouped shared DMs), sorts by name and clears filters from the empty state', async () => {

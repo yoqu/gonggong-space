@@ -25,3 +25,36 @@
 .art-members__role {
   color: var(--label-secondary);
 }
+.art-owner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+.art-owner__who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.art-owner__person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: var(--text-subheadline-size);
+  color: var(--label);
+}
+.art-owner__transfer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-10);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-field);
+  background: var(--control-track);
+}
+.art-owner__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}

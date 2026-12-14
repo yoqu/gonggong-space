@@ -327,6 +327,22 @@ export function summarize(
           return t('将 {name} 加入团队（{role}）', { name: str(d.name), role: teamRole(d.role, t) })
         case 'team.member.role':
           return t('将 {name} 的团队角色改为{role}', { name: str(d.name), role: teamRole(d.role, t) })
+        case 'work_member.update':
+          return t('调整 {name} 的文档权限为{role}', {
+            name: str(d.name),
+            role: d.role === 'admin' ? t('文档管理员') : d.role === 'reader' ? t('阅读者') : t('协作者'),
+          })
+        case 'artifact.archive':
+          return t('删除作品「{title}」至回收站', { title: str(d.title) })
+        case 'artifact.unarchive':
+          return t('从回收站恢复作品「{title}」', { title: str(d.title) })
+        case 'artifact.delete':
+          return t('彻底删除作品「{title}」', { title: str(d.title) })
+        case 'artifact.transfer_owner':
+          return t('将作品「{title}」的所有权移交给 {name}', {
+            title: str(d.title),
+            name: str(d.toUserName),
+          })
         case 'team.member.remove':
           return t('将 {name} 移出团队', { name: str(d.name) })
         case 'team.leave':

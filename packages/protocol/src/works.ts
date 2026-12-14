@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ArtifactAccess, ArtifactDesignSystem, ArtifactVisibility } from './artifacts.js'
+import { Role } from './web/errors-auth.js'
 
 /**
  * How 作品 groups works: the artifact's kind, else its plugin's category (slides made before kinds existed are
@@ -7,6 +8,42 @@ import { ArtifactAccess, ArtifactDesignSystem, ArtifactVisibility } from './arti
  */
 export const WorkType = z.enum(['prototype', 'slides', 'site', 'whiteboard', 'motion', 'other'])
 export type WorkType = z.infer<typeof WorkType>
+export const ALL_WORK_TYPES: readonly WorkType[] = WorkType.options
+
+/** Member document governance role assigned by sysadmin in 管理后台 · 人员管理. */
+export const WorkDocRole = z.enum(['admin', 'collaborator', 'reader'])
+export type WorkDocRole = z.infer<typeof WorkDocRole>
+
+/** The caller's effective document permission (default: collaborator with all work types). */
+export const WorkPermissionDto = z.object({
+  role: WorkDocRole,
+  allowedTypes: z.array(WorkType),
+})
+export type WorkPermissionDto = z.infer<typeof WorkPermissionDto>
+
+/** Row of 管理后台 · 人员管理 (document governance per member). */
+export const AdminWorkMemberDto = z.object({
+  userId: z.string(),
+  name: z.string(),
+  account: z.string(),
+  avatar: z.string().nullable(),
+  systemRole: Role,
+  teams: z.array(z.string()),
+  disabled: z.boolean(),
+  docRole: WorkDocRole,
+  allowedTypes: z.array(WorkType),
+  updatedByName: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+})
+export type AdminWorkMemberDto = z.infer<typeof AdminWorkMemberDto>
+
+/** PUT /api/admin/work-members/:userId — sysadmin updates a member's document role and allowed work types. */
+export const UpdateWorkMemberReq = z.object({
+  role: WorkDocRole,
+  allowedTypes: z.array(WorkType).optional(),
+})
+export type UpdateWorkMemberReq = z.infer<typeof UpdateWorkMemberReq>
+
 /** GET /api/works — every artifact the caller may open in the current team (作品), latest first. */
 export const WorkDto = z.object({
   id: z.string(),
@@ -24,6 +61,7 @@ export const WorkDto = z.object({
   visibility: ArtifactVisibility,
   createdBy: z.string().nullable(),
   creatorName: z.string().nullable(),
+  creatorAvatar: z.string().nullable().optional(),
   thumbnailUrl: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -32,6 +70,15 @@ export const WorkDto = z.object({
   canManage: z.boolean().optional(),
 })
 export type WorkDto = z.infer<typeof WorkDto>
+
+/** GET /api/works/trash — archived works visible only to work admins for their allowed types. */
+export const TrashWorkDto = WorkDto.extend({
+  archivedAt: z.string(),
+  archivedBy: z.string().nullable(),
+  archivedByName: z.string().nullable(),
+  archivedByAvatar: z.string().nullable(),
+})
+export type TrashWorkDto = z.infer<typeof TrashWorkDto>
 /** What 作品 新建 can start from the page itself; hosted sites are uploaded with `gg`, other types made in a group. */
 export const NewWorkType = z.enum(['prototype', 'slides'])
 export type NewWorkType = z.infer<typeof NewWorkType>

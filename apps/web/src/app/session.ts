@@ -1,4 +1,4 @@
-import type { MeDto, TeamDto, UserDto } from '@gonggong/protocol'
+import type { MeDto, TeamDto, UserDto, WorkPermissionDto } from '@gonggong/protocol'
 import { create } from 'zustand'
 import { ApiError, api, setUnauthorizedHandler } from '../lib/api'
 import { storedTeam, storeTeam } from '../lib/team'
@@ -10,7 +10,7 @@ export type Tenancy = Pick<
   MeDto,
   'teams' | 'singleTeamMode' | 'canCreateTeam' | 'demoMode' | 'pluginsEnabled'
 > &
-  Partial<Pick<MeDto, 'notifyPrefs' | 'uiPrefs' | 'onboarding'>>
+  Partial<Pick<MeDto, 'notifyPrefs' | 'uiPrefs' | 'onboarding' | 'workPermission'>>
 
 interface SessionState {
   user: UserDto | null
@@ -19,6 +19,7 @@ interface SessionState {
   load: () => Promise<void>
   setUser: (user: UserDto | MeDto | null) => void
   setTeams: (update: (teams: TeamDto[]) => TeamDto[]) => void
+  setWorkPermission: (permission: WorkPermissionDto) => void
 }
 
 /** Keeps the stored team one the user is in: a stale one would make every team-scoped request fail. */
@@ -51,6 +52,7 @@ export const useSession = create<SessionState>()((set) => ({
         notifyPrefs,
         uiPrefs,
         onboarding,
+        workPermission,
         ...rest
       } = user
       syncTeam(teams)
@@ -65,6 +67,7 @@ export const useSession = create<SessionState>()((set) => ({
           notifyPrefs,
           uiPrefs,
           onboarding,
+          workPermission,
         },
         status: 'ready',
       })
@@ -72,6 +75,8 @@ export const useSession = create<SessionState>()((set) => ({
   },
   setTeams: (update) =>
     set((s) => (s.tenancy ? { tenancy: { ...s.tenancy, teams: update(s.tenancy.teams) } } : {})),
+  setWorkPermission: (workPermission) =>
+    set((s) => (s.tenancy ? { tenancy: { ...s.tenancy, workPermission } } : {})),
 }))
 
 setUnauthorizedHandler(() => useSession.getState().setUser(null))
