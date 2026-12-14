@@ -670,7 +670,7 @@ function WorkCard({
   onDelete: (w: WorkDto) => void
 }) {
   const scopeInfo = workVisibilityInfo(w)
-  const source = sourceTitle(w)
+  const typeTag = w.site ? t('托管网页') : w.pluginTitle
   const hasViewers = (w.viewerCount ?? 0) > 0 && (w.viewers?.length ?? 0) > 0
   return (
     <li className="works__card" style={{ '--i': index } as CSSProperties}>
@@ -700,23 +700,12 @@ function WorkCard({
               </span>
             ) : null}
           </span>
+          {typeTag ? <span className="works__cover-type">#{typeTag}</span> : null}
         </span>
         <span className="works__body">
           <strong className="works__name" title={w.title}>
             {w.title}
           </strong>
-          {source ? (
-            <span className="works__meta">
-              <span className="works__source" title={source}>
-                {source}
-              </span>
-            </span>
-          ) : null}
-          {w.site || w.pluginTitle ? (
-            <span className="works__tags">
-              {w.site ? <Tag>{t('托管网页')}</Tag> : w.pluginTitle ? <Tag>{w.pluginTitle}</Tag> : null}
-            </span>
-          ) : null}
         </span>
       </button>
       <div className="works__footer">

@@ -206,9 +206,10 @@ describe('作品 page', () => {
       expect.stringContaining('品牌官网'),
       expect.stringContaining('双十一活动汇报'),
     ])
-    expect(within(grid).getAllByRole('listitem')[1]!.querySelector('.works__source')?.textContent).toBe(
-      '私聊',
+    expect(within(grid).getAllByRole('listitem')[1]!.querySelector('.works__cover-type')?.textContent).toBe(
+      '#托管网页',
     )
+    expect(within(grid).getAllByRole('listitem')[1]!.querySelector('.works__meta')).toBeNull()
     expect(
       within(grid).getAllByRole('listitem')[1]!.querySelector('.works__footer .works__creator')?.textContent,
     ).toBe('王芳')
@@ -332,7 +333,7 @@ describe('作品 page', () => {
     expect(within(grid).getByRole('listitem').textContent).toContain('托管网页')
   })
 
-  it('shows the creator avatar and relative time in .works__footer without covering the shot', async () => {
+  it('shows a compact card with #type over cover, one-line title, and creator avatar in .works__footer', async () => {
     mockApi({
       'GET /works/groups': GROUPS,
       'GET /works': [
@@ -344,14 +345,15 @@ describe('作品 page', () => {
           creatorAvatar: '/api/avatars/jwc.png',
           site: true,
         }),
-        work({ id: 'a2', title: '无来源作品', groupTitle: '', creatorName: null }),
+        work({ id: 'a2', title: '无来源作品', groupTitle: '', creatorName: null, pluginTitle: null }),
       ],
     })
     renderAt('/works')
     const grid = await screen.findByRole('list', { name: '作品' })
     const items = within(grid).getAllByRole('listitem')
-    const meta0 = items[0]!.querySelector('.works__meta')!
-    expect(meta0.querySelector('.works__source')?.textContent).toBe('麓客产品群')
+    expect(items[0]!.querySelector('.works__meta')).toBeNull()
+    expect(items[0]!.querySelector('.works__tags')).toBeNull()
+    expect(items[0]!.querySelector('.works__cover-type')?.textContent).toBe('#托管网页')
     expect(items[0]!.querySelector('.works__shot .works__badge--creator')).toBeNull()
     const footer0 = items[0]!.querySelector('.works__footer')!
     expect(footer0.querySelector('.works__creator')?.textContent).toBe('姜维川')
@@ -359,9 +361,8 @@ describe('作品 page', () => {
     expect(footer0.querySelector('time.works__time')?.getAttribute('datetime')).toBe(
       '2026-10-31T05:28:00.000Z',
     )
-    expect(items[0]!.querySelector('.works__tags time')).toBeNull()
 
-    expect(items[1]!.querySelector('.works__meta')).toBeNull()
+    expect(items[1]!.querySelector('.works__cover-type')).toBeNull()
     const footer1 = items[1]!.querySelector('.works__footer')!
     expect(footer1.querySelector('.works__owner--empty')?.textContent).toBe('未归属')
     expect(footer1.querySelector('time.works__time')).toBeTruthy()
