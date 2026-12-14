@@ -80,6 +80,8 @@ export interface UsageFilterBarProps {
   onExport: (format: UsageExportFormat) => void
   showTeamFilter?: boolean
   showBotFilter?: boolean
+  showAgentFilter?: boolean
+  showExport?: boolean
 }
 
 function isoToday(): string {
@@ -115,6 +117,8 @@ export function UsageFilterBar({
   onExport,
   showTeamFilter = true,
   showBotFilter = true,
+  showAgentFilter = true,
+  showExport = true,
 }: UsageFilterBarProps) {
   const [searchDraft, setSearchDraft] = useState(filters.q)
   const [customOpen, setCustomOpen] = useState(false)
@@ -155,7 +159,7 @@ export function UsageFilterBar({
   }
 
   const showTeams = showTeamFilter && (teams.length > 1 || !!filters.teamId)
-  const showAgents = (facets?.agentKinds.length ?? 0) > 1 || !!filters.agentKind
+  const showAgents = showAgentFilter && ((facets?.agentKinds.length ?? 0) > 1 || !!filters.agentKind)
   const showModels = (facets?.models.length ?? 0) > 1 || !!filters.model
   const showProviders = (facets?.providers.length ?? 0) > 1 || !!filters.provider
   const showBots = showBotFilter && ((facets?.bots.length ?? 0) > 1 || !!filters.botId)
@@ -472,7 +476,7 @@ export function UsageFilterBar({
           <SearchField
             value={searchDraft}
             onChange={setSearchDraft}
-            placeholder={t('搜索模型、Bot、用户、会话…')}
+            placeholder={showBotFilter ? t('搜索模型、Bot、用户、会话…') : t('搜索模型、触发人、会话…')}
             aria-label={t('搜索用量记录')}
             className="usage-filterbar__search"
           />
@@ -482,18 +486,20 @@ export function UsageFilterBar({
               {t('清除筛选')}
             </Button>
           ) : null}
-          <PullDownButton
-            size="small"
-            icon="download"
-            label={t('导出')}
-            align="end"
-            portal
-            items={[
-              { value: 'csv', label: t('导出 CSV') },
-              { value: 'json', label: t('导出 JSON') },
-            ]}
-            onSelect={(v) => onExport(v as UsageExportFormat)}
-          />
+          {showExport ? (
+            <PullDownButton
+              size="small"
+              icon="download"
+              label={t('导出')}
+              align="end"
+              portal
+              items={[
+                { value: 'csv', label: t('导出 CSV') },
+                { value: 'json', label: t('导出 JSON') },
+              ]}
+              onSelect={(v) => onExport(v as UsageExportFormat)}
+            />
+          ) : null}
         </div>
       </div>
     </div>

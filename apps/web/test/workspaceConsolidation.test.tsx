@@ -574,18 +574,17 @@ describe('Workspace Concept Consolidation · Chat / Menu & External Connector Po
   })
 })
 
-describe('Workspace Concept Consolidation · Bot Details 已装配能力', () => {
-  it('toggles group vs all-groups scope, lists ready & unavailable plugins, and executes actions', async () => {
+describe('Workspace Concept Consolidation · Bot Details 诊断并入连接器与技能面板', () => {
+  it('omits top 已装配能力 strip on BotPage and shows inherited blockers with repair actions in Connectors & Skills panels', async () => {
     const calls = mockApi({
       'GET /users': [{ id: 'u1', name: '王磊', account: 'wanglei' }],
       'GET /bots/b1/activity': [],
       'GET /bots/b1/feishu': { app: null },
-      'GET /usage?by=user&days=7&botId=b1': [],
-      'GET /usage?by=group&days=7&botId=b1': [],
-      'GET /usage/daily?days=7&botId=b1': [],
-      'GET /bots/b1/capabilities?groupId=g1': {
+      'GET /bots/b1/installs': [],
+      'GET /bots/b1/installable': [],
+      'GET /bots/b1/capabilities': {
         botId: 'b1',
-        groupId: 'g1',
+        groupId: null,
         groups: [
           { id: 'g1', name: '支付服务重构' },
           { id: 'g2', name: '设计评审群' },
@@ -683,21 +682,9 @@ describe('Workspace Concept Consolidation · Bot Details 已装配能力', () =>
           },
         ],
       },
-      'GET /bots/b1/capabilities': {
-        botId: 'b1',
-        groupId: null,
-        groups: [
-          { id: 'g1', name: '支付服务重构' },
-          { id: 'g2', name: '设计评审群' },
-        ],
-        pluginsEnabled: true,
-        ready: [],
-        unavailable: [],
-      },
       'POST /market/p-exec/readiness/action': { ok: true, notified: true },
     })
 
-    // Non-owner, non-shared member still sees 已装配能力 and relative icons resolve via previewUrl!
     render(
       <MemoryRouter initialEntries={['/bot/b1?groupId=g1']}>
         <BotPage bot={bot()} me={memberUser} onSettings={() => {}} />
@@ -706,21 +693,23 @@ describe('Workspace Concept Consolidation · Bot Details 已装配能力', () =>
       </MemoryRouter>,
     )
 
-    const panel = await screen.findByRole('region', { name: '已装配能力' })
-    expect(await within(panel).findByText('已就绪 1')).toBeTruthy()
-    expect(within(panel).getByText('待处理 2')).toBeTruthy()
-    fireEvent.click(within(panel).getByRole('button', { name: /已装配能力/ }))
-    expect(await within(panel).findByText('已就绪 · 现在就能用（1）')).toBeTruthy()
-    expect(within(panel).getByText('待处理 / 暂不可用（2）')).toBeTruthy()
-    expect(within(panel).getByText('飞书')).toBeTruthy()
-    expect(panel.querySelector('img.bot-cap__img')?.getAttribute('src')).toBe(
-      '/api/plugins/p-feishu/files/assets/feishu.svg',
-    )
-    expect(within(panel).getByText('还缺少你的数仓 Key，填写后即可调用')).toBeTruthy()
-    expect(within(panel).getByRole('button', { name: '去填写' })).toBeTruthy()
+    // Top 已装配能力 strip is removed.
+    expect(screen.queryByRole('region', { name: '已装配能力' })).toBeNull()
 
-    // Non-owner clicking 提醒电脑主人 invokes readiness/action.
-    fireEvent.click(within(panel).getByRole('button', { name: '提醒电脑主人' }))
+    // Open Connectors panel: inherited blockers auto-open with reason + 去填写 action.
+    fireEvent.click(screen.getByRole('button', { name: /连接器/ }))
+    expect(await screen.findByText('数仓查询')).toBeTruthy()
+    expect(screen.getByText('缺凭据')).toBeTruthy()
+    expect(screen.getByText('还缺少你的数仓 Key，填写后即可调用')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '去填写' })).toBeTruthy()
+    expect(screen.getByText('飞书')).toBeTruthy()
+
+    // Return to settings list and open Skills panel: non-owner clicking 提醒电脑主人 invokes readiness/action.
+    fireEvent.click(screen.getByRole('button', { name: '返回' }))
+    fireEvent.click(screen.getByRole('button', { name: /技能/ }))
+    expect(await screen.findByText('缺陷跟踪')).toBeTruthy()
+    expect(screen.getByText('待电脑授权')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '提醒电脑主人' }))
     await waitFor(() =>
       expect(
         calls.find((c) => c.method === 'POST' && c.path === '/market/p-exec/readiness/action')?.body,
@@ -729,20 +718,15 @@ describe('Workspace Concept Consolidation · Bot Details 已装配能力', () =>
         machineId: 'm1',
       }),
     )
-
-    // Switch scope to 全部所在群（2）.
-    fireEvent.click(within(panel).getByRole('radio', { name: '全部所在群（2）' }))
-    await waitFor(() => expect(calls.some((c) => c.path === '/bots/b1/capabilities')).toBe(true))
   })
 
-  it('respects ownMachine=false even when me.id === bot.ownerId', async () => {
+  it('respects ownMachine=false even when me.id === bot.ownerId inside Skills panel', async () => {
     mockApi({
       'GET /users': [{ id: 'u1', name: '王磊', account: 'wanglei' }],
       'GET /bots/b1/activity': [],
       'GET /bots/b1/feishu': { app: null },
-      'GET /usage?by=user&days=7&botId=b1': [],
-      'GET /usage?by=group&days=7&botId=b1': [],
-      'GET /usage/daily?days=7&botId=b1': [],
+      'GET /bots/b1/installs': [],
+      'GET /bots/b1/installable': [],
       'GET /bots/b1/capabilities': {
         botId: 'b1',
         groupId: null,
@@ -787,11 +771,9 @@ describe('Workspace Concept Consolidation · Bot Details 已装配能力', () =>
         <BotPage bot={bot({ ownerId: adminUser.id })} me={adminUser} onSettings={() => {}} />
       </MemoryRouter>,
     )
-    const panel = await screen.findByRole('region', { name: '已装配能力' })
-    expect(await within(panel).findByText('待处理 1')).toBeTruthy()
-    fireEvent.click(within(panel).getByRole('button', { name: /已装配能力/ }))
-    expect(await within(panel).findByRole('button', { name: '提醒电脑主人' })).toBeTruthy()
-    expect(within(panel).queryByRole('button', { name: '去授权' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /技能/ }))
+    expect(await screen.findByRole('button', { name: '提醒电脑主人' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '去授权' })).toBeNull()
   })
 })
 

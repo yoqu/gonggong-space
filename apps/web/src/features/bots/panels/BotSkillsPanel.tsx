@@ -9,10 +9,19 @@ const filterInstallable = (item: InstallableDto) => isSkillListing(item)
 const filterInherited = (item: BotCapabilityItemDto) =>
   item.type === 'skill' || (!item.capabilities.includes('connect') && item.blocker !== 'connector')
 
-export function BotSkillsPanel({ botId, owner }: { botId: string; owner: boolean }) {
+export function BotSkillsPanel({
+  botId,
+  machineId,
+  owner,
+}: {
+  botId: string
+  machineId?: string | null
+  owner: boolean
+}) {
   return (
     <BotInstallsView
       botId={botId}
+      machineId={machineId}
       owner={owner}
       filterInstall={filterInstall}
       filterInstallable={filterInstallable}

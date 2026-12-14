@@ -87,7 +87,10 @@ export function UsageRankingSection({
   if (!items.length) return null
 
   return (
-    <section className={cx('usage-panel', compact && 'usage-panel--compact', stale && 'usage-stale')}>
+    <section
+      className={cx('usage-panel', compact && 'usage-panel--compact', stale && 'usage-stale')}
+      data-testid={kind ? `usage-ranking-${kind}` : undefined}
+    >
       <div className="usage-panel__head">
         <button
           type="button"

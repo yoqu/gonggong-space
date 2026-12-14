@@ -342,7 +342,7 @@ export function BotDetail({
       case 'memory':
         return <BotMemoryPanel botId={bot.id} canEdit={canEdit} onDirtyChange={onDirtyChange} />
       case 'connectors':
-        return <BotConnectorsPanel botId={bot.id} owner={owner} />
+        return <BotConnectorsPanel botId={bot.id} machineId={bot.machineId} owner={owner} />
       case 'access':
         return (
           <BotAccessPanel
@@ -359,7 +359,7 @@ export function BotDetail({
       case 'tools':
         return <BotToolsPanel botId={bot.id} owner={owner} onDirtyChange={onDirtyChange} />
       case 'skills':
-        return <BotSkillsPanel botId={bot.id} owner={owner} />
+        return <BotSkillsPanel botId={bot.id} machineId={bot.machineId} owner={owner} />
       case 'feishu':
         return <FeishuAppForm path={`/bots/${bot.id}/feishu`} removeLabel={t('移除飞书应用')} />
       case 'share':

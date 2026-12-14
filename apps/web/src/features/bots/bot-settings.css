@@ -509,6 +509,7 @@ button.bot-cap-row__main {
 
 .bot-cap-row__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-6);
   min-width: 0;
@@ -527,6 +528,12 @@ button.bot-cap-row__main {
   color: var(--label-secondary);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.bot-cap-row__reason {
+  font-size: var(--text-subheadline-size);
+  line-height: var(--text-subheadline-line);
+  color: var(--label-secondary);
 }
 
 .bot-cap-row__actions {

@@ -55,6 +55,7 @@ export interface UsageOverviewTabProps {
   onHeatmapMetricChange: (m: UsageHeatmapMetric) => void
   onFilterJump: (patch: Partial<UsageFilterState>) => void
   costFormat?: UsageCostFormat
+  singleBot?: boolean
   stale?: boolean
   /** Set while filters narrow the view: an empty result offers to clear them. */
   onClearFilters?: () => void
@@ -83,6 +84,7 @@ export function UsageOverviewTab({
   onHeatmapMetricChange,
   onFilterJump,
   costFormat = DEFAULT_COST_FORMAT,
+  singleBot = false,
   stale = false,
   onClearFilters,
 }: UsageOverviewTabProps) {
@@ -207,23 +209,32 @@ export function UsageOverviewTab({
 
     // Ensure 4-6 balanced KPI cells when neither cost nor cache is present.
     if (cells.length < 4) {
-      cells.push({
-        key: 'active',
-        label: t('活跃范围'),
-        value: t('{n} Bot', { n: kpi.activeBots }),
-        sub: (
-          <span>
-            {t('{u} 触发人 · {g} 会话', {
-              u: fmtCount(kpi.activeUsers),
-              g: fmtCount(kpi.activeGroups),
-            })}
-          </span>
-        ),
-      })
+      cells.push(
+        singleBot
+          ? {
+              key: 'active',
+              label: t('活跃会话'),
+              value: t('{n} 个会话', { n: fmtCount(kpi.activeGroups) }),
+              sub: <span>{t('{n} 位触发人', { n: fmtCount(kpi.activeUsers) })}</span>,
+            }
+          : {
+              key: 'active',
+              label: t('活跃范围'),
+              value: t('{n} Bot', { n: kpi.activeBots }),
+              sub: (
+                <span>
+                  {t('{u} 触发人 · {g} 会话', {
+                    u: fmtCount(kpi.activeUsers),
+                    g: fmtCount(kpi.activeGroups),
+                  })}
+                </span>
+              ),
+            },
+      )
     }
 
     return cells
-  }, [kpi, prev, capabilities, costFormat, overview?.reportedCostRuns])
+  }, [kpi, prev, capabilities, costFormat, overview?.reportedCostRuns, singleBot])
 
   const isEmpty = kpi && kpi.totalRuns === 0 && !timeseries?.buckets.some((b) => b.runs > 0)
 
@@ -254,9 +265,10 @@ export function UsageOverviewTab({
         onChartModeChange={onChartModeChange}
         capabilities={capabilities}
         costFormat={costFormat}
+        singleBot={singleBot}
       />
 
-      {agentRank?.items.length ? (
+      {!singleBot && agentRank?.items.length ? (
         <UsageRankingSection
           title={t('Agent 类型')}
           items={agentRank.items}
@@ -282,67 +294,102 @@ export function UsageOverviewTab({
         />
       ) : null}
 
-      <div className="usage-two-col">
-        {botRank?.items.length ? (
-          <UsageRankingSection
-            title="Bot"
-            items={botRank.items}
-            totalItems={botRank.totalItems}
+      {singleBot ? (
+        groupRank?.items.length || userRank?.items.length ? (
+          <div className="usage-two-col">
+            {groupRank?.items.length ? (
+              <UsageRankingSection
+                title={t('群 / 会话')}
+                items={groupRank.items}
+                totalItems={groupRank.totalItems}
+                hasCost={capabilities.hasCost}
+                hasInputOutput={capabilities.hasInputOutput}
+                costFormat={costFormat}
+                kind="group"
+                compact
+                onSelectRow={(row) => onFilterJump({ groupId: row.key })}
+              />
+            ) : null}
+            {userRank?.items.length ? (
+              <UsageRankingSection
+                title={t('触发人')}
+                items={userRank.items}
+                totalItems={userRank.totalItems}
+                hasCost={capabilities.hasCost}
+                hasInputOutput={capabilities.hasInputOutput}
+                costFormat={costFormat}
+                kind="user"
+                compact
+                onSelectRow={(row) => onFilterJump({ userId: row.key })}
+              />
+            ) : null}
+          </div>
+        ) : null
+      ) : (
+        <>
+          <div className="usage-two-col">
+            {botRank?.items.length ? (
+              <UsageRankingSection
+                title="Bot"
+                items={botRank.items}
+                totalItems={botRank.totalItems}
+                hasCost={capabilities.hasCost}
+                hasInputOutput={capabilities.hasInputOutput}
+                costFormat={costFormat}
+                kind="bot"
+                compact
+                onSelectRow={(row) => onFilterJump({ botId: row.key })}
+              />
+            ) : null}
+            {userRank?.items.length ? (
+              <UsageRankingSection
+                title={t('触发人')}
+                items={userRank.items}
+                totalItems={userRank.totalItems}
+                hasCost={capabilities.hasCost}
+                hasInputOutput={capabilities.hasInputOutput}
+                costFormat={costFormat}
+                kind="user"
+                compact
+                onSelectRow={(row) => onFilterJump({ userId: row.key })}
+              />
+            ) : null}
+          </div>
+
+          {groupRank?.items.length ? (
+            <UsageRankingSection
+              title={t('群 / 会话')}
+              items={groupRank.items}
+              totalItems={groupRank.totalItems}
+              hasCost={capabilities.hasCost}
+              hasInputOutput={capabilities.hasInputOutput}
+              costFormat={costFormat}
+              kind="group"
+              defaultOpen={false}
+              onSelectRow={(row) => onFilterJump({ groupId: row.key })}
+            />
+          ) : null}
+
+          {speedRows?.items.length ? (
+            <UsageSpeedTable
+              by={speedBy}
+              onByChange={onSpeedByChange}
+              items={speedRows.items}
+              hasModels={capabilities.hasModels}
+              hasCost={capabilities.hasCost}
+              costFormat={costFormat}
+            />
+          ) : null}
+
+          <UsageCalendarHeatmap
+            data={calendarHeatmap}
+            metric={heatmapMetric}
+            onMetricChange={onHeatmapMetricChange}
             hasCost={capabilities.hasCost}
-            hasInputOutput={capabilities.hasInputOutput}
             costFormat={costFormat}
-            kind="bot"
-            compact
-            onSelectRow={(row) => onFilterJump({ botId: row.key })}
           />
-        ) : null}
-        {userRank?.items.length ? (
-          <UsageRankingSection
-            title={t('触发人')}
-            items={userRank.items}
-            totalItems={userRank.totalItems}
-            hasCost={capabilities.hasCost}
-            hasInputOutput={capabilities.hasInputOutput}
-            costFormat={costFormat}
-            kind="user"
-            compact
-            onSelectRow={(row) => onFilterJump({ userId: row.key })}
-          />
-        ) : null}
-      </div>
-
-      {groupRank?.items.length ? (
-        <UsageRankingSection
-          title={t('群 / 会话')}
-          items={groupRank.items}
-          totalItems={groupRank.totalItems}
-          hasCost={capabilities.hasCost}
-          hasInputOutput={capabilities.hasInputOutput}
-          costFormat={costFormat}
-          kind="group"
-          defaultOpen={false}
-          onSelectRow={(row) => onFilterJump({ groupId: row.key })}
-        />
-      ) : null}
-
-      {speedRows?.items.length ? (
-        <UsageSpeedTable
-          by={speedBy}
-          onByChange={onSpeedByChange}
-          items={speedRows.items}
-          hasModels={capabilities.hasModels}
-          hasCost={capabilities.hasCost}
-          costFormat={costFormat}
-        />
-      ) : null}
-
-      <UsageCalendarHeatmap
-        data={calendarHeatmap}
-        metric={heatmapMetric}
-        onMetricChange={onHeatmapMetricChange}
-        hasCost={capabilities.hasCost}
-        costFormat={costFormat}
-      />
+        </>
+      )}
     </div>
   )
 }

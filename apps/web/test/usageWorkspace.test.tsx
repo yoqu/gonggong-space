@@ -813,4 +813,64 @@ describe('UsageWorkspace & unified motion tokens', () => {
       expect(screen.getByTestId('usage-overview-tab').className).not.toContain('usage-stale'),
     )
   })
+
+  it('streamlines single-bot mode: omits Sessions tab, Export, Agent/Bot rankings, SpeedTable, Heatmap, and skips redundant API queries', async () => {
+    const getSpy = stubUsageApi(FULL_CAPS)
+    render(<UsageWorkspace base="/usage" botId="b1" showTeamFilter={false} />)
+
+    await screen.findByTestId('usage-kpi-strip')
+    const overviewTab = await screen.findByTestId('usage-overview-tab')
+
+    // Only Overview & Runs tabs (no Session Insights)
+    expect(screen.getByRole('tab', { name: '概览' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '运行明细' })).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: '会话洞察' })).toBeNull()
+
+    // FilterBar hides Export and Agent filter in single-bot mode
+    const filterbar = screen.getByTestId('usage-filterbar')
+    expect(within(filterbar).queryByRole('button', { name: /导出/ })).toBeNull()
+    expect(within(filterbar).queryByRole('button', { name: 'Agent 类型' })).toBeNull()
+
+    // Trend panel hides Bot and Agent breakdown options
+    const trend = screen.getByTestId('usage-trend-panel')
+    expect(within(trend).queryByRole('radio', { name: 'Bot' })).toBeNull()
+    expect(within(trend).queryByRole('radio', { name: 'Agent' })).toBeNull()
+    expect(within(trend).getByRole('radio', { name: '模型' })).toBeTruthy()
+    expect(within(trend).getByRole('radio', { name: '会话' })).toBeTruthy()
+
+    // Overview keeps Model, Group (open by default), User; drops Agent, Bot, SpeedTable, CalendarHeatmap
+    expect(within(overviewTab).queryByTestId('usage-ranking-agentKind')).toBeNull()
+    expect(within(overviewTab).queryByTestId('usage-ranking-bot')).toBeNull()
+    expect(within(overviewTab).queryByTestId('usage-speed-table')).toBeNull()
+    expect(within(overviewTab).queryByTestId('usage-calendar-heatmap')).toBeNull()
+    expect(within(overviewTab).getByTestId('usage-ranking-model')).toBeTruthy()
+    expect(within(overviewTab).getByTestId('usage-ranking-group')).toBeTruthy()
+    expect(within(overviewTab).getByTestId('usage-ranking-user')).toBeTruthy()
+
+    // Skipped redundant queries: no breakdown by agentKind/bot, no heatmap
+    const paths = getSpy.mock.calls.map(([p]) => p)
+    expect(paths.some((p) => p.includes('by=agentKind'))).toBe(false)
+    expect(paths.some((p) => p.includes('by=bot'))).toBe(false)
+    expect(paths.some((p) => p.includes('/heatmap'))).toBe(false)
+
+    // Runs tab hides Bot / Agent column and "只看该 Bot" drawer action
+    fireEvent.click(screen.getByRole('tab', { name: '运行明细' }))
+    const runsTab = await screen.findByTestId('usage-runs-tab')
+    expect(within(runsTab).queryByRole('columnheader', { name: 'Bot / Agent' })).toBeNull()
+    expect(within(runsTab).getByRole('columnheader', { name: '触发人' })).toBeTruthy()
+    expect(within(runsTab).getByRole('columnheader', { name: '群 / 会话' })).toBeTruthy()
+
+    fireEvent.mouseDown(within(runsTab).getByText('核心研发群'))
+    const drawer = await screen.findByRole('dialog')
+    expect(within(drawer).queryByRole('button', { name: '只看该 Bot' })).toBeNull()
+    expect(within(drawer).getByRole('button', { name: '只看该触发人' })).toBeTruthy()
+  })
+
+  it('shows active sessions instead of "1 Bot" in minimal single-bot KPI fallback', async () => {
+    stubUsageApi(MINIMAL_CAPS)
+    render(<UsageWorkspace base="/usage" botId="b1" showTeamFilter={false} />)
+    const activeKpi = await screen.findByTestId('usage-kpi-active')
+    expect(activeKpi.textContent).toContain('活跃会话')
+    expect(activeKpi.textContent).not.toContain('Bot')
+  })
 })

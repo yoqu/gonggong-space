@@ -49,6 +49,7 @@ export interface UsageRequestsTabProps {
   onOptionsChange: (patch: Partial<UsageRunsOptions>) => void
   onFilterJump: (patch: Partial<UsageFilterState>) => void
   costFormat?: UsageCostFormat
+  singleBot?: boolean
   stale?: boolean
   /** Set while filters narrow the view: an empty result offers to clear them. */
   onClearFilters?: () => void
@@ -75,6 +76,7 @@ export function UsageRequestsTab({
   onOptionsChange,
   onFilterJump,
   costFormat = DEFAULT_COST_FORMAT,
+  singleBot = false,
   stale = false,
   onClearFilters,
 }: UsageRequestsTabProps) {
@@ -98,19 +100,23 @@ export function UsageRequestsTab({
         </span>
       ),
     },
-    {
-      key: 'botName',
-      title: 'Bot / Agent',
-      width: 156,
-      render: (r) => (
-        <span className="usage-run-bot">
-          <AgentIcon kind={r.agentKind} size={15} />
-          <span className="usage-ellipsis" title={`${r.botName} (${fmtAgentKind(r.agentKind)})`}>
-            {r.botName}
-          </span>
-        </span>
-      ),
-    },
+    ...(!singleBot
+      ? [
+          {
+            key: 'botName',
+            title: 'Bot / Agent',
+            width: 156,
+            render: (r: UsageRunItemDto) => (
+              <span className="usage-run-bot">
+                <AgentIcon kind={r.agentKind} size={15} />
+                <span className="usage-ellipsis" title={`${r.botName} (${fmtAgentKind(r.agentKind)})`}>
+                  {r.botName}
+                </span>
+              </span>
+            ),
+          },
+        ]
+      : []),
     ...(capabilities.hasModels
       ? [
           {
@@ -480,15 +486,17 @@ export function UsageRequestsTab({
             ) : null}
 
             <div className="usage-drawer__actions">
-              <Button
-                size="small"
-                onClick={() => {
-                  onFilterJump({ botId: selected.botId })
-                  setSelected(null)
-                }}
-              >
-                {t('只看该 Bot')}
-              </Button>
+              {!singleBot ? (
+                <Button
+                  size="small"
+                  onClick={() => {
+                    onFilterJump({ botId: selected.botId })
+                    setSelected(null)
+                  }}
+                >
+                  {t('只看该 Bot')}
+                </Button>
+              ) : null}
               <Button
                 size="small"
                 onClick={() => {

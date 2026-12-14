@@ -9,10 +9,19 @@ const filterInstallable = (item: InstallableDto) => isConnectorListing(item)
 const filterInherited = (item: BotCapabilityItemDto) =>
   item.type === 'plugin' && (item.capabilities.includes('connect') || item.blocker === 'connector')
 
-export function BotConnectorsPanel({ botId, owner }: { botId: string; owner: boolean }) {
+export function BotConnectorsPanel({
+  botId,
+  machineId,
+  owner,
+}: {
+  botId: string
+  machineId?: string | null
+  owner: boolean
+}) {
   return (
     <BotInstallsView
       botId={botId}
+      machineId={machineId}
       owner={owner}
       filterInstall={filterInstall}
       filterInstallable={filterInstallable}

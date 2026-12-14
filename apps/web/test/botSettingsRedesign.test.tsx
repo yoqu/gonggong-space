@@ -9,7 +9,7 @@ import type {
   McpServerDto,
   UserDto,
 } from '@gonggong/protocol'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkspace } from '../src/app/workspace'
@@ -499,6 +499,98 @@ describe('BotPage & NewBotDialog', () => {
     await waitFor(() => {
       expect(paths.some((p) => p.startsWith('/api/usage/overview') && p.includes('botId=b1'))).toBe(true)
     })
+  })
+
+  it('collapses 工作位置 to first 5 groups when the bot is in more than 5 groups and expands on demand', async () => {
+    const manyPlaces = Array.from({ length: 7 }, (_, i) => ({
+      groupId: `g${i + 1}`,
+      groupName: `研发群 ${i + 1}`,
+      groupKind: 'group',
+      workspacePath: `/Users/wang/repo-${i + 1}`,
+      dirs: [],
+      run: null,
+      lastRunAt: null,
+    }))
+    mockFetch((_method, path) => {
+      if (path === '/api/bots/b1/activity') return manyPlaces
+      if (path.endsWith('/feishu')) return { app: null }
+      if (path.endsWith('/providers')) return EMPTY_PROVIDERS
+      if (path.startsWith('/api/usage/facets')) {
+        return {
+          agentKinds: [],
+          models: [],
+          providers: [],
+          bots: [{ value: 'b1', label: '架构助手' }],
+          users: [],
+          groups: [],
+          capabilities: {
+            hasInputOutput: false,
+            hasCost: false,
+            hasCache: false,
+            hasProvider: false,
+            hasModels: false,
+            hasTools: false,
+            hasPlugins: false,
+            retentionDays: 30,
+          },
+        }
+      }
+      if (path.startsWith('/api/usage/overview')) {
+        return {
+          kpi: {
+            totalRuns: 0,
+            completedRuns: 0,
+            failedRuns: 0,
+            cancelledRuns: 0,
+            liveRuns: 0,
+            totalTokens: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            totalCostUsd: 0,
+            costReportedRuns: 0,
+            avgDurationMs: 0,
+            p95DurationMs: 0,
+            activeUsers: 0,
+            activeBots: 0,
+            activeGroups: 0,
+            deltas: {},
+          },
+          capabilities: {
+            hasInputOutput: false,
+            hasCost: false,
+            hasCache: false,
+            hasProvider: false,
+            hasModels: false,
+            hasTools: false,
+            hasPlugins: false,
+            retentionDays: 30,
+          },
+          pricing: null,
+        }
+      }
+      if (path.startsWith('/api/usage/timeseries')) return { buckets: [], series: [] }
+      if (path.startsWith('/api/usage/breakdown')) return { items: [], totalItems: 0 }
+      return []
+    })
+
+    render(
+      <MemoryRouter>
+        <BotPage bot={makeBot()} me={me} />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('radio', { name: '动态与用量' }))
+    const list = await screen.findByRole('list', { name: '工作位置' })
+    expect(within(list).getByText('研发群 1')).toBeTruthy()
+    expect(within(list).getByText('研发群 5')).toBeTruthy()
+    expect(within(list).queryByText('研发群 6')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '展开全部 7 个群' }))
+    expect(within(list).getByText('研发群 7')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '收起' }))
+    expect(within(list).queryByText('研发群 6')).toBeNull()
   })
 
   it('uses BotEngineTrigger in NewBotDialog and collapses single machine to summary row', async () => {

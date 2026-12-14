@@ -64,6 +64,7 @@ export interface UsageTrendPanelProps {
   onChartModeChange: (m: UsageChartMode) => void
   capabilities: UsageCapabilitiesDto
   costFormat?: UsageCostFormat
+  singleBot?: boolean
   stale?: boolean
 }
 
@@ -77,6 +78,7 @@ export function UsageTrendPanel({
   onChartModeChange,
   capabilities,
   costFormat = DEFAULT_COST_FORMAT,
+  singleBot = false,
   stale = false,
 }: UsageTrendPanelProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -176,9 +178,9 @@ export function UsageTrendPanel({
   const breakdownItems: { value: UsageTimeseriesBreakdown; label: string }[] = [
     { value: 'none', label: t('总计') },
     ...(capabilities.hasModels ? [{ value: 'model' as const, label: t('模型') }] : []),
-    { value: 'agentKind', label: 'Agent' },
+    ...(!singleBot ? [{ value: 'agentKind' as const, label: 'Agent' }] : []),
     ...(capabilities.hasProvider ? [{ value: 'provider' as const, label: t('供应商') }] : []),
-    { value: 'bot', label: 'Bot' },
+    ...(!singleBot ? [{ value: 'bot' as const, label: 'Bot' }] : []),
     { value: 'user', label: t('触发人') },
     { value: 'group', label: t('会话') },
   ]

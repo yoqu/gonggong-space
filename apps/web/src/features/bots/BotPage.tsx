@@ -1,19 +1,18 @@
 import type { BotDto, BotPlaceDto, UserBriefDto, UserDto } from '@gonggong/protocol'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
+import { cx } from '../../lib/cx'
 import { realtime } from '../../lib/realtime'
 import { ago } from '../../lib/time'
 import { useGet } from '../../lib/useGet'
-import { ChatHeader, SegmentedControl, Tag } from '../../ui'
+import { Button, ChatHeader, SegmentedControl, Tag } from '../../ui'
 import { RUN_STATUS } from '../chat/TimelineItems'
 import { figureOfFace } from '../home/stage/looks'
 import { stepText } from '../runs/mcp'
 import { UsageWorkspace } from '../usage/UsageWorkspace'
 import { BotAvatar, botMood, botRole, faceOf, roleOf } from './avatars'
-import { BotCapabilitiesPanel } from './BotCapabilitiesPanel'
 import { BotDetail, type BotTab, BotWarning } from './BotSettings'
 import { IpFigure } from './IpFigure'
 import { agentLine, PRESENCE } from './model'
@@ -119,31 +118,48 @@ function Live({ bot, places }: { bot: BotDto; places: BotPlaceDto[] | null }) {
   )
 }
 
+const PLACES_PREVIEW = 5
+
 function Places({ places }: { places: BotPlaceDto[] }) {
+  const [expanded, setExpanded] = useState(false)
   if (!places.length) return <p className="bot-page__idle">{t('还没有加入任何群，把它拉进群后即可 @ 它')}</p>
+  const overflow = places.length > PLACES_PREVIEW
+  const shown = overflow && !expanded ? places.slice(0, PLACES_PREVIEW) : places
   return (
-    <ul className="bot-page__list" aria-label={t('工作位置')}>
-      {places.map((p) => (
-        <li key={p.groupId}>
-          <Link to={`/g/${p.groupId}`} className="bot-page__place">
-            <span className="bot-page__line">
-              <span className="bot-page__group">{p.groupName}</span>
-              {p.groupKind === 'dm' ? <Tag tone="gray">{t('私聊')}</Tag> : null}
-              <span className="spacer" />
-              <span className="bot-page__muted">{p.lastRunAt ? ago(p.lastRunAt) : t('尚未运行')}</span>
-            </span>
-            {p.workspacePath ? (
-              <WorkspacePath path={p.workspacePath} groupId={p.groupId} />
-            ) : (
-              <span className="bot-page__muted">{t('工作区未就绪')}</span>
-            )}
-            {p.dirs.map((d) => (
-              <WorkspacePath key={d} path={d} />
-            ))}
-          </Link>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul
+        className={cx('bot-page__list', overflow && expanded && 'bot-page__list--scroll')}
+        aria-label={t('工作位置')}
+      >
+        {shown.map((p) => (
+          <li key={p.groupId}>
+            <Link to={`/g/${p.groupId}`} className="bot-page__place">
+              <span className="bot-page__line">
+                <span className="bot-page__group">{p.groupName}</span>
+                {p.groupKind === 'dm' ? <Tag tone="gray">{t('私聊')}</Tag> : null}
+                <span className="spacer" />
+                <span className="bot-page__muted">{p.lastRunAt ? ago(p.lastRunAt) : t('尚未运行')}</span>
+              </span>
+              {p.workspacePath ? (
+                <WorkspacePath path={p.workspacePath} groupId={p.groupId} />
+              ) : (
+                <span className="bot-page__muted">{t('工作区未就绪')}</span>
+              )}
+              {p.dirs.map((d) => (
+                <WorkspacePath key={d} path={d} />
+              ))}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {overflow ? (
+        <div className="bot-page__places-more">
+          <Button size="small" variant="plain" onClick={() => setExpanded((v) => !v)}>
+            {expanded ? t('收起') : t('展开全部 {n} 个群', { n: places.length })}
+          </Button>
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -166,7 +182,6 @@ export function BotPage({
   const owner = me.id === bot.ownerId
   const canView = owner || me.role === 'sysadmin'
   const shared = bot.sharedWith.includes(me.id)
-  const pluginsOn = useSession((s) => !!s.tenancy?.pluginsEnabled)
   const [mode, setMode] = useState<BotPageMode>('settings')
   const places = usePlaces(bot.id, canView && mode === 'activity')
   const users = useGet<UserBriefDto[]>('/users').data ?? []
@@ -242,8 +257,6 @@ export function BotPage({
             />
           ) : null}
         </div>
-
-        {pluginsOn ? <BotCapabilitiesPanel bot={bot} me={me} /> : null}
 
         {mode === 'settings' ? (
           <BotDetail key={bot.id} bot={bot} me={me} users={users} plain layout="split" />

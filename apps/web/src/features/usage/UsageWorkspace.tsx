@@ -54,6 +54,8 @@ const WORKSPACE_TABS: { value: UsageWorkspaceTab; label: string }[] = [
   { value: 'sessions', label: t('会话洞察') },
 ]
 
+const SINGLE_BOT_TABS = WORKSPACE_TABS.filter((x) => x.value !== 'sessions')
+
 export function UsageWorkspace({
   base = '/admin/usage',
   showTeamFilter = true,
@@ -64,7 +66,9 @@ export function UsageWorkspace({
   /** Lock analytics to a single bot (e.g. embedded on BotPage). */
   botId?: string
 }) {
+  const singleBot = !!botId
   const [tab, setTab] = useState<UsageWorkspaceTab>('overview')
+  const activeTab: UsageWorkspaceTab = singleBot && tab === 'sessions' ? 'overview' : tab
   const [filters, setFilters] = useState<UsageFilterState>(() => ({
     ...DEFAULT_USAGE_FILTERS,
     botId: botId ?? '',
@@ -175,14 +179,20 @@ export function UsageWorkspace({
     }
   }, [syncingPricing, flashSyncPricingDone, triggerRefresh])
 
-  // Keep selected metric/breakdown valid against real capabilities.
+  // Keep selected metric/breakdown valid against real capabilities and single-bot scope.
+  const fallbackBreakdown: UsageTimeseriesBreakdown = singleBot ? 'group' : 'agentKind'
   useEffect(() => {
     if (!overviewQ.data && !facetsQ.data) return
     if (metric === 'cost' && !capabilities.hasCost) setMetric('tokens')
     if (metric === 'throughput' && !capabilities.hasInputOutput) setMetric('tokens')
     if (heatmapMetric === 'cost' && !capabilities.hasCost) setHeatmapMetric('tokens')
-    if (breakdown === 'model' && !capabilities.hasModels) setBreakdown('agentKind')
-    if (breakdown === 'provider' && !capabilities.hasProvider) setBreakdown('agentKind')
+    if (singleBot && (breakdown === 'agentKind' || breakdown === 'bot')) {
+      setBreakdown(capabilities.hasModels ? 'model' : 'group')
+    } else if (breakdown === 'model' && !capabilities.hasModels) {
+      setBreakdown(fallbackBreakdown)
+    } else if (breakdown === 'provider' && !capabilities.hasProvider) {
+      setBreakdown(fallbackBreakdown)
+    }
     if (speedBy === 'model' && !capabilities.hasModels) setSpeedBy('agentKind')
   }, [
     overviewQ.data,
@@ -191,6 +201,8 @@ export function UsageWorkspace({
     capabilities.hasInputOutput,
     capabilities.hasModels,
     capabilities.hasProvider,
+    singleBot,
+    fallbackBreakdown,
     metric,
     heatmapMetric,
     breakdown,
@@ -202,20 +214,24 @@ export function UsageWorkspace({
       ? 'tokens'
       : metric
   const effectiveBreakdown: UsageTimeseriesBreakdown =
-    breakdown === 'model' && !capabilities.hasModels
-      ? 'agentKind'
-      : breakdown === 'provider' && !capabilities.hasProvider
-        ? 'agentKind'
-        : breakdown
+    singleBot && (breakdown === 'agentKind' || breakdown === 'bot')
+      ? capabilities.hasModels
+        ? 'model'
+        : 'group'
+      : breakdown === 'model' && !capabilities.hasModels
+        ? fallbackBreakdown
+        : breakdown === 'provider' && !capabilities.hasProvider
+          ? fallbackBreakdown
+          : breakdown
   const effectiveSpeedBy: UsageBreakdownBy =
     speedBy === 'model' && !capabilities.hasModels ? 'agentKind' : speedBy
   const effectiveHeatmapMetric: UsageHeatmapMetric =
     heatmapMetric === 'cost' && !capabilities.hasCost ? 'tokens' : heatmapMetric
 
   // Overview-specific queries (active only on overview tab)
-  const isOverview = tab === 'overview'
-  const isRuns = tab === 'runs'
-  const isSessions = tab === 'sessions'
+  const isOverview = activeTab === 'overview'
+  const isRuns = activeTab === 'runs'
+  const isSessions = activeTab === 'sessions'
 
   const timeseriesQ = useUsageQuery<UsageTimeseriesDto>(
     isOverview
@@ -229,7 +245,9 @@ export function UsageWorkspace({
     refreshKey,
   )
   const agentRankQ = useUsageQuery<UsageBreakdownDto>(
-    isOverview ? usageEndpoint(base, 'breakdown', filters, { by: 'agentKind', limit: 20 }) : null,
+    isOverview && !singleBot
+      ? usageEndpoint(base, 'breakdown', filters, { by: 'agentKind', limit: 20 })
+      : null,
     refreshKey,
   )
   const modelRankQ = useUsageQuery<UsageBreakdownDto>(
@@ -239,7 +257,7 @@ export function UsageWorkspace({
     refreshKey,
   )
   const botRankQ = useUsageQuery<UsageBreakdownDto>(
-    isOverview ? usageEndpoint(base, 'breakdown', filters, { by: 'bot', limit: 20 }) : null,
+    isOverview && !singleBot ? usageEndpoint(base, 'breakdown', filters, { by: 'bot', limit: 20 }) : null,
     refreshKey,
   )
   const userRankQ = useUsageQuery<UsageBreakdownDto>(
@@ -253,7 +271,7 @@ export function UsageWorkspace({
     refreshKey,
   )
   const calendarHeatmapQ = useUsageQuery<UsageHeatmapDto>(
-    isOverview
+    isOverview && !singleBot
       ? usageEndpoint(base, 'heatmap', filters, { mode: 'calendar', metric: effectiveHeatmapMetric })
       : null,
     refreshKey,
@@ -309,7 +327,7 @@ export function UsageWorkspace({
 
   const activeLoading =
     overviewQ.loading ||
-    (isOverview && (timeseriesQ.loading || agentRankQ.loading)) ||
+    (isOverview && (timeseriesQ.loading || (!singleBot && agentRankQ.loading))) ||
     (isRuns && runsQ.loading) ||
     (isSessions && insightsQ.loading)
 
@@ -347,7 +365,12 @@ export function UsageWorkspace({
     <UsageKpiIntro.Provider value={kpiIntro}>
       <div className="usage-ws" data-testid="usage-workspace">
         <div className="usage-ws__nav">
-          <Tabs value={tab} onChange={setTab} items={WORKSPACE_TABS} aria-label={t('用量分析视图')} />
+          <Tabs
+            value={activeTab}
+            onChange={setTab}
+            items={singleBot ? SINGLE_BOT_TABS : WORKSPACE_TABS}
+            aria-label={t('用量分析视图')}
+          />
         </div>
 
         <UsageFilterBar
@@ -372,7 +395,9 @@ export function UsageWorkspace({
           refreshing={activeLoading}
           onExport={handleExport}
           showTeamFilter={showTeamFilter}
-          showBotFilter={!botId}
+          showBotFilter={!singleBot}
+          showAgentFilter={!singleBot}
+          showExport={!singleBot}
         />
 
         {activeError ? (
@@ -411,6 +436,7 @@ export function UsageWorkspace({
                 onHeatmapMetricChange={setHeatmapMetric}
                 onFilterJump={updateFilters}
                 costFormat={costFormat}
+                singleBot={singleBot}
                 stale={overviewQ.stale || timeseriesQ.stale}
                 onClearFilters={filtered ? resetFilters : undefined}
               />
@@ -424,6 +450,7 @@ export function UsageWorkspace({
                 onOptionsChange={(patch) => setRunsOpt((prev) => ({ ...prev, ...patch }))}
                 onFilterJump={updateFilters}
                 costFormat={costFormat}
+                singleBot={singleBot}
                 stale={runsQ.stale}
                 onClearFilters={runsFiltered ? resetFilters : undefined}
               />
