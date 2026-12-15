@@ -109,7 +109,7 @@
 
 .home__title {
   /* Room above the shelf for the asked bot perched on it. */
-  margin: var(--space-4) 0 44px;
+  margin: var(--space-4) 0 64px;
   text-align: center;
   font-family: var(--text-title-1-family);
   font-size: var(--text-title-1-size);
@@ -121,6 +121,99 @@
     ui-fade-in var(--fade-in) both,
     ui-enter var(--spring-snappy) both;
   --enter-y: 4px;
+}
+
+.home:has(.home-companion, .mention-cast) {
+  background: var(--content-bg);
+}
+.home-companion {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-capsule);
+  cursor: pointer;
+  transition: scale var(--spring-interactive);
+  width: min(100%, 232px);
+  height: 126px;
+  margin: 0 auto;
+  justify-content: center;
+  background: radial-gradient(
+    ellipse 52% 47% at 50% 65%,
+    color-mix(in srgb, var(--companion-color) 9%, transparent),
+    transparent
+  );
+}
+.home-companion:active {
+  scale: var(--press-button);
+}
+.home-companion::before,
+.home-companion::after {
+  content: "";
+  position: absolute;
+  left: 18%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  background: #80adff;
+  clip-path: polygon(50% 0, 64% 34%, 100% 50%, 64% 66%, 50% 100%, 35% 66%, 0 50%, 35% 34%);
+}
+.home-companion::after {
+  left: auto;
+  right: 16%;
+  top: 28%;
+  width: 13px;
+  height: 13px;
+  background: var(--brand-amber);
+}
+.home-companion__water,
+.home-companion__water::before {
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--companion-color) 15%, transparent);
+  border-radius: 50%;
+}
+.home-companion__water {
+  width: 94%;
+  bottom: 7px;
+  height: 22px;
+  background: radial-gradient(
+    ellipse,
+    color-mix(in srgb, var(--companion-color) 22%, transparent),
+    transparent 65%
+  );
+}
+.home-companion__water::before {
+  content: "";
+  inset: 2px 13%;
+}
+.home-companion .ip2-fig {
+  position: relative;
+  bottom: 2px;
+  pointer-events: none;
+  z-index: 3;
+  will-change: transform;
+}
+.home-companion__wake {
+  position: absolute;
+  pointer-events: none;
+  top: calc(50% - 147px);
+  left: calc(50% - 100px);
+  z-index: 2;
+  width: 0;
+  height: 0;
+}
+.home-companion[data-perched] {
+  background: none;
+}
+.home-companion[data-perched]::before,
+.home-companion[data-perched]::after,
+.home-companion[data-perched] .home-companion__water {
+  opacity: 0;
+}
+.mention-cast + .home__title,
+.home-companion + .home__title {
+  margin: 14px 0 38px;
 }
 
 /* The shelf is a tray tucked under the composer's top edge. */
@@ -698,4 +791,38 @@
 }
 .home[data-settled] .home-wordmark__sparks:not([data-flash]) :is(.home-wordmark__spark, .home-wordmark__dot) {
   animation-name: none, home-twinkle;
+}
+
+.mention-cast {
+  position: relative;
+  height: 126px;
+  pointer-events: none;
+  z-index: 3;
+}
+.mention-cast__pool {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  translate: -50% 0;
+  width: min(47%, 210px);
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--brand-blue) 13%, transparent);
+  background: radial-gradient(
+    ellipse,
+    color-mix(in srgb, var(--brand-blue) 14%, transparent),
+    transparent 70%
+  );
+}
+.mention-cast__actor {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 108px;
+  height: 108px;
+  margin: -54px 0 0 -54px;
+}
+.mention-cast__actor img {
+  border-radius: 50%;
+  object-fit: cover;
 }

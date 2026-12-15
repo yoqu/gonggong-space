@@ -304,7 +304,7 @@ describe('sidebar 我的 BOT', () => {
     expect(await within(nav).findByText('wanglei-mbp · 在线')).toBeTruthy()
     expect(within(nav).queryByText('别人的')).toBeNull()
     const row = within(nav).getByRole('link', { name: /小王的 Claude/ })
-    expect(row.querySelector('.ui-avatar svg.ip2-fig')).toBeTruthy()
+    expect(row.querySelector('.ui-avatar canvas.ip2-fig[data-kind=steps]')).toBeTruthy()
     expect(row.getAttribute('href')).toBe('/bot/b1')
     fireEvent.click(within(nav).getByRole('button', { name: '确认' }))
     expect(await within(nav).findByText('wanglei-mbp · Agent 缺失')).toBeTruthy()
@@ -337,9 +337,9 @@ describe('新建 Bot', () => {
     expect(within(dialog).queryByRole('radiogroup', { name: '角色' })).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: '换角色' }))
     const roles = within(dialog).getByRole('radiogroup', { name: '角色' })
-    expect(within(roles).getAllByRole('radio')).toHaveLength(14)
+    expect(within(roles).getAllByRole('radio')).toHaveLength(4)
     expect((within(roles).getByRole('radio', { name: /跟随 Agent/ }) as HTMLInputElement).checked).toBe(true)
-    fireEvent.click(within(roles).getByRole('radio', { name: /反推/ }))
+    fireEvent.click(within(roles).getByRole('radio', { name: /慢想/ }))
     fireEvent.click(within(dialog).getByRole('button', { name: '创建并绑定' }))
     expect(await within(dialog).findByText('已就绪，可以在群里 @ 它了')).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: '和它聊一句' }).className).toContain('ui-btn--primary')
@@ -352,7 +352,7 @@ describe('新建 Bot', () => {
       agentKind: 'claude',
       machineId: 'm1',
       systemPrompt: '',
-      avatar: 'role-invert',
+      avatar: 'role-hammock',
       model: null,
       effort: null,
     })

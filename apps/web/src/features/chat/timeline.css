@@ -462,6 +462,10 @@
 .run-card__mascot {
   margin: -6px -2px -6px -6px;
 }
+canvas.run-card__mascot {
+  flex: none;
+  margin: -5px 2px -4px -4px;
+}
 .run-card__step > svg {
   flex: none;
   color: var(--label-secondary);

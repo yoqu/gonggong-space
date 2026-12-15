@@ -116,6 +116,37 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('主页', () => {
+  it('stages only explicitly addressed bots, reuses members and restores the default on clear', async () => {
+    const others = ['codex', 'gemini', 'qwen', 'copilot'].map((agentKind, i) =>
+      bot({
+        id: `m${i}`,
+        agentKind: agentKind as BotDto['agentKind'],
+        name: ['Codex', 'Gemini CLI', 'Qwen Code', 'GitHub Copilot'][i]!,
+      }),
+    )
+    const bots = [bot({}), ...others]
+    mockApi(routes([group({ botIds: bots.map((b) => b.id) })], bots))
+    renderAt('/')
+    const box = await screen.findByPlaceholderText('输入任务，发给 @小王的 Claude')
+    const set = (value: string) => fireEvent.change(box, { target: { value } })
+    set('@Codex ')
+    const codex = screen.getByTestId('mention-cast').querySelector('[data-bot="m0"] canvas')
+    expect(codex).toBeTruthy()
+    set('@Codex @Gemini CLI @Qwen Code @GitHub Copilot @Codex ')
+    const stage = screen.getByTestId('mention-cast')
+    expect(stage.querySelectorAll('[data-bot]')).toHaveLength(4)
+    expect(stage.querySelector('[data-bot="m0"] canvas')).toBe(codex)
+    expect(screen.queryByTestId('composer-perch')).toBeNull()
+    expect(within(screen.getByTestId('home')).getByRole('heading').textContent).toContain('4')
+    fireEvent.pointerOver(box)
+    expect(stage.getAttribute('data-docked')).toBe('true')
+    set('')
+    expect(screen.queryByTestId('mention-cast')).toBeNull()
+    expect(
+      screen.getByTestId('home').querySelector('.home-companion canvas')?.getAttribute('data-kind'),
+    ).toBe('claude')
+  })
+
   it('sends a task to the chat’s bot without an @, in a thread of its own that opens in place', async () => {
     const sent = msg({ body: '@小王的 Claude 查下报错', mentions: ['b1'] })
     const thread: ThreadDto = {
@@ -132,7 +163,16 @@ describe('主页', () => {
     )
     renderAt('/')
     expect(await screen.findByRole('heading', { name: '在 退款 里让 小王的 Claude 做什么？' })).toBeTruthy()
+    const home = screen.getByTestId('home')
+    expect(home.querySelector('.home-companion canvas')?.getAttribute('data-kind')).toBe('claude')
+    expect(within(home).queryByRole('button', { name: '本地工作' })).toBeNull()
+    expect(screen.queryByTestId('composer-perch')).toBeNull()
     const box = screen.getByPlaceholderText('输入任务，发给 @小王的 Claude') as HTMLTextAreaElement
+    const actor = home.querySelector('.home-companion canvas')!
+    fireEvent.pointerOver(box)
+    expect(actor.getAttribute('data-action')).toBe('perch')
+    fireEvent.pointerOut(box, { relatedTarget: home })
+    expect(actor.getAttribute('data-action')).toBe('idle')
     fireEvent.change(box, { target: { value: '查下报错' } })
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() =>

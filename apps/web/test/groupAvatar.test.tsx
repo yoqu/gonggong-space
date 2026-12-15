@@ -20,7 +20,7 @@ const members = [
 afterEach(() => useWorkspace.setState({ bots: [] }))
 
 describe('GroupAvatar', () => {
-  it('tiles people then bots, bots with their SVG art', () => {
+  it('tiles people then bots, bots with their role art', () => {
     useWorkspace.setState({ bots: [bot] })
     const { container } = render(
       <GroupAvatar
@@ -30,7 +30,7 @@ describe('GroupAvatar', () => {
     )
     const tiles = [...container.querySelectorAll('.ui-avatar__tile')]
     expect(tiles.map((t) => t.textContent)).toEqual(['磊', '国', ''])
-    expect(tiles[2]?.querySelector('image')?.getAttribute('href')).toBe(avatarSrc('role-spring'))
+    expect(tiles[2]?.querySelector('image')?.getAttribute('href')).toBe(avatarSrc('role-steps'))
   })
 
   it('a DM shows its bot avatar', () => {
@@ -41,7 +41,7 @@ describe('GroupAvatar', () => {
         size={40}
       />,
     )
-    expect(container.querySelector('img')?.getAttribute('src')).toBe(avatarSrc('role-spring'))
+    expect(container.querySelector('canvas[data-kind=steps]')).toBeTruthy()
   })
 
   it('a lone member falls back to the generated avatar', () => {
@@ -72,4 +72,12 @@ describe('GroupAvatar', () => {
     )
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/api/avatars/b.png')
   })
+})
+
+it('keeps the agent rig live in the DM list', () => {
+  useWorkspace.setState({ bots: [{ ...bot, followAgent: true, presence: 'running' }] })
+  const { container } = render(
+    <GroupAvatar group={{ name: bot.name, kind: 'dm', avatar: null, members, botIds: [bot.id] }} size={40} />,
+  )
+  expect(container.querySelector('canvas[data-kind="claude"][data-action="type"]')).toBeTruthy()
 })

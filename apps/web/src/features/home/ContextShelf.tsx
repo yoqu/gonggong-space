@@ -43,6 +43,7 @@ export function ContextShelf({
   group,
   bot,
   meId,
+  addressed,
   pinned,
   thread,
   menu,
@@ -59,6 +60,7 @@ export function ContextShelf({
   group: GroupDto | null
   bot: BotDto | null
   meId: string
+  addressed?: BotDto[]
   pinned: boolean
   thread: boolean
   menu: ShelfMenu
@@ -70,7 +72,7 @@ export function ContextShelf({
   onThread: (on: boolean) => void
   onNewBot: () => void
 }) {
-  const offline = !!bot && !live(bot)
+  const offline = addressed?.length ? addressed.some((b) => !live(b)) : !!bot && !live(bot)
   const pinChanged = useChanged(pinned)
   const threadChanged = useChanged(thread)
   const offlineChanged = useChanged(offline)
@@ -144,7 +146,13 @@ export function ContextShelf({
         onOpenChange={(o) => onMenu(o ? 'bot' : null)}
         trigger={
           <button type="button" className="home-shelf__trigger" data-perch aria-label={t('选择 Bot')}>
-            {bot ? (
+            {addressed?.length ? (
+              <span className="home-shelf__label">
+                {addressed.length === 1
+                  ? addressed[0]?.name
+                  : t('已 @ {count} 个 Bot', { count: addressed.length })}
+              </span>
+            ) : bot ? (
               <span className="home-shelf__label">
                 <Dot bot={bot} />
                 {bot.name}

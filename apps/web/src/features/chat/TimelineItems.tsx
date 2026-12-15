@@ -21,7 +21,6 @@ import {
   ChatNotice,
   Icon,
   type IconName,
-  Mascot,
   Message,
   type MessageAuthor,
   Tag,
@@ -32,7 +31,7 @@ import { MessageCanvasChips, RunArtifactsLine } from '../artifacts/CanvasRefs'
 import { messageCanvas, runArtifacts } from '../artifacts/runContext'
 import { MessageAttachments, MessageQuote } from '../attachments/MessageAttachments'
 import { useQuote } from '../attachments/quote'
-import { BotAvatar, useBotCostume } from '../bots/avatars'
+import { BotAvatar } from '../bots/avatars'
 import { CreationCardView } from '../plugins/CreationCard'
 import { PreviewCard } from '../previews/PreviewCard'
 import { ReactionBar } from '../reactions'
@@ -41,7 +40,6 @@ import { HtmlRender } from '../rich/HtmlRender'
 import { ApprovalBlock } from '../runs/ApprovalBlock'
 import { AuthErrorBlock, isRunAuthError } from '../runs/AuthErrorBlock'
 import { InterruptBlock } from '../runs/InterruptBlock'
-import { runMascot } from '../runs/mascot'
 import { stepText, toolTitle } from '../runs/mcp'
 import { QuestionBlock } from '../runs/QuestionBlock'
 import { OfflineNote, RunActions } from '../runs/RunActions'
@@ -78,6 +76,7 @@ import { reedit, useRecalled } from './recalled'
 import { openThread } from './thread'
 import { InThread, ThreadScope, useThreadSummary } from './threadSummary'
 import { type MentionTarget, UserMessageText } from './UserMessageText'
+import { useRunFigure } from './useRunFigure'
 
 /** Stable timeline key across optimistic send (`clientId`) and server confirmation (`id`). */
 export const messageKey = (m: Pick<MessageDto, 'id' | 'clientId'>) => m.clientId || m.id
@@ -787,8 +786,7 @@ export const RunCard = memo(function RunCard({
   const authError = !note && !reply && isRunAuthError(run)
   const step = note || reply || authError ? '' : streamed || toolTitle(stepText(run))
   const working = !note && !reply && run.status === 'running'
-  const mascot = runMascot(run.status, !!streamed)
-  const costume = useBotCostume(run.botId)
+  const { mascot, costume, task, figure } = useRunFigure(run, !!streamed)
   const started = run.startedAt ? Date.parse(run.startedAt) : null
   const ended = run.endedAt ? Date.parse(run.endedAt) : null
   const sessionNote = newSessionNote(run.newSessionReason)
@@ -838,7 +836,9 @@ export const RunCard = memo(function RunCard({
   )
   // Any bot's mascot walks the first running progress card's stages, in place of the step line's figure.
   const walked = live && run.status === 'running' ? progress?.find(walkable) : undefined
-  const todos = <RunTodos run={run} live={live} progress={progress} walked={walked} costume={costume} />
+  const todos = (
+    <RunTodos run={run} live={live} progress={progress} walked={walked} costume={costume} task={task} />
+  )
   if (reply && !live && run.interrupt !== 'pending') {
     const tags = (
       <>
@@ -918,15 +918,10 @@ export const RunCard = memo(function RunCard({
                     <div className="pn-mcard__body">
                       {authError ? (
                         <AuthErrorBlock run={run} agentLabel={agent} />
-                      ) : step || working ? (
+                      ) : step || working || mascot ? (
                         <div className="run-card__step">
-                          {mascot && !walked ? (
-                            <Mascot
-                              className="run-card__mascot"
-                              action={mascot.action}
-                              costume={costume}
-                              size={32}
-                            />
+                          {figure && !walked ? (
+                            figure
                           ) : (
                             <Icon name={STEP_ICON[run.status] ?? (walked ? 'bolt' : 'info')} size={13} />
                           )}

@@ -1,7 +1,7 @@
 import type { BotDto } from '@gonggong/protocol'
 import { t } from '../../i18n'
 import { Mascot } from '../../ui'
-import { botCostume } from '../bots/avatars'
+import { botCostume, botMood } from '../bots/avatars'
 import { useRecalled } from './recalled'
 
 const EXAMPLES = [
@@ -17,13 +17,16 @@ type IntroBot = Pick<
 
 /** A private chat nobody has written in yet: the bot's own character waves hello above starter examples. */
 export function FirstDmIntro({ groupId, owner, bot }: { groupId: string; owner?: string; bot?: IntroBot }) {
+  const mood = botMood(bot)
   return (
     <section className="first-dm" aria-label={t('开始和 Bot 对话')}>
       {bot ? (
         <div className="first-dm__hero" aria-hidden="true">
           <Mascot
-            action={bot.presence === 'offline' ? 'sleep' : 'wave'}
-            size={84}
+            action={
+              mood === 'offline' ? 'sleep' : mood === 'error' ? 'error' : mood === 'running' ? 'type' : 'wave'
+            }
+            size={112}
             costume={botCostume(bot)}
           />
         </div>

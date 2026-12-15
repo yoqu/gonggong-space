@@ -41,7 +41,11 @@ function Scene({
       {children}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: decorative aria-hidden illustration easter egg */}
       <g className="ui-art__actor" data-poked={poked ? 'true' : undefined} onClick={poke}>
-        {costume ? (
+        {costume?.render ? (
+          <foreignObject x="2" y="14" width="92" height="92" data-role={costume.role}>
+            {costume.render(poked ? 'hop' : action, 92)}
+          </foreignObject>
+        ) : costume ? (
           <image
             href={costume.scene(poked ? 'hop' : action, false)}
             x="2"
@@ -51,9 +55,9 @@ function Scene({
             data-role={costume.role}
           />
         ) : (
-          <g transform="translate(-2 14)">
+          <foreignObject x="0" y="14" width="96" height="96">
             <Mascot action={poked ? 'hop' : action} size={96} />
-          </g>
+          </foreignObject>
         )}
       </g>
     </svg>

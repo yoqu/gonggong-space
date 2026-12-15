@@ -13,6 +13,9 @@ import {
   Tag,
   type TagTone,
 } from '../../ui'
+import { hasRig } from '../bots/agentFigures'
+import { AgentCanvas } from '../bots/rig/AgentCanvas'
+import type { Action } from '../bots/rig/motion'
 import './progress-card.css'
 
 const STATUS: Record<Card['status'], [string, TagTone]> = {
@@ -234,11 +237,13 @@ function Walker({
   move,
   on,
   costume,
+  task,
 }: {
   at: number
   move?: Move
   on: boolean
   costume?: MascotCostume
+  task?: Action
 }) {
   const self = useRef<HTMLDivElement>(null)
   const { x, y } = useAnchor(self, at, !!costume)
@@ -251,7 +256,19 @@ function Walker({
       data-move={move}
       style={{ transform: `translate(${x}px, ${y}px)` }}
     >
-      <Mascot action={(move && MOVE_ACTION[move]) ?? 'type'} size={WALKER} still={!on} costume={costume} />
+      {task && costume?.figure && hasRig(costume.figure) ? (
+        <AgentCanvas
+          className="ui-mascot ui-mascot--role"
+          aria-hidden="true"
+          kind={costume.figure}
+          action={(move && MOVE_ACTION[move]) ?? task}
+          size={WALKER}
+          still={!on}
+          active
+        />
+      ) : (
+        <Mascot action={(move && MOVE_ACTION[move]) ?? 'type'} size={WALKER} still={!on} costume={costume} />
+      )}
       {costume ? null : (
         <span className="pg-walker__spark" aria-hidden>
           ✦
@@ -273,10 +290,12 @@ export const RunProgress = memo(function RunProgress({
   card,
   walker,
   costume,
+  task,
 }: {
   card: Card
   walker?: boolean
   costume?: MascotCostume
+  task?: Action
 }) {
   const { done, total } = stagesDone(card)
   const walking = !!walker && walkable(card)
@@ -293,7 +312,7 @@ export const RunProgress = memo(function RunProgress({
       data-status={card.status}
       data-walking={standing || undefined}
     >
-      {standing ? <Walker at={at} move={move} on={on} costume={costume} /> : null}
+      {standing ? <Walker task={task} at={at} move={move} on={on} costume={costume} /> : null}
       <div className="run-progress__head">
         <Icon name="bolt" size={12} />
         <span className="run-progress__title">{card.title}</span>

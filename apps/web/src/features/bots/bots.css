@@ -142,7 +142,7 @@
   align-self: stretch;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 .role-card {
@@ -169,13 +169,14 @@
 }
 .role-card__art {
   display: grid;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 2px;
+  width: min(56px, 90%);
+  aspect-ratio: 1;
+  margin-bottom: 5px;
   border-radius: 28%;
   overflow: hidden;
   transition: transform var(--spring-interactive);
 }
+.role-card__art canvas,
 .role-card__art img,
 .role-card__art svg {
   grid-area: 1 / 1;
@@ -198,7 +199,8 @@
   color: var(--label-secondary);
 }
 .role-card__title span {
-  display: block;
+  display: inline-block;
+  margin-inline: 2px;
 }
 .role-card:hover {
   background: var(--row-alt);

@@ -37,12 +37,12 @@ const many = (n: number, state: 'running' | 'completed' = 'running') =>
 afterEach(() => vi.useRealTimers())
 
 describe('subagent faces', () => {
-  it('gives each subagent of a run its own persona, the same on every rebuild', () => {
+  it('cycles the available personas deterministically in spawn order', () => {
     const steps = processSteps([...many(12), sub(13, 'nested', 'running', { parentId: 'agent-0' })], [], true)
     const faces = subagentFaces(steps)
     expect(faces.size).toBe(13)
     const first12 = [...faces.values()].slice(0, 12).map((f) => f.role)
-    expect(new Set(first12).size).toBe(12)
+    for (let i = 0; i < 12; i += 2) expect(new Set(first12.slice(i, i + 2)).size).toBe(2)
     for (const f of faces.values()) expect(PERSONAS.map((p) => `role-${p.key}`)).toContain(f.role)
     expect([...subagentFaces(processSteps(many(12), [], false)).values()].map((f) => f.role)).toEqual(first12)
   })

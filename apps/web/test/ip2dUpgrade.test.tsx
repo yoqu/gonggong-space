@@ -4,7 +4,7 @@ import { FoundationGallery } from '../src/app/gallery/FoundationGallery'
 import { RolePicker } from '../src/features/bots/avatars'
 import { IpFigure, IpPerch } from '../src/features/bots/IpFigure'
 import { phaseDelaySec, renderIp2AvatarSvg, resolveIpLod } from '../src/features/bots/ip2Svg'
-import { PERSONAS, personaScene } from '../src/features/bots/personas'
+
 import { FirstDmIntro } from '../src/features/chat/FirstDmIntro'
 import { EmptyChatArt } from '../src/ui/illustrations'
 
@@ -38,24 +38,17 @@ describe('IP 2D P0: LOD, Velvet Gumdrop shading, cache, and inline IpFigure', ()
     expect(microSvg).not.toContain('viewBox="0 0 40 40"')
   })
 
-  it('caches personaScene output deterministically for identical inputs', () => {
-    const ip = PERSONAS[0]!
-    const first = personaScene(ip, 'think', true, false)
-    const second = personaScene(ip, 'think', true, false)
-    expect(first).toBe(second)
-  })
-
   it('renders inline IpFigure with theme-adaptive backdrop, offline sleep mood, and poke interaction', () => {
     const { container, rerender } = render(
       <IpFigure kind="claude" size={20} mood="offline" phaseSeed="bot-1" />,
     )
-    const svg = container.querySelector('svg.ip2-fig')
+    const svg = container.querySelector('canvas.ip2-fig')
     expect(svg).not.toBeNull()
     expect(svg?.getAttribute('data-lod')).toBe('micro')
     expect(svg?.getAttribute('data-mood')).toBe('offline')
 
     rerender(<IpFigure kind="gong" size={76} mood="online" interactive phaseSeed="bot-2" />)
-    const stageSvg = container.querySelector('svg.ip2-fig')!
+    const stageSvg = container.querySelector('canvas.ip2-fig')!
     expect(stageSvg.getAttribute('data-lod')).toBe('stage')
     fireEvent.click(stageSvg)
     expect(stageSvg.getAttribute('data-poked')).toBe('true')
@@ -63,11 +56,11 @@ describe('IP 2D P0: LOD, Velvet Gumdrop shading, cache, and inline IpFigure', ()
 })
 
 describe('IP 2D P1: ComposerPerch, FirstDmIntro, and contextual illustrations', () => {
-  it('renders IpPerch peeking upper body with paws over the composer border', () => {
-    const { container } = render(<IpPerch kind="claude" mood="online" gaze={[0.5, 0.2]} label="Claude" />)
+  it('renders a personality rig on the composer border', () => {
+    const { container } = render(<IpPerch kind="steps" mood="online" gaze={[0.5, 0.2]} label="Steps" />)
     const perch = container.querySelector('.ip2-perch')
     expect(perch).not.toBeNull()
-    expect(container.querySelector('.ip2-perch__paws')).not.toBeNull()
+    expect(container.querySelector('canvas.ip2-perch[data-kind=steps]')).not.toBeNull()
   })
 
   it('renders bot character greeting in FirstDmIntro when bot is provided', () => {
@@ -106,7 +99,7 @@ describe('IP 2D P1: ComposerPerch, FirstDmIntro, and contextual illustrations', 
 describe('IP 2D P2: micro-interactions, RolePicker hop, Scene poke, and FoundationGallery QA matrix', () => {
   it('switches IpFigure face to happy when poked interactively', () => {
     const { container } = render(<IpFigure kind="claude" size={76} interactive />)
-    const svg = container.querySelector('svg.ip2-fig')!
+    const svg = container.querySelector('canvas.ip2-fig')!
     expect(svg.getAttribute('data-face')).toBe('open')
     fireEvent.click(svg)
     expect(svg.getAttribute('data-poked')).toBe('true')
@@ -120,7 +113,7 @@ describe('IP 2D P2: micro-interactions, RolePicker hop, Scene poke, and Foundati
     const stepsRadio = screen.getByRole('radio', { name: /小步/ })
     fireEvent.click(stepsRadio)
     rerender(<RolePicker value="role-steps" agent="claude" onChange={() => {}} />)
-    const hopped = container.querySelector('svg.ip2-fig[data-kind="steps"][data-reaction="hop"]')
+    const hopped = container.querySelector('canvas.ip2-fig[data-kind="steps"][data-reaction="hop"]')
     expect(hopped).not.toBeNull()
   })
 

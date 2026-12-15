@@ -13,8 +13,8 @@ import {
 const PERSONAS = FIGURE_KINDS.filter((k) => k !== 'gong' && !(AGENT_KINDS as string[]).includes(k))
 
 describe('stage looks (IP 2.0)', () => {
-  it('has a figure for every face a bot can wear: 12 agents, 共字君 and 12 personalities', () => {
-    expect(FIGURE_KINDS).toHaveLength(25)
+  it('has a figure for every face a bot can wear: 12 agents, 共字君 and two personalities', () => {
+    expect(FIGURE_KINDS).toHaveLength(15)
     for (const face of Object.keys(ROLES)) {
       const kind = figureOfFace(face as keyof typeof ROLES)
       expect(LOOKS[kind], face).toBeDefined()
@@ -27,7 +27,7 @@ describe('stage looks (IP 2.0)', () => {
   it('wears the official agent mark on the chest, and no Claude spark on a personality', () => {
     for (const k of AGENT_KINDS) expect(chestPaths(k)).toEqual(AGENT_META[k].mark)
     const spark = AGENT_META.claude.mark.join()
-    expect(PERSONAS).toHaveLength(12)
+    expect(PERSONAS).toHaveLength(2)
     for (const k of PERSONAS) expect(chestPaths(k).join()).not.toContain(spark)
   })
 
@@ -38,14 +38,9 @@ describe('stage looks (IP 2.0)', () => {
     expect(chestPaths('gong').length).toBeGreaterThan(0)
   })
 
-  it('keeps the red antenna on 哨兵 only', () => {
-    expect(LOOKS.sentry.wear).toContain('antenna')
-    expect(LOOKS.pi.wear).not.toContain('antenna')
-  })
-
   it('perches each character its own way, with a rest pose under reduced motion', () => {
     const rests = new Set(FIGURE_KINDS.map((k) => JSON.stringify(LOOKS[k].perch)))
-    expect(rests.size).toBe(25)
+    expect(rests.size).toBe(15)
     for (const k of FIGURE_KINDS) {
       const rest = perchHands(k, null)
       // Both gloves stay over the composer's edge or above it, never hidden below it.
@@ -73,11 +68,12 @@ describe('stage looks (IP 2.0)', () => {
       }
   })
 
-  it('leans 灰度 over the composer', () => {
-    expect(LOOKS.compass.perch.tilt).toBeLessThan(0)
+  it('distinguishes the two personalities by pace and motion', () => {
+    expect(LOOKS.steps.temperament.tempo).toBeLessThan(LOOKS.hammock.temperament.tempo)
+    expect(LOOKS.steps.temperament.idle).not.toBe(LOOKS.hammock.temperament.idle)
   })
 
-  it('gives all 25 figures coherent motion temperament with calm reduced-motion fallback', () => {
+  it('gives all figures coherent motion temperament with calm reduced-motion fallback', () => {
     const idleTypes = new Set<string>()
     for (const k of FIGURE_KINDS) {
       const { temperament } = LOOKS[k]

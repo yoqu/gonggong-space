@@ -200,8 +200,8 @@ export default {
   '选择目录…': 'Choose folder…',
   共字君: 'Gong',
   默认角色: 'Default role',
-  '品牌吉祥物，什么活都肯接，头顶的小灯告诉你它在忙什么':
-    'The brand mascot: takes on any job, and the light on its head tells you what it is up to',
+  '头顶一簇浪花的小水龙，喜欢把大家召集起来一起动手。':
+    'A little water dragon with a crest of foam who brings everyone together to build things.',
   '{name}：{line}': '{name}: {line}',
   已绑定: 'Bound',
   待确认: 'Pending confirmation',
@@ -213,53 +213,13 @@ export default {
   任何群成员: 'Any group member',
   指定名单: 'Specified list',
   仅本人: 'Owner only',
-  '看着在发呆，其实在想第二层。问题没说清楚，一行代码都不写。':
-    "Looks like it's daydreaming, but it's thinking one level deeper. Won't write a line until the problem is clear.",
   慢想: 'Ponder',
-  '深思 × 逆向 × 守边界': 'Deep × Contrarian × Principled',
-  '嘴毒是因为对代码有洁癖。空谈免谈，只认跑得起来的实现。':
-    'Sharp-tongued because it is fussy about code. No hot air; only working code counts.',
-  铁码: 'Ironcode',
-  '毒舌 × 洁癖 × 实干': 'Blunt × Meticulous × Hands-on',
-  '一进心流就戴上耳机屏蔽世界；先测量，只抠真正关键的 3%。':
-    'Puts on headphones and shuts out the world in flow; measures first and tunes only the critical 3%.',
-  闭关: 'Hermit',
-  '沉默 × 狂热 × 精算': 'Quiet × Obsessive × Precise',
-  '红了就修，绿了就走；对复杂度零容忍，笑着删功能。':
-    'Red? Fix it. Green? Move on. Zero tolerance for complexity; cuts features with a smile.',
-  小步: 'Baby Steps',
-  '乐天 × 务实 × 敢割舍': 'Upbeat × Pragmatic × Ruthless cutter',
-  '说话轻声细语，对粗糙零容忍；每个像素都要讲得出理由。':
-    'Soft-spoken with zero tolerance for rough edges; every pixel needs a reason.',
-  留白: 'Whitespace',
-  '温柔 × 偏执 × 克制': 'Gentle × Perfectionist × Restrained',
-  '对诱惑说不，对用户说是；发现方向错了，当场叫停。':
-    'Says no to temptation and yes to users; stops on the spot when the direction is wrong.',
-  说不: 'Nope',
-  '果断 × 本分 × 聚焦': 'Decisive × Dutiful × Focused',
-  '不听故事只看账：用户价值 = 新体验 − 旧体验 − 替换成本。':
-    'No stories, just numbers: user value = new experience − old experience − switching cost.',
-  算盘: 'Abacus',
-  '冷静 × 理性 × 算账': 'Calm × Rational × Counts the cost',
-  '总在问「它会怎么坏」——就是为了让它永远不坏。': 'Always asks "how will it break?" so that it never does.',
-  反推: 'Backtrack',
-  '悲观 × 缜密 × 守护': 'Pessimistic × Thorough × Protective',
-  '默认已经被攻破，却从不制造恐慌；风险是连续的，不是非黑即白。':
-    'Assumes a breach already happened but never spreads panic; risk is a spectrum, not black and white.',
-  哨兵: 'Sentinel',
-  '警觉 × 冷静 × 讲流程': 'Alert × Calm × By the book',
-  '嘴上冷笑话，骨子里抗造；每次事故都让系统更强一点。':
-    'Deadpan jokes, tough to the core; every incident makes the system a bit stronger.',
-  抗摔: 'Tumbler',
-  '冷幽默 × 反脆弱 × 少即是多': 'Dry humor × Antifragile × Less is more',
-  '方向寸步不让，路径随时可绕；可逆的决定当场拍板。':
-    'Never budges on direction, happy to reroute; makes reversible decisions on the spot.',
-  灰度: 'Grayscale',
-  '外柔内刚 × 果断 × 放权': 'Soft outside, firm inside × Decisive × Delegates',
-  '把问题摊开讲，是为了让人成长；每个里程碑都要复盘。':
-    'Lays problems out in the open to help people grow; reviews every milestone.',
-  复盘: 'Retro',
-  '直率 × 暖心 × 透明': 'Candid × Warm × Transparent',
+  '沉静 × 细致': 'Calm × Precise',
+  '喜欢先理清线索，再和你一起推敲细节。': 'Traces the clues, then works through the details with you.',
+  小步: 'Pip',
+  '活泼 × 务实': 'Lively × Practical',
+  '喜欢把难题拆成小步，每走一步都和你确认结果。':
+    'Breaks problems into small steps and checks each result with you.',
   '只保存在 Bot 所在的电脑上': "Stored only on the Bot's computer",
   运行配置: 'Runtime',
   权限: 'Access',
@@ -304,7 +264,7 @@ export default {
   '这台电脑的共工客户端版本过旧，覆盖不会生效':
     "This computer's Gonggong client is too old; the overrides will not take effect",
   和它聊一句: 'Say hi to it',
-  官方形象: 'Official look',
+  'Agent 形象': 'Agent character',
   '按 Bot 的 Agent 出图，一眼看出用的是哪家':
     "Drawn from the bot's agent, so you can tell at a glance which one it runs",
   '跟随 Agent': 'Follow agent',

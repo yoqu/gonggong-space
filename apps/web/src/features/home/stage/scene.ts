@@ -1,24 +1,13 @@
 import { LOGO_PATHS } from '../../../ui/brand'
+import { hasRig } from '../../bots/agentFigures'
+import { type Actor, type ActorSpec, actorBox, drawRig, type Pose } from './actor'
 import { approach, descend, drawSummon, retreat, type Summon } from './entrance'
 import { drawFaded } from './fade'
-import { drawFigure, drawGhostFigure, type Face, type FigureKind, type FigurePose } from './figure'
+import { drawFigure, drawGhostFigure, type Face, type FigurePose } from './figure'
 import { LOOKS, perchHands, stageIdleMotion } from './looks'
 import { type Spring, snap, spring, step, TUNE } from './spring'
 
-export type ActorState = 'online' | 'running' | 'offline'
-
-/** One figure on the stage: a bot (pickable) or 共字君 keeping a lone bot company (decoration only). */
-export interface ActorSpec {
-  id: string
-  /** Which figure: the bot's agent, or 共字君. */
-  kind: FigureKind
-  /** Its brand colour, for the glow and the running ring. */
-  tint: string
-  state: ActorState
-  pickable: boolean
-  /** An empty place waiting for a first bot (零 Bot 引导): a dashed outline that lights up when pointed at. */
-  ghost?: boolean
-}
+export type { ActorSpec, ActorState } from './actor'
 
 export interface StageColors {
   blue: string
@@ -37,38 +26,6 @@ export interface ActorBox {
   y: number
   size: number
   shown: boolean
-}
-
-type Pose = 'rest' | 'wave' | 'carry' | 'dash' | 'sleep' | 'lean'
-
-interface Actor {
-  spec: ActorSpec
-  slot: number
-  x: Spring
-  y: Spring
-  size: Spring
-  alpha: Spring
-  tilt: Spring
-  squash: Spring
-  hx: [Spring, Spring]
-  hy: [Spring, Spring]
-  /** Height above the ground and its velocity: hops are ballistic, landings squash. */
-  jy: number
-  jv: number
-  pose: Pose
-  poseUntil: number
-  phase: number
-  hover: boolean
-  /** Sitting on the composer's top edge, above the bot's name, instead of on the stage. */
-  perched: boolean
-  /** Where its eyes look, -1..1. */
-  lookX: Spring
-  lookY: Spring
-  leaving: boolean
-  /** Not drawn before this time (the entrance is staggered). */
-  enterAt: number
-  dashAt: number
-  lit: Spring
 }
 
 interface Particle {
@@ -239,6 +196,11 @@ export class StageEngine {
     for (const spec of specs) {
       const a = this.actors.get(spec.id)
       if (a) {
+        if (a.spec.kind !== spec.kind) {
+          a.rig = undefined
+          a.rigAt = undefined
+          a.doneUntil = 0
+        }
         a.spec = spec
         a.leaving = false
         a.alpha.to = 1
@@ -370,7 +332,8 @@ export class StageEngine {
   /** A run finished: its bot jumps once and a pinch of confetti pops over it. */
   celebrate(id: string) {
     const a = this.actors.get(id)
-    if (!a) return
+    if (!a || this.o.reduced) return
+    a.doneUntil = now() + 1500
     a.jv = 420
     this.burst(a.x.x, a.y.x - a.size.x * 1.2, 6)
     this.ping()
@@ -396,6 +359,7 @@ export class StageEngine {
   private add(spec: ActorSpec, enterAt: number) {
     const a: Actor = {
       spec,
+      doneUntil: 0,
       slot: 0,
       x: spring(0, TUNE.smooth),
       y: spring(0, TUNE.smooth),
@@ -466,7 +430,7 @@ export class StageEngine {
   private geometry() {
     const k = Math.min(1, this.w / 640)
     const ground = this.stageH - 22
-    const logo = Math.min(92, this.stageH * 0.45)
+    const logo = Math.min(68, this.stageH * 0.34)
     return { k, ground, logo, cx: this.w / 2, slots: this.w < 440 ? 4 : 6 }
   }
 
@@ -847,14 +811,23 @@ export class StageEngine {
     if (t < a.enterAt || a.alpha.x < 0.01) return
     const ctx = this.ctx
     const size = a.size.x
+    const kind = a.spec.kind
+    const painted = hasRig(kind)
     const off = a.spec.state === 'offline'
     const run = a.spec.state === 'running'
-    const { bob, squash } = stageIdleMotion(a.spec.kind, this.o.reduced || off ? null : t, a.phase, run)
+    const { bob, squash } = stageIdleMotion(
+      a.spec.kind,
+      this.o.reduced || off || painted ? null : t,
+      a.phase,
+      run,
+    )
     const breathSq = a.jy > 0 ? 1 : squash
     const ground = a.y.x
     const feet = ground - 1
-    // Perched: the lower third tucked behind the shelf's edge, gloves resting on it.
-    const bodyBottom = a.perched ? ground + size * 0.34 - a.jy + bob * 0.45 : feet - size * 0.1 - a.jy + bob
+    // Crop just the feet on the shelf so the painted props stay visible.
+    const bodyBottom = a.perched
+      ? ground + size * (painted ? 0.13 : 0.34) - a.jy + bob * 0.45
+      : feet - size * (painted ? 0 : 0.1) - a.jy + bob
     const cy = bodyBottom - size * 0.51
     const alpha = Math.max(0, Math.min(1, a.alpha.x))
     const sq = a.squash.x * breathSq
@@ -883,8 +856,12 @@ export class StageEngine {
       ctx.clip()
     }
     ctx.translate(a.x.x, bodyBottom)
-    ctx.rotate(a.tilt.x)
-    ctx.scale(sx, sq)
+    if (painted) {
+      if (!this.o.reduced && !off) ctx.rotate(a.tilt.x * 0.48 + a.lookX.x * 0.04)
+    } else {
+      ctx.rotate(a.tilt.x)
+      ctx.scale(sx, sq)
+    }
 
     if (a.pose === 'dash' && t - a.dashAt < 300) {
       const k = 1 - (t - a.dashAt) / 300
@@ -909,23 +886,28 @@ export class StageEngine {
       drawGhostFigure(ctx, size, this.colors.ghost)
       ctx.globalAlpha = alpha * lit
     }
-    const pose: FigurePose = {
-      size,
-      kind: a.spec.kind,
-      offline: off && !a.spec.ghost,
-      face: a.spec.ghost ? 'happy' : this.faceOf(a, t),
-      blink: this.o.reduced ? 0 : blinkAt(t, a.phase),
-      hands: [a.hx[0].x, a.hy[0].x, a.hx[1].x, a.hy[1].x],
-      look: [a.lookX.x, a.lookY.x],
-      step: a.spec.state === 'running' ? Math.sin(t / 110 + a.phase) * 0.03 : 0,
-      rim: this.colors.rim,
-      time: this.o.reduced ? 0 : t / 1000,
-      tilt: a.tilt.x,
+    let height = size * 1.02
+    if (painted) {
+      if (lit > 0.01) height = drawRig(ctx, a, kind, t, this.focused, this.o.reduced)
+    } else {
+      const pose: FigurePose = {
+        size,
+        kind: a.spec.kind,
+        offline: off && !a.spec.ghost,
+        face: a.spec.ghost ? 'happy' : this.faceOf(a, t),
+        blink: this.o.reduced ? 0 : blinkAt(t, a.phase),
+        hands: [a.hx[0].x, a.hy[0].x, a.hx[1].x, a.hy[1].x],
+        look: [a.lookX.x, a.lookY.x],
+        step: a.spec.state === 'running' ? Math.sin(t / 110 + a.phase) * 0.03 : 0,
+        rim: this.colors.rim,
+        time: this.o.reduced ? 0 : t / 1000,
+        tilt: a.tilt.x,
+      }
+      const fade = alpha * lit
+      if (fade > 0.99) drawFigure(ctx, pose)
+      else if (fade > 0.01)
+        drawFaded(ctx, this.dpr, fade, { x: a.x.x, bottom: bodyBottom, size }, (g) => drawFigure(g, pose))
     }
-    const fade = alpha * lit
-    if (fade > 0.99) drawFigure(ctx, pose)
-    else if (fade > 0.01)
-      drawFaded(ctx, this.dpr, fade, { x: a.x.x, bottom: bodyBottom, size }, (g) => drawFigure(g, pose))
     ctx.restore()
 
     if (a.spec.state === 'running') {
@@ -933,15 +915,17 @@ export class StageEngine {
       ctx.lineWidth = 1.8
       ctx.lineCap = 'round'
       const r = Math.max(4, size * 0.11)
-      const ry = cy - size * 0.51 - r - 6
+      const side = painted && a.perched
+      const rx = a.x.x + (side ? size * 0.68 : 0)
+      const ry = bodyBottom - (side ? height * 0.55 : height + r + 6)
       ctx.strokeStyle = this.colors.ghost
       ctx.beginPath()
-      ctx.arc(a.x.x, ry, r, 0, Math.PI * 2)
+      ctx.arc(rx, ry, r, 0, Math.PI * 2)
       ctx.stroke()
       ctx.strokeStyle = a.spec.tint
       ctx.beginPath()
       const start = (t / 1000) * 5.5
-      ctx.arc(a.x.x, ry, r, start, start + Math.PI * 1.3)
+      ctx.arc(rx, ry, r, start, start + Math.PI * 1.3)
       ctx.stroke()
     }
     if (off && !this.o.reduced && a.lit.x < 0.5) {
@@ -984,14 +968,7 @@ export class StageEngine {
     this.boxes.length = 0
     for (const a of this.actors.values()) {
       if (!a.spec.pickable || a.leaving) continue
-      const size = a.size.x
-      this.boxes.push({
-        id: a.spec.id,
-        x: a.x.x,
-        y: (a.perched ? a.y.x + size * 0.34 : a.y.x - size * 0.1) - size * 0.51 - a.jy,
-        size,
-        shown: t >= a.enterAt && a.alpha.to > 0.05,
-      })
+      this.boxes.push(actorBox(a, t))
     }
     this.o.onLayout(this.boxes)
   }

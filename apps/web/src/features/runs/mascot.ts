@@ -20,3 +20,14 @@ export function runMascot(
       return null
   }
 }
+
+/** A step is a display title, so only recognize explicit read/search verbs. */
+export function taskAction(action: MascotAction, step: string, delegating: boolean) {
+  if (action !== 'carry') return action
+  if (delegating) return 'coordinate'
+  if (
+    /^(?:读取|查找|搜索|检索|浏览|查看|read(?:ing)?\b|search(?:ing)?\b|grep\b|glob\b)/i.test(step.trimStart())
+  )
+    return 'inspect'
+  return 'build'
+}

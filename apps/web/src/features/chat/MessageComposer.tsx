@@ -131,6 +131,7 @@ export const MessageComposer = memo(function MessageComposer({
   initialConnector,
   onConnectorOpened,
   addressee,
+  onMentions,
   replyInThread = false,
 }: {
   group: GroupDto
@@ -155,6 +156,7 @@ export const MessageComposer = memo(function MessageComposer({
   onConnectorOpened?: () => void
   /** A message @-ing no bot goes to this one, as if it were @-ed (主页 and its threads). */
   addressee?: BotDto | null
+  onMentions?: (ids: string[]) => void
   /** Bot replies to a main-timeline message open a thread of it (主页). */
   replyInThread?: boolean
 }) {
@@ -236,6 +238,11 @@ export const MessageComposer = memo(function MessageComposer({
         : addressed
           ? [addressed]
           : mentioned
+  const mentionKey =
+    onMentions && !command && !appending && !canvasBot ? mentioned.map((b) => b.id).join(',') : ''
+  useLayoutEffect(() => {
+    onMentions?.(mentionKey ? mentionKey.split(',') : [])
+  }, [mentionKey, onMentions])
   const target = useArtifactTarget(canvasChat ? '' : canvasScope, editingContext)
   const artifact =
     canvasChat && !selection
@@ -662,9 +669,10 @@ export const MessageComposer = memo(function MessageComposer({
         />
       ) : null}
       <div className="composer__stage">
-        {!mobile && !canvasChat && !chips ? (
+        {!onMentions && !mobile && !canvasChat && !chips ? (
           <ComposerPerch
-            bots={targets}
+            bots={targets.filter((bot) => thread || bot.id !== addressee?.id)}
+            drafting={draft.length > 0}
             gaze={
               draft.length
                 ? [Math.max(-0.7, Math.min(0.7, (caret / Math.max(draft.length, 1)) * 1.4 - 0.7)), 0.35]

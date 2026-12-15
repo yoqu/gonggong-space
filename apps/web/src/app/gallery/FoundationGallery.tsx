@@ -114,7 +114,7 @@ function IconGrid({ title, names }: { title: string; names: string[] }) {
   )
 }
 
-const QA_KINDS: FigureKind[] = ['gong', 'claude', 'codex', 'steps', 'kimi']
+const QA_KINDS: FigureKind[] = ['gong', 'claude', 'codex', 'hammock', 'steps', 'kimi']
 const QA_LODS = [
   { size: 18, label: '18px · micro' },
   { size: 32, label: '32px · bust' },
@@ -125,7 +125,7 @@ const QA_MOODS: IpMood[] = ['online', 'running', 'offline', 'error']
 
 /** Dual-theme visual QA matrix for IP 2.0 2D LOD, moods, click-to-poke stage, and composer perch. */
 function Ip2dQaMatrix() {
-  const [all25, setAll25] = useState(false)
+  const [showAll, setShowAll] = useState(false)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {(['light', 'dark'] as const).map((theme) => (
@@ -177,11 +177,11 @@ function Ip2dQaMatrix() {
         </div>
       ))}
       <div>
-        <Button size="small" onClick={() => setAll25((v) => !v)}>
-          {all25 ? '收起全部 25 角色 LOD' : '展开全部 25 角色 × 4 档 LOD'}
+        <Button size="small" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? '收起全部角色 LOD' : '展开全部角色 × 4 档 LOD'}
         </Button>
       </div>
-      {all25 ? (
+      {showAll ? (
         <div
           style={{
             display: 'grid',
@@ -216,7 +216,7 @@ function Ip2dQaMatrix() {
   )
 }
 
-/** 24 roles × 14 actions × 2 sizes is 672 animated figures: drawn on demand, not on every gallery load. */
+/** Mount the full animation matrix only when requested. */
 function RoleMascots() {
   const [shown, setShown] = useState(false)
   if (!shown)

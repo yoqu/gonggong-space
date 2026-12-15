@@ -404,20 +404,20 @@ describe('timeline bubbles', () => {
     expect(within(fan).getByText('扇出 · 2 个 Bot 并行')).toBeTruthy()
   })
 
-  it('animates 共字君 in the step line while the bot works', async () => {
+  it('animates the mapped personality during tool use and general work', async () => {
     renderChat({
       messages: [msg({ seq: 1, authorId: 'u1', authorName: '王磊' })],
       runs: [run(), run({ id: 'r2', step: '', queuedAt: min(2) })],
     })
     const [tool, idle] = await screen.findAllByTestId('run-card')
-    const art = (card: Element) => card.querySelector('.run-card__mascot') as SVGElement
+    const art = (card: Element) => card.querySelector('.run-card__mascot') as HTMLCanvasElement
     // Decorative next to the step text, so screen readers skip it.
     expect(art(tool as HTMLElement).getAttribute('aria-hidden')).toBe('true')
-    expect(art(tool as HTMLElement).getAttribute('data-action')).toBe('carry')
-    expect(art(idle as HTMLElement).getAttribute('data-action')).toBe('carry')
+    expect(art(tool as HTMLElement).getAttribute('data-action')).toBe('inspect')
+    expect(art(idle as HTMLElement).getAttribute('data-action')).toBe('build')
     expect(within(idle as HTMLElement).getByText('正在工作…')).toBeTruthy()
     // The bot's own role plays the part, with its own body and moves.
-    expect(art(tool as HTMLElement).getAttribute('data-role')).toBe('no')
+    expect(art(tool as HTMLElement).getAttribute('data-kind')).toBe('steps')
   })
 
   it('applies a pushed step and usage to the run card', async () => {
@@ -778,4 +778,25 @@ describe('EmptyState illustration', () => {
     render(<EmptyState title="还没有消息" illustration={<EmptyChatArt />} />)
     expect(document.querySelector('.ui-empty__art svg')?.getAttribute('aria-hidden')).toBe('true')
   })
+})
+
+it('keeps a single agent rig across live tool changes', async () => {
+  renderChat({ messages: [msg({ seq: 1 })], runs: [run()] })
+  const card = await screen.findByTestId('run-card')
+  act(() => useWorkspace.setState({ bots: [{ ...bot, followAgent: true }] }))
+  const actor = card.querySelector('canvas.run-card__mascot')
+  expect(actor?.getAttribute('data-action')).toBe('inspect')
+  push({
+    t: 'run.step',
+    runId: 'r1',
+    groupId: 'g1',
+    botId: 'b1',
+    step: '运行 go test ./...',
+    usage: null,
+    lastActivityAt: min(2),
+  })
+  await waitFor(() => expect(actor?.getAttribute('data-action')).toBe('build'))
+  push({ t: 'run.delta', runId: 'r1', text: '正在回复', lastActivityAt: min(3) })
+  await waitFor(() => expect(actor?.getAttribute('data-action')).toBe('type'))
+  expect(card.querySelector('canvas.run-card__mascot')).toBe(actor)
 })

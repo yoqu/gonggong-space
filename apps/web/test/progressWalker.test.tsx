@@ -95,21 +95,31 @@ describe('共字君 walking the stages of a run progress card', () => {
     const { rerender } = render(
       <RunProgress card={card(['done', 'running', 'pending'])} walker costume={costume} />,
     )
-    const img = walker().querySelector('.ui-mascot') as HTMLImageElement
-    expect(img.tagName).toBe('IMG')
-    expect(img.dataset.role).toBe('agent-claude')
-    expect(img.dataset.action).toBe('type')
-    expect(img.getAttribute('width')).toBe('28')
+    const actor = walker().querySelector<HTMLElement>('.ui-mascot')!
+    expect(actor.dataset.role).toBe('agent-claude')
+    const canvas = actor.querySelector('canvas')!
+    expect(canvas.dataset.action).toBe('type')
+    expect(canvas.style.width).toBe('28px')
     expect(walker().querySelector('.pg-walker__spark')).toBeNull()
 
     rerender(<RunProgress card={card(['done', 'done', 'running'])} walker costume={costume} />)
     expect([walker().dataset.move, walker().dataset.stage]).toEqual(['hop', '1'])
-    expect((walker().querySelector('.ui-mascot') as HTMLElement).dataset.action).toBe('hop')
+    expect(walker().querySelector('canvas')?.dataset.action).toBe('hop')
     act(() => vi.advanceTimersByTime(1100))
     expect([walker().dataset.move, walker().dataset.stage]).toEqual(['walk', '2'])
-    expect((walker().querySelector('.ui-mascot') as HTMLElement).dataset.action).toBe('walk')
+    expect(walker().querySelector('canvas')?.dataset.action).toBe('walk')
     act(() => vi.advanceTimersByTime(600))
     expect([walker().dataset.move, walker().dataset.stage]).toEqual([undefined, '2'])
-    expect((walker().querySelector('.ui-mascot') as HTMLElement).dataset.action).toBe('type')
+    expect(walker().querySelector('canvas')?.dataset.action).toBe('type')
   })
+})
+
+it('uses the running task at the active checkpoint and still reacts to completion', () => {
+  const costume = roleCostume('agent-codex')
+  const { rerender } = render(
+    <RunProgress card={card(['running', 'pending'])} walker costume={costume} task="inspect" />,
+  )
+  expect(walker().querySelector('canvas')?.dataset.action).toBe('inspect')
+  rerender(<RunProgress card={card(['done', 'running'])} walker costume={costume} task="build" />)
+  expect(walker().querySelector('canvas')?.dataset.action).toBe('hop')
 })

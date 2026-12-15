@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { App } from '../src/App'
 import { useSession } from '../src/app/session'
 import { avatarSrc } from '../src/features/bots/avatars'
@@ -18,38 +18,18 @@ describe('Mascot', () => {
     render(<Mascot action="carry" label="执行工具" />)
     const art = screen.getByRole('img', { name: '执行工具' })
     expect(art.getAttribute('data-action')).toBe('carry')
-    expect(art.querySelector('.ui-mascot__prop--carry')).toBeTruthy()
+    expect(art.querySelector('canvas[data-kind=gong]')?.getAttribute('data-action')).toBe('carry')
   })
 
-  it('is decorative without a label and crops to the head for avatars', () => {
-    const { container } = render(<Mascot crop="head" size={32} />)
-    const svg = container.querySelector('svg') as SVGSVGElement
-    expect(svg.getAttribute('aria-hidden')).toBe('true')
-    expect(svg.getAttribute('viewBox')).not.toBe('0 0 120 120')
-    expect(svg.querySelector('.ui-mascot__prop')).toBeNull()
-  })
-
-  it('wears the logo colors: flat brand blue, an amber dot on top and ink round eyes', () => {
-    const { container } = render(<Mascot action="type" />)
-    expect(container.querySelector('linearGradient')).toBeNull()
-    expect(container.querySelector('.ui-mascot__bob')?.getAttribute('fill')).toBe('var(--brand-blue)')
-    expect(container.querySelector('.ui-mascot__lamp')?.getAttribute('fill')).toBe('var(--brand-amber)')
-    expect(container.querySelector('.ui-mascot__glow')?.getAttribute('fill')).toBe('var(--brand-amber)')
-    const eyes = container.querySelectorAll('.ui-mascot__eye')
-    expect(eyes).toHaveLength(2)
-    for (const eye of eyes) expect(eye.tagName).toBe('circle')
-  })
-
-  it('drops props below 48px where they would blur into specks', () => {
-    const { container, rerender } = render(<Mascot action="think" size={36} />)
-    expect(container.querySelector('svg')?.classList.contains('ui-mascot--compact')).toBe(true)
-    rerender(<Mascot action="think" size={48} />)
-    expect(container.querySelector('svg')?.classList.contains('ui-mascot--compact')).toBe(false)
-  })
-
-  it('turns the dot into a status light when small', () => {
-    const { container } = render(<Mascot action="raise" size={32} />)
-    expect(container.querySelector('.ui-mascot__lamp')).toBeTruthy()
+  it('crops the dragon for a decorative head and keeps compact scenes still when requested', () => {
+    const { container, rerender } = render(<Mascot crop="head" size={32} still />)
+    const head = container.querySelector('.ui-mascot--head')
+    expect(head?.getAttribute('aria-hidden')).toBe('true')
+    expect(head?.classList.contains('ui-mascot--still')).toBe(true)
+    expect(head?.classList.contains('ui-mascot--compact')).toBe(true)
+    rerender(<Mascot size={48} action="raise" />)
+    expect(container.querySelector('.ui-mascot--compact')).toBeNull()
+    expect(container.querySelector('canvas')?.dataset.action).toBe('raise')
   })
 
   it('covers every action and move (14 scenes)', () => {
@@ -123,12 +103,8 @@ describe('splash', () => {
 })
 
 describe('共字君 avatar', () => {
-  it('uses the IP 2.0 brand blue gumdrop with an amber orb, 共 chest mark and ink eyes', () => {
-    const svg = decodeURIComponent(avatarSrc('role-gong'))
-    expect(svg).toContain('fill="#3b7bff"')
-    expect(svg).toContain('fill="#ffb224"')
-    expect(svg).toContain('fill="#10203a"')
-    expect(svg).toContain('M7 3h3v13H7z')
-    expect(svg).not.toContain('jade')
+  it('provides separate dragon portraits for idle and working image tiles', () => {
+    expect(avatarSrc('role-gong')).toContain('/gong-idle.webp')
+    expect(avatarSrc('role-gong', true)).toContain('/gong-work.webp')
   })
 })

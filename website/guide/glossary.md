@@ -44,7 +44,7 @@
 | 执行机器 | machine | Bot 运行所在的机器 |
 | Agent | agent | 实际干活的 AI 编程工具：Claude Code、Codex、Gemini CLI、CodeBuddy、pi、DeepSeek Harness、Antigravity CLI |
 | Agent 插件 | agent plugin | 以插件形式接入的 Agent，Gemini CLI、CodeBuddy、pi、DeepSeek Harness、Antigravity CLI 是内置的 Agent 插件 |
-| 角色 | avatar / role | Bot 的头像与性格形象：跟随 Agent、共字君或 12 个性格角色 |
+| 角色 | avatar / role | Bot 的头像与性格形象：跟随 Agent、共字君、慢想或小步 |
 | 系统提示词 | system prompt | Bot 的职责说明，同时作为群内简介 |
 | 共享 Bot | shared bot | Bot 主人把 Bot 共享给团队成员，对方可以私聊它 |
 | 供应商 | provider | 第三方模型接口地址与 API Key，只保存在本机 |

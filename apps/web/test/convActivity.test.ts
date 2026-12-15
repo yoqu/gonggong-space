@@ -74,9 +74,8 @@ describe('conversation activity', () => {
 describe('still costumes', () => {
   it('hold their pose regardless of the motion preference', async () => {
     const { roleCostume } = await import('../src/features/bots/avatars')
-    const scene = (still?: boolean) =>
-      decodeURIComponent(roleCostume('role-focus').scene('carry', false, still))
-    expect(scene(true)).toContain('</style>'.replace('</style>', '*{animation:none!important}</style>'))
-    expect(scene()).toContain('@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>')
+    const costume = roleCostume('role-hammock')
+    expect(costume.scene('carry', false, true)).toBe(costume.scene('carry', false))
+    expect(costume.scene('carry', false, true)).toContain('hammock-work.webp')
   })
 })

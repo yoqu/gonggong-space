@@ -645,7 +645,7 @@ describe('progress cards in run cards', () => {
     expect(walker.dataset.stage).toBe('1')
     const cardEl = walker.closest('[data-testid="run-card"]')!
     expect(cardEl.querySelectorAll('.ui-mascot')).toHaveLength(1)
-    expect(walker.querySelector<HTMLElement>('.ui-mascot')?.dataset.role).toBe('no')
+    expect(walker.querySelector<HTMLElement>('.ui-mascot')?.dataset.kind).toBe('steps')
   })
 })
 

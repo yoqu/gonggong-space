@@ -133,9 +133,6 @@
   height: 22px;
   margin: -3px -2px -3px -3px;
 }
-.pn-conv__live .ui-mascot[data-action] .ui-mascot__prop {
-  display: none;
-}
 /* Several bots overlap, the most urgent (the moving one) in front. */
 .pn-conv__actors {
   display: inline-flex;

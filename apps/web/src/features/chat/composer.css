@@ -8,13 +8,15 @@
 }
 .composer-perch {
   position: absolute;
-  top: -26px;
+  top: 3px;
   right: 18px;
   z-index: 2;
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
   pointer-events: none;
+}
+.composer-perch__member {
+  position: absolute;
+  right: 0;
+  bottom: 0;
 }
 @media (max-width: 480px) {
   .composer-perch {

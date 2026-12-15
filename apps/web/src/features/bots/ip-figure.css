@@ -325,3 +325,19 @@
     transform: translateY(-1.1px) scale(0.985, 1.015);
   }
 }
+
+canvas.ip2-fig[data-backdrop="theme"] {
+  background: color-mix(in srgb, var(--ip-body) 16%, var(--content-bg));
+}
+canvas.ip2-fig[data-backdrop="pastel"] {
+  background: color-mix(in srgb, var(--ip-body) 14%, transparent);
+}
+[data-theme$="dark"] canvas.ip2-fig[data-backdrop="theme"] {
+  background: color-mix(in srgb, var(--ip-body) 24%, var(--sidebar-bg, var(--content-bg)));
+}
+[data-theme$="dark"]
+  canvas:is([data-kind="opencode"], [data-kind="kimi"], [data-kind="pi"], [data-kind="goose"]):not(
+    [data-mood="offline"]
+  ) {
+  filter: drop-shadow(0 0 1px rgb(232 239 255 / 52%));
+}

@@ -1,4 +1,6 @@
 export default {
+  '在 {group} 里让 {count} 个 Bot 一起做什么？': 'What should the {count} bots work on together in {group}?',
+  '已 @ {count} 个 Bot': '{count} bots mentioned',
   主页: 'Home',
   新对话: 'New chat',
   在私聊中查看: 'Open in DM',

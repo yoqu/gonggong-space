@@ -19,7 +19,7 @@ const allSubagents = (steps: Step[]): Step[] =>
 
 /**
  * Each subagent of a run wears one of the personas, by step key: its agent id hashed, moved on to the next free one
- * in spawn order, so up to twelve never share a face and a reload or a look back gives the same ones.
+ * in spawn order, so each pair has distinct faces and a reload or a look back gives the same ones.
  */
 export function subagentFaces(steps: Step[]): Map<string, SubagentFace> {
   const subs = allSubagents(steps).sort(

@@ -1,6 +1,7 @@
 import { chestPaths, type FigureKind, LOOKS, type Look } from '../home/stage/looks'
 import { EDGE, f, fillEdgeAttr, INK, renderWearLayer, strokeAttr, WHITE } from './ip2Wear'
-import type { Face } from './personaModel'
+
+type Face = 'open' | 'happy' | 'closed' | 'x' | 'wink'
 
 /*
  * IP 2.0 SVG renderer (docs/brand/ip-v2): single high-craft vector engine for all 25 matte gumdrop characters
@@ -333,11 +334,7 @@ function avatarLiveCss(kind: FigureKind, cx: number, cy: number): string {
     const deg = kind === 'hammock' ? 4.2 : 3.2
     charRule =
       `.ip2-char{transform-origin:${origin};animation:ip2-swb ${d(2.5)} ease-in-out infinite}` +
-      `@keyframes ip2-swb{0%,100%{transform:rotate(0) scale(1,1)}25%{transform:rotate(-${deg}deg) translateY(-.5px) scale(${stX},${stY})}50%{transform:rotate(0) scale(${sqX},${sqY})}75%{transform:rotate(${deg}deg) translateY(-.5px) scale(${stX},${stY})}}` +
-      (kind === 'compass'
-        ? `.ip2-w-needle{transform-box:fill-box;transform-origin:center;animation:ip2-cnd ${d(2.5)} ease-in-out infinite}` +
-          `@keyframes ip2-cnd{0%,50%,100%{transform:rotate(0)}25%{transform:rotate(${deg}deg)}75%{transform:rotate(-${deg}deg)}}`
-        : '')
+      `@keyframes ip2-swb{0%,100%{transform:rotate(0) scale(1,1)}25%{transform:rotate(-${deg}deg) translateY(-.5px) scale(${stX},${stY})}50%{transform:rotate(0) scale(${sqX},${sqY})}75%{transform:rotate(${deg}deg) translateY(-.5px) scale(${stX},${stY})}}`
   } else if (idle === 'tick') {
     charRule =
       `.ip2-char{transform-origin:${origin};animation:ip2-tkb ${d(1.5)} steps(2) infinite}` +
@@ -423,7 +420,7 @@ export function renderIp2AvatarInner(kind: FigureKind, opts: Ip2AvatarOpts = {})
   const w = 22.8 - hr * 1.9
   const h = w * 1.02
   const cx = 20
-  const cy = 35.1 + hr * 1.5
+  const cy = kind === 'gong' && (lod === 'full' || lod === 'stage') ? 32 : 35.1 + hr * 1.5
   const dark = luma(look.body) < 88
   const idPrefix = opts.idPrefix ?? 'a-'
   const face = opts.face ?? faceForMood(mood)
@@ -532,51 +529,4 @@ export function renderIp2PerchInner(
       `<g clip-path="url(#${cropId})"><g class="ip2-char" transform="translate(${cx} ${cy})">${svg}</g></g>` +
       paws,
   }
-}
-
-export const RIG_WEAR_MOTION_CSS =
-  '.ip2-float{transform-box:fill-box;transform-origin:center;animation:ip2-rfl calc(var(--t)*2.1s) ease-in-out infinite}' +
-  '@keyframes ip2-rfl{50%{transform:translateY(-1.6px)}}' +
-  '.ip2-sway{transform-box:fill-box;transform-origin:50% 100%;animation:ip2-rsw calc(var(--t)*2.3s) ease-in-out infinite}' +
-  '@keyframes ip2-rsw{25%{transform:rotate(6deg)}75%{transform:rotate(-6deg)}}' +
-  '.ip2-twinkle{transform-box:fill-box;transform-origin:center;animation:ip2-rtw calc(var(--t)*1.9s) ease-in-out infinite}' +
-  '@keyframes ip2-rtw{50%{transform:scale(.76);opacity:.65}}' +
-  '.ip2-pulse{animation:ip2-rpl calc(var(--t)*1.7s) ease-in-out infinite}@keyframes ip2-rpl{50%{opacity:.42}}' +
-  '.ip2-w-scarf-tail{transform-box:fill-box;transform-origin:0% 50%;animation:ip2-rsf calc(var(--t)*1.8s) ease-in-out infinite}' +
-  '@keyframes ip2-rsf{50%{transform:rotate(-8deg)}}' +
-  '.ip2-w-cycle-spin{transform-box:fill-box;transform-origin:center;animation:ip2-rcy calc(var(--t)*4.4s) linear infinite}' +
-  '@keyframes ip2-rcy{to{transform:rotate(360deg)}}' +
-  '.ip2-w-braces{transform-box:fill-box;transform-origin:center;animation:ip2-rbr calc(var(--t)*2s) ease-in-out infinite}' +
-  '@keyframes ip2-rbr{50%{transform:scaleX(.95)}}' +
-  '.ip2-w-flame{transform-box:fill-box;transform-origin:center;animation:ip2-rfm calc(var(--t)*1.4s) ease-in-out infinite}' +
-  '@keyframes ip2-rfm{50%{transform:scale(1.06)}}' +
-  '.ip2-eye{transform-box:fill-box;transform-origin:center;animation:ip2-rbl 4.2s infinite}' +
-  '@keyframes ip2-rbl{0%,92%,100%{transform:scaleY(1)}96%{transform:scaleY(.1)}}'
-
-export interface Ip2RigParts {
-  defs: string
-  body: string
-  armL: string
-  armR: string
-  footL: string
-  footR: string
-}
-
-/** Builds the IP 2.0 gumdrop character layers fitted to the unified 40×40 mascot rig skeleton. */
-export function renderIp2RigParts(kind: FigureKind, face: Face): Ip2RigParts {
-  const look = LOOKS[kind]
-  const w = 32
-  const h = w * 1.02
-  const { defs, svg } = renderGumdropCore(kind, face, w, h, 'r-')
-  const body = `<g transform="translate(20 40)">${svg}</g>`
-  const armColor = look.gradient ? look.gradient[1] : look.body
-  const armL =
-    `<g class="r-la"><path d="M8.5 24.8L-1.5 27.2" stroke="${armColor}" stroke-width="5.4" stroke-linecap="round"/>` +
-    `${mittenSvg(-2.2, 27.2, 3.7, -1)}</g>`
-  const armR =
-    `<g class="r-ra"><path d="M31.5 24.8L41.5 27.2" stroke="${armColor}" stroke-width="5.4" stroke-linecap="round"/>` +
-    `${mittenSvg(42.2, 27.2, 3.7, 1)}</g>`
-  const footL = `<g class="r-lf">${footSvg(13.5, 41.3, 5.4, 2.8, w)}</g>`
-  const footR = `<g class="r-rf">${footSvg(26.5, 41.3, 5.4, 2.8, w)}</g>`
-  return { defs, body, armL, armR, footL, footR }
 }

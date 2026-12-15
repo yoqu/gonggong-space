@@ -1,3 +1,4 @@
+import type { BotDto } from '@gonggong/protocol'
 import {
   forwardRef,
   type ReactNode,
@@ -8,6 +9,10 @@ import {
   useState,
 } from 'react'
 import { prefersReducedMotion } from '../../../lib/motion'
+import { hasRig } from '../../bots/agentFigures'
+import type { Action } from '../../bots/rig/motion'
+import { Companion } from '../Companion'
+import { MentionCast } from '../MentionCast'
 import { type ActorBox, type ActorSpec, StageEngine } from './scene'
 import { PUPIL, Wordmark } from './Wordmark'
 
@@ -53,6 +58,7 @@ export const Stage = forwardRef<
   StageHandle,
   {
     actors: StageActor[]
+    cast?: BotDto[]
     heroId: string | null
     focused: boolean
     /** First visit this session: the logo writes itself and the figures hop in; later visits find them in place. */
@@ -61,7 +67,9 @@ export const Stage = forwardRef<
     /** The title and composer under the stage: the canvas overlays them so the asked bot can perch on the shelf. */
     children?: ReactNode
   }
->(function Stage({ actors, heroId, focused, intro, onPick, children }, ref) {
+>(function Stage({ actors, cast, heroId, focused, intro, onPick, children }, ref) {
+  const hero = actors.find((actor) => actor.id === heroId && hasRig(actor.kind))
+  const single = !!hero || !!cast?.length
   const box = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<HTMLDivElement>(null)
@@ -72,24 +80,40 @@ export const Stage = forwardRef<
   /** Bumped on each send: the wordmark's sparks flash with the hero's dash. */
   const [flash, setFlash] = useState(0)
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      keystroke: (c) => engine.current?.keystroke(c),
-      carry: (on) => engine.current?.carry(on),
+  const [ledge, setLedge] = useState<HTMLElement | null>(null)
+  const [caret, setCaret] = useState<number>()
+  const [holding, setHolding] = useState(false)
+  const [gesture, setGesture] = useState<Action>()
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  useImperativeHandle(ref, () => {
+    const perform = (action: Action, ms: number) => {
+      clearTimeout(timer.current)
+      setGesture(action)
+      timer.current = setTimeout(() => setGesture(undefined), ms)
+    }
+    return {
+      keystroke: (c) => (single ? setCaret(c) : engine.current?.keystroke(c)),
+      carry: (on) => (single ? setHolding(on) : engine.current?.carry(on)),
       send: () => {
+        if (single) {
+          perform('run', 580)
+          setCaret(undefined)
+          return
+        }
         engine.current?.send()
         setFlash((n) => n + 1)
       },
-      celebrate: (id) => engine.current?.celebrate(id),
-      greet: () => engine.current?.greet(),
+      celebrate: (id) => (single && id === heroId ? perform('done', 1500) : engine.current?.celebrate(id)),
+      greet: () => (single ? perform('wave', 1100) : engine.current?.greet()),
       summon: (id) => engine.current?.summon(id),
-    }),
-    [],
-  )
+    }
+  }, [single, heroId])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the engine is made once; intro only decides how it starts
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intro only decides how the canvas starts
   useLayoutEffect(() => {
+    if (single) return
     const el = canvas.current
     const wrap = box.current
     if (!el || !wrap) return
@@ -175,7 +199,7 @@ export const Stage = forwardRef<
       e.destroy()
       engine.current = null
     }
-  }, [])
+  }, [single])
 
   useLayoutEffect(() => {
     engine.current?.setActors(actors, heroId)
@@ -183,9 +207,45 @@ export const Stage = forwardRef<
   })
 
   useEffect(() => {
-    engine.current?.setFocus(focused)
-  }, [focused])
+    if (!single) engine.current?.setFocus(focused)
+  }, [focused, single])
 
+  if (hero || cast?.length)
+    return (
+      <div
+        className="home-stage-wrap"
+        onPointerOver={(event) => {
+          if (event.pointerType === 'touch') return
+          const field = (event.target as Element).closest<HTMLElement>('.pn-composer,.home-card__pending')
+          if (field && event.currentTarget.contains(field)) setLedge(field)
+        }}
+        onPointerOut={(event) => {
+          if (ledge && (!(event.relatedTarget instanceof Node) || !ledge.contains(event.relatedTarget)))
+            setLedge(null)
+        }}
+        onPointerLeave={() => setLedge(null)}
+      >
+        {cast?.length ? (
+          <MentionCast
+            bots={cast}
+            ledge={ledge}
+            caret={focused ? caret : undefined}
+            gesture={holding ? 'carry' : gesture}
+          />
+        ) : hero ? (
+          <Companion
+            kind={hero.kind}
+            ledge={hero.state === 'online' && !holding && gesture !== 'run' ? ledge : null}
+            mood={hero.state}
+            action={holding ? 'carry' : (gesture ?? (focused ? 'ask' : 'idle'))}
+            gaze={focused && caret !== undefined ? [2 * caret - 1, 0.75] : undefined}
+            label={hero.label}
+            onClick={() => onPick?.(hero.id)}
+          />
+        ) : null}
+        {children}
+      </div>
+    )
   return (
     <div ref={box} className="home-stage-wrap">
       <div className="home-stage">

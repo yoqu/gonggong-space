@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { Icon, type MascotCostume } from '../../ui'
+import type { Action } from '../bots/rig/motion'
 import { RunProgress } from './ProgressCard'
 
 export { walkable } from './ProgressCard'
@@ -128,18 +129,26 @@ export function RunTodos({
   live,
   progress,
   walked,
+  task,
   costume,
 }: {
   run: RunDto
   live: boolean
   progress?: ProgressCard[]
   walked?: ProgressCard
+  task?: Action
   costume?: MascotCostume
 }) {
   return (
     <>
       {progress?.map((c) => (
-        <RunProgress key={c.id} card={c} walker={c === walked} costume={c === walked ? costume : undefined} />
+        <RunProgress
+          key={c.id}
+          card={c}
+          walker={c === walked}
+          task={c === walked ? task : undefined}
+          costume={c === walked ? costume : undefined}
+        />
       ))}
       {run.plan ? <RunPlan plan={run.plan} live={live} folded={!!progress?.length} /> : null}
     </>

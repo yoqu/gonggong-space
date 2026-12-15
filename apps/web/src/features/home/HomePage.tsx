@@ -10,7 +10,7 @@ import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { prefersReducedMotion } from '../../lib/motion'
 import { Button, Icon } from '../../ui'
-import { faceOf } from '../bots/avatars'
+import { botMood, faceOf } from '../bots/avatars'
 import { MessageComposer } from '../chat/MessageComposer'
 import { ThreadView } from '../chat/ThreadView'
 import { ContextShelf, type ShelfMenu } from './ContextShelf'
@@ -46,10 +46,14 @@ function useIntro(away: boolean) {
   return intro
 }
 
-const stateOf = (b: BotDto): StageActor['state'] =>
-  b.presence === 'running' ? 'running' : b.presence === 'online' ? 'online' : 'offline'
 const presenceText = (b: BotDto) =>
-  b.presence === 'running' ? t('运行中') : b.presence === 'online' ? t('在线') : t('离线')
+  b.presence === 'agent_missing'
+    ? t('Agent 缺失')
+    : b.presence === 'running'
+      ? t('运行中')
+      : b.presence === 'online'
+        ? t('在线')
+        : t('离线')
 /** A thread's name in 最近继续: its first line, without the @ 主页 put in front. */
 const firstLine = (body: string, bot: BotDto | null) =>
   (bot && body.startsWith(`@${bot.name} `) ? body.slice(bot.name.length + 2) : body)
@@ -62,7 +66,7 @@ const figure = (b: BotDto) => {
   return { kind, tint: bodyColor(kind) }
 }
 
-/** The figures on the stage: the bots I can ask, the hero first; 共字君 keeps one or two bots company. */
+/** Only real bots take the stage once the workspace has been set up. */
 function useActors(
   available: BotDto[],
   target: HomeTarget,
@@ -81,23 +85,14 @@ function useActors(
         pickable: false,
         ghost: true,
       }))
-    const list: StageActor[] = stageBots(available, { group, bot }, memory, meId, STAGE_MAX).map((b) => ({
+    return stageBots(available, { group, bot }, memory, meId, STAGE_MAX).map((b) => ({
       id: b.id,
       ...figure(b),
-      state: stateOf(b),
+      state: botMood(b),
       pickable: true,
       label: b.name,
       detail: [b.machineName, presenceText(b)].filter(Boolean).join(' · '),
     }))
-    if (list.length && list.length < 3)
-      list.push({
-        id: 'role-gong',
-        kind: 'gong',
-        tint: bodyColor('gong'),
-        state: 'online',
-        pickable: false,
-      })
-    return list
   }, [available, group, bot, memory, meId, ghost])
 }
 
@@ -132,6 +127,15 @@ export function HomePage({
   const navigate = useNavigate()
   const focusGroup = groups.find((g) => g.id === params.get('g'))
   const focusRoot = params.get('t')
+  const [mentions, setMentions] = useState<string[]>([])
+  const cast = useMemo(
+    () =>
+      mentions.flatMap((id) => {
+        const b = bots.find((item) => item.id === id)
+        return b && target.group?.botIds.includes(id) ? [b] : []
+      }),
+    [mentions, bots, target.group],
+  )
   const [focused, setFocused] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const [menu, setMenu] = useState<ShelfMenu>(null)
@@ -230,17 +234,22 @@ export function HomePage({
   }
 
   const machine = machines.find((m) => m.ownerId === meId) ?? null
-  const title = ghost
-    ? machine
-      ? t('在 {machine} 上启用第一个 Bot', { machine: machine.name })
-      : t('接入你的第一个 Agent')
-    : !target.bot
-      ? target.group
-        ? t('想在 {group} 里说点什么？', { group: target.group.name })
-        : t('接入一个 Bot 开始工作')
-      : target.group && target.group.kind !== 'dm'
-        ? t('在 {group} 里让 {bot} 做什么？', { group: target.group.name, bot: target.bot.name })
-        : t('今天让 {bot} 做什么？', { bot: target.bot.name })
+  const title =
+    cast.length > 1 && target.group
+      ? t('在 {group} 里让 {count} 个 Bot 一起做什么？', { group: target.group.name, count: cast.length })
+      : cast[0] && target.group
+        ? t('在 {group} 里让 {bot} 做什么？', { group: target.group.name, bot: cast[0].name })
+        : ghost
+          ? machine
+            ? t('在 {machine} 上启用第一个 Bot', { machine: machine.name })
+            : t('接入你的第一个 Agent')
+          : !target.bot
+            ? target.group
+              ? t('想在 {group} 里说点什么？', { group: target.group.name })
+              : t('接入一个 Bot 开始工作')
+            : target.group && target.group.kind !== 'dm'
+              ? t('在 {group} 里让 {bot} 做什么？', { group: target.group.name, bot: target.bot.name })
+              : t('今天让 {bot} 做什么？', { bot: target.bot.name })
   const recents = memory.recent.filter((r) => groups.some((g) => g.id === r.groupId))
   firstTitle.current ??= title
   // Only the title the page opened with comes in with the page; a new chat or bot just swaps the words.
@@ -264,6 +273,7 @@ export function HomePage({
         <Stage
           ref={stage}
           actors={actors}
+          cast={cast}
           heroId={target.bot?.id ?? null}
           focused={focused}
           intro={intro}
@@ -294,6 +304,7 @@ export function HomePage({
             >
               <ContextShelf
                 menu={menu}
+                addressed={cast}
                 onMenu={setMenu}
                 groups={groups}
                 available={available}
@@ -325,6 +336,7 @@ export function HomePage({
                   key={target.group.id}
                   group={target.group}
                   addressee={target.bot}
+                  onMentions={setMentions}
                   replyInThread={thread}
                   onSent={(m) => target.group && sent(target.group, m)}
                 />

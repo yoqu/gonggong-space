@@ -1,47 +1,62 @@
 import { AGENT_KINDS, AGENT_META, type AgentKind } from '@gonggong/protocol'
 import { t } from '../../i18n'
-import type { Persona } from './personas'
+import type { MascotAction, MascotMove } from '../../ui'
+import type { IpMood } from './ip2Svg'
 
-/*
- * Each agent's IP 2.0 figure, cast as a persona so it acts out every mascot state like the twelve personalities.
- * Marks and colours come from the agent registry + `home/stage/looks.ts` (trademarks of their owners, see NOTICE).
- */
-
-/** One script for all of them: the IP 2.0 look differs, the work does not. */
-const ACTS: Persona['acts'] = {
-  idle: ['轻轻晃着，等你派活'],
-  wave: ['挥手打招呼'],
-  think: ['气泡里冒出省略号：在想', '…'],
-  ask: ['歪头问一句', '?'],
-  raise: ['举牌等你拍板', 'OK?'],
-  wait: ['原地轻轻晃，等你回复', 'calm'],
-  type: ['敲键盘，代码一行行冒出来', '{ }'],
-  carry: ['扛着一个代码块', '代码'],
-  run: ['小跑着去干活'],
-  done: ['跳起来：搞定', '✓'],
-  error: ['冒出感叹号，直冒汗', '!'],
-  sleep: ['打个盹'],
-}
-
-const TEMPO: Partial<Record<AgentKind, number>> = {
-  codex: 0.9,
-  codebuddy: 0.9,
-  pi: 0.8,
-  deepseek: 1.1,
-}
+const agentFigure = (kind: AgentKind) => ({
+  ...AGENT_META[kind].color,
+  key: `agent-${kind}` as const,
+  figure: kind,
+  name: AGENT_META[kind].name,
+  mix: t('Agent 形象'),
+  line: t('按 Bot 的 Agent 出图，一眼看出用的是哪家'),
+})
 
 export const AGENT_FIGURES = Object.fromEntries(
-  AGENT_KINDS.map((kind) => [
-    kind,
-    {
-      ...AGENT_META[kind].color,
-      key: `agent-${kind}`,
-      figure: kind,
-      name: AGENT_META[kind].name,
-      mix: t('官方形象'),
-      line: t('按 Bot 的 Agent 出图，一眼看出用的是哪家'),
-      tempo: TEMPO[kind] ?? 1,
-      acts: ACTS,
-    } satisfies Persona,
-  ]),
-) as Record<AgentKind, Persona>
+  AGENT_KINDS.map((kind) => [kind, agentFigure(kind)]),
+) as Record<AgentKind, ReturnType<typeof agentFigure>>
+
+export type AgentPose = 'idle' | 'work' | 'done' | 'ask' | 'error' | 'sleep'
+
+export const isAgent = (kind: string): kind is AgentKind => Object.hasOwn(AGENT_META, kind)
+
+export const hasRig = (kind: string): kind is import('./rig/motion').RigKind =>
+  kind === 'gong' || kind === 'hammock' || kind === 'steps' || isAgent(kind)
+
+export const moodAction: Record<IpMood, MascotAction> = {
+  online: 'idle',
+  running: 'type',
+  offline: 'sleep',
+  awaiting: 'ask',
+  error: 'error',
+}
+
+export const actionPose: Record<MascotAction | MascotMove, AgentPose> = {
+  idle: 'idle',
+  wave: 'idle',
+  think: 'work',
+  ask: 'ask',
+  raise: 'ask',
+  wait: 'ask',
+  type: 'work',
+  carry: 'work',
+  run: 'work',
+  done: 'done',
+  error: 'error',
+  sleep: 'sleep',
+  walk: 'idle',
+  hop: 'done',
+}
+
+// Resolve hashed URLs at build time. Only the poses actually displayed should cost a network request.
+const art = import.meta.glob<string>('./painted/*.webp', {
+  query: '?url&no-inline',
+  import: 'default',
+  eager: true,
+})
+
+export function agentArt(kind: import('./rig/motion').RigKind, pose: AgentPose) {
+  const url = art[`./painted/${kind}-${pose}.webp`]
+  if (!url) throw new Error(`Missing agent artwork for ${kind} / ${pose}`)
+  return url
+}

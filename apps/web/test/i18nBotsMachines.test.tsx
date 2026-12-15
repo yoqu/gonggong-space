@@ -13,7 +13,7 @@ it('translates bot labels, roles and repo check summaries', () => {
   expect(PRESENCE.online.label).toBe('Online, idle')
   expect(TRIGGER_SCOPE_LABEL.self).toBe('Owner only')
   expect(ROLES['role-gong'].name).toBe('Gong')
-  expect(ROLES['role-invert'].mix).toBe('Pessimistic × Thorough × Protective')
+  expect(ROLES['role-hammock'].mix).toBe('Calm × Precise')
   const results = [
     { botId: 'b1', ok: true, reason: null, detail: null, usedUrl: null },
     { botId: 'b2', ok: false, reason: 'offline', detail: null, usedUrl: null },
