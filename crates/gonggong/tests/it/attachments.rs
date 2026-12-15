@@ -406,3 +406,101 @@ async fn bots_fetching_the_same_attachment_at_once_both_succeed() {
     let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(names, ["image.png"]);
 }
+
+/// Scripted server: each incoming connection runs the next action in `plan` (`Drop`, `Status`, `Truncated`, `Ok`).
+#[derive(Clone)]
+enum Reply {
+    Drop,
+    Status(&'static str),
+    Truncated(&'static [u8], usize),
+    Ok(&'static [u8]),
+}
+
+async fn scripted_server(plan: Vec<Reply>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let hits = Arc::new(AtomicUsize::new(0));
+    let count = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { break };
+            let i = count.fetch_add(1, Ordering::SeqCst);
+            let action = plan.get(i).cloned().unwrap_or(Reply::Drop);
+            tokio::spawn(async move {
+                let mut buf = vec![0; 4096];
+                let _ = sock.read(&mut buf).await;
+                match action {
+                    Reply::Drop => {}
+                    Reply::Status(status) => {
+                        let head = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                        let _ = sock.write_all(head.as_bytes()).await;
+                    }
+                    Reply::Truncated(partial, claimed) => {
+                        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {claimed}\r\nconnection: close\r\n\r\n");
+                        let _ = sock.write_all(head.as_bytes()).await;
+                        let _ = sock.write_all(partial).await;
+                    }
+                    Reply::Ok(body) => {
+                        let head =
+                            format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                        let _ = sock.write_all(head.as_bytes()).await;
+                        let _ = sock.write_all(body).await;
+                    }
+                }
+            });
+        }
+    });
+    (url, hits)
+}
+
+#[tokio::test]
+async fn retries_transient_drop_5xx_and_truncated_body() {
+    use std::sync::atomic::Ordering;
+    let (server, hits) =
+        scripted_server(vec![Reply::Drop, Reply::Truncated(&PNG[..4], PNG.len()), Reply::Ok(PNG)]).await;
+    let api =
+        Config { server, token: TOKEN.into(), machine_id: "mc1".into(), owner_name: "王磊".into(), tls_trust: None };
+    let cwd = tempfile::tempdir().unwrap();
+    let list = [att("a1", "m1", "image.png", "image/png", PNG.len())];
+    gonggong::attachments::fetch(&api, cwd.path(), &list).await.unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+    let dir = cwd.path().join(".gonggong/attachments/m1");
+    assert_eq!(std::fs::read(dir.join("image.png")).unwrap(), PNG);
+    let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["image.png"]);
+
+    let (server502, hits502) = scripted_server(vec![Reply::Status("502 Bad Gateway"), Reply::Ok(PNG)]).await;
+    let api502 = Config { server: server502, ..api };
+    let cwd2 = tempfile::tempdir().unwrap();
+    gonggong::attachments::fetch(&api502, cwd2.path(), &list).await.unwrap();
+    assert_eq!(hits502.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn does_not_retry_4xx_and_surfaces_root_cause_on_transport_failure() {
+    use std::sync::atomic::Ordering;
+    gonggong::i18n::set_locale(gonggong::i18n::Locale::Zh);
+    let list = [att("a1", "m1", "image.png", "image/png", PNG.len())];
+
+    let (server404, hits404) = scripted_server(vec![Reply::Status("404 Not Found"), Reply::Ok(PNG)]).await;
+    let api404 = Config {
+        server: server404,
+        token: TOKEN.into(),
+        machine_id: "mc1".into(),
+        owner_name: "王磊".into(),
+        tls_trust: None,
+    };
+    let cwd = tempfile::tempdir().unwrap();
+    let err = gonggong::attachments::fetch(&api404, cwd.path(), &list).await.unwrap_err();
+    assert_eq!(hits404.load(Ordering::SeqCst), 1, "404 must not be retried");
+    assert!(err.contains("404"), "{err}");
+
+    let (server_drop, hits_drop) = scripted_server(vec![Reply::Drop, Reply::Drop, Reply::Drop]).await;
+    let api_drop = Config { server: server_drop, ..api404 };
+    let err = gonggong::attachments::fetch(&api_drop, cwd.path(), &list).await.unwrap_err();
+    assert_eq!(hits_drop.load(Ordering::SeqCst), 3, "transport drops should retry twice");
+    // Must include the underlying cause after reqwest's `error sending request for url (...)`, not just the outer wrapper.
+    let after_url = err.rsplit_once(')').map(|(_, tail)| tail).unwrap_or("");
+    assert!(after_url.contains(": "), "expected full error cause chain in: {err}");
+}

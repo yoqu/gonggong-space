@@ -20,6 +20,8 @@ const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/w
 /// Message folders none of whose files was fetched or reused for this long are removed when attachments are next
 /// fetched into the workspace; the agent can fetch them again.
 const UNUSED: Duration = Duration::from_secs(7 * 24 * 3600);
+const DOWNLOAD_ATTEMPTS: usize = 3;
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(250), Duration::from_millis(750)];
 
 fn last(s: &str) -> String {
     Path::new(s).file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned())
@@ -39,6 +41,7 @@ pub fn inline_image(a: &Attachment, supported: bool) -> bool {
 /// goes into `.git/info/exclude`.
 pub async fn fetch<'a>(api: &Config, cwd: &Path, list: impl IntoIterator<Item = &'a Attachment>) -> Result<(), String> {
     let (mut seen, mut folders, mut reused) = (HashSet::new(), HashSet::new(), vec![]);
+    let mut http = None;
     for a in list.into_iter().filter(|a| seen.insert(&a.id)) {
         folders.insert(last(&a.message_id));
         let path = cwd.join(rel_path(a));
@@ -46,7 +49,11 @@ pub async fn fetch<'a>(api: &Config, cwd: &Path, list: impl IntoIterator<Item = 
             reused.push(path);
             continue;
         }
-        download(api, a, &path).await.map_err(|e| t!("附件下载失败：{name}：{e}", name = a.name, e = e))?;
+        let client = match &http {
+            Some(c) => c,
+            None => http.insert(tls::http(api).map_err(|e| format_download_err(a, &e))?),
+        };
+        download(client, api, a, &path).await.map_err(|e| format_download_err(a, &e))?;
     }
     if folders.is_empty() {
         return Ok(());
@@ -59,6 +66,25 @@ pub async fn fetch<'a>(api: &Config, cwd: &Path, list: impl IntoIterator<Item = 
         git::exclude(cwd, EXCLUDE).await.map_err(|e| t!("无法写入 .git/info/exclude：{e}", e = e))?;
     }
     Ok(())
+}
+
+fn format_download_err(a: &Attachment, err: &anyhow::Error) -> String {
+    let detail = format!("{err:#}");
+    tracing::warn!("attachment {} ({}) download failed: {detail}", a.name, a.id);
+    t!("附件下载失败：{name}：{e}", name = a.name, e = detail)
+}
+
+fn is_retryable(err: &reqwest::Error) -> bool {
+    err.is_connect()
+        || err.is_timeout()
+        || err.is_request()
+        || err.is_body()
+        || err.is_decode()
+        || err.status().is_some_and(|s| {
+            s.is_server_error()
+                || s == reqwest::StatusCode::REQUEST_TIMEOUT
+                || s == reqwest::StatusCode::TOO_MANY_REQUESTS
+        })
 }
 
 /// Marks the `reused` files used now, then removes the message folders under `root` but `keep` unused for `UNUSED`.
@@ -84,9 +110,31 @@ fn prune(root: &Path, keep: &HashSet<String>, reused: &[std::path::PathBuf]) {
     }
 }
 
-async fn download(api: &Config, a: &Attachment, path: &Path) -> anyhow::Result<()> {
+async fn download(http: &reqwest::Client, api: &Config, a: &Attachment, path: &Path) -> anyhow::Result<()> {
     let url = format!("{}/api/daemon/attachments/{}", api.server.trim_end_matches('/'), a.id);
-    let mut res = tls::http(api)?.get(url).bearer_auth(&api.token).send().await?.error_for_status()?;
+    for attempt in 1..=DOWNLOAD_ATTEMPTS {
+        match download_once(http, &url, &api.token, path).await {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if attempt < DOWNLOAD_ATTEMPTS && err.downcast_ref::<reqwest::Error>().is_some_and(is_retryable) =>
+            {
+                let delay = RETRY_DELAYS[attempt - 1];
+                tracing::warn!(
+                    "attachment {} ({}) download attempt {attempt}/{DOWNLOAD_ATTEMPTS} failed, retrying in {:?}: {err:#}",
+                    a.name,
+                    a.id,
+                    delay
+                );
+                tokio::time::sleep(delay).await;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!()
+}
+
+async fn download_once(http: &reqwest::Client, url: &str, token: &str, path: &Path) -> anyhow::Result<()> {
+    let mut res = http.get(url).bearer_auth(token).send().await?.error_for_status()?;
     tokio::fs::create_dir_all(path.parent().expect("attachment paths have a parent")).await?;
     // Written aside and renamed, so a cut-off download is never taken for the file. Unique per download: bots on one
     // machine may fetch the same attachment into one workspace at once.
