@@ -52,8 +52,9 @@ export function FeishuAppForm({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState(false)
-  const [scan, setScan] = useState<'create' | 'update' | null>(null)
+  const [scan, setScan] = useState<'create' | 'update' | 'media' | null>(null)
   const [replacing, setReplacing] = useState(false)
+  const isBot = path.startsWith('/bots/')
 
   const save = async () => {
     setBusy(true)
@@ -103,6 +104,11 @@ export function FeishuAppForm({
           <Button size="small" disabled={!!blocked} onClick={() => setScan('update')}>
             {t('更新权限')}
           </Button>
+          {isBot ? (
+            <Button size="small" variant="plain" disabled={!!blocked} onClick={() => setScan('media')}>
+              {t('开通附件上传')}
+            </Button>
+          ) : null}
           <Button size="small" variant="plain" onClick={() => setReplacing(true)}>
             {t('更换应用…')}
           </Button>
@@ -175,7 +181,8 @@ export function FeishuAppForm({
           <Suspense fallback={null}>
             <FeishuScanDialog
               path={path}
-              update={scan === 'update'}
+              update={scan !== 'create'}
+              media={scan === 'media'}
               onClose={() => setScan(null)}
               onDone={() => {
                 setReplacing(false)

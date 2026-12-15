@@ -9,7 +9,7 @@ import {
   type MachineDto,
   type UserDto,
 } from '@gonggong/protocol'
-import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useId, useMemo, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { toastError } from '../../lib/errors'
@@ -22,10 +22,14 @@ import {
   Dialog,
   Form,
   FormRow,
+  GroupBox,
+  GroupRow,
   type ModalAction,
   PopUpButton,
+  Presence,
   RadioGroup,
   Spinner,
+  Tag,
   TextField,
   toast,
   useDiscardGuard,
@@ -40,6 +44,10 @@ import { DefaultWorkspaceRow } from './DefaultWorkspaceField'
 import { agentUnavailableText, botsApi, reportedAgent } from './model'
 import { useDm } from './ShareRequest'
 import './bots.css'
+
+const FeishuScanDialog = lazy(() =>
+  import('../feishu/FeishuScanDialog').then((m) => ({ default: m.FeishuScanDialog })),
+)
 
 interface Props {
   me: UserDto
@@ -171,9 +179,11 @@ const RESULT_VARIANT = {
 } as const
 
 /** What to do after creating: follows the live bot, so binding a machine or bringing it online updates it. */
-function NextStep({ bot, self }: { bot: BotDto; self: boolean }) {
+function NextStep({ bot, self, canManage }: { bot: BotDto; self: boolean; canManage: boolean }) {
   const bindHere = self && bot.binding === 'pending_bind'
   const bind = useBindCode(bindHere)
+  const [scanning, setScanning] = useState(false)
+  const [feishuBound, setFeishuBound] = useState(false)
   const machine = useWorkspace((s) => s.machines.find((m) => m.id === bot.machineId))
   const agent = AGENT_META[bot.agentKind].name
   const next: { tone: keyof typeof RESULT_VARIANT; desc: string } =
@@ -209,6 +219,31 @@ function NextStep({ bot, self }: { bot: BotDto; self: boolean }) {
         description={next.desc}
       />
       {bindHere ? <BindCodePanel bind={bind} /> : null}
+      {canManage ? (
+        <GroupBox>
+          <GroupRow label={t('飞书机器人')}>
+            {feishuBound ? (
+              <Tag tone="green">{t('已接入飞书')}</Tag>
+            ) : (
+              <Button size="small" onClick={() => setScanning(true)}>
+                {t('扫码创建飞书机器人')}
+              </Button>
+            )}
+          </GroupRow>
+        </GroupBox>
+      ) : null}
+      <Presence>
+        {scanning ? (
+          <Suspense fallback={null}>
+            <FeishuScanDialog
+              path={`/bots/${bot.id}/feishu`}
+              update={false}
+              onClose={() => setScanning(false)}
+              onDone={() => setFeishuBound(true)}
+            />
+          </Suspense>
+        ) : null}
+      </Presence>
     </>
   )
 }
@@ -272,7 +307,7 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
               : [chat, { ...done, variant: 'primary' }]
         }
       >
-        <NextStep bot={live} self={self} />
+        <NextStep bot={live} self={self} canManage={self || me.role === 'sysadmin'} />
       </Shell>
     )
   }

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { auditLogs, feishuApps } from '../src/db/schema.js'
 import {
   BOT_EVENTS,
+  BOT_MEDIA_SCOPES,
   BOT_TENANT_SCOPES,
   CARD_CALLBACKS,
   MAIN_EVENTS,
@@ -152,7 +153,22 @@ describe('扫码创建 · main app', () => {
 })
 
 describe('扫码创建 · bot app', () => {
-  it('creates the bot app with its scopes, then sets events and callbacks over the long connection', async () => {
+  it('requests only the 7 approval-free L1 scopes by default (no application:application:patch or im:resource)', () => {
+    expect(BOT_TENANT_SCOPES).toEqual([
+      'im:message.group_at_msg:readonly',
+      'im:message.p2p_msg:readonly',
+      'im:message:send_as_bot',
+      'im:message:readonly',
+      'im:chat:readonly',
+      'im:message.reactions:write_only',
+      'cardkit:card:write',
+    ])
+    expect(BOT_TENANT_SCOPES).not.toContain('application:application:patch')
+    expect(BOT_TENANT_SCOPES).not.toContain('im:resource')
+    expect(BOT_MEDIA_SCOPES).toEqual(['im:resource'])
+  })
+
+  it('creates the bot app with its scopes and verifies bot readiness without patching dev config', async () => {
     const owner = await t.seed.user()
     const bot = await t.seed.bot({ ownerId: owner.id, name: 'codex-bot' })
     const http = client(t, await t.seed.cookie(owner.id))
@@ -171,11 +187,26 @@ describe('扫码创建 · bot app', () => {
     expect((await http.get<FeishuRegisterDto>(`/api/feishu/register/${start.body.id}`)).body).toMatchObject({
       status: 'succeeded',
       configError: null,
+      app: { appId: 'cli_bot01', status: 'connected', review: 'approved', configError: null },
     })
     expect((await http.get<FeishuAppView>(`/api/bots/${bot.id}/feishu`)).body.app?.appId).toBe('cli_bot01')
-    expect(t.feishu.configs).toEqual([
-      { appId: 'cli_bot01', config: { websocket: { events: BOT_EVENTS, callbacks: CARD_CALLBACKS } } },
-    ])
+    expect(t.feishu.configs).toEqual([])
+  })
+
+  it('adds im:resource when media: true is requested for an existing bot app', async () => {
+    const owner = await t.seed.user()
+    const bot = await t.seed.bot({ ownerId: owner.id, name: 'codex-bot' })
+    const http = client(t, await t.seed.cookie(owner.id))
+    await http.put(`/api/bots/${bot.id}/feishu`, { appId: 'cli_bot01', appSecret: 's' })
+    const start = await http.post<FeishuRegisterDto>(`/api/bots/${bot.id}/feishu/register`, {
+      update: true,
+      media: true,
+    })
+    expect(start.status).toBe(200)
+    expect(t.feishu.registrations[0]).toMatchObject({
+      appId: 'cli_bot01',
+      scopes: { tenant: [...BOT_TENANT_SCOPES, ...BOT_MEDIA_SCOPES], user: [] },
+    })
   })
 
   it('cannot be started by other members', async () => {
@@ -247,18 +278,22 @@ describe('自动配置 pending until the first version is approved', () => {
     expect(t.feishu.configs).toEqual([])
   })
 
-  it('bot app: the owner retries; needs a bound app', async () => {
+  it('bot app: checks bot readiness via verifyBot and retries on demand', async () => {
     const owner = await t.seed.user()
     const bot = await t.seed.bot({ ownerId: owner.id })
     const http = client(t, await t.seed.cookie(owner.id))
     expect((await http.post(`/api/bots/${bot.id}/feishu/configure`, {})).status).toBe(400)
-    t.feishu.configureError = 'scope not granted'
+    t.feishu.verifyBotError = 'bot not activated'
     const start = await http.post<FeishuRegisterDto>(`/api/bots/${bot.id}/feishu/register`, {})
     t.feishu.approve({ appId: 'cli_bot01', appSecret: 's' })
     await settled(http, start.body.id)
-    t.feishu.configureError = null
+    const pending = (await http.get<FeishuAppView>(`/api/bots/${bot.id}/feishu`)).body.app
+    expect(pending).toMatchObject({ review: 'pending' })
+    expect(pending?.configError).toContain('bot not activated')
+    t.feishu.verifyBotError = null
     const ok = await http.post<FeishuAppView>(`/api/bots/${bot.id}/feishu/configure`, {})
-    expect(ok.body.app?.configError).toBeNull()
+    expect(ok.body.app).toMatchObject({ review: 'approved', configError: null })
+    expect(t.feishu.configs).toEqual([])
     const other = client(t, await t.seed.cookie((await t.seed.user()).id))
     expect((await other.post(`/api/bots/${bot.id}/feishu/configure`, {})).status).toBe(403)
   })

@@ -227,8 +227,11 @@ export const UpdateFeishuChatReq = z.object({
 export const FeishuRegisterStatus = z.enum(['waiting', 'succeeded', 'failed', 'expired', 'cancelled'])
 export type FeishuRegisterStatus = z.infer<typeof FeishuRegisterStatus>
 
-/** POST /api/admin/feishu/register, POST /api/bots/:id/feishu/register; `update` re-confirms the bound app's scopes. */
-export const FeishuRegisterReq = z.object({ update: z.boolean().default(false) })
+/** POST /api/admin/feishu/register, POST /api/bots/:id/feishu/register; `update` re-confirms the bound app's scopes, `media` adds optional bot media upload scope (`im:resource`). */
+export const FeishuRegisterReq = z.object({
+  update: z.boolean().default(false),
+  media: z.boolean().default(false),
+})
 export type FeishuRegisterReq = z.infer<typeof FeishuRegisterReq>
 
 /** GET /api/feishu/register/:id */

@@ -38,27 +38,27 @@ The main app is connected on this page and Bot apps on the 「飞书」 (Feishu)
 
 ### Option 1: create or connect by scanning (recommended)
 
-1. Click 「扫码创建或接入」 (Create or connect by scanning; with an app already connected, click 「更换应用…」 first) and scan with Feishu (or click 「在飞书中打开」 (Open in Feishu)). The QR code has a countdown (e.g. 「9:58 后过期」, expires in 9:58); when it expires, click 「重新生成」 (Regenerate).
+1. Click 「扫码创建或接入」 (Create or connect by scanning; with an app already connected, click 「更换应用…」 first; the New Bot completion dialog also offers a direct 「扫码创建飞书机器人」 shortcut) and scan with Feishu (or click 「在飞书中打开」 (Open in Feishu)). The QR code has a countdown (e.g. 「9:58 后过期」, expires in 9:58); when it expires, click 「重新生成」 (Regenerate).
 2. On the Feishu confirmation page, choose **create a new app** or **select an existing app**, and confirm the permissions, events, and callbacks that Gonggong prefilled.
-3. After you confirm, Gonggong saves the credentials, establishes a long connection, and tries to complete the developer configuration automatically: it sets events and callbacks to long-connection mode and adds the redirect URL to the main app.
+3. After you confirm, Gonggong saves the credentials and establishes a long connection: the main app applies its developer configuration automatically (long-connection mode and redirect URL), while Bot apps request only 7 approval-free Level-1 permissions so the scan flow configures long-connection bot capabilities and publishes immediately for the creator without admin review; Gonggong checks activation via the zero-scope `bot/v3/info` probe.
 
 After a successful scan the window stays open and shows **what's left**:
 
 | Item | Meaning |
 | --- | --- |
 | 「已保存并连上飞书」 (Saved and connected to Feishu) | The long connection is up |
-| 「飞书管理员已审核通过」 (Approved by the Feishu admin) | A new app's first version must be approved by your organization's Feishu admin. Until then automatic configuration always fails, which is how Gonggong tells; it shows 「等待企业飞书管理员审核，通过后自动完成，无需回来操作」 ("waiting for approval; finishes by itself, no need to come back"), and you can click 「重试」 (Retry). For apps not created in the Feishu developer console Gonggong can't tell, and asks you to check there that it is published |
-| 「成员可以使用」 (Members can use it) | Feishu doesn't tell Gonggong an app's availability range, so this is always a reminder: a new app is available only to its creator; widen its availability to the members who need it in the Feishu admin console |
+| 「飞书管理员已审核通过」 (Approved by the Feishu admin) | The main app's first version usually requires Feishu admin approval (until then automatic configuration fails). Bot apps with only Level-1 scopes normally finish immediately; otherwise this shows 「等待飞书管理员审核」 ("waiting for approval") and finishes automatically once approved, or you can click 「立即检查」 (Check now). For apps not created in the Feishu developer console Gonggong can't tell, and asks you to check there that it is published |
+| 「成员可以使用」 (Members can use it) | Feishu doesn't tell Gonggong an app's availability range, so this is always a reminder: a new app is available only to its creator; widen its availability to the members who need it in the Feishu admin console (staying within your tenant's small-scope limit also requires no review) |
 
 The same checklist stays in the app settings and folds into one line, 「已接通」 (Connected and approved), once connected and approved.
 
-If a connected app lacks permissions (for example, a Gonggong upgrade needs new ones), click 「更新权限」 (Update permissions) and scan again to fill them in.
+If a connected app lacks permissions (for example, a Gonggong upgrade needs new ones), click 「更新权限」 (Update permissions) and scan again to fill them in. For Bot apps, if you later want direct file/image uploads in single chats, click 「开通附件上传」 (Enable file uploads) to add `im:resource` on demand (requires admin approval); in group chats without `im:resource`, uploads automatically fall back to the main app.
 
 ### Option 2: enter credentials manually
 
 1. Open the app in the [Feishu developer console](https://open.feishu.cn/app) and copy the App ID and App Secret from 「凭证与基础信息」 (Credentials & Basic Info).
 2. Enter them under 「或手动填写已有应用的凭证」 (or enter an existing app's credentials) and click 「接入」 (Connect). Gonggong first verifies the credentials with Feishu, then establishes a long connection, then tries to complete the developer configuration automatically. To replace the credentials, click 「更换应用…」, enter the new App ID and App Secret, then click 「更换」 (Replace).
-3. If automatic configuration fails, it's usually because the app doesn't have the `application:application:patch` permission yet, or new permissions haven't been approved. Click 「更新权限」 (Update permissions) and scan to add everything at once (recommended), or configure them manually in the Feishu developer console using the checklist below, then click 「重试」 (Retry) in the checklist.
+3. If automatic configuration fails for the main app, it's usually because the app doesn't have the `application:application:patch` permission yet, or new permissions haven't been approved. Click 「更新权限」 (Update permissions) and scan to add everything at once (recommended), or configure them manually in the Feishu developer console using the checklist below, then click 「立即检查」 (Check now) in the checklist. Bot apps do not require `application:application:patch` — just enable the Bot capability, configure long-connection events/callbacks, and publish a version.
 
 When automatic configuration fails, Gonggong retries once a minute, so it completes on its own once a Feishu admin approves.
 
@@ -84,7 +84,7 @@ Enable these under 「权限管理」 (Permissions & Scopes):
 | --- | --- | --- |
 | Main app | App identity | `im:message:send_as_bot`, `im:chat:readonly`, `im:chat.members:write_only`, `im:chat:create`, `im:chat.tabs:write_only`, `im:resource`, `im:message.reactions:write_only`, `cardkit:card:write`, `application:application:patch` |
 | Main app | User identity | `offline_access`, `contact:user.email:readonly`, `contact:user.employee_id:readonly`, `im:message`, `im:message.send_as_user`, `im:message.group_msg:get_as_user` |
-| Bot app | App identity | `im:message.group_at_msg:readonly`, `im:message.p2p_msg:readonly`, `im:message:send_as_bot`, `im:message:readonly`, `im:chat:readonly`, `im:resource`, `im:message.reactions:write_only`, `cardkit:card:write`, `application:application:patch` |
+| Bot app | App identity | Default 7 approval-free Level-1 scopes: `im:message.group_at_msg:readonly`, `im:message.p2p_msg:readonly`, `im:message:send_as_bot`, `im:message:readonly`, `im:chat:readonly`, `im:message.reactions:write_only`, `cardkit:card:write`; optional: `im:resource` (enabled on demand via 「开通附件上传」 (Enable file uploads) for direct single-chat uploads; group chats fall back to the main app automatically) |
 
 ### Events and callbacks
 

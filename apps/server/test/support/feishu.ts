@@ -121,6 +121,11 @@ export class FakeFeishu {
   /** `configure` fails with this message when set. */
   configureError: string | null = null
   configureErrorCode = 99991672
+  /** `verifyBot` fails with this message when set (e.g. 20010: first version awaiting approval). */
+  verifyBotError: string | null = null
+  verifyBotErrorCode = 20010
+  /** `uploadImage` / `uploadFile` fail for these apps with this Feishu error (e.g. 99991672: lacks im:resource). */
+  readonly uploadErrors = new Map<string, { code: number; message: string }>()
   /** 网页应用 turned on per app (`enableWebApp`). */
   readonly webApps: { appId: string; url: string }[] = []
   /** `enableWebApp` fails with this when set. */
@@ -399,6 +404,10 @@ export class FakeFeishu {
 
   readonly api: FeishuApi = {
     verify: async (app) => this.check(app.appId),
+    verifyBot: async (app) => {
+      this.check(app.appId)
+      if (this.verifyBotError) throw new FeishuError(this.verifyBotErrorCode, this.verifyBotError)
+    },
     send: async (app, chatId, body, opts = {}) => {
       if (this.sendDelayMs) await new Promise((r) => setTimeout(r, this.sendDelayMs))
       this.check(app.appId)
@@ -435,12 +444,16 @@ export class FakeFeishu {
     },
     uploadImage: async (app, data) => {
       this.check(app.appId)
+      const err = this.uploadErrors.get(app.appId)
+      if (err) throw new FeishuError(err.code, err.message)
       const key = `img_${this.images.length + 1}`
       this.images.push({ appId: app.appId, key, data })
       return key
     },
     uploadFile: async (app, name, type, data) => {
       this.check(app.appId)
+      const err = this.uploadErrors.get(app.appId)
+      if (err) throw new FeishuError(err.code, err.message)
       const key = `file_${this.uploads.length + 1}`
       this.uploads.push({ appId: app.appId, key, name, type, data })
       return key

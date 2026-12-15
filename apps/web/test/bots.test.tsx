@@ -15,7 +15,7 @@ import type {
 } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { useSession } from '../src/app/session'
 import { loadWorkspace, useWorkspace } from '../src/app/workspace'
@@ -23,6 +23,7 @@ import { avatarSrc } from '../src/features/bots/avatars'
 import { BotDialog } from '../src/features/bots/BotDialog'
 import { BotDetail, type BotTab } from '../src/features/bots/BotSettings'
 import { botStateText } from '../src/features/bots/model'
+import { NewBotDialog } from '../src/features/bots/NewBotDialog'
 import { storeTeam } from '../src/lib/team'
 import { mockCrop, uploadAvatar } from './crop'
 import { group } from './gitFixtures'
@@ -145,6 +146,8 @@ const bot = (o: Partial<BotDto>): BotDto => ({
 type Handler = (body: unknown) => unknown
 let routes: Record<string, Handler>
 let calls: { key: string; body: unknown }[]
+
+beforeAll(() => import('../src/features/feishu/FeishuScanDialog'))
 
 beforeEach(() => {
   calls = []
@@ -400,6 +403,88 @@ describe('新建 Bot', () => {
       await within(dialog).findByText('电脑 wanglei-mbp 当前离线，打开这台电脑上的共工空间客户端后即可使用'),
     ).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: '完成' }).className).toContain('ui-btn--primary')
+  })
+
+  it('offers 扫码创建飞书机器人 on the completion screen for a manageable bot', async () => {
+    routes['GET /api/bots/owners'] = () => [{ id: 'u1', name: '王磊', machines: [mbp] }]
+    routes['POST /api/bots'] = () => bot({})
+    routes['GET /api/machines'] = () => [mbp]
+    routes['POST /api/bots/b1/feishu/register'] = () => ({
+      id: 's1',
+      url: 'https://open.feishu.cn/page/register?code=abc',
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      status: 'waiting',
+      error: null,
+      app: null,
+      configError: null,
+    })
+    routes['GET /api/feishu/register/s1'] = () => ({
+      id: 's1',
+      url: 'https://open.feishu.cn/page/register?code=abc',
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      status: 'succeeded',
+      error: null,
+      app: {
+        appId: 'cli_bot01',
+        status: 'connected',
+        error: null,
+        configError: null,
+        review: 'approved',
+        updatedAt: '2026-10-01T00:00:00Z',
+      },
+      configError: null,
+    })
+    routes['GET /api/bots/b1/feishu'] = () => ({
+      app: {
+        appId: 'cli_bot01',
+        status: 'connected',
+        error: null,
+        configError: null,
+        review: 'approved',
+        updatedAt: '2026-10-01T00:00:00Z',
+      },
+    })
+    renderAt('/machines', wang)
+    fireEvent.click((await screen.findAllByRole('button', { name: /上新建 Bot$/ }))[0]!)
+    const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
+    fireEvent.click(await within(dialog).findByRole('button', { name: '创建并绑定' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: '扫码创建飞书机器人' }))
+    const scan = await screen.findByRole('dialog', { name: '扫码创建或接入飞书应用' })
+    expect(calls.find((c) => c.key === 'POST /api/bots/b1/feishu/register')?.body).toEqual({ update: false })
+    expect(await within(scan).findByText('已接通')).toBeTruthy()
+    fireEvent.click(within(scan).getByRole('button', { name: '完成' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '扫码创建或接入飞书应用' })).toBeNull())
+    expect(await within(dialog).findByText('已接入飞书')).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: '扫码创建飞书机器人' })).toBeNull()
+  })
+
+  it('hides 扫码创建飞书机器人 when a non-sysadmin member cannot manage the owner bot', async () => {
+    routes['GET /api/bots/owners'] = () => [{ id: 'u9', name: '陈晨', machines: [] }]
+    routes['POST /api/bots'] = () =>
+      bot({
+        ownerId: 'u9',
+        ownerName: '陈晨',
+        name: '陈晨的 Claude Code',
+        machineId: null,
+        machineName: null,
+        binding: 'pending_bind',
+        presence: 'pending_bind',
+      })
+    useSession.setState({ user: wang, status: 'ready' })
+    render(
+      <MemoryRouter>
+        <NewBotDialog me={wang} onClose={() => {}} />
+      </MemoryRouter>,
+    )
+    const dialog = await screen.findByRole('dialog', { name: '新建 Bot' })
+    await waitFor(() =>
+      expect((within(dialog).getByRole('button', { name: '创建' }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建' }))
+    expect(await within(dialog).findByText('陈晨的 Claude Code 已创建')).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: '扫码创建飞书机器人' })).toBeNull()
   })
 
   it('dims unavailable agents in BotEnginePicker rail', async () => {

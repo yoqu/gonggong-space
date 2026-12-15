@@ -2,7 +2,7 @@ import type { AuthOptionsDto, FeishuAppView, SystemParams } from '@gonggong/prot
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { feishuApps, users } from '../src/db/schema.js'
-import { BOT_EVENTS, CARD_CALLBACKS, MAIN_EVENTS } from '../src/modules/feishu/client.js'
+import { CARD_CALLBACKS, MAIN_EVENTS } from '../src/modules/feishu/client.js'
 import { onFeishu, reloadFeishu } from '../src/modules/feishu/gateway.js'
 import { createTestApp, type TestApp } from './support/app.js'
 import { client } from './support/http.js'
@@ -127,13 +127,16 @@ describe('bot app', () => {
       appSecret: 'bot-secret',
     })
     expect(res.status).toBe(200)
-    expect(res.body.app).toMatchObject({ appId: 'cli_bot01', status: 'connected' })
+    expect(res.body.app).toMatchObject({
+      appId: 'cli_bot01',
+      status: 'connected',
+      review: 'approved',
+      configError: null,
+    })
     const [row] = await t.db.select().from(feishuApps)
     expect(row).toMatchObject({ kind: 'bot', botId: bot.id, teamId: bot.teamId })
     expect(t.feishu.connected('cli_bot01')).toBe(true)
-    expect(t.feishu.configs).toEqual([
-      { appId: 'cli_bot01', config: { websocket: { events: BOT_EVENTS, callbacks: CARD_CALLBACKS } } },
-    ])
+    expect(t.feishu.configs).toEqual([])
 
     expect((await http.del(`/api/bots/${bot.id}/feishu`)).status).toBe(204)
     expect(t.feishu.connected('cli_bot01')).toBe(false)

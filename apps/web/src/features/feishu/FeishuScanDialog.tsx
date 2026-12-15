@@ -33,11 +33,14 @@ function Saved({ path, onChange }: { path: string; onChange: () => void }) {
 export function FeishuScanDialog({
   path,
   update,
+  media,
   onClose,
   onDone,
 }: {
   path: string
   update: boolean
+  /** Bot apps only: requests `im:resource` in addition to the approval-free L1 scopes. */
+  media?: boolean
   onClose: () => void
   onDone: () => void
 }) {
@@ -50,10 +53,10 @@ export function FeishuScanDialog({
     setSession(null)
     setError('')
     api
-      .post<FeishuRegisterDto>(`${path}/register`, { update })
+      .post<FeishuRegisterDto>(`${path}/register`, { update, ...(media && { media: true }) })
       .then(setSession)
       .catch((e) => setError(errorText(e)))
-  }, [path, update])
+  }, [path, update, media])
 
   useEffect(start, [start])
 
@@ -101,11 +104,13 @@ export function FeishuScanDialog({
     <Dialog
       open
       width={420}
-      title={update ? t('更新飞书应用权限') : t('扫码创建或接入飞书应用')}
+      title={media ? t('开通飞书附件上传权限') : update ? t('更新飞书应用权限') : t('扫码创建或接入飞书应用')}
       message={
-        update
-          ? t('用飞书扫码，确认后自动完成配置')
-          : t('用飞书扫码，可新建应用或选择已有应用，确认后自动完成配置')
+        media
+          ? t('用飞书扫码补开图片与文件上传权限，提交后需企业管理员审核')
+          : update
+            ? t('用飞书扫码，确认后自动完成配置')
+            : t('用飞书扫码，可新建应用或选择已有应用，确认后自动完成配置')
       }
       onClose={cancel}
       closeOnBackdrop={false}

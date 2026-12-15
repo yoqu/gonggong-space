@@ -5,6 +5,7 @@ import { feishuIdentities, feishuMessageLinks, runs, systemParams } from '../src
 import { seal } from '../src/lib/seal.js'
 import { forgetSysParams } from '../src/modules/admin/params.js'
 import { feishuIdle } from '../src/modules/feishu/mirror.js'
+import { mirrorRecall } from '../src/modules/feishu/outbound.js'
 import { createTestApp, type TestApp } from './support/app.js'
 import { client } from './support/http.js'
 
@@ -53,7 +54,7 @@ async function setup() {
   })
   t.feishu.members.set(CHAT, [fu.unionId])
   expect((await ownerHttp.put(`/api/groups/${group.id}/feishu`, { chatId: CHAT })).status).toBe(200)
-  return { owner, member, group, token, ownerHttp, ownerCookie }
+  return { owner, member, group, token, ownerHttp, ownerCookie, fu }
 }
 
 async function upload(cookie: string, groupId: string, name: string, data: Buffer, type: string) {
@@ -167,6 +168,91 @@ describe('共工 → 飞书 attachments', () => {
     expect(links.map((l) => [l.direction, l.kind])).toEqual([
       ['out', 'attachment'],
       ['out', 'attachment'],
+    ])
+  })
+
+  it('proxies bot attachments via the main app in a bound group when the bot app lacks im:resource', async () => {
+    const { ownerHttp, group, token } = await setup()
+    await ownerHttp.post(`/api/groups/${group.id}/messages`, { body: '@codex 截图', clientId: 'client-1' })
+    await feishuIdle(t.ctx)
+    const trigger = t.feishu.sent.find((s) => s.msgType === 'text')
+    const [run] = await t.db.update(runs).set({ status: 'running' }).returning()
+    t.feishu.uploadErrors.set(BOT_APP, { code: 99991672, message: 'Access denied: im:resource' })
+
+    const form = new FormData()
+    form.set('text', '截图如下')
+    form.append('files', new Blob([new Uint8Array(PNG)], { type: 'image/png' }), 'shot.png')
+    form.append('files', new Blob([Buffer.from('%PDF')], { type: 'application/pdf' }), '方案.pdf')
+    const res = await fetch(t.url(`/api/daemon/runs/${run!.id}/attachments`), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: form,
+    })
+    expect(res.status).toBe(200)
+    const message = (await res.json()) as MessageDto
+    await feishuIdle(t.ctx)
+
+    const out = t.feishu.sent.filter((s) => s.msgType !== 'interactive' && s !== trigger)
+    expect(out.map((s) => [s.appId, s.msgType, s.content, s.replyTo, s.replyInThread])).toEqual([
+      [BOT_APP, 'text', { text: '截图如下' }, trigger?.messageId, true],
+      [MAIN, 'image', { image_key: 'img_1' }, trigger?.messageId, true],
+      [MAIN, 'file', { file_key: 'file_1' }, trigger?.messageId, true],
+    ])
+    expect(t.feishu.images).toEqual([{ appId: MAIN, key: 'img_1', data: PNG }])
+    expect(t.feishu.uploads).toEqual([
+      { appId: MAIN, key: 'file_1', name: '方案.pdf', type: 'pdf', data: Buffer.from('%PDF') },
+    ])
+    const links = await t.db
+      .select()
+      .from(feishuMessageLinks)
+      .where(eq(feishuMessageLinks.messageId, message.id))
+    expect(links.map((l) => [l.appId, l.kind])).toEqual([
+      [BOT_APP, 'attachment'],
+      [MAIN, 'attachment'],
+      [MAIN, 'attachment'],
+    ])
+
+    await mirrorRecall(t.ctx, message.id, group.id)
+    await feishuIdle(t.ctx)
+    expect(t.feishu.recalls.map((r) => [r.appId, r.messageId])).toEqual(
+      out.map((s) => [s.appId, s.messageId]),
+    )
+  })
+
+  it('falls back to a link text message in a p2p DM when the bot app lacks im:resource', async () => {
+    const { token, fu } = await setup()
+    const inbound = t.feishu.message(BOT_APP, { chatId: 'oc_p2p1', from: fu, text: '截图', chatType: 'p2p' })
+    await inbound.done
+    await feishuIdle(t.ctx)
+    const [dmRun] = await t.db.update(runs).set({ status: 'running' }).returning()
+    expect(dmRun).toBeDefined()
+    t.feishu.uploadErrors.set(BOT_APP, { code: 99991672, message: 'Access denied: im:resource' })
+
+    const form = new FormData()
+    form.set('text', '')
+    form.append('files', new Blob([new Uint8Array(PNG)], { type: 'image/png' }), 'shot.png')
+    const res = await fetch(t.url(`/api/daemon/runs/${dmRun!.id}/attachments`), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: form,
+    })
+    expect(res.status).toBe(200)
+    const message = (await res.json()) as MessageDto
+    await feishuIdle(t.ctx)
+
+    expect(t.feishu.images).toEqual([])
+    const p2pOut = t.feishu.sent.filter((s) => s.chatId === 'oc_p2p1' && s.msgType === 'text')
+    expect(p2pOut).toMatchObject([
+      {
+        appId: BOT_APP,
+        chatId: 'oc_p2p1',
+        msgType: 'text',
+        content: {
+          text: `shot.png（未开通飞书传文件权限，请在共工查看）https://gg.example.com/g/${dmRun!.groupId}?msg=${message.id}`,
+        },
+        replyTo: inbound.messageId,
+        replyInThread: true,
+      },
     ])
   })
 })

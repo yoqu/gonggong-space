@@ -445,4 +445,7 @@ export default {
   '展开全部 {n} 个群': 'Show all {n} groups',
   收起: 'Collapse',
   点一下互动: 'Click to interact',
+  飞书机器人: 'Feishu bot',
+  扫码创建飞书机器人: 'Create Feishu bot by scanning',
+  已接入飞书: 'Connected to Feishu',
 } satisfies Record<string, string>

@@ -197,4 +197,24 @@ describe('扫码创建或接入', () => {
     expect(await screen.findByText('二维码已过期')).toBeTruthy()
     expect(screen.getByRole('button', { name: '重新生成' })).toBeTruthy()
   })
+
+  it('offers 开通附件上传 only for bot apps and sends { update: true, media: true }', async () => {
+    mockApi({ 'GET /admin/feishu': bound })
+    const adminView = render(<FeishuAppForm path="/admin/feishu" removeLabel="移除主应用" />)
+    expect(await screen.findByRole('button', { name: '更新权限' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开通附件上传' })).toBeNull()
+    adminView.unmount()
+
+    const calls = mockApi({
+      'GET /bots/b1/feishu': bound,
+      'POST /bots/b1/feishu/register': waiting,
+      'GET /feishu/register/s1': waiting,
+      'DELETE /feishu/register/s1': undefined,
+    })
+    render(<FeishuAppForm path="/bots/b1/feishu" removeLabel="移除飞书应用" />)
+    fireEvent.click(await screen.findByRole('button', { name: '开通附件上传' }))
+    const dialog = await screen.findByRole('dialog', { name: '开通飞书附件上传权限' })
+    expect(dialog).toBeTruthy()
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ update: true, media: true })
+  })
 })

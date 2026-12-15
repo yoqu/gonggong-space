@@ -129,7 +129,7 @@ A group's own 「本群审批方式」 (Approval in this group) is a ceiling for
 
 ## Feishu
 
-Bot owners and sysadmins see this tab. Connect a dedicated Feishu custom app to the Bot so you can @ it in Feishu chats and message it directly in Feishu. Click 「扫码创建或接入」 (Create or connect by scanning) and scan with Feishu; once connected, the checklist below says what's left (waiting for your organization's Feishu admin to approve it, widening the app's availability to the members who need it). Changes here take effect at once; there's no 「保存」 (Save) button at the bottom.
+Bot owners and sysadmins see this tab. Connect a dedicated Feishu custom app to the Bot so you can @ it in Feishu chats and message it directly in Feishu. Click 「扫码创建或接入」 (Create or connect by scanning — also linked directly on the New Bot completion screen) and scan with Feishu. By default it requests only approval-free Level-1 permissions so the bot takes effect right away for its creator without admin review; follow the checklist to widen its availability to more members in the Feishu admin console. In bound groups, file and image uploads automatically fall back to the main app until you enable direct uploads via 「开通附件上传」 (Enable file uploads) for single chats. Changes here take effect at once; there's no 「保存」 (Save) button at the bottom.
 
 The 「飞书应用」 (Feishu app) row on the Bot overview shows its status: 未接入 (Not connected), 连接中 (Connecting), 等待审核 (Awaiting approval), 连接失败 (Connection failed) or 已接通 (Connected and approved). In group settings · Feishu, a Bot without a Feishu app has 「去接入」 (Connect), which opens this tab. For setup details, see [Feishu](/en/admin/feishu).
 

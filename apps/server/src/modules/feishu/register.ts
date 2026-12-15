@@ -6,6 +6,7 @@ import { fail } from '../../lib/errors.js'
 import { appDto, botApp, mainApp, saveApp } from './apps.js'
 import {
   BOT_EVENTS,
+  BOT_MEDIA_SCOPES,
   BOT_TENANT_SCOPES,
   CARD_CALLBACKS,
   type FeishuCreds,
@@ -87,6 +88,7 @@ export async function startRegister(
   userId: string,
   target: RegisterTarget,
   update: FeishuAppRow | undefined,
+  opts?: { media?: boolean },
 ): Promise<Session> {
   const key = keyOf(target)
   for (const s of of(ctx).values()) if (s.target === key && s.status === 'waiting') s.abort.abort()
@@ -111,7 +113,7 @@ export async function startRegister(
     desc: main ? '共工登录与消息同步' : '共工 Bot',
     scopes: main
       ? { tenant: MAIN_TENANT_SCOPES, user: USER_SCOPES }
-      : { tenant: BOT_TENANT_SCOPES, user: [] },
+      : { tenant: opts?.media ? [...BOT_TENANT_SCOPES, ...BOT_MEDIA_SCOPES] : BOT_TENANT_SCOPES, user: [] },
     events: main ? MAIN_EVENTS : BOT_EVENTS,
     callbacks: CARD_CALLBACKS,
     ...(update && { appId: update.appId }),

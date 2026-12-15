@@ -13,9 +13,15 @@ import {
 } from '../../db/schema.js'
 import { type AttachmentRow, openStored } from '../attachments/service.js'
 import type { MessageMeta } from '../messages/service.js'
-import { mainApp } from './apps.js'
+import { groupProxyApp, mainApp } from './apps.js'
 import { webhookNotificationCard } from './cards.js'
-import { type FeishuBody, type FeishuCreds, FeishuError, type FeishuFileType } from './client.js'
+import {
+  type FeishuBody,
+  type FeishuCreds,
+  FeishuError,
+  type FeishuFileType,
+  isFeishuNoScope,
+} from './client.js'
 import { credsOf, type FeishuAppRow } from './gateway.js'
 import { cardUrl, userToken } from './identity.js'
 import { appOfBot, boundChat, cardBody, enqueue } from './mirror.js'
@@ -103,6 +109,37 @@ async function attachmentBody(ctx: Ctx, app: FeishuCreds, a: AttachmentRow, url:
 }
 
 /**
+ * Resolves a file message body, falling back to `getProxy()` in bound groups or a link text message when the
+ * bot app has not enabled `im:resource` yet.
+ */
+async function resolveAttachment(
+  ctx: Ctx,
+  from: { appId: string; creds: FeishuCreds },
+  file: AttachmentRow,
+  url: string | null,
+  getProxy: () => Promise<{ appId: string; creds: FeishuCreds } | null>,
+): Promise<{ sender: { appId: string; creds: FeishuCreds }; body: FeishuBody; allowAsUser: boolean }> {
+  try {
+    return { sender: from, body: await attachmentBody(ctx, from.creds, file, url), allowAsUser: true }
+  } catch (err) {
+    if (!isFeishuNoScope(err)) throw err
+    const proxy = await getProxy()
+    if (proxy) {
+      try {
+        return { sender: proxy, body: await attachmentBody(ctx, proxy.creds, file, url), allowAsUser: true }
+      } catch (proxyErr) {
+        if (!isFeishuNoScope(proxyErr)) throw proxyErr
+      }
+    }
+    return {
+      sender: from,
+      body: textBody(`${file.name}（未开通飞书传文件权限，请在共工查看）${url ?? ''}`),
+      allowAsUser: false,
+    }
+  }
+}
+
+/**
  * Sends the files after the text, as the user of `as` when Feishu lets them, else as the app. A file Feishu refuses
  * is logged and skipped, so one bad file does not hold back the rest.
  */
@@ -112,6 +149,7 @@ async function sendFiles(
   chatId: string,
   files: AttachmentRow[],
   o: {
+    groupId: string
     messageId: string
     url: string | null
     replyTo?: string
@@ -123,13 +161,22 @@ async function sendFiles(
   },
 ) {
   let first = o.first ?? false
+  let cachedProxy: { appId: string; creds: FeishuCreds } | null | undefined
+  const getProxy = async () => {
+    if (cachedProxy === undefined) {
+      const row = await groupProxyApp(ctx, o.groupId, from.appId)
+      cachedProxy = row ? { appId: row.appId, creds: credsOf(row) } : null
+    }
+    return cachedProxy
+  }
   for (const file of files) {
     try {
-      const body = await attachmentBody(ctx, from.creds, file, o.url)
+      const { sender, body, allowAsUser } = await resolveAttachment(ctx, from, file, o.url, getProxy)
       const asUser =
+        allowAsUser &&
         o.as &&
         (await ctx.feishu.api
-          .send(from.creds, chatId, body, {
+          .send(sender.creds, chatId, body, {
             userToken: o.as.token,
             replyTo: o.replyTo,
             replyInThread: o.replyInThread,
@@ -140,14 +187,14 @@ async function sendFiles(
           }))
       const sent =
         asUser ||
-        (await ctx.feishu.api.send(from.creds, chatId, body, {
+        (await ctx.feishu.api.send(sender.creds, chatId, body, {
           replyTo: o.replyTo,
           replyInThread: o.replyInThread,
         }))
       await ctx.db.insert(feishuMessageLinks).values({
         feishuMessageId: sent.messageId,
         chatId,
-        appId: from.appId,
+        appId: sender.appId,
         direction: 'out',
         kind: first ? 'message' : 'attachment',
         messageId: o.messageId,
@@ -353,6 +400,7 @@ export async function mirrorUserMessage(
       })
     const link = await cardUrl(ctx)
     await sendFiles(ctx, { appId: from.appId, creds: app }, chat.chatId, files, {
+      groupId: message.groupId,
       messageId: message.id,
       url: link?.(`/g/${message.groupId}?msg=${message.id}`) ?? null,
       ...thread,
@@ -400,6 +448,7 @@ export async function mirrorBotAttachments(ctx: Ctx, message: MessageRow) {
     }
     const link = await cardUrl(ctx)
     await sendFiles(ctx, { appId: from.appId, creds: app }, trigger.chatId, files, {
+      groupId: message.groupId,
       messageId: message.id,
       url: link?.(`/g/${message.groupId}?msg=${message.id}`) ?? null,
       ...opts,

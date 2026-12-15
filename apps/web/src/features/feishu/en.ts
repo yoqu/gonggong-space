@@ -269,4 +269,8 @@ export default {
   去绑定飞书账号: 'Link Feishu account',
   飞书应用加载失败: 'Failed to load Feishu app',
   '要{action}吗？': '{action}?',
+  开通附件上传: 'Enable file uploads',
+  开通飞书附件上传权限: 'Enable Feishu file upload permissions',
+  '用飞书扫码补开图片与文件上传权限，提交后需企业管理员审核':
+    'Scan with Feishu to add image and file upload permissions; requires enterprise admin approval',
 } satisfies Record<string, string>

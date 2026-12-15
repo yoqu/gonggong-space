@@ -39,18 +39,18 @@ export const MAIN_TENANT_SCOPES = [
   'application:application:patch',
 ]
 
-/** Tenant scopes, events and callbacks of a bot app (plan §8). */
+/** Approval-free Level-1 tenant scopes of a bot app; avoids L2 review so 1.0.0 auto-publishes for the creator. */
 export const BOT_TENANT_SCOPES = [
   'im:message.group_at_msg:readonly',
   'im:message.p2p_msg:readonly',
   'im:message:send_as_bot',
   'im:message:readonly',
   'im:chat:readonly',
-  'im:resource',
   'im:message.reactions:write_only',
   'cardkit:card:write',
-  'application:application:patch',
 ]
+/** Optional Level-2 scope for direct bot image/file upload (e.g. single-chat attachments); added on demand. */
+export const BOT_MEDIA_SCOPES = ['im:resource']
 export const BOT_EVENTS = ['im.message.receive_v1', 'im.message.recalled_v1']
 /**
  * The main app gets the user messages of the chats it is in (同步全部飞书消息), follows who joins and leaves them (a
@@ -158,6 +158,8 @@ export class FeishuError extends Error {
 export interface FeishuApi {
   /** Fetches a tenant token: proves the App ID / Secret pair. */
   verify(app: FeishuCreds): Promise<void>
+  /** Zero-scope probe (`bot/v3/info`) checking whether a bot app's version is active in the tenant. */
+  verifyBot(app: FeishuCreds): Promise<void>
   /**
    * Sends to a chat (or, with an open_id / union_id `receiveIdType`, to a user's DM with the app) as the app, or as the user
    * when `userToken` is given; `replyTo` quote-replies to that message (Feishu keeps it in the topic when that message is in one),
@@ -250,6 +252,12 @@ export interface FeishuApi {
 
 type Res<T> = { code?: number; msg?: string; data?: T }
 
+/** Feishu error codes meaning the app lacks an API scope (not granted or version not published). */
+const NO_SCOPE_CODES = new Set([99991672, 230027, 20027])
+
+export const isFeishuNoScope = (err: unknown): err is FeishuError =>
+  err instanceof FeishuError && NO_SCOPE_CODES.has(err.code)
+
 /** Feishu error codes meaning the chat does not exist or the calling bot/user is not in it. */
 const CHAT_NOT_ACCESSIBLE = new Set([232006, 232011])
 
@@ -306,6 +314,23 @@ export function larkApi(): FeishuApi {
           data: { app_id: app.appId, app_secret: app.appSecret },
         }),
       )
+    },
+
+    async verifyBot(app) {
+      // bot/v3/info needs no scope; activate_status is 2 once the bot version is published and enabled in the tenant.
+      let status: number | undefined
+      await call(
+        client(app)
+          .request<Res<unknown> & { bot?: { activate_status?: number } }>({
+            url: '/open-apis/bot/v3/info',
+            method: 'GET',
+          })
+          .then((r) => {
+            status = r.bot?.activate_status
+            return r
+          }),
+      )
+      if (status !== undefined && status !== 2) throw new FeishuError(20010, 'bot not activated')
     },
 
     async send(app, receiveId, body, opts = {}) {

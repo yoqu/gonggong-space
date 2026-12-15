@@ -139,6 +139,33 @@ describe('gonggong MCP feishu_send_card', () => {
     expect(t.feishu.sent.at(-1)).toMatchObject({ appId: MAIN, content: card('img_v3_x') })
   })
 
+  it('proxies image upload and card send via the main app when the bot app lacks im:resource', async () => {
+    const { token, run } = await setup()
+    t.feishu.uploadErrors.set(BOT_APP, { code: 99991672, message: 'Access denied: im:resource' })
+    const r = await run()
+    const res = await send(r.id, token, card(), { chart: { name: 'chart.png', data: PNG } })
+    expect(res).toEqual({ status: 200, body: { chat: '研发群' } })
+    expect(t.feishu.images).toEqual([{ appId: MAIN, key: 'img_1', data: PNG }])
+    const sent = t.feishu.sent.at(-1)!
+    expect(sent).toMatchObject({
+      appId: MAIN,
+      chatId: CHAT,
+      msgType: 'interactive',
+      replyTo: 'om_trigger',
+      replyInThread: true,
+    })
+    expect(sent.content).toEqual(card('img_1'))
+    const [link] = await t.db
+      .select()
+      .from(feishuMessageLinks)
+      .where(eq(feishuMessageLinks.kind, 'custom_card'))
+    expect(link).toMatchObject({ feishuMessageId: sent.messageId, runId: r.id, appId: MAIN })
+
+    // A card without uploaded images still sends through the bot's own app.
+    expect((await send((await run()).id, token, card('img_v3_x'))).status).toBe(200)
+    expect(t.feishu.sent.at(-1)).toMatchObject({ appId: BOT_APP, content: card('img_v3_x') })
+  })
+
   it('refuses with the reason: another machine, an ended run, an unbound group, a bad card or bad images', async () => {
     const { token, other, run } = await setup()
     const r = await run()

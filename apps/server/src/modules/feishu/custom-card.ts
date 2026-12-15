@@ -6,7 +6,8 @@ import type { Ctx } from '../../context.js'
 import { feishuMessageLinks } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { machineRun } from '../runs/machine-run.js'
-import { FeishuError } from './client.js'
+import { groupProxyApp } from './apps.js'
+import { FeishuError, isFeishuNoScope } from './client.js'
 import { credsOf } from './gateway.js'
 import { appOfBot, boundChat, cardBody } from './mirror.js'
 
@@ -91,17 +92,37 @@ export function feishuCardRoutes(ctx: Ctx) {
 
       const chat = await boundChat(ctx.db, run.groupId)
       if (!chat) return fail('conflict', '本群未关联飞书群，无法发送飞书卡片')
-      const bot = await appOfBot(ctx, run.botId)
-      if (!bot) return fail('conflict', '空间未配置飞书应用，无法发送飞书卡片')
-      const creds = credsOf(bot)
-      const refused = (what: string) => (err: unknown) => {
-        if (!(err instanceof FeishuError)) throw err
-        return fail('conflict', '飞书拒绝了{what}：{reason}', { what, reason: `${err.code} ${err.message}` })
-      }
+      let sender = await appOfBot(ctx, run.botId)
+      if (!sender) return fail('conflict', '空间未配置飞书应用，无法发送飞书卡片')
+      let creds = credsOf(sender)
+      const refused =
+        (what: string) =>
+        (err: unknown): never => {
+          if (!(err instanceof FeishuError)) throw err
+          return fail('conflict', '飞书拒绝了{what}：{reason}', {
+            what,
+            reason: `${err.code} ${err.message}`,
+          })
+        }
 
       const keys = new Map<string, string>()
-      for (const [key, img] of images)
-        keys.set(key, await ctx.feishu.api.uploadImage(creds, img.data).catch(refused(img.name)))
+      if (images.size > 0) {
+        let failedName = ''
+        try {
+          for (const [key, img] of images) {
+            failedName = img.name
+            keys.set(key, await ctx.feishu.api.uploadImage(creds, img.data))
+          }
+        } catch (err) {
+          const proxy = isFeishuNoScope(err) ? await groupProxyApp(ctx, run.groupId, sender.appId) : null
+          if (!proxy) refused(failedName)(err)
+          sender = proxy!
+          creds = credsOf(sender)
+          keys.clear()
+          for (const [key, img] of images)
+            keys.set(key, await ctx.feishu.api.uploadImage(creds, img.data).catch(refused(img.name)))
+        }
+      }
       const filled = fill(card, keys) as object
       if (Buffer.byteLength(JSON.stringify(filled)) > CARD_MAX_BYTES)
         return fail('invalid', '卡片超过飞书的 30 KB 上限')
@@ -119,7 +140,7 @@ export function feishuCardRoutes(ctx: Ctx) {
       await ctx.db.insert(feishuMessageLinks).values({
         feishuMessageId: sent.messageId,
         chatId: chat.chatId,
-        appId: bot.appId,
+        appId: sender.appId,
         direction: 'out',
         kind: 'custom_card',
         runId: run.id,

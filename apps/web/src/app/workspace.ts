@@ -275,7 +275,12 @@ export async function loadWorkspace() {
     api.get<MachineDto[]>('/machines'),
     unread(),
   ])
-  useWorkspace.setState({ bots, machines, notifCount, loaded: true })
+  useWorkspace.setState((s) => ({
+    bots: s.bots.length === 0 && bots.length === 0 ? s.bots : bots,
+    machines: s.machines.length === 0 && machines.length === 0 ? s.machines : machines,
+    notifCount,
+    loaded: true,
+  }))
 }
 
 /** Re-counts unread notifications after an action that resolves some of them server-side. */

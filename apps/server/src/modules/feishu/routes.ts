@@ -43,9 +43,11 @@ export function feishuRoutes(ctx: Ctx) {
 
     app.post<IdParams>('/api/bots/:id/feishu/register', async (req): Promise<FeishuRegisterDto> => {
       const { user, bot } = await manageableBot(req, req.params.id)
-      const { update } = FeishuRegisterReq.parse(req.body ?? {})
+      const { update, media } = FeishuRegisterReq.parse(req.body ?? {})
       const target = { kind: 'bot' as const, botId: bot.id, teamId: bot.teamId, name: bot.name }
-      return registerDto(await startRegister(ctx, user.id, target, bound(update, await botApp(ctx, bot.id))))
+      return registerDto(
+        await startRegister(ctx, user.id, target, bound(update, await botApp(ctx, bot.id)), { media }),
+      )
     })
 
     app.get<IdParams>('/api/feishu/register/:id', async (req): Promise<FeishuRegisterDto> => {

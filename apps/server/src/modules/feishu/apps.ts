@@ -1,7 +1,7 @@
 import type { FeishuAppDto, FeishuAppReq, FeishuAppStatus } from '@gonggong/protocol'
 import { eq } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { feishuApps } from '../../db/schema.js'
+import { feishuApps, groups } from '../../db/schema.js'
 import { audit } from '../../lib/audit.js'
 import { fail } from '../../lib/errors.js'
 import { seal } from '../../lib/seal.js'
@@ -31,6 +31,14 @@ export async function mainApp(ctx: Ctx) {
 export async function botApp(ctx: Ctx, botId: string) {
   const [row] = await ctx.db.select().from(feishuApps).where(eq(feishuApps.botId, botId))
   return row
+}
+
+/** Main app as a fallback uploader/sender for bound group chats (never DMs, where the main app is absent). */
+export async function groupProxyApp(ctx: Ctx, groupId: string, currentAppId: string) {
+  const [group] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, groupId))
+  if (group?.kind === 'dm') return null
+  const main = await mainApp(ctx)
+  return main && main.appId !== currentAppId ? main : null
 }
 
 type Owner = { kind: 'main' } | { kind: 'bot'; botId: string; teamId: string }

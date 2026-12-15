@@ -6,7 +6,7 @@ import { t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { saveSysParams } from '../admin/params.js'
 import { mainApp } from './apps.js'
-import { BOT_EVENTS, CARD_CALLBACKS, type FeishuDevConfig, FeishuError, MAIN_EVENTS } from './client.js'
+import { CARD_CALLBACKS, type FeishuDevConfig, FeishuError, MAIN_EVENTS } from './client.js'
 import { credsOf, type FeishuAppRow } from './gateway.js'
 import { publicUrl } from './identity.js'
 
@@ -33,22 +33,24 @@ export const configReview = (raw: string | null) =>
   raw === null || raw === NO_PUBLIC_URL ? 'approved' : raw === NOT_MODIFIABLE ? 'unknown' : 'pending'
 
 /**
- * Applies what scan-created apps cannot get through `addons`: the long connection for a bot app's events and
- * callbacks, the member events and OAuth redirect URL for the main app. The outcome is kept on the row (`config_error`).
+ * For the main app, applies what scan-created apps cannot get through `addons`: long-connection events/callbacks
+ * and the OAuth redirect URL. For bot apps (which omit `application:application:patch` so 1.0.0 auto-publishes
+ * without admin review), probes `bot/v3/info` instead so readiness does not depend on L2 scopes.
  */
 export async function configureApp(ctx: Ctx, row: FeishuAppRow) {
   let error: string | null = null
-  let config: FeishuDevConfig = { websocket: { events: BOT_EVENTS, callbacks: CARD_CALLBACKS } }
-  if (row.kind === 'main') {
-    const base = await publicUrl(ctx)
-    config = {
-      websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS },
-      ...(base && { redirectUrls: [`${base}/api/auth/feishu/callback`] }),
-    }
-    if (!base) error = NO_PUBLIC_URL
-  }
   try {
-    await ctx.feishu.api.configure(credsOf(row), config)
+    if (row.kind === 'bot') {
+      await ctx.feishu.api.verifyBot(credsOf(row))
+    } else {
+      const base = await publicUrl(ctx)
+      const config: FeishuDevConfig = {
+        websocket: { events: MAIN_EVENTS, callbacks: CARD_CALLBACKS },
+        ...(base && { redirectUrls: [`${base}/api/auth/feishu/callback`] }),
+      }
+      if (!base) error = NO_PUBLIC_URL
+      await ctx.feishu.api.configure(credsOf(row), config)
+    }
   } catch (err) {
     if (!(err instanceof FeishuError)) throw err
     error = err.code === NOT_MODIFIABLE_CODE ? NOT_MODIFIABLE : err.message
