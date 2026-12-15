@@ -102,7 +102,7 @@ export async function answerActions(
     detail: { messageId: m.id, blockId: req.blockId, options: req.options },
   })
   await mirrorReply(ctx, reply)
-  await mirrorUserMessage(ctx, sent, user)
+  await mirrorUserMessage(ctx, sent, user, { replyToRunId: m.runId })
   await triggerRuns(ctx, sent)
   return dto
 }

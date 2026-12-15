@@ -147,12 +147,21 @@ describe('飞书卡片里的 actions 按钮', () => {
 
   it('a click answers as the clicker the same way as on the web; the card shows who chose', async () => {
     const { card, click, ownerFs, reply, group } = await answeredRun()
+    const cardMsg = t.feishu.sent.find((m) => m.msgType === 'interactive')!
     const res = await click(ownerFs, { k: 'act', m: reply.id, b: 'env', o: 0 })
     expect(res.toast.type).toBe('success')
     await feishuIdle(t.ctx)
     const [row] = await t.db.select().from(messages).where(eq(messages.id, reply.id))
     expect(row!.meta).toMatchObject({ actions: { env: { name: '王磊', labels: ['测试环境'] } } })
     expect((await userMessages(group.id)).map((m) => m.body)).toContain('@codex 选择了「test」')
+    expect(
+      t.feishu.sent.find(
+        (m) => m.msgType === 'text' && (m.content as { text?: string }).text === '@codex 选择了「test」',
+      ),
+    ).toMatchObject({
+      replyTo: cardMsg.messageId,
+      replyInThread: true,
+    })
     const json = card()
     expect(json).toContain('已选择：测试环境（by 王磊）')
     expect(json).not.toContain(JSON.stringify({ k: 'act', m: reply.id, b: 'env', o: 0 }))

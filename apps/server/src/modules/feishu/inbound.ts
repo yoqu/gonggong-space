@@ -105,7 +105,7 @@ async function localThreadRoot(ctx: Ctx, chatId: string, msg: { root_id?: string
   const rootId = msg.thread_id && msg.root_id
   if (!rootId) return undefined
   const [link] = await ctx.db
-    .select({ messageId: messages.id })
+    .select({ messageId: messages.id, threadRootId: messages.threadRootId })
     .from(feishuMessageLinks)
     .innerJoin(messages, eq(messages.id, feishuMessageLinks.messageId))
     .where(
@@ -116,7 +116,20 @@ async function localThreadRoot(ctx: Ctx, chatId: string, msg: { root_id?: string
       ),
     )
     .limit(1)
-  return link?.messageId ?? undefined
+  if (link) return link.threadRootId ?? link.messageId
+  const [card] = await ctx.db
+    .select({ messageId: messages.id, threadRootId: messages.threadRootId })
+    .from(feishuMessageLinks)
+    .innerJoin(messages, and(eq(messages.runId, feishuMessageLinks.runId), eq(messages.kind, 'bot')))
+    .where(
+      and(
+        eq(feishuMessageLinks.feishuMessageId, rootId),
+        eq(feishuMessageLinks.kind, 'run_card'),
+        eq(feishuMessageLinks.chatId, chatId),
+      ),
+    )
+    .limit(1)
+  return card ? (card.threadRootId ?? card.messageId) : undefined
 }
 
 /** Text of a Feishu message with its @ placeholders named, plus the files it carries. */

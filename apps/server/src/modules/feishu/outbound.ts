@@ -7,7 +7,7 @@ import {
   feishuIdentities,
   feishuMessageLinks,
   groups,
-  type messages,
+  messages,
   runs,
   users,
 } from '../../db/schema.js'
@@ -16,7 +16,7 @@ import type { MessageMeta } from '../messages/service.js'
 import { mainApp } from './apps.js'
 import { webhookNotificationCard } from './cards.js'
 import { type FeishuBody, type FeishuCreds, FeishuError, type FeishuFileType } from './client.js'
-import { credsOf } from './gateway.js'
+import { credsOf, type FeishuAppRow } from './gateway.js'
 import { cardUrl, userToken } from './identity.js'
 import { appOfBot, boundChat, cardBody, enqueue } from './mirror.js'
 
@@ -161,12 +161,133 @@ async function sendFiles(
   }
 }
 
+async function runCardFeishuId(ctx: Ctx, chatId: string, runId: string) {
+  const [card] = await ctx.db
+    .select({ id: feishuMessageLinks.feishuMessageId })
+    .from(feishuMessageLinks)
+    .where(
+      and(
+        eq(feishuMessageLinks.runId, runId),
+        eq(feishuMessageLinks.chatId, chatId),
+        eq(feishuMessageLinks.kind, 'run_card'),
+      ),
+    )
+    .limit(1)
+  return card?.id
+}
+
+/**
+ * Resolves the Feishu message id to hang a 共工 thread reply under. Roots that never went to Feishu (e.g.
+ * `thread_create`, plain messages without @, or pre-bind messages) are lazily mirrored once as a top-level anchor so
+ * every reply and bot run card stays inside one Feishu topic instead of spawning a new topic per turn.
+ */
+async function threadRootFeishuId(
+  ctx: Ctx,
+  chatId: string,
+  mainFrom: FeishuAppRow,
+  dm: boolean,
+  rootId: string,
+): Promise<string | undefined> {
+  const [direct] = await ctx.db
+    .select({ id: feishuMessageLinks.feishuMessageId })
+    .from(feishuMessageLinks)
+    .where(
+      and(
+        eq(feishuMessageLinks.messageId, rootId),
+        eq(feishuMessageLinks.chatId, chatId),
+        eq(feishuMessageLinks.kind, 'message'),
+      ),
+    )
+    .limit(1)
+  if (direct) return direct.id
+
+  const [root] = await ctx.db.select().from(messages).where(eq(messages.id, rootId))
+  if (!root) return undefined
+  if (root.runId) {
+    const cardId = await runCardFeishuId(ctx, chatId, root.runId)
+    if (cardId) return cardId
+  }
+  if (dm) return undefined
+
+  const rootMeta = root.meta as MessageMeta
+  const text =
+    root.recalledAt !== null
+      ? (rootMeta.threadTitle ?? '（原消息已撤回）')
+      : root.body.trim() ||
+        rootMeta.threadTitle ||
+        (rootMeta.attachments ?? []).map((a) => a.name).join('、') ||
+        '话题'
+  const mainCreds = credsOf(mainFrom)
+
+  try {
+    if (root.kind === 'bot' && root.authorBotId) {
+      const [[bot], botFrom] = await Promise.all([
+        ctx.db.select({ name: bots.name }).from(bots).where(eq(bots.id, root.authorBotId)),
+        appOfBot(ctx, root.authorBotId),
+      ])
+      const own = botFrom && botFrom.botId === root.authorBotId ? botFrom : null
+      const asBot =
+        own &&
+        (await ctx.feishu.api.send(credsOf(own), chatId, textBody(text)).catch((err) => {
+          if (!(err instanceof FeishuError)) throw err
+          return null
+        }))
+      const sent =
+        asBot ||
+        (await ctx.feishu.api.send(mainCreds, chatId, textBody(bot?.name ? `${bot.name}：${text}` : text)))
+      await ctx.db.insert(feishuMessageLinks).values({
+        feishuMessageId: sent.messageId,
+        chatId,
+        appId: asBot && own ? own.appId : mainFrom.appId,
+        direction: 'out',
+        kind: 'message',
+        messageId: root.id,
+      })
+      return sent.messageId
+    }
+
+    const [author] = root.authorUserId
+      ? await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, root.authorUserId))
+      : []
+    const displayName = rootMeta.webhook?.name ?? author?.name ?? rootMeta.feishu?.name ?? ''
+    const token = root.authorUserId && !rootMeta.webhook ? await userToken(ctx, root.authorUserId) : null
+    const asUser =
+      token &&
+      (await ctx.feishu.api.send(mainCreds, chatId, textBody(text), { userToken: token }).catch((err) => {
+        if (!(err instanceof FeishuError)) throw err
+        return null
+      }))
+    const sent =
+      asUser ||
+      (await ctx.feishu.api.send(mainCreds, chatId, textBody(displayName ? `${displayName}：${text}` : text)))
+    await ctx.db.insert(feishuMessageLinks).values({
+      feishuMessageId: sent.messageId,
+      chatId,
+      appId: mainFrom.appId,
+      direction: 'out',
+      kind: 'message',
+      messageId: root.id,
+      ...(asUser && root.authorUserId && { refId: root.authorUserId }),
+    })
+    return sent.messageId
+  } catch (err) {
+    if (!(err instanceof FeishuError)) throw err
+    console.error('feishu thread root:', `${err.code} ${err.message}`)
+    return undefined
+  }
+}
+
 /**
  * A web message that @-s bots or members goes to the bound chat through the main app: as its author when they authorized
  * Feishu, otherwise as 「名字：…」; its attachments follow as images and files. A DM's single chat only has the bot app
  * in it, which sends as 「名字：…」.
  */
-export async function mirrorUserMessage(ctx: Ctx, message: MessageRow, author: { id: string; name: string }) {
+export async function mirrorUserMessage(
+  ctx: Ctx,
+  message: MessageRow,
+  author: { id: string; name: string },
+  opts?: { replyToRunId?: string | null },
+) {
   const chat = await boundChat(ctx.db, message.groupId)
   if (!chat?.syncOutbound) return
   enqueue(ctx, message.groupId, async () => {
@@ -188,21 +309,12 @@ export async function mirrorUserMessage(ctx: Ctx, message: MessageRow, author: {
       meta.mentionsAll ? message.body.split('@所有人').join('<at user_id="all">所有人</at>') : message.body,
       meta.userMentions ?? [],
     )
-    // A thread reply quotes its root in the chat, when the root went there (Feishu threads are not mapped).
-    const [root] = message.threadRootId
-      ? await ctx.db
-          .select({ id: feishuMessageLinks.feishuMessageId })
-          .from(feishuMessageLinks)
-          .where(
-            and(
-              eq(feishuMessageLinks.messageId, message.threadRootId),
-              eq(feishuMessageLinks.chatId, chat.chatId),
-            ),
-          )
-          .limit(1)
-      : []
-    const replyTo = root?.id
-    // Only a reply in a 共工 topic opens a Feishu topic on its root.
+    const replyTo = message.threadRootId
+      ? await threadRootFeishuId(ctx, chat.chatId, from, dm, message.threadRootId)
+      : opts?.replyToRunId
+        ? await runCardFeishuId(ctx, chat.chatId, opts.replyToRunId)
+        : undefined
+    // Only a reply in a 共工 topic (or an actions answer on a run card) joins a Feishu topic.
     const thread = { replyTo, replyInThread: !!replyTo }
     let sent: { messageId: string } | null = null
     if (token && body.trim())

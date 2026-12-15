@@ -663,6 +663,162 @@ describe('共工 → 飞书', () => {
     })
   })
 
+  it('lazily mirrors a bot-created thread root once so every reply stays in one Feishu topic', async () => {
+    const { ownerHttp, ownerFs, group, bot } = await setup()
+    const [root] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group.id,
+        kind: 'bot',
+        authorBotId: bot.id,
+        body: '【话题◎·管理端开发】菜单目录',
+        meta: {},
+      })
+      .returning()
+
+    await ownerHttp.post(`/api/groups/${group.id}/messages`, {
+      body: '@codex 第一轮',
+      clientId: 'thread-bot-1',
+      threadRootId: root!.id,
+    })
+    await ownerHttp.post(`/api/groups/${group.id}/messages`, {
+      body: '@codex 第二轮',
+      clientId: 'thread-bot-2',
+      threadRootId: root!.id,
+    })
+    await feishuIdle(t.ctx)
+
+    const texts = t.feishu.sent.filter((s) => s.msgType === 'text')
+    expect(texts).toHaveLength(3)
+    const [anchor, first, second] = texts
+    expect(anchor).toMatchObject({
+      appId: BOT_APP,
+      content: { text: '【话题◎·管理端开发】菜单目录' },
+    })
+    expect(anchor?.replyTo).toBeUndefined()
+    expect(first).toMatchObject({
+      content: { text: '@codex 第一轮' },
+      replyTo: anchor?.messageId,
+      replyInThread: true,
+    })
+    expect(second).toMatchObject({
+      content: { text: '@codex 第二轮' },
+      replyTo: anchor?.messageId,
+      replyInThread: true,
+    })
+    const cards = t.feishu.sent.filter((s) => s.msgType === 'interactive')
+    expect(cards.map((c) => ({ replyTo: c.replyTo, replyInThread: c.replyInThread }))).toEqual([
+      { replyTo: first?.messageId, replyInThread: true },
+      { replyTo: second?.messageId, replyInThread: true },
+    ])
+
+    // A Feishu reply inside that topic maps back to the same Gonggong thread root.
+    await t.feishu.message(MAIN, {
+      chatId: CHAT,
+      from: ownerFs,
+      text: '飞书跟进',
+      rootId: anchor!.messageId,
+      parentId: anchor!.messageId,
+      threadId: 'omt_bot_root',
+    }).done
+    await feishuIdle(t.ctx)
+    const stored = (await t.db.select().from(messages).where(eq(messages.groupId, group.id))).find(
+      (m) => m.body === '飞书跟进',
+    )
+    expect(stored?.threadRootId).toBe(root!.id)
+  })
+
+  it('lazily mirrors a plain unmirrored user root once and falls back to main app if bot root app refuses', async () => {
+    const { ownerHttp, group, bot } = await setup()
+    const plain = await ownerHttp.post<MessageDto>(`/api/groups/${group.id}/messages`, {
+      body: '讨论一下登录方案',
+      clientId: 'plain-root',
+    })
+    await feishuIdle(t.ctx)
+    expect(t.feishu.sent).toEqual([])
+
+    await ownerHttp.post(`/api/groups/${group.id}/messages`, {
+      body: '@codex 先查一下',
+      clientId: 'plain-reply-1',
+      threadRootId: plain.body.id,
+    })
+    await ownerHttp.post(`/api/groups/${group.id}/messages`, {
+      body: '@codex 再改一下',
+      clientId: 'plain-reply-2',
+      threadRootId: plain.body.id,
+    })
+    await feishuIdle(t.ctx)
+    const texts = t.feishu.sent.filter((s) => s.msgType === 'text')
+    expect(texts).toHaveLength(3)
+    expect(texts[0]).toMatchObject({ appId: MAIN, content: { text: '讨论一下登录方案' } })
+    expect(texts[0]?.replyTo).toBeUndefined()
+    expect(texts[0]?.userToken).toBeTruthy()
+    expect(texts[1]).toMatchObject({ replyTo: texts[0]?.messageId, replyInThread: true })
+    expect(texts[2]).toMatchObject({ replyTo: texts[0]?.messageId, replyInThread: true })
+
+    // Bot-created root falls back to main app when the bot's own app refuses sending.
+    t.feishu.sent.length = 0
+    t.feishu.sendErrors.set(BOT_APP, { code: 230002, message: 'Bot/User can NOT be out of the chat.' })
+    const [botRoot] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group.id,
+        kind: 'bot',
+        authorBotId: bot.id,
+        body: '【话题】回退测试',
+        meta: {},
+      })
+      .returning()
+    await ownerHttp.post(`/api/groups/${group.id}/messages`, {
+      body: '@codex 看看',
+      clientId: 'fallback-reply',
+      threadRootId: botRoot!.id,
+    })
+    await feishuIdle(t.ctx)
+    const fallbackTexts = t.feishu.sent.filter((s) => s.msgType === 'text')
+    expect(fallbackTexts).toHaveLength(2)
+    expect(fallbackTexts[0]).toMatchObject({ appId: MAIN, content: { text: 'codex：【话题】回退测试' } })
+    expect(fallbackTexts[1]).toMatchObject({ replyTo: fallbackTexts[0]?.messageId, replyInThread: true })
+  })
+
+  it('reuses the existing run_card when replying under a bot message root in the main timeline', async () => {
+    const { ownerHttp, group, bot } = await setup()
+    const trigger = await ownerHttp.post<MessageDto>(`/api/groups/${group.id}/messages`, {
+      body: '@codex 先查一下',
+      clientId: 'bot-root-trigger',
+    })
+    await feishuIdle(t.ctx)
+    const [run] = await t.db.select().from(runs).where(eq(runs.triggerMessageId, trigger.body.id))
+    const card = t.feishu.sent.find((s) => s.msgType === 'interactive')!
+    const [botReply] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group.id,
+        kind: 'bot',
+        authorBotId: bot.id,
+        runId: run!.id,
+        body: '这是排查结论',
+        meta: {},
+      })
+      .returning()
+
+    t.feishu.sent.length = 0
+    await ownerHttp.post(`/api/groups/${group.id}/messages`, {
+      body: '@codex 按这个结论改',
+      clientId: 'bot-root-reply',
+      threadRootId: botReply!.id,
+    })
+    await feishuIdle(t.ctx)
+
+    const texts = t.feishu.sent.filter((s) => s.msgType === 'text')
+    expect(texts).toHaveLength(1)
+    expect(texts[0]).toMatchObject({
+      content: { text: '@codex 按这个结论改' },
+      replyTo: card.messageId,
+      replyInThread: true,
+    })
+  })
+
   it('an author without Feishu is sent as 「名字：…」; plain messages are not mirrored', async () => {
     const { member, group } = await setup()
     const http = client(t, await t.seed.cookie(member.id))

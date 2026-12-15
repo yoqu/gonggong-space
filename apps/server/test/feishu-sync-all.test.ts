@@ -196,6 +196,88 @@ describe('同步全部飞书消息', () => {
     })
   })
 
+  it('maps a Feishu topic rooted on a mirrored thread reply or run card back to the true Gonggong root', async () => {
+    const { group, owner, ownerFs, bot } = await setup()
+    const [root] = await t.db
+      .insert(messages)
+      .values({ groupId: group.id, kind: 'bot', authorBotId: bot.id, body: '旧话题根', meta: {} })
+      .returning()
+    const [reply] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group.id,
+        kind: 'user',
+        authorUserId: owner.id,
+        body: '历史孤立回复',
+        meta: {},
+        threadRootId: root!.id,
+      })
+      .returning()
+    await t.db.insert(feishuMessageLinks).values({
+      feishuMessageId: 'om_orphan_reply',
+      chatId: CHAT,
+      appId: MAIN,
+      direction: 'out',
+      kind: 'message',
+      messageId: reply!.id,
+    })
+
+    await say(MAIN, {
+      chatId: CHAT,
+      from: ownerFs,
+      text: '在旧飞书话题里继续回复',
+      rootId: 'om_orphan_reply',
+      parentId: 'om_orphan_reply',
+      threadId: 'omt_orphan',
+    })
+    expect((await stored(group.id)).at(-1)).toMatchObject({
+      body: '在旧飞书话题里继续回复',
+      threadRootId: root!.id,
+    })
+
+    const [run] = await t.db
+      .insert(runs)
+      .values({
+        groupId: group.id,
+        botId: bot.id,
+        triggerMessageId: reply!.id,
+        originUserId: owner.id,
+        status: 'completed',
+      })
+      .returning()
+    const [botReply] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group.id,
+        kind: 'bot',
+        authorBotId: bot.id,
+        runId: run!.id,
+        body: 'Bot 结论',
+        meta: {},
+      })
+      .returning()
+    await t.db.insert(feishuMessageLinks).values({
+      feishuMessageId: 'om_bot_card_root',
+      chatId: CHAT,
+      appId: BOT_APP,
+      direction: 'out',
+      kind: 'run_card',
+      runId: run!.id,
+    })
+    await say(MAIN, {
+      chatId: CHAT,
+      from: ownerFs,
+      text: '在卡片话题里回复',
+      rootId: 'om_bot_card_root',
+      parentId: 'om_bot_card_root',
+      threadId: 'omt_card_root',
+    })
+    expect((await stored(group.id)).at(-1)).toMatchObject({
+      body: '在卡片话题里回复',
+      threadRootId: botReply!.id,
+    })
+  })
+
   it('keeps a plain Feishu quote reply in the main timeline, quoting its parent', async () => {
     const { group, ownerFs, ownerHttp } = await setup()
     const sent = await ownerHttp.post<MessageDto>(`/api/groups/${group.id}/messages`, {
