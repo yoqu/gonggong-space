@@ -4,6 +4,7 @@ import {
   type FeishuProjectDirsDto,
   type GroupBotStateDto,
   type GroupDto,
+  type GroupFromFeishuDto,
   PROTOCOL_VERSION,
   type TimelineDto,
 } from '@gonggong/protocol'
@@ -260,6 +261,87 @@ describe('需求群建群自动绑定工作区', () => {
     await setup()
     expect((await create({ repo: { ...REPO, workBranch: 'main' }, useWorktree: true })).status).toBe(400)
     expect((await create({ repo: { ...REPO, workBranch: 'gg/auto' }, useWorktree: true })).status).toBe(400)
+  })
+
+  it('backfills repo, workBranch, notice, and worktree onto a bare group created manually from Feishu', async () => {
+    const s = await setup()
+    const d = await daemon(s.token, s.machine.id, ['worktree'])
+    const asSys = client(t, await t.seed.cookie(s.sys.id))
+    const manual = await asSys.post<GroupFromFeishuDto>('/api/groups/from-feishu', {
+      chatId: CHAT,
+      name: '手动建群',
+    })
+    expect(manual.status).toBe(200)
+    const groupId = manual.body.group.id
+    expect(manual.body.group.repo).toBeNull()
+    expect((await asSys.post(`/api/groups/${groupId}/bots`, { botId: s.bot.id })).status).toBe(200)
+    await until(async () => (await s.stateOf(groupId)).state === 'ready')
+    expect(await s.stateOf(groupId)).toMatchObject({ state: 'ready', workspace: 'managed' })
+
+    const synced = await create({
+      repo: { ...REPO, workBranch: 'feature-812' },
+      useWorktree: true,
+      botRepliesInThread: true,
+      replyStyle: 'tech',
+      botNames: ['工作Bot'],
+    })
+    expect(synced).toEqual({ status: 200, body: { groupId, created: false } })
+    expect(await d.next()).toMatchObject({
+      t: 'workspace.ensure',
+      groupId,
+      allowWorktree: true,
+      repo: { url: REPO.url, branch: REPO.branch, workBranch: 'feature-812' },
+    })
+    const group = (await s.asZhao.get<GroupDto>(`/api/groups/${groupId}`)).body
+    expect(group.repo).toEqual({ ...REPO, workBranch: 'feature-812' })
+    expect(group.notice).toBe('需求：登录改版\nhttps://project.feishu.cn/x/story/detail/1')
+    expect(group).toMatchObject({ replyStyle: 'tech', botRepliesInThread: true })
+  })
+
+  it('backfills default bots and worktree onto an empty bare group created manually from Feishu', async () => {
+    const s = await setup()
+    const d = await daemon(s.token, s.machine.id, ['worktree'])
+    const asSys = client(t, await t.seed.cookie(s.sys.id))
+    await asSys.put(`/api/bots/${s.bot.id}/feishu`, { appId: 'cli_work', appSecret: 's' })
+    const manual = await asSys.post<GroupFromFeishuDto>('/api/groups/from-feishu', {
+      chatId: CHAT,
+      name: '空群',
+    })
+    expect(manual.status).toBe(200)
+    const groupId = manual.body.group.id
+    expect(manual.body.group.botIds).toEqual([])
+
+    const synced = await create({
+      repo: { ...REPO, workBranch: 'feature-812' },
+      useWorktree: true,
+      botNames: ['工作Bot'],
+    })
+    expect(synced).toEqual({ status: 200, body: { groupId, created: false } })
+    expect(await d.next()).toMatchObject({
+      t: 'workspace.ensure',
+      groupId,
+      allowWorktree: true,
+      repo: { url: REPO.url, branch: REPO.branch, workBranch: 'feature-812' },
+    })
+    const group = (await asSys.get<GroupDto>(`/api/groups/${groupId}`)).body
+    expect(group.botIds).toEqual([s.bot.id])
+    expect(group.repo).toEqual({ ...REPO, workBranch: 'feature-812' })
+    expect(t.feishu.botsAdded.map((b) => b.botAppId)).toEqual(['cli_work'])
+  })
+
+  it('does not overwrite an existing group’s different primary repo', async () => {
+    const s = await setup()
+    const asSys = client(t, await t.seed.cookie(s.sys.id))
+    const first = await create({ repo: REPO })
+    const otherRepo = {
+      url: 'https://gitlab.example.com/luke-plus/other.git',
+      branch: 'main',
+      workBranch: 'f-1',
+    }
+    const again = await create({ repo: otherRepo })
+    expect(again).toEqual({ status: 200, body: { groupId: first.body.groupId, created: false } })
+    const group = (await asSys.get<GroupDto>(`/api/groups/${first.body.groupId}`)).body
+    expect(group.repo).toEqual({ ...REPO, workBranch: null })
   })
 })
 

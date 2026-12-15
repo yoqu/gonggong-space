@@ -10,9 +10,9 @@ const zt = translator('zh')
 
 /**
  * How long the main app waits after joining a chat before offering to create its group: an integration (飞书项目)
- * that pulled it in creates and binds the group itself meanwhile.
+ * that pulled it in creates and binds the group itself meanwhile (longer than the plugin's immediate retry window).
  */
-export const inviteDelay = { wait: () => new Promise<void>((r) => setTimeout(r, 30_000).unref()) }
+export const inviteDelay = { wait: () => new Promise<void>((r) => setTimeout(r, 150_000).unref()) }
 const pending = new Set<Promise<unknown>>()
 /** Waits for the 进群 cards still waiting out `inviteDelay` (tests). */
 export const settleInvites = () => Promise.allSettled([...pending])

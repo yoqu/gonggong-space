@@ -96,7 +96,7 @@ async function bindableChats(ctx: Ctx, main: FeishuAppRow, userId: string, all?:
 /** The checks before tying `chatId` to a group (bind, or create a group from it); returns the chat and its users. */
 async function checkBindable(ctx: Ctx, userId: string, chatId: string) {
   const main = (await mainApp(ctx)) ?? fail('invalid', '系统管理员尚未接入飞书')
-  const chat = (await feishu(ctx.feishu.api.listChats(credsOf(main)))).find((c) => c.chatId === chatId)
+  const chat = await feishu(ctx.feishu.api.getChat(credsOf(main), chatId))
   if (!chat) return fail('invalid', '共工机器人不在该飞书群中')
   if ((await boundChatIds(ctx)).has(chatId)) return fail('conflict', '该飞书群已关联其他群')
   // The main app is shared by every team: only someone in the Feishu chat may tie it to their group.
@@ -114,16 +114,14 @@ export async function botsInChat(ctx: Ctx, teamId: string, chatId: string) {
     .innerJoin(bots, eq(bots.id, feishuApps.botId))
     .where(and(eq(bots.teamId, teamId), isNull(bots.deletedAt)))
   const inChat = await Promise.all(
-    apps.map(async (a) =>
-      (await ctx.feishu.api.listChats(credsOf(a.app)).catch(() => [])).some((c) => c.chatId === chatId),
-    ),
+    apps.map((a) => ctx.feishu.api.isInChat(credsOf(a.app), chatId).catch(() => false)),
   )
   return apps.filter((_, i) => inChat[i]).map((a) => a.botId)
 }
 
 /** Whether a bot app is in the chat (Feishu leaves bots out of chat members, so the app itself is asked). */
-const appInChat = async (ctx: Ctx, app: Parameters<typeof credsOf>[0], chatId: string) =>
-  (await ctx.feishu.api.listChats(credsOf(app)).catch(() => [])).some((c) => c.chatId === chatId)
+const appInChat = (ctx: Ctx, app: Parameters<typeof credsOf>[0], chatId: string) =>
+  ctx.feishu.api.isInChat(credsOf(app), chatId).catch(() => false)
 
 /** Adds one bot app to the chat through the main app; a refusal is kept as the bot's issue (null once it got in). */
 async function addBotApp(

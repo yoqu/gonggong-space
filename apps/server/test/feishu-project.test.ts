@@ -133,6 +133,14 @@ describe('飞书项目 · 需求群建群接口', () => {
     expect((await call(body())).body.created).toBe(true)
   })
 
+  it('finds a newly joined chat directly even before listChats refreshes', async () => {
+    await setup()
+    t.feishu.chats.set(MAIN, [])
+    t.feishu.directChats.set(MAIN, [{ chatId: CHAT, name: '登录改版需求群', avatar: null }])
+    const res = await call(body())
+    expect(res).toMatchObject({ status: 200, body: { created: true } })
+  })
+
   it('keeps teams apart: a chat bound in another team is refused, and the token only creates in its team', async () => {
     const s = await setup()
     const other = await t.seed.user({ name: '外队', teamId: null })

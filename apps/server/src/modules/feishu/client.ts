@@ -209,6 +209,10 @@ export interface FeishuApi {
   userInfo(app: FeishuCreds, userToken: string): Promise<FeishuUser>
   /** The app's bot name as Feishu users see it (bot/v3/info). */
   appName(app: FeishuCreds): Promise<string>
+  /** Whether the app's bot is currently a member of `chatId` (strongly consistent, avoids listChats lag). */
+  isInChat(app: FeishuCreds, chatId: string): Promise<boolean>
+  /** Single-chat metadata when the app's bot is in `chatId`, else null. */
+  getChat(app: FeishuCreds, chatId: string): Promise<FeishuChat | null>
   /** Chats the app's bot is in. */
   listChats(app: FeishuCreds): Promise<FeishuChat[]>
   /** Union ids of the chat's users (Feishu leaves bots out); the calling app must be in it. */
@@ -245,6 +249,9 @@ export interface FeishuApi {
 }
 
 type Res<T> = { code?: number; msg?: string; data?: T }
+
+/** Feishu error codes meaning the chat does not exist or the calling bot/user is not in it. */
+const CHAT_NOT_ACCESSIBLE = new Set([232006, 232011])
 
 function ok<T>(res: Res<T>): T {
   if (res.code) throw new FeishuError(res.code, res.msg ?? 'feishu error')
@@ -496,6 +503,37 @@ export function larkApi(): FeishuApi {
           }),
       )
       return name
+    },
+
+    async isInChat(app, chatId) {
+      try {
+        const data = await call(client(app).im.v1.chatMembers.isInChat({ path: { chat_id: chatId } }))
+        return Boolean(data?.is_in_chat)
+      } catch (err) {
+        if (err instanceof FeishuError && CHAT_NOT_ACCESSIBLE.has(err.code)) return false
+        throw err
+      }
+    },
+
+    async getChat(app, chatId) {
+      if (!(await this.isInChat(app, chatId))) return null
+      try {
+        const data = await call(
+          client(app).im.v1.chat.get({
+            path: { chat_id: chatId },
+            params: { user_id_type: 'union_id' },
+          }),
+        )
+        return {
+          chatId,
+          name: data?.name ?? '',
+          avatar: data?.avatar ?? null,
+          ...(data?.owner_id_type === 'union_id' && data?.owner_id && { ownerUnionId: data.owner_id }),
+        }
+      } catch (err) {
+        if (err instanceof FeishuError && CHAT_NOT_ACCESSIBLE.has(err.code)) return null
+        throw err
+      }
     },
 
     async listChats(app) {

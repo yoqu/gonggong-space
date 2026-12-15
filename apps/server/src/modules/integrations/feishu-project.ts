@@ -1,4 +1,4 @@
-import { type FeishuProjectChatDto, FeishuProjectChatReq, repoKey } from '@gonggong/protocol'
+import { type FeishuProjectChatDto, FeishuProjectChatReq, publicRepoUrl, repoKey } from '@gonggong/protocol'
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { z } from 'zod'
@@ -8,6 +8,7 @@ import {
   feishuChats,
   feishuIdentities,
   groupBots,
+  groupMembers,
   groupRepos,
   groups,
   machineRepos,
@@ -24,16 +25,17 @@ import { FeishuError } from '../feishu/client.js'
 import { credsOf } from '../feishu/gateway.js'
 import { boundGroupOf, syncFromFeishu } from '../feishu/members.js'
 import { markBound } from '../feishu/mirror.js'
-import { createGroup } from '../groups/create.js'
+import { assertBindable, createGroup, liveBots } from '../groups/create.js'
 import { forgetGroupParams } from '../groups/params.js'
 import { normalizeWorkBranch } from '../groups/repo.js'
-import { publishGroup } from '../groups/service.js'
+import { activeBots, publishGroup } from '../groups/service.js'
 import { setNotice } from '../groups/settings.js'
-import { postEvent } from '../messages/service.js'
-import { isManagedWorkspacePath } from '../repos/service.js'
+import { forgetMembers, postEvent } from '../messages/service.js'
+import { isManagedWorkspacePath, recordRepo } from '../repos/service.js'
 import { publishDirectory } from '../team-sections/routes.js'
 import { ABSOLUTE } from '../workspaces/cd.js'
-import { ensureWorkspace, onlineMachine } from '../workspaces/provision.js'
+import { ensureWorkspace, joinWorkspace, onlineMachine } from '../workspaces/provision.js'
+import { RESET_SESSION } from '../workspaces/state.js'
 import { feishuProjectBotRoutes } from './feishu-project-bots.js'
 import { integrationTeam } from './tokens.js'
 
@@ -206,6 +208,157 @@ async function apply(ctx: Ctx, teamId: string, groupId: string, req: Req, sectio
   if (sectionId) await publishDirectory(ctx, teamId)
 }
 
+async function postSkippedWorkspaces(
+  ctx: Ctx,
+  groupId: string,
+  skipped: { name: string; path: string }[] | undefined,
+) {
+  for (const b of skipped ?? []) {
+    await postEvent(ctx, groupId, '{bot} · 指定的工作目录 {path} 暂不可用，已自动改用其他工作区', {
+      bot: b.name,
+      path: b.path,
+    })
+  }
+}
+
+/**
+ * Syncs settings onto an already bound group, backfills missing primary repo / empty notice (e.g. a group created
+ * manually from Feishu before integration sync completed), and updates workBranch in place when same repo.
+ */
+async function syncExistingGroup(
+  ctx: Ctx,
+  teamId: string,
+  groupId: string,
+  req: Req,
+  sectionId: string | undefined,
+) {
+  await apply(ctx, teamId, groupId, req, sectionId)
+  const [group] = await ctx.db
+    .select({ id: groups.id, mode: groups.mode, notice: groups.notice, createdBy: groups.createdBy })
+    .from(groups)
+    .where(eq(groups.id, groupId))
+  if (!group) return
+
+  const hadNotice = Boolean(group.notice?.trim())
+  let changed = false
+
+  if (!hadNotice && (req.workItem.name.trim() || req.workItem.url.trim())) {
+    await setNotice(ctx, groupId, `需求：${req.workItem.name}\n${req.workItem.url}`, group.createdBy)
+    changed = true
+  }
+
+  const allRepos = await ctx.db.select().from(groupRepos).where(eq(groupRepos.groupId, groupId))
+  const primary = allRepos.find((r) => r.isPrimary)
+  if (primary) {
+    await applyWorkBranch(ctx, groupId, req)
+  } else if (req.repo && group.mode !== 'force') {
+    const url = req.repo.url.trim()
+    const branch = req.repo.branch.trim()
+    assertBindable(ctx, url, branch)
+    const workBranch = normalizeWorkBranch(req.repo.workBranch, branch)
+    if (!allRepos.some((r) => !r.isPrimary && sameRepo(r.url, url))) {
+      const resetRows = await ctx.db.transaction(async (tx) => {
+        await tx.insert(groupRepos).values({ groupId, url, baseBranch: branch, workBranch })
+        return tx
+          .update(groupBots)
+          .set({
+            workspaceKind: 'managed',
+            cdPath: null,
+            workspaceState: 'pending',
+            workspacePath: null,
+            workspaceError: null,
+            workspaceReason: null,
+            gitStatus: null,
+            ...RESET_SESSION,
+          })
+          .where(
+            and(
+              eq(groupBots.groupId, groupId),
+              isNull(groupBots.activeWorkspaceId),
+              isNull(groupBots.removedAt),
+              eq(groupBots.guest, false),
+            ),
+          )
+          .returning({ botId: groupBots.botId })
+      })
+      await postEvent(ctx, groupId, '群绑定仓库 {url} · 基准分支 {branch} · 分区模式', {
+        url: publicRepoUrl(url),
+        branch,
+      })
+      await recordRepo(ctx, { url, branch, teamId, userId: group.createdBy })
+      const resetIdSet = new Set(resetRows.map((r) => r.botId))
+      const botsToProvision = (await activeBots(ctx, groupId)).filter((b) => resetIdSet.has(b.id))
+      if (botsToProvision.length) {
+        const prepared = req.autoPrepareWorkspace
+          ? await workspacesFor(
+              ctx,
+              teamId,
+              botsToProvision.map((b) => b.id),
+              req,
+            )
+          : null
+        for (const b of botsToProvision) {
+          await joinWorkspace(ctx, groupId, b, {
+            joined: false,
+            ...(prepared && { chosen: prepared.chosen[b.id] ?? null }),
+          })
+        }
+        await postSkippedWorkspaces(ctx, groupId, prepared?.skipped)
+      }
+      changed = true
+    }
+  }
+
+  // Only backfill default bots for a bare group that has never had an integration notice or any active bots.
+  if (!hadNotice && req.botNames?.length) {
+    const currentBots = await activeBots(ctx, groupId)
+    if (currentBots.length === 0) {
+      const wantedIds = await botsNamed(ctx, teamId, req.botNames)
+      const picked = await liveBots(ctx, teamId, wantedIds)
+      if (picked.length) {
+        const prepared = req.autoPrepareWorkspace
+          ? await workspacesFor(
+              ctx,
+              teamId,
+              picked.map((b) => b.id),
+              req,
+            )
+          : null
+        const ownerIds = [...new Set(picked.map((b) => b.ownerId))]
+        await ctx.db.transaction(async (tx) => {
+          for (const b of picked) {
+            await tx
+              .insert(groupBots)
+              .values({ groupId, botId: b.id })
+              .onConflictDoUpdate({
+                target: [groupBots.groupId, groupBots.botId],
+                set: { removedAt: null, guest: false, addedAt: ctx.now() },
+              })
+          }
+          if (ownerIds.length) {
+            await tx
+              .insert(groupMembers)
+              .values(ownerIds.map((userId) => ({ groupId, userId })))
+              .onConflictDoNothing()
+          }
+        })
+        forgetMembers(groupId)
+        for (const b of picked) {
+          await joinWorkspace(ctx, groupId, b, {
+            joined: true,
+            ...(prepared && { chosen: prepared.chosen[b.id] ?? null }),
+          })
+        }
+        await postSkippedWorkspaces(ctx, groupId, prepared?.skipped)
+        await pullBotIntoChat(ctx, groupId)
+        changed = true
+      }
+    }
+  }
+
+  if (changed) await publishGroup(ctx, groupId)
+}
+
 /**
  * 飞书项目: the plugin pulls the main app into a work item's Feishu chat, then asks for its 共工 group. Built like
  * 从飞书群创建 (bound chat, linked team users, team bots already in the chat) without a person signed in.
@@ -220,13 +373,12 @@ export function feishuProjectRoutes(ctx: Ctx) {
       const sectionId = body.teamSection ? await teamSectionId(ctx, teamId, body.teamSection) : undefined
       const found = await existing(ctx, teamId, chatId)
       if (found) {
-        await apply(ctx, teamId, found, body, sectionId)
-        await applyWorkBranch(ctx, found, body)
+        await syncExistingGroup(ctx, teamId, found, body, sectionId)
         return { groupId: found, created: false }
       }
 
       const main = (await mainApp(ctx)) ?? fail('unavailable', '系统管理员尚未接入飞书')
-      const chat = (await feishu(ctx.feishu.api.listChats(credsOf(main)))).find((c) => c.chatId === chatId)
+      const chat = await feishu(ctx.feishu.api.getChat(credsOf(main), chatId))
       if (!chat) return fail('conflict', '共工机器人不在该飞书群中')
       const members = await feishu(ctx.feishu.api.chatMembers(credsOf(main), chatId))
       const owner = await ownerOf(ctx, teamId, chat.ownerUnionId)
@@ -267,8 +419,7 @@ export function feishuProjectRoutes(ctx: Ctx) {
         const raced =
           err instanceof HttpError && err.code === 'conflict' && (await existing(ctx, teamId, chatId))
         if (raced) {
-          await apply(ctx, teamId, raced, body, sectionId)
-          await applyWorkBranch(ctx, raced, body)
+          await syncExistingGroup(ctx, teamId, raced, body, sectionId)
           return { groupId: raced, created: false }
         }
         throw err
@@ -277,11 +428,7 @@ export function feishuProjectRoutes(ctx: Ctx) {
       markBound(ctx, groupId)
       await setNotice(ctx, groupId, `需求：${workItem.name}\n${workItem.url}`, owner.id)
       await syncFromFeishu(ctx, { id: groupId, teamId }, members)
-      for (const b of prepared?.skipped ?? [])
-        await postEvent(ctx, groupId, '{bot} · 指定的工作目录 {path} 暂不可用，已自动改用其他工作区', {
-          bot: b.name,
-          path: b.path,
-        })
+      await postSkippedWorkspaces(ctx, groupId, prepared?.skipped)
       await pullBotIntoChat(ctx, groupId)
       await publishGroup(ctx, groupId)
       await audit(ctx, {

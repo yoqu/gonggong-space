@@ -106,6 +106,8 @@ export class FakeFeishu {
   readonly tabErrorChats = new Set<string>()
   /** Chats each app's bot is in. */
   readonly chats = new Map<string, FeishuChat[]>()
+  /** Chats visible only via direct getChat/isInChat (simulates listChats lag). */
+  readonly directChats = new Map<string, FeishuChat[]>()
   /** Union ids of the users in each chat (bots excluded, as Feishu does). */
   readonly members = new Map<string, string[]>()
   /** Names of the users made by `user`, by union id. */
@@ -510,6 +512,20 @@ export class FakeFeishu {
       const name = this.appNames.get(app.appId)
       if (!name) throw new FeishuError(99991672, 'Access denied')
       return name
+    },
+    isInChat: async (app, chatId) => {
+      this.check(app.appId)
+      return [...(this.chats.get(app.appId) ?? []), ...(this.directChats.get(app.appId) ?? [])].some(
+        (c) => c.chatId === chatId,
+      )
+    },
+    getChat: async (app, chatId) => {
+      this.check(app.appId)
+      return (
+        [...(this.chats.get(app.appId) ?? []), ...(this.directChats.get(app.appId) ?? [])].find(
+          (c) => c.chatId === chatId,
+        ) ?? null
+      )
     },
     listChats: async (app) => {
       this.check(app.appId)

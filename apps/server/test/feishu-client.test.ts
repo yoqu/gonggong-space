@@ -1,11 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { list, reply } = vi.hoisted(() => ({ list: vi.fn(), reply: vi.fn() }))
+const { list, reply, chatGet, isInChat } = vi.hoisted(() => ({
+  list: vi.fn(),
+  reply: vi.fn(),
+  chatGet: vi.fn(),
+  isInChat: vi.fn(),
+}))
 
 vi.mock('@larksuiteoapi/node-sdk', () => ({
   Client: vi.fn(
     class {
-      im = { v1: { message: { list, reply } } }
+      im = {
+        v1: {
+          message: { list, reply },
+          chat: { get: chatGet },
+          chatMembers: { isInChat },
+        },
+      }
     },
   ),
   LoggerLevel: { warn: 'warn' },
@@ -116,5 +127,57 @@ describe('Feishu message history', () => {
       }),
       expect.anything(),
     )
+  })
+})
+
+describe('Feishu single-chat lookup', () => {
+  beforeEach(() => {
+    chatGet.mockReset()
+    isInChat.mockReset()
+  })
+
+  it('checks membership directly and handles out-of-chat error codes', async () => {
+    isInChat.mockResolvedValueOnce({ code: 0, data: { is_in_chat: true } })
+    await expect(larkApi().isInChat(app, 'oc_1')).resolves.toBe(true)
+    expect(isInChat).toHaveBeenCalledWith({ path: { chat_id: 'oc_1' } })
+
+    isInChat.mockResolvedValueOnce({ code: 0, data: { is_in_chat: false } })
+    await expect(larkApi().isInChat(app, 'oc_2')).resolves.toBe(false)
+
+    isInChat.mockRejectedValueOnce(new FeishuError(232006, 'invalid chat_id'))
+    await expect(larkApi().isInChat(app, 'oc_3')).resolves.toBe(false)
+
+    isInChat.mockRejectedValueOnce(new FeishuError(232011, 'Operator can NOT be out of the chat.'))
+    await expect(larkApi().isInChat(app, 'oc_4')).resolves.toBe(false)
+
+    isInChat.mockRejectedValueOnce(new FeishuError(99991672, 'Access denied'))
+    await expect(larkApi().isInChat(app, 'oc_5')).rejects.toMatchObject({ code: 99991672 })
+  })
+
+  it('skips chat.get when not in chat, and reads union_id owner when in chat', async () => {
+    isInChat.mockResolvedValueOnce({ code: 0, data: { is_in_chat: false } })
+    await expect(larkApi().getChat(app, 'oc_out')).resolves.toBeNull()
+    expect(chatGet).not.toHaveBeenCalled()
+
+    isInChat.mockResolvedValueOnce({ code: 0, data: { is_in_chat: true } })
+    chatGet.mockResolvedValueOnce({
+      code: 0,
+      data: {
+        name: '需求群',
+        avatar: 'https://img.test/a.png',
+        owner_id_type: 'union_id',
+        owner_id: 'on_owner',
+      },
+    })
+    await expect(larkApi().getChat(app, 'oc_in')).resolves.toEqual({
+      chatId: 'oc_in',
+      name: '需求群',
+      avatar: 'https://img.test/a.png',
+      ownerUnionId: 'on_owner',
+    })
+    expect(chatGet).toHaveBeenCalledWith({
+      path: { chat_id: 'oc_in' },
+      params: { user_id_type: 'union_id' },
+    })
   })
 })
