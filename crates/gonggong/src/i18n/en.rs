@@ -1135,4 +1135,18 @@ pub(super) const EN: &[(&str, &str)] = &[
     ("git 执行被信号中断", "git terminated by signal"),
     ("独立工作区", "Isolated workspace"),
     ("独立工作区受保护，请在群内「工作区」面板管理或移除记录", "Isolated workspace is protected; manage or unregister it from the group Workspaces panel"),
+    ("当前未绑定任何服务器，无需退出登录", "Not bound to any server; no need to log out"),
+    (
+        "退出登录需要交互确认，非交互环境请加 --yes",
+        "Logging out requires confirmation; pass --yes in non-interactive environments",
+    ),
+    (
+        "确认退出登录（{server} · {owner}）？不会删除本机工作区，重新使用需再次 gg login [y/N]：",
+        "Log out ({server} · {owner})? Local workspaces will not be deleted; run gg login again to reconnect [y/N]: ",
+    ),
+    ("{name}（{agent} · {id}）", "{name} ({agent} · {id})"),
+    (
+        "这台电脑有多个名为「{bot}」的 Bot（{matches}），请改用 Bot ID 指定（可用 gg bots 查看）",
+        "Multiple Bots named \"{bot}\" on this computer ({matches}); specify a Bot ID instead (see gg bots)",
+    ),
 ];

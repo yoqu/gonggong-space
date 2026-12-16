@@ -231,10 +231,7 @@ pub async fn run(home: &Path, cmd: ProviderCmd) -> Result<()> {
             };
             let config = Config::load()?.context(t!("设置 Bot 的供应商需要先 gg login（要查询 Bot 的 Agent）"))?;
             let bots = crate::bots::Client::new(&config)?.list().await?;
-            let bot = bots
-                .iter()
-                .find(|b| b.id == bot || b.name == bot)
-                .with_context(|| t!("这台电脑没有 Bot「{bot}」", bot = bot))?;
+            let bot = resolve_provider_bot(&bots, &bot)?;
             let name = Store::update(home, |s| {
                 s.use_bot(&bot.id, bot.agent_kind, choice)?;
                 Ok(s.effective(bot.agent_kind, &bot.id)?.name().to_string())
@@ -504,6 +501,29 @@ async fn print_stale(home: &Path, agent: AgentKind) -> Result<()> {
     Ok(())
 }
 
+fn resolve_provider_bot<'a>(bots: &'a [crate::bots::Bot], target: &str) -> Result<&'a crate::bots::Bot> {
+    if let Some(bot) = bots.iter().find(|b| b.id == target) {
+        return Ok(bot);
+    }
+    let matched: Vec<_> = bots.iter().filter(|b| b.name == target).collect();
+    match matched.as_slice() {
+        [] => bail!(t!("这台电脑没有 Bot「{bot}」", bot = target)),
+        [single] => Ok(single),
+        many => {
+            let matches = many
+                .iter()
+                .map(|b| t!("{name}（{agent} · {id}）", name = b.name, agent = agent_label(b.agent_kind), id = b.id))
+                .collect::<Vec<_>>()
+                .join(t!("、"));
+            bail!(t!(
+                "这台电脑有多个名为「{bot}」的 Bot（{matches}），请改用 Bot ID 指定（可用 gg bots 查看）",
+                bot = target,
+                matches = matches
+            ));
+        }
+    }
+}
+
 fn confirm_provider_rm<R: std::io::BufRead, W: std::io::Write>(
     id: &str,
     name: &str,
@@ -562,5 +582,50 @@ mod tests {
         assert_eq!(Store::load(home.path()).unwrap().agent_settings(AgentKind::Claude), stored, "unchanged");
         run(&[], &["language", "bashTimeout"], Some(true)).unwrap();
         assert!(Store::load(home.path()).unwrap().agent_settings.is_empty());
+    }
+
+    fn sample_bot(id: &str, name: &str, agent_kind: AgentKind) -> crate::bots::Bot {
+        crate::bots::Bot {
+            id: id.into(),
+            name: name.into(),
+            agent_kind,
+            binding: crate::bots::Binding::Bound,
+            presence: "online".into(),
+            system_prompt: String::new(),
+            concurrency: 1,
+            tier: crate::protocol::Tier::Workspace,
+            ai_review: false,
+            always_allow: vec![],
+            avatar: "role-gong".into(),
+            follow_agent: false,
+            team_id: None,
+            team_name: None,
+            model: None,
+        }
+    }
+
+    #[test]
+    fn resolve_provider_bot_disambiguates_duplicate_names_and_prefers_id() {
+        let bots = vec![
+            sample_bot("bot-1", "助手", AgentKind::Claude),
+            sample_bot("bot-2", "助手", AgentKind::Codex),
+            sample_bot("bot-3", "独苗", AgentKind::Gemini),
+        ];
+
+        assert_eq!(resolve_provider_bot(&bots, "bot-2").unwrap().id, "bot-2");
+        assert_eq!(resolve_provider_bot(&bots, "独苗").unwrap().id, "bot-3");
+
+        let id_over_name =
+            vec![sample_bot("bot-a", "助手", AgentKind::Claude), sample_bot("助手", "另一只", AgentKind::Codex)];
+        assert_eq!(resolve_provider_bot(&id_over_name, "助手").unwrap().id, "助手");
+
+        let missing = resolve_provider_bot(&bots, "不存在").unwrap_err().to_string();
+        assert!(missing.contains("不存在"), "{missing}");
+
+        let ambiguous = resolve_provider_bot(&bots, "助手").unwrap_err().to_string();
+        assert!(ambiguous.contains("助手"), "{ambiguous}");
+        assert!(ambiguous.contains("bot-1") && ambiguous.contains("bot-2"), "{ambiguous}");
+        assert!(ambiguous.contains("Claude Code") && ambiguous.contains("Codex"), "{ambiguous}");
+        assert!(ambiguous.contains("gg bots"), "{ambiguous}");
     }
 }
