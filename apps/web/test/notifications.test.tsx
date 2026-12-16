@@ -949,6 +949,64 @@ describe('动态 list and badges', () => {
       ).toBe(false),
     )
   })
+
+  it('scopes 全部已读 on @我 tab to visible mentions instead of clearing all notifications and unrelated threads', async () => {
+    const mentionNote = note({
+      id: 'n-mention',
+      type: 'mention',
+      createdAt: at(10),
+      payload: {
+        groupId: 'g1',
+        groupName: '支付群',
+        messageId: 'mm1',
+        authorName: '王磊',
+        snippet: '@我 确认需求',
+      },
+    })
+    const approvalNote = note({
+      id: 'n-approval',
+      type: 'approval',
+      createdAt: at(9),
+      payload: { groupId: 'g1', groupName: '支付群', runId: 'r9', botName: 'B', title: 'run9' },
+    })
+    const plainThread: ThreadInboxItemDto = {
+      groupId: 'g1',
+      groupName: '支付群',
+      root: message({ id: 'mt1', seq: 1, body: '普通关注话题' }),
+      latest: [message({ id: 'mt1-r', seq: 2, body: '普通新回复', createdAt: at(8) })],
+      state: { rootId: 'mt1', groupId: 'g1', following: true, lastReadSeq: 1, unread: 1, mentioned: false },
+    }
+    const calls = mockApi({
+      'GET /notifications': [mentionNote, approvalNote],
+      'GET /threads?unread=true&limit=50': { threads: [plainThread] },
+      'POST /notifications/n-mention/read': {},
+      'POST /notifications/read-all': {},
+    })
+    const { container } = renderShell()
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: '@我' }))
+    const list = await screen.findByTestId('notification-list')
+    await waitFor(() => expect(list.querySelector('[data-id="n-mention"]')).toBeTruthy())
+    expect(list.querySelector('[data-id="n-approval"]')).toBeNull()
+
+    const bar = container.querySelector('.sidebar__unreadbar') as HTMLElement
+    expect(bar.textContent).toContain('未读 · 1')
+    fireEvent.click(within(bar).getByRole('button', { name: '全部已读' }))
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/notifications/n-mention/read',
+        body: undefined,
+      }),
+    )
+    expect(calls.some((c) => c.path === '/notifications/read-all')).toBe(false)
+
+    // Switch to 全部 tab: non-mention approval notification & unmentioned thread remain unread!
+    fireEvent.click(screen.getByRole('tab', { name: '全部' }))
+    const allBar = container.querySelector('.sidebar__unreadbar') as HTMLElement
+    expect(allBar.textContent).toContain('未读 · 2')
+  })
 })
 
 describe('⌘K search', () => {

@@ -296,7 +296,7 @@ export function ProjectRow({
           if (wasSelected) useShellMode.getState().selectProject(meId, teamId, null)
           toast({
             type: 'success',
-            message: t('已归档项目「{name}」，其中对话已移至「最近」', { name: project.name }),
+            message: t('已归档项目「{name}」，其中对话可在「最近」查看', { name: project.name }),
             action: {
               label: t('撤销#undo'),
               onClick: () =>

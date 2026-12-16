@@ -706,6 +706,8 @@ describe('Slice 2: PageRail delete confirmation & DesignSystemsView duplicate go
       target: { value: 'https://updated.test' },
     })
     fireEvent.click(await within(importDlg).findByRole('button', { name: '覆盖同名设计系统' }))
+    const overwriteConfirm = await screen.findByRole('alertdialog')
+    fireEvent.click(within(overwriteConfirm).getByRole('button', { name: '确认覆盖' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '导入我的设计' })).toBeNull())
     expect(calls.some((c) => c.method === 'PATCH' && c.path === '/design-systems/tds1')).toBe(true)

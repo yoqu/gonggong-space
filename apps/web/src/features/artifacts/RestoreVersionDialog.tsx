@@ -10,9 +10,9 @@ import { localizeVersionText, versionTargetRef } from './versionTimeline'
 const MAX_SHOWN_CHANGES = 6
 
 /**
- * Modao-style 2-step safe restore modal:
- * Step 1: Fetches live collaborators, active AI run, and subsequent collaborator updates after the target version.
- * Step 2: Final confirmation stating that current head is automatically backed up before restoring.
+ * Safe version restore modal:
+ * Checks live collaborators, active AI run, and subsequent updates first; opens single-step final confirmation when
+ * conflict-free, or walks through the 2-step conflict warning flow when active edits or other changes exist.
  */
 export function RestoreVersionDialog({
   artifactId,

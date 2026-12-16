@@ -273,13 +273,40 @@ export const usePersonalStore = create<PersonalState>()((set, get) => ({
     }
   },
   applyEvent(e) {
+    const syncArchivedIfMissing = (
+      id: string,
+      unarchived: boolean,
+      activeList: { id: string }[],
+      archivedList: { id: string }[],
+    ) => {
+      const s = get()
+      if (
+        !s.archivedLoaded &&
+        s.archivedCount > 0 &&
+        unarchived &&
+        !activeList.some((x) => x.id === id) &&
+        !archivedList.some((x) => x.id === id)
+      ) {
+        void api
+          .get<PersonalBootstrapDto>('/personal/bootstrap')
+          .then((res) => set({ archivedCount: res.archivedCount }))
+          .catch(() => {})
+      }
+    }
+
     if (e.t === 'personal.projectUpdated') {
       if (otherTeam(e.project.teamId)) return
+      const prev = get()
+      syncArchivedIfMissing(e.project.id, !e.project.archivedAt, prev.projects, prev.archivedProjects)
       set((s) => applyProjectUpdate(s, e.project))
     } else if (e.t === 'personal.projectRemoved') {
+      const prev = get()
+      syncArchivedIfMissing(e.projectId, true, prev.projects, prev.archivedProjects)
       set((s) => applyProjectRemove(s, e.projectId))
     } else if (e.t === 'personal.taskUpdated') {
       if (otherTeam(e.task.group.teamId)) return
+      const prev = get()
+      syncArchivedIfMissing(e.task.id, !e.task.archivedAt, prev.tasks, prev.archivedTasks)
       set((s) => {
         if (e.task.archivedAt) {
           const wasActive = s.tasks.some((t) => t.id === e.task.id)
@@ -298,6 +325,8 @@ export const usePersonalStore = create<PersonalState>()((set, get) => ({
         }
       })
     } else if (e.t === 'personal.taskRemoved') {
+      const prev = get()
+      syncArchivedIfMissing(e.taskId, true, prev.tasks, prev.archivedTasks)
       set((s) => {
         const wasArchived = s.archivedTasks.some((t) => t.id === e.taskId)
         return {

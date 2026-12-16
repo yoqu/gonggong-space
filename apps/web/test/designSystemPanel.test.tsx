@@ -789,14 +789,30 @@ describe('A-03 ImportDesignDialog deriveDesignTitle & duplicate detection', () =
     expect(
       await within(dlg).findByText('团队已有同名设计系统「麓湖水岸」，可直接覆盖或改名新建。'),
     ).toBeTruthy()
+    // Primary Import is disabled while duplicate name with overwrite permission is active.
+    expect((within(dlg).getByRole('button', { name: '导入' }) as HTMLButtonElement).disabled).toBe(true)
+
     const overwriteBtn = within(dlg).getByRole('button', { name: '覆盖同名设计系统' })
     fireEvent.click(overwriteBtn)
+
+    // Clicking overwrite opens confirmation dialog first instead of immediately replacing existing content.
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
+    const confirmOverwrite = await screen.findByRole('alertdialog')
+    expect(within(confirmOverwrite).getByText('要覆盖团队设计系统「麓湖水岸」吗？')).toBeTruthy()
+    fireEvent.click(within(confirmOverwrite).getByRole('button', { name: '确认覆盖' }))
 
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: 'PATCH',
         path: '/design-systems/tds1',
-        body: { title: '麓湖水岸', designMd: null, url: 'https://new.example.com', repo: null },
+        body: {
+          title: '麓湖水岸',
+          description: '',
+          designMd: null,
+          tokensCss: null,
+          url: 'https://new.example.com',
+          repo: null,
+        },
       }),
     )
     expect(calls.some((c) => c.method === 'POST')).toBe(false)

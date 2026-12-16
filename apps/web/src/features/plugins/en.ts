@@ -138,6 +138,10 @@ export default {
     'A team design system named "{name}" already exists. Consider using a different name to avoid confusion.',
   覆盖同名设计系统: 'Overwrite existing',
   '已覆盖团队设计系统「{name}」': 'Overwrote team design system "{name}"',
+  '要覆盖团队设计系统「{name}」吗？': 'Overwrite team design system "{name}"?',
+  '原有设计文档、参考网站与仓库将被当前填写的内容替换。':
+    'The existing design document, reference site, and repository will be replaced with the current inputs.',
+  确认覆盖: 'Overwrite',
   '名称（可选）': 'Name (optional)',
   '留空时自动从 DESIGN.md、网站或仓库名提取': 'Auto-extracted from DESIGN.md, site or repository if blank',
   团队设计系统: 'Team design systems',

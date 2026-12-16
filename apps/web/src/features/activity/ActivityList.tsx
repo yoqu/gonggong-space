@@ -6,6 +6,7 @@ import {
   type PersonalBootstrapDto,
   type ThreadInboxDto,
   type ThreadInboxItemDto,
+  type ThreadUnreadDto,
 } from '@gonggong/protocol'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
@@ -221,6 +222,51 @@ export function ActivityList({
     useThreadUnread.setState({ unread: 0, mentioned: 0, groups: {} })
   }
 
+  const readMentions = async () => {
+    const mentionItems = merge(notes ?? [], threads).filter((it) => shows(it, 'mentions'))
+    const notesById = new Map<string, NotificationDto>()
+    const rootIds = new Set<string>()
+    for (const it of mentionItems) {
+      if (it.kind === 'n') {
+        if (!it.n.readAt) notesById.set(it.n.id, it.n)
+      } else {
+        for (const m of it.mentions) {
+          if (!m.readAt) notesById.set(m.id, m)
+        }
+        if (it.thread.state.unread > 0) rootIds.add(it.thread.root.id)
+      }
+    }
+    const noteIds = [...notesById.keys()]
+    const threadRootIds = [...rootIds]
+    if (!noteIds.length && !threadRootIds.length) return
+    const ok = await runBulk(
+      'read',
+      () =>
+        Promise.all([
+          ...noteIds.map((id) => api.post(`/notifications/${id}/read`)),
+          ...threadRootIds.map((id) => api.put(`/messages/${id}/thread/read`, {})),
+        ]),
+      t('标记已读失败'),
+    )
+    if (!ok) return
+    const now = new Date().toISOString()
+    setNotes(
+      (list) => list?.map((n) => (notesById.has(n.id) ? { ...n, readAt: n.readAt ?? now } : n)) ?? null,
+    )
+    for (const n of notesById.values()) uncount(n)
+    if (rootIds.size) {
+      setThreads((list) =>
+        list.map((x) =>
+          rootIds.has(x.root.id) ? { ...x, state: { ...x.state, unread: 0, mentioned: false } } : x,
+        ),
+      )
+      void api
+        .get<ThreadUnreadDto>('/threads/unread')
+        .then((d) => useThreadUnread.setState(d))
+        .catch(() => {})
+    }
+  }
+
   const clearRead = async () => {
     if (!(await runBulk('clear', () => api.del('/notifications/read'), t('清除已读失败')))) return
     const kept = (notes ?? []).filter((n) => n.readAt && awaitsAction(n)).length
@@ -333,18 +379,20 @@ export function ActivityList({
 
   const here = `${pathname}${search}`
 
-  const actionsRef = useRef({ readAll, clearRead, runBulk, threadsReadAll })
-  actionsRef.current = { readAll, clearRead, runBulk, threadsReadAll }
+  const actionsRef = useRef({ readAll, readMentions, clearRead, runBulk, threadsReadAll })
+  actionsRef.current = { readAll, readMentions, clearRead, runBulk, threadsReadAll }
   const hasFeedItems = !!(notes?.length || threads.length)
+  const mentionsUnreadCount = tab === 'mentions' ? unreadItems.length : 0
   const hasThreadsReadAll = !!threadsReadAll
   useEffect(() => {
     if (inFeed) {
       setTools({
         showBulk: hasFeedItems,
         busy: !!bulk,
-        canReadAll: anyUnread,
+        canReadAll: tab === 'mentions' ? mentionsUnreadCount > 0 : anyUnread,
         canClearRead: anyCleared,
-        onReadAll: () => void actionsRef.current.readAll(),
+        onReadAll: () =>
+          void (tab === 'mentions' ? actionsRef.current.readMentions() : actionsRef.current.readAll()),
         onClearRead: () => void actionsRef.current.clearRead(),
       })
     } else if (tab === 'threads') {
@@ -362,7 +410,17 @@ export function ActivityList({
       setTools({ showBulk: false, busy: false, canReadAll: false, canClearRead: false })
     }
     return () => setTools(null)
-  }, [inFeed, tab, hasFeedItems, hasThreadsReadAll, bulk, anyUnread, anyCleared, setTools])
+  }, [
+    inFeed,
+    tab,
+    hasFeedItems,
+    mentionsUnreadCount,
+    hasThreadsReadAll,
+    bulk,
+    anyUnread,
+    anyCleared,
+    setTools,
+  ])
 
   const subTabs: { value: ActivityTab; label: string; bold?: boolean; dot?: boolean }[] = [
     { value: 'all', label: t('全部#activity') },
@@ -379,7 +437,7 @@ export function ActivityList({
             const next = unreadItems.find((it) => itemHref(it) !== here) ?? unreadItems[0]
             if (next) locateItem(next)
           },
-          onReadAll: () => void readAll(),
+          onReadAll: () => void (tab === 'mentions' ? readMentions() : readAll()),
         }
       : tab === 'threads' && threadBar && threadBar.unreadCount > 0
         ? {

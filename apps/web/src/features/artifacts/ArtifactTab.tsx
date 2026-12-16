@@ -569,7 +569,7 @@ function PrototypeArtifactTab({
           <span>
             {current.label
               ? t('正在查看「{label}」（v{n} · 只读）', {
-                  label: localizeVersionText(current.label),
+                  label: current.kind === 'manual' ? current.label : localizeVersionText(current.label),
                   n: current.n,
                 })
               : t('正在查看 v{n}（只读）', { n: current.n })}

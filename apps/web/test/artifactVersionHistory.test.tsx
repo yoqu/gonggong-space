@@ -499,6 +499,17 @@ describe('A-02 SaveVersionDialog discard guard, single-step restore & version te
           summary: '还原自 「初版评审」',
         }),
       ).toBe('Restored from "初版评审"')
+      // Manual user-entered names that happen to match system strings must stay verbatim.
+      expect(
+        versionDisplayTitle({
+          n: 7,
+          kind: 'manual',
+          label: '还原前自动备份',
+          source: 'edit',
+          summary: null,
+        }),
+      ).toBe('还原前自动备份')
+      expect(versionTargetRef({ n: 7, kind: 'manual', label: '还原前自动备份' })).toBe('"还原前自动备份"')
     } finally {
       spy.mockRestore()
     }

@@ -1271,6 +1271,13 @@ describe('Personal mode UX fixes (P-01 / P-02 / P-03)', () => {
     usePersonalStore.getState().applyEvent({ t: 'personal.projectRemoved', projectId: UUID_PROJ_1 })
     expect(usePersonalStore.getState().archivedProjects).toEqual([])
     expect(usePersonalStore.getState().archivedCount).toBe(0)
+
+    // Remote archived project removal while archivedLoaded is false reconciles archivedCount from bootstrap.
+    usePersonalStore.setState({ projects: [], archivedProjects: [], archivedLoaded: false, archivedCount: 2 })
+    const resyncCalls = mockApi(baseRoutes({ projects: [], tasks: [], archivedCount: 1 }))
+    usePersonalStore.getState().applyEvent({ t: 'personal.projectRemoved', projectId: UUID_PROJ_2 })
+    await waitFor(() => expect(usePersonalStore.getState().archivedCount).toBe(1))
+    expect(resyncCalls.some((c) => c.path === '/personal/bootstrap')).toBe(true)
   })
 
   it('P-01 PersonalSidebar shows loading spinner, error Alert with retry, and compact empty state when activeOnly matches nothing', async () => {
@@ -1477,7 +1484,7 @@ describe('Personal mode UX fixes (P-01 / P-02 / P-03)', () => {
     fireEvent.click(screen.getByRole('button', { name: '工作项目 项目操作' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '归档项目' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
-    const projToastMsg = await screen.findByText('已归档项目「工作项目」，其中对话已移至「最近」')
+    const projToastMsg = await screen.findByText('已归档项目「工作项目」，其中对话可在「最近」查看')
     expect(projToastMsg).toBeTruthy()
     expect(readLastProject(UUID_USER, UUID_TEAM)).toBeNull()
     fireEvent.click(

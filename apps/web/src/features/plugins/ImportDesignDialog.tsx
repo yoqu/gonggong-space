@@ -3,7 +3,7 @@ import { type ChangeEvent, useState } from 'react'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { toastError } from '../../lib/errors'
-import { Alert, Button, Dialog, DropZone, TextField, toast, useDiscardGuard } from '../../ui'
+import { Alert, AlertDialog, Button, Dialog, DropZone, TextField, toast, useDiscardGuard } from '../../ui'
 import { frontMatterName } from '../artifacts/designMd'
 import { openTeamOf } from '../teams/store'
 import {
@@ -99,6 +99,7 @@ export function ImportDesignDialog({
   const [url, setUrl] = useState('')
   const [repo, setRepo] = useState('')
   const [busyMode, setBusyMode] = useState<'create' | 'overwrite' | null>(null)
+  const [confirmingOverwrite, setConfirmingOverwrite] = useState<DesignSystemDto | null>(null)
   const busy = busyMode !== null
   const filled = (v: string) => v.trim() || undefined
   const body = {
@@ -140,12 +141,15 @@ export function ImportDesignDialog({
     try {
       const updated = await updateTeamDesignSystem(target.id, {
         title: target.title,
+        description: '',
         designMd: body.designMd ?? null,
+        ...(body.designMd ? {} : { tokensCss: null }),
         url: body.url ?? null,
         repo: body.repo ?? null,
       })
       toast({ type: 'success', message: t('已覆盖团队设计系统「{name}」', { name: updated.title }) })
       setBusyMode(null)
+      setConfirmingOverwrite(null)
       onImported(updated, { overwritten: true })
     } catch (e) {
       toastError(e)
@@ -172,7 +176,7 @@ export function ImportDesignDialog({
             label: t('导入'),
             variant: 'primary',
             loading: busyMode === 'create',
-            disabled: empty || busy,
+            disabled: empty || busy || (Boolean(dup) && canOverwrite),
             onClick: () => void submit(),
           },
         ]}
@@ -206,7 +210,7 @@ export function ImportDesignDialog({
                     size="small"
                     disabled={empty || busy}
                     loading={busyMode === 'overwrite'}
-                    onClick={() => void overwrite(dup)}
+                    onClick={() => setConfirmingOverwrite(dup)}
                   >
                     {t('覆盖同名设计系统')}
                   </Button>
@@ -256,6 +260,24 @@ export function ImportDesignDialog({
           </section>
         </div>
       </Dialog>
+      {confirmingOverwrite ? (
+        <AlertDialog
+          open
+          title={t('要覆盖团队设计系统「{name}」吗？', { name: confirmingOverwrite.title })}
+          message={t('原有设计文档、参考网站与仓库将被当前填写的内容替换。')}
+          onClose={busy ? () => {} : () => setConfirmingOverwrite(null)}
+          actions={[
+            { label: t('取消'), disabled: busy, onClick: () => setConfirmingOverwrite(null) },
+            {
+              label: t('确认覆盖'),
+              variant: 'destructive',
+              loading: busyMode === 'overwrite',
+              disabled: busy,
+              onClick: () => void overwrite(confirmingOverwrite),
+            },
+          ]}
+        />
+      ) : null}
       {guard.dialog}
     </>
   )

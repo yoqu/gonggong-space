@@ -18,7 +18,7 @@ export default {
   '{name} 项目操作': '{name} project actions',
   修改目录与配置: 'Edit directory & config',
   归档项目: 'Archive project',
-  '已归档项目「{name}」，其中对话已移至「最近」': 'Archived "{name}"; its chats moved to Recent',
+  '已归档项目「{name}」，其中对话可在「最近」查看': 'Archived "{name}"; its chats remain visible in Recent',
   删除项目: 'Delete project',
   '要删除项目「{name}」吗？': 'Delete project "{name}"?',
   '项目删除后，其中的对话会保留并移到「最近」。': 'Chats in this project will be kept and moved to Recent.',
