@@ -91,6 +91,7 @@ export const en = {
   工作区: 'Workspaces',
   '{n} 个': '{n}',
   '统计中…': 'Counting…',
+  读取概览数据失败: 'Failed to load overview data',
   正在运行: 'Running',
   没有进行中的运行: 'No runs in progress',
   '{group} · {user} 触发': '{group} · triggered by {user}',

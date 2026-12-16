@@ -373,4 +373,42 @@ describe('overview', () => {
     expect(m.bots).toHaveBeenCalledTimes(botsBeforeHidden + 1)
     expect(await within(screen.getByTestId('stats')).findByText('7 个')).toBeTruthy()
   })
+
+  it('surfaces initial bots/overview load failures with retry and avoids stuck counting placeholder', async () => {
+    m.bots.mockRejectedValueOnce(new Error('读取 Bot 失败'))
+    m.overview.mockRejectedValueOnce(new Error('统计工作区失败'))
+    show(status({}))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/读取 Bot 失败|统计工作区失败/)
+    const stats = screen.getByTestId('stats')
+    expect(within(stats).queryByText('统计中…')).toBeNull()
+
+    let resolveOverview: (v: { workspaces: { count: number; detail: string } }) => void = () => {}
+    m.bots.mockResolvedValueOnce([bot({ presence: 'running' })])
+    m.overview.mockReturnValueOnce(new Promise((r) => (resolveOverview = r)))
+
+    const retry = within(alert).getByRole('button', { name: '重试' })
+    fireEvent.click(retry)
+    expect(retry.getAttribute('aria-busy')).toBe('true')
+    await act(async () => resolveOverview({ workspaces: { count: 2, detail: '托管 2 · 本机目录 0 · 0 B' } }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(within(stats).getByText('2 个')).toBeTruthy()
+  })
+
+  it('locks direct rebind while unbinding is in flight', async () => {
+    let finish: () => void = () => {}
+    m.unbind.mockReturnValueOnce(new Promise<void>((r) => (finish = r)))
+    show(status({ conn: { state: 'rejected', reason: 'revoked', message: 'revoked', wiped: [] } }))
+
+    const btn = within(screen.getByRole('alert')).getByRole('button', { name: '重新绑定' })
+    fireEvent.click(btn)
+    fireEvent.click(btn)
+    expect(m.unbind).toHaveBeenCalledTimes(1)
+    expect(btn.getAttribute('aria-busy')).toBe('true')
+    expect((btn as HTMLButtonElement).disabled).toBe(true)
+
+    await act(async () => finish())
+    expect(btn.getAttribute('aria-busy')).toBeNull()
+  })
 })

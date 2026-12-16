@@ -12,7 +12,7 @@ import {
   type TagTone,
   toast,
 } from '@web/ui'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from '../i18n'
 import { type Check, type CheckStatus, ipc, type LogLevel, type LogLine, type NetResult } from '../ipc'
 import { fail, Section } from '../lib/ui'
@@ -58,8 +58,12 @@ export function LogsPage(_: PageProps) {
   const [level, setLevel] = useState<LogLevel>('info')
   const [lines, setLines] = useState<LogLine[]>([])
   const [logsLoaded, setLogsLoaded] = useState(false)
+  const [logsLoading, setLogsLoading] = useState(true)
   const [logsError, setLogsError] = useState('')
   const [logsTick, setLogsTick] = useState(0)
+  const levelRef = useRef(level)
+  const measuringRef = useRef(false)
+  const exportingRef = useRef(false)
 
   const reloadDiag = useCallback(() => setDiagTick((n) => n + 1), [])
   const reloadLogs = useCallback(() => setLogsTick((n) => n + 1), [])
@@ -92,11 +96,15 @@ export function LogsPage(_: PageProps) {
     // A level's first load replaces the list; later ones fetch only newer lines, so a quiet log costs nothing.
     let after: number | null = null
     let busy = false
-    setLogsLoaded(false)
-    setLogsError('')
+    if (levelRef.current !== level) {
+      levelRef.current = level
+      setLogsLoaded(false)
+      setLogsError('')
+    }
     const load = (initial = false) => {
       if (busy || (!initial && document.hidden)) return
       busy = true
+      if (initial) setLogsLoading(true)
       void ipc
         .recentLogs(level, LOG_LIMIT, after)
         .then(
@@ -116,6 +124,7 @@ export function LogsPage(_: PageProps) {
         )
         .finally(() => {
           busy = false
+          if (alive && initial) setLogsLoading(false)
         })
     }
     const poll = () => load(false)
@@ -130,16 +139,22 @@ export function LogsPage(_: PageProps) {
   }, [level, logsTick])
 
   const measure = async () => {
+    if (measuringRef.current) return
+    measuringRef.current = true
     setNet('measuring')
     try {
       setNet(await ipc.measureNet())
     } catch (e) {
       setNet(null)
       fail(e)
+    } finally {
+      measuringRef.current = false
     }
   }
 
   const exportBundle = async () => {
+    if (exportingRef.current) return
+    exportingRef.current = true
     setExporting(true)
     try {
       const path = await ipc.exportDiagnostics()
@@ -147,6 +162,7 @@ export function LogsPage(_: PageProps) {
     } catch (e) {
       fail(e)
     } finally {
+      exportingRef.current = false
       setExporting(false)
     }
   }
@@ -171,7 +187,8 @@ export function LogsPage(_: PageProps) {
             retrying={diagLoading}
             onRetry={reloadDiag}
           />
-        ) : (
+        ) : null}
+        {checks || !diagError ? (
           <GroupBox>
             {(checks ?? []).map((c) => (
               <div key={c.kind} className="dk-row" data-testid="check" data-status={c.status}>
@@ -186,7 +203,7 @@ export function LogsPage(_: PageProps) {
               </div>
             ))}
             {checks?.length === 0 ? <EmptyState compact icon="warning" title={t('诊断未完成')} /> : null}
-            {checks ? null : (
+            {checks || diagError ? null : (
               <div className="dk-row">
                 <Spinner />
                 <span className="dk-sub">
@@ -195,7 +212,7 @@ export function LogsPage(_: PageProps) {
               </div>
             )}
           </GroupBox>
-        )}
+        ) : null}
         <div className="dk-inline">
           <Button onClick={measure} disabled={net === 'measuring'} loading={net === 'measuring'}>
             {t('测量延迟与带宽')}
@@ -227,9 +244,11 @@ export function LogsPage(_: PageProps) {
           />
         }
       >
-        {logsError ? <Alert variant="error" description={logsError} onRetry={reloadLogs} /> : null}
+        {logsError ? (
+          <Alert variant="error" description={logsError} retrying={logsLoading} onRetry={reloadLogs} />
+        ) : null}
         <div className="dk-logpane" data-testid="log-pane">
-          {!logsLoaded ? (
+          {!logsLoaded && lines.length === 0 ? (
             <Skeleton count={3} />
           ) : lines.length === 0 && !logsError ? (
             <EmptyState compact icon="doc-text" title={t('暂无日志')} />

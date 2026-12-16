@@ -249,11 +249,16 @@ pub async fn delete_repo_cache(
 /// 概览 · 工作区: `5 个` / `托管 4 · 本机目录 1 · 1.8 GB` (托管 includes removed dirs still on disk).
 pub fn summary(entries: &[Entry]) -> (usize, String) {
     let cd = entries.iter().filter(|e| e.kind == EntryKind::Cd).count();
+    let isolated = entries.iter().filter(|e| e.kind == EntryKind::Isolated).count();
+    let managed = entries.len() - cd - isolated;
     let size: u64 = entries.iter().filter_map(|e| e.size).sum();
-    (
-        entries.len(),
-        tr!("托管 {managed} · 本机目录 {cd} · {size}", managed = entries.len() - cd, cd = cd, size = human_size(size)),
-    )
+    let text = if isolated > 0 {
+        let iso = tr!("独立 {n}", n = isolated);
+        tr!("托管 {managed} · {isolated} · 本机目录 {cd} · {size}", managed = managed, isolated = iso, cd = cd, size = human_size(size))
+    } else {
+        tr!("托管 {managed} · 本机目录 {cd} · {size}", managed = managed, cd = cd, size = human_size(size))
+    };
+    (entries.len(), text)
 }
 
 #[cfg(test)]
@@ -365,5 +370,22 @@ mod tests {
         assert_eq!(cache_as_seen(&mk(&[], false), &["gg/a".into()], true), Ok(()), "less to lose is fine");
         assert!(cache_as_seen(&mk(&["gg/a", "gg/b"], false), &["gg/a".into()], false).is_err());
         assert!(cache_as_seen(&mk(&[], true), &[], false).is_err());
+    }
+
+    #[test]
+    fn summarizes_isolated_workspaces_separately_in_zh_and_en() {
+        gonggong::i18n::set_locale(gonggong::i18n::Locale::Zh);
+        let entries = [
+            entry(EntryKind::Managed, Some(1_000_000_000), EntryState::Running),
+            entry(EntryKind::Isolated, Some(500_000_000), EntryState::Running),
+            entry(EntryKind::Cd, None, EntryState::Idle),
+        ];
+        assert_eq!(summary(&entries), (3, "托管 1 · 独立 1 · 本机目录 1 · 1.5 GB".into()));
+        gonggong::i18n::set_locale(gonggong::i18n::Locale::En);
+        assert_eq!(
+            summary(&entries),
+            (3, "Managed 1 · 1 isolated · local folders 1 · 1.5 GB".into())
+        );
+        gonggong::i18n::set_locale(gonggong::i18n::Locale::Zh);
     }
 }

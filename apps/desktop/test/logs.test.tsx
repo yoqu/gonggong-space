@@ -118,4 +118,67 @@ describe('诊断 while it runs', () => {
     await act(async () => fail('boom'))
     expect(await screen.findByText('诊断未完成')).toBeTruthy()
   })
+
+  it('keeps loaded checks below the alert when re-running diagnostics fails', async () => {
+    render(<LogsPage go={() => {}} />)
+    await screen.findByText('git 凭据')
+
+    m.diagnostics.mockRejectedValueOnce(new Error('rerun failed'))
+    fireEvent.click(screen.getByRole('button', { name: '重新检测' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('rerun failed')
+    expect(screen.getAllByTestId('check')).toHaveLength(5)
+    expect(screen.getByText('git 凭据')).toBeTruthy()
+  })
+
+  it('keeps loaded log lines without flashing skeleton during retry and spins the retry button', async () => {
+    render(<LogsPage go={() => {}} />)
+    await waitFor(() => expect(screen.getByTestId('log-pane').textContent).toContain('router  msg m_8812'))
+
+    m.recentLogs.mockRejectedValueOnce(new Error('log tail failed'))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await act(async () => vi.advanceTimersByTime(2000))
+    vi.useRealTimers()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('log tail failed')
+
+    let resolveRetry: (lines: LogLine[]) => void = () => {}
+    m.recentLogs.mockReturnValueOnce(new Promise((r) => (resolveRetry = r)))
+    const retryBtn = alert.querySelector('button') as HTMLButtonElement
+    fireEvent.click(retryBtn)
+
+    expect(screen.getByTestId('log-pane').textContent).toContain('router  msg m_8812')
+    expect(screen.getByTestId('log-pane').querySelector('.ui-skeleton')).toBeNull()
+    expect(retryBtn.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => resolveRetry(LINES))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('guards measureNet and exportDiagnostics against synchronous double clicks', async () => {
+    let resolveNet: (v: { latencyMs: number; bandwidthMbps: number }) => void = () => {}
+    let resolveExport: (v: string) => void = () => {}
+    m.measureNet.mockReturnValueOnce(new Promise((r) => (resolveNet = r)))
+    m.exportDiagnostics.mockReturnValueOnce(new Promise((r) => (resolveExport = r)))
+
+    render(<LogsPage go={() => {}} />)
+    await screen.findByText('git 凭据')
+
+    const measureBtn = screen.getByRole('button', { name: '测量延迟与带宽' })
+    const exportBtn = screen.getByRole('button', { name: '导出诊断包…' })
+    fireEvent.click(measureBtn)
+    fireEvent.click(measureBtn)
+    fireEvent.click(exportBtn)
+    fireEvent.click(exportBtn)
+
+    expect(m.measureNet).toHaveBeenCalledTimes(1)
+    expect(m.exportDiagnostics).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveNet({ latencyMs: 10, bandwidthMbps: 50 })
+      resolveExport('/tmp/diag.zip')
+    })
+  })
 })

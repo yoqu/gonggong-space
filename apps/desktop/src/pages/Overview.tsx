@@ -1,7 +1,7 @@
 import { toolTitle } from '@web/features/runs/mcp'
 import { useNow } from '@web/lib/now'
 import { Alert, Badge, Button, EmptyState, GroupBox, Icon, Skeleton } from '@web/ui'
-import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
 import { t } from '../i18n'
 import { type DaemonStatus, ipc, type MachineBot } from '../ipc'
 import { ContextBadge } from '../lib/ContextBadge'
@@ -23,6 +23,10 @@ export function OverviewPage(_: PageProps) {
   const status = snapshot.phase === 'running' ? snapshot.status : null
   const runs = status?.runs ?? []
   const [bots, setBots] = useState<MachineBot[] | null>(null)
+  const [botsError, setBotsError] = useState<string | null>(null)
+  const [overviewError, setOverviewError] = useState<string | null>(null)
+  const [retrying, setRetrying] = useState(false)
+  const loadRef = useRef<((force?: boolean) => void) | null>(null)
   const overview = useDaemon((s) => s.overview)
   const botGuideDismissed = useDaemon((s) => s.botGuideDismissed)
   const [detail, setDetail] = useState<string | null>(null)
@@ -31,50 +35,82 @@ export function OverviewPage(_: PageProps) {
   // Bot bindings and workspaces change elsewhere: refetch now and then while visible, and as soon as runs start / finish.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs.length is a refetch trigger
   useEffect(() => {
-    if (kind !== 'ok') return
+    if (kind !== 'ok') {
+      loadRef.current = null
+      return
+    }
     let alive = true
     let botsBusy = false
     let overviewBusy = false
-    const load = () => {
-      if (document.hidden) return
+    const load = (force = false) => {
+      if (!force && document.hidden) return
+      let pending = 0
+      const settle = () => {
+        if (alive && force && pending === 0) setRetrying(false)
+      }
       if (!botsBusy) {
         botsBusy = true
+        pending++
         ipc
           .bots()
           .then(
             (next) => {
-              if (alive) setBots(next)
+              if (alive) {
+                setBots(next)
+                setBotsError(null)
+              }
             },
-            () => {},
+            (e) => {
+              if (alive) setBotsError(e instanceof Error ? e.message : String(e))
+            },
           )
           .finally(() => {
             botsBusy = false
+            pending--
+            settle()
           })
       }
       if (!overviewBusy) {
         overviewBusy = true
+        pending++
         ipc
           .overview()
           .then(
             (overview) => {
-              if (alive) useDaemon.setState({ overview })
+              if (alive) {
+                useDaemon.setState({ overview })
+                setOverviewError(null)
+              }
             },
-            () => {},
+            (e) => {
+              if (alive) setOverviewError(e instanceof Error ? e.message : String(e))
+            },
           )
           .finally(() => {
             overviewBusy = false
+            pending--
+            settle()
           })
       }
+      if (alive && force && pending > 0) setRetrying(true)
     }
+    loadRef.current = load
     load()
-    const timer = setInterval(load, REFRESH_MS)
-    document.addEventListener('visibilitychange', load)
+    const timer = setInterval(() => load(), REFRESH_MS)
+    const onVisible = () => load()
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       alive = false
+      loadRef.current = null
       clearInterval(timer)
-      document.removeEventListener('visibilitychange', load)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [kind, runs.length])
+
+  const loadError =
+    botsError && overviewError && botsError !== overviewError
+      ? `${botsError} · ${overviewError}`
+      : (botsError ?? overviewError)
 
   const running = runs.filter((r) => !r.queued)
   const queued = runs.filter((r) => r.queued)
@@ -117,6 +153,15 @@ export function OverviewPage(_: PageProps) {
           </div>
         </GroupBox>
       ) : null}
+      {kind === 'ok' && loadError ? (
+        <Alert
+          variant="error"
+          title={t('读取概览数据失败')}
+          description={loadError}
+          retrying={retrying}
+          onRetry={() => loadRef.current?.(true)}
+        />
+      ) : null}
       <div className="dk-stats" data-testid="stats">
         <Stat k={t('连接')} v={CONN_STAT[kind]} s={secure} />
         <Stat
@@ -135,7 +180,7 @@ export function OverviewPage(_: PageProps) {
         <Stat
           k={t('工作区')}
           v={overview ? t('{n} 个', { n: overview.workspaces.count }) : '—'}
-          s={overview?.workspaces.detail ?? t('统计中…')}
+          s={overview?.workspaces.detail ?? (overviewError ? '—' : t('统计中…'))}
         />
       </div>
       <Section title={t('正在运行')}>
@@ -204,9 +249,29 @@ function Stat({ k, v, s }: { k: string; v: ReactNode; s: ReactNode }) {
 /** Unbinds to bind again: right away once revoked (already wiped), else after confirming what it clears. */
 function Rebind({ confirm }: { confirm: boolean }) {
   const unbind = useUnbind('rebind')
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const runDirect = async () => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      await ipc.unbind()
+    } catch (e) {
+      fail(e)
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
   return (
     <>
-      <Button size="small" onClick={confirm ? unbind.request : () => void ipc.unbind().catch(fail)}>
+      <Button
+        size="small"
+        loading={!confirm && busy}
+        disabled={!confirm && busy}
+        onClick={confirm ? unbind.request : () => void runDirect()}
+      >
         {t('重新绑定')}
       </Button>
       {unbind.dialog}

@@ -306,4 +306,37 @@ describe('工作区', () => {
     expect(within(isoRow).queryByRole('button', { name: '删除…' })).toBeNull()
     expect(within(isoRow).queryByRole('button', { name: '改回托管' })).toBeNull()
   })
+
+  it('keeps loaded workspaces visible below an alert when reloading fails', async () => {
+    render(<WorkspacesPage go={() => {}} />)
+    await screen.findByText('支付服务重构')
+
+    m.workspaces.mockRejectedValueOnce(new Error('刷新超时'))
+    // Trigger reload via delete/reset or reload? Check wait — resetCd schedules reload, wait no: useIpc exposes reload on visibilitychange or we test error after data is loaded?
+    // Wait: WorkspacesPage calls reload() when resetting or deleting; let's check how to trigger reload in WorkspacesPage!
+    m.resetCd.mockResolvedValueOnce()
+    vi.useFakeTimers()
+    try {
+      const dataRow = rowOf('数据平台')
+      fireEvent.click(within(dataRow).getByRole('button', { name: '改回托管' }))
+      await act(async () => {
+        await Promise.resolve()
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(2000)
+      })
+      const alert = screen.getByRole('alert')
+      expect(alert.textContent).toContain('刷新超时')
+      expect(screen.getByText('支付服务重构')).toBeTruthy()
+      const retry = within(alert).getByRole('button', { name: '重试' })
+      m.workspaces.mockResolvedValueOnce(DATA)
+      fireEvent.click(retry)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(screen.queryByRole('alert')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

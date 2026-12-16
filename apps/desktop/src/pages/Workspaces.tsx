@@ -199,7 +199,7 @@ export function WorkspacesPage(_: PageProps) {
     {
       key: 'kindLabel',
       title: t('类型'),
-      width: 136,
+      width: 156,
       render: (w) => (
         <span className="dk-inline">
           <span>{w.kindLabel}</span>
@@ -269,6 +269,9 @@ export function WorkspacesPage(_: PageProps) {
 
   return (
     <>
+      {error ? (
+        <Alert variant="error" description={error} retrying={loading} onRetry={() => void load()} />
+      ) : null}
       {data.offline ? (
         <Alert
           variant="warning"
