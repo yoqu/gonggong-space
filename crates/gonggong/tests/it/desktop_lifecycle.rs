@@ -1685,3 +1685,207 @@ async fn in_flight_terminal_spawn_blocks_idle_checks_and_is_reaped_on_shutdown_a
     .await;
     assert!(reaped2.is_ok(), "revoked in-flight PTY pid {pid2} must be killed and reaped");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn clean_daemon_exit_preserves_prior_generation_lingering_sid_until_session_exits() {
+    use gonggong::daemon::{Daemon, Options};
+    use gonggong::revoke::UncleanShutdown;
+    use std::os::unix::process::CommandExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let ws = h.join("workspaces/g1/b1");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join("keep.txt"), "work").unwrap();
+    write_config(h, "http://127.0.0.1:1");
+
+    let mut dead_proc = std::process::Command::new("true").spawn().unwrap();
+    let _ = dead_proc.wait();
+    let mut sid_cmd = std::process::Command::new("sleep");
+    sid_cmd
+        .arg("30")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe and isolates this helper in its own session ID.
+    unsafe {
+        sid_cmd.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut sid_child = sid_cmd.spawn().unwrap();
+    UncleanShutdown::record_for_pid(h, dead_proc.id(), vec![sid_child.id()]).unwrap();
+
+    // Generation 2 starts and exits cleanly while Generation 1's lingering SID is still alive.
+    let daemon = Arc::new(
+        Daemon::start(Options {
+            home: h.to_path_buf(),
+            config: Config::load_from(h).unwrap().unwrap(),
+            adapter_cmd: Some("true".into()),
+            self_upgrade: false,
+            attach_gate: None,
+            candidate_verify: false,
+        })
+        .unwrap(),
+    );
+    daemon.shutdown_handle().request();
+    assert!(daemon.wait_shared().await.is_none());
+
+    assert!(
+        UncleanShutdown::path(h).is_file(),
+        "clean exit of generation 2 MUST preserve generation 1's live lingering SID record"
+    );
+    std::fs::remove_file(h.join("config.json")).unwrap();
+    UnbindIntent::write(h, true).unwrap();
+    UnbindIntent::sweep_if_unbound(h);
+    assert!(ws.join("keep.txt").is_file(), "workspaces must NOT be wiped while gen-1 lingering SID lives");
+
+    let _ = sid_child.kill();
+    let _ = sid_child.wait();
+    UnbindIntent::sweep_if_unbound(h);
+    assert!(!ws.join("keep.txt").exists(), "workspaces must wipe once gen-1 lingering SID exits");
+    assert!(!UncleanShutdown::path(h).exists());
+}
+
+#[tokio::test]
+async fn version_switch_and_control_leases_are_mutually_exclusive_in_both_orders() {
+    use gonggong::control::DaemonOrigin;
+    use gonggong::control::RuntimeMode;
+    use gonggong::control::server::{ControlServer, ControlServerConfig};
+    use gonggong::daemon::{Daemon, Options};
+
+    // Order A: Upgrade lease or PrepareCompanionQuit wins first -> version switch cannot commit until cancelled.
+    {
+        let home = tempfile::tempdir().unwrap();
+        let ws_state = MockWsState::default();
+        let port = start_mock_server(ws_state).await;
+        write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+        let lock = Lock::acquire(home.path()).unwrap();
+        let server = ControlServer::bind(
+            home.path(),
+            ControlServerConfig {
+                origin: DaemonOrigin::DesktopManaged,
+                install_id: Some("app-1".into()),
+                initial_mode: RuntimeMode::Companion,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let daemon = Arc::new(
+            Daemon::start_with_lock(
+                lock,
+                Options {
+                    home: home.path().to_path_buf(),
+                    config: Config::load_from(home.path()).unwrap().unwrap(),
+                    adapter_cmd: Some("true".into()),
+                    self_upgrade: false,
+                    attach_gate: Some(server.attach_gate()),
+                    candidate_verify: false,
+                },
+            )
+            .unwrap(),
+        );
+        server.attach_daemon(daemon.clone());
+
+        let mut client = connect_control(home.path()).await;
+        let _prep = client.prepare_companion_quit("app-1".into()).await.unwrap();
+        assert!(
+            !daemon.intake_gate().try_commit_switch(|| true),
+            "version switch must NOT commit while companion prepare-quit holds gate"
+        );
+        client.cancel_companion_quit("app-1".into()).await.unwrap();
+
+        client.acquire_upgrade_lease("app-1".into(), 60_000, Some("ctrl-1".into()), true).await.unwrap();
+        assert!(
+            !daemon.intake_gate().try_commit_switch(|| true),
+            "version switch must NOT commit while upgrade lease holds gate"
+        );
+        client.cancel_upgrade_lease("app-1".into()).await.unwrap();
+        assert!(daemon.intake_gate().try_commit_switch(|| true));
+
+        // Cleanup: daemon intake now shutting_down; confirm shutdown works cleanly.
+        daemon.shutdown_handle().request();
+        assert!(daemon.wait_shared().await.is_none());
+        drop(server);
+    }
+
+    // Order B: Version switch commits first -> PrepareCompanionQuit and AcquireUpgradeLease (both require_idle
+    // values) MUST reject with InvalidState and never clear shutting_down/paused.
+    {
+        let home = tempfile::tempdir().unwrap();
+        let ws_state = MockWsState::default();
+        let port = start_mock_server(ws_state).await;
+        write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+        let lock = Lock::acquire(home.path()).unwrap();
+        let server = ControlServer::bind(
+            home.path(),
+            ControlServerConfig {
+                origin: DaemonOrigin::DesktopManaged,
+                install_id: Some("app-1".into()),
+                initial_mode: RuntimeMode::Companion,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let daemon = Arc::new(
+            Daemon::start_with_lock(
+                lock,
+                Options {
+                    home: home.path().to_path_buf(),
+                    config: Config::load_from(home.path()).unwrap().unwrap(),
+                    adapter_cmd: Some("true".into()),
+                    self_upgrade: false,
+                    attach_gate: Some(server.attach_gate()),
+                    candidate_verify: false,
+                },
+            )
+            .unwrap(),
+        );
+        server.attach_daemon(daemon.clone());
+
+        let mut client = connect_control(home.path()).await;
+        assert!(daemon.intake_gate().try_commit_switch(|| true));
+
+        let err_prep = client.prepare_companion_quit("app-1".into()).await.unwrap_err();
+        assert_eq!(
+            err_prep.code(),
+            Some(ControlErrorCode::InvalidState),
+            "prepare_companion_quit must reject with InvalidState once version switch committed: {err_prep:?}"
+        );
+        let err_lease_idle = client
+            .acquire_upgrade_lease("app-1".into(), 60_000, Some("ctrl-1".into()), true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err_lease_idle.code(),
+            Some(ControlErrorCode::InvalidState),
+            "acquire_upgrade_lease(require_idle=true) must reject after switch commit: {err_lease_idle:?}"
+        );
+        let err_lease_force = client
+            .acquire_upgrade_lease("app-1".into(), 60_000, Some("ctrl-1".into()), false)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err_lease_force.code(),
+            Some(ControlErrorCode::InvalidState),
+            "acquire_upgrade_lease(require_idle=false) must reject after switch commit: {err_lease_force:?}"
+        );
+
+        let _ = client.cancel_companion_quit("app-1".into()).await;
+        let _ = client.cancel_upgrade_lease("app-1".into()).await;
+        assert!(daemon.intake_gate().is_shutting_down());
+        assert!(daemon.intake_gate().is_paused());
+
+        daemon.shutdown_handle().request();
+        assert!(daemon.wait_shared().await.is_none());
+        drop(server);
+    }
+}

@@ -17,14 +17,36 @@ use tokio::net::TcpListener;
 struct AdoptionRunner {
     calls: StdMutex<Vec<String>>,
     fail_disable: bool,
+    fail_contains: Option<(String, String)>,
     remove_discovery_on_bootout: Option<std::path::PathBuf>,
+    require_lock_free_on_external_bootstrap: Option<std::path::PathBuf>,
+    saw_lock_held_on_external_bootstrap: StdMutex<bool>,
 }
 
 impl Runner for AdoptionRunner {
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
-        self.calls.lock().unwrap().push(format!("{program} {}", args.join(" ")));
+        let line = format!("{program} {}", args.join(" "));
+        self.calls.lock().unwrap().push(line.clone());
         if self.fail_disable && (args.contains(&"bootout") || args.contains(&"disable")) {
             return Ok(Output { ok: false, stdout: String::new(), stderr: "os rollback denied".into() });
+        }
+        if let Some((ref needle, ref err)) = self.fail_contains
+            && line.contains(needle)
+        {
+            return Ok(Output { ok: false, stdout: String::new(), stderr: err.clone() });
+        }
+        if program == "launchctl"
+            && args.first().copied() == Some("bootstrap")
+            && line.contains("com.gonggong.daemon.plist")
+            && let Some(home) = &self.require_lock_free_on_external_bootstrap
+            && Lock::acquire(home).is_err()
+        {
+            *self.saw_lock_held_on_external_bootstrap.lock().unwrap() = true;
+            return Ok(Output {
+                ok: false,
+                stdout: String::new(),
+                stderr: "daemon.lock still held during external service rollback!".into(),
+            });
         }
         if args.contains(&"bootout")
             && let Some(home) = &self.remove_discovery_on_bootout
@@ -543,6 +565,388 @@ async fn concurrent_keep_alive_and_auto_connect_stay_consistent() {
         assert!(!spec.desktop_plist_path().exists(), "Companion mode must not leave login plist active");
 
         daemon.shutdown_handle().request();
+        let _ = daemon.wait_shared().await;
+        drop(server);
+    }
+}
+
+#[tokio::test]
+async fn adopt_external_service_rejects_non_service_origins_and_foreign_home() {
+    // Part A: Stale external plist + running CliRun / Unknown / other DesktopManaged daemon must refuse adoption!
+    for (origin, other_install_id) in [
+        (DaemonOrigin::CliRun, None),
+        (DaemonOrigin::Unknown, None),
+        (DaemonOrigin::DesktopManaged, Some("other-desktop-app".to_string())),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let user_home = tempfile::tempdir().unwrap();
+        let spec = test_spec(home.path(), user_home.path());
+        std::fs::create_dir_all(spec.external_plist_path().parent().unwrap()).unwrap();
+        std::fs::write(&spec.external_plist_path(), "<plist>external</plist>").unwrap();
+        Settings::update(home.path(), |s| {
+            s.install_id = Some("app-1".into());
+            Ok(())
+        })
+        .unwrap();
+        test_cfg().save_to(home.path()).unwrap();
+
+        let lock = Lock::acquire(home.path()).unwrap();
+        let server = ControlServer::bind(
+            home.path(),
+            ControlServerConfig {
+                origin,
+                install_id: other_install_id,
+                initial_mode: RuntimeMode::KeepAlive,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let daemon = Arc::new(
+            Daemon::start_with_lock(
+                lock,
+                Options {
+                    home: home.path().to_path_buf(),
+                    config: test_cfg(),
+                    adapter_cmd: Some("true".into()),
+                    self_upgrade: false,
+                    attach_gate: Some(server.attach_gate()),
+                    candidate_verify: false,
+                },
+            )
+            .unwrap(),
+        );
+        server.attach_daemon(daemon.clone());
+
+        let host = Host::new(home.path().to_path_buf(), Arc::new(|_| {}));
+        let runner = AdoptionRunner::default();
+        let err = adopt_external_service_with_hook(&host, &spec, &runner, || async {})
+            .await
+            .expect_err("must reject non-CliService running daemon");
+        assert!(!err.is_empty());
+        assert!(
+            !runner.calls.lock().unwrap().iter().any(|c| c.contains("bootout") || c.contains("disable")),
+            "must NOT run OS uninstall when origin is {origin:?}: {:?}",
+            *runner.calls.lock().unwrap()
+        );
+        assert!(spec.external_plist_path().is_file(), "external plist must remain intact");
+        assert!(ControlClient::connect(home.path()).await.is_ok(), "{origin:?} daemon must stay alive");
+
+        daemon.shutdown_handle().request();
+        let _ = daemon.wait_shared().await;
+        drop(server);
+    }
+
+    // Part B: External plist pointing to a different GONGGONG_HOME must be rejected before stopping CliService daemon.
+    {
+        let home = tempfile::tempdir().unwrap();
+        let other_home = tempfile::tempdir().unwrap();
+        let user_home = tempfile::tempdir().unwrap();
+        let spec = test_spec(home.path(), user_home.path());
+        let foreign_cli_spec = gonggong::autostart::Spec {
+            os: gonggong::autostart::Os::Macos,
+            user_home: user_home.path().to_path_buf(),
+            home: other_home.path().to_path_buf(),
+            exe: PathBuf::from("/usr/local/bin/gg"),
+            path: "/usr/bin:/bin".into(),
+            gonggong_home: Some(other_home.path().to_string_lossy().into_owned()),
+            uid: 501,
+        };
+        std::fs::create_dir_all(spec.external_plist_path().parent().unwrap()).unwrap();
+        std::fs::write(&spec.external_plist_path(), gonggong::autostart::plist(&foreign_cli_spec)).unwrap();
+        Settings::update(home.path(), |s| {
+            s.install_id = Some("app-1".into());
+            Ok(())
+        })
+        .unwrap();
+        test_cfg().save_to(home.path()).unwrap();
+
+        let lock = Lock::acquire(home.path()).unwrap();
+        let server = ControlServer::bind(
+            home.path(),
+            ControlServerConfig {
+                origin: DaemonOrigin::CliService,
+                install_id: None,
+                initial_mode: RuntimeMode::KeepAlive,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let daemon = Arc::new(
+            Daemon::start_with_lock(
+                lock,
+                Options {
+                    home: home.path().to_path_buf(),
+                    config: test_cfg(),
+                    adapter_cmd: Some("true".into()),
+                    self_upgrade: false,
+                    attach_gate: Some(server.attach_gate()),
+                    candidate_verify: false,
+                },
+            )
+            .unwrap(),
+        );
+        server.attach_daemon(daemon.clone());
+
+        let host = Host::new(home.path().to_path_buf(), Arc::new(|_| {}));
+        let runner = AdoptionRunner::default();
+        let err = adopt_external_service_with_hook(&host, &spec, &runner, || async {})
+            .await
+            .expect_err("must reject external plist pointing to another GONGGONG_HOME");
+        assert!(!err.is_empty());
+        assert!(spec.external_plist_path().is_file(), "foreign external plist must stay intact");
+        assert!(ControlClient::connect(home.path()).await.is_ok(), "running daemon must not be stopped");
+
+        // Server-side enforcement: direct shutdown_for_unbind_expected with CliService against a CliRun
+        // daemon returns UnauthorizedOrigin even if instance_id matches or wasn't checked.
+        let direct_err = ControlClient::connect(home.path())
+            .await
+            .unwrap()
+            .shutdown_for_unbind_expected(true, None, true, None, Some(DaemonOrigin::CliRun))
+            .await
+            .unwrap_err();
+        assert_eq!(direct_err.code(), Some(gonggong::control::ControlErrorCode::UnauthorizedOrigin));
+
+        daemon.shutdown_handle().request();
+        let _ = daemon.wait_shared().await;
+        drop(server);
+    }
+
+    // Part C: Mid-probe replacement from CliService -> CliRun must fail shutdown check and keep CliRun alive.
+    {
+        let home = tempfile::tempdir().unwrap();
+        let user_home = tempfile::tempdir().unwrap();
+        let spec = test_spec(home.path(), user_home.path());
+        std::fs::create_dir_all(spec.external_plist_path().parent().unwrap()).unwrap();
+        std::fs::write(&spec.external_plist_path(), "<plist>external</plist>").unwrap();
+        Settings::update(home.path(), |s| {
+            s.install_id = Some("app-1".into());
+            Ok(())
+        })
+        .unwrap();
+        test_cfg().save_to(home.path()).unwrap();
+
+        let lock1 = Lock::acquire(home.path()).unwrap();
+        let server1 = ControlServer::bind(
+            home.path(),
+            ControlServerConfig {
+                origin: DaemonOrigin::CliService,
+                install_id: None,
+                initial_mode: RuntimeMode::KeepAlive,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let daemon1 = Arc::new(
+            Daemon::start_with_lock(
+                lock1,
+                Options {
+                    home: home.path().to_path_buf(),
+                    config: test_cfg(),
+                    adapter_cmd: Some("true".into()),
+                    self_upgrade: false,
+                    attach_gate: Some(server1.attach_gate()),
+                    candidate_verify: false,
+                },
+            )
+            .unwrap(),
+        );
+        server1.attach_daemon(daemon1.clone());
+
+        let repl_server = Arc::new(StdMutex::new(None::<ControlServer>));
+        let repl_daemon = Arc::new(StdMutex::new(None::<Arc<Daemon>>));
+        let rs = Arc::clone(&repl_server);
+        let rd = Arc::clone(&repl_daemon);
+        let h_path = home.path().to_path_buf();
+        let host = Host::new(home.path().to_path_buf(), Arc::new(|_| {}));
+        let runner = AdoptionRunner::default();
+        let err = adopt_external_service_with_hook(&host, &spec, &runner, move || async move {
+            daemon1.shutdown_handle().request();
+            let _ = daemon1.wait_shared().await;
+            drop(server1);
+            let lock2 = Lock::acquire(&h_path).unwrap();
+            let s2 = ControlServer::bind(
+                &h_path,
+                ControlServerConfig {
+                    origin: DaemonOrigin::CliRun,
+                    install_id: None,
+                    initial_mode: RuntimeMode::KeepAlive,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let d2 = Arc::new(
+                Daemon::start_with_lock(
+                    lock2,
+                    Options {
+                        home: h_path,
+                        config: test_cfg(),
+                        adapter_cmd: Some("true".into()),
+                        self_upgrade: false,
+                        attach_gate: Some(s2.attach_gate()),
+                        candidate_verify: false,
+                    },
+                )
+                .unwrap(),
+            );
+            s2.attach_daemon(d2.clone());
+            *rs.lock().unwrap() = Some(s2);
+            *rd.lock().unwrap() = Some(d2);
+        })
+        .await
+        .expect_err("mid-probe replacement with CliRun must be rejected");
+        assert!(!err.is_empty());
+        assert!(ControlClient::connect(home.path()).await.is_ok(), "CliRun replacement must remain alive");
+
+        let d2 = repl_daemon.lock().unwrap().take().unwrap();
+        d2.shutdown_handle().request();
+        let _ = d2.wait_shared().await;
+        drop(repl_server.lock().unwrap().take());
+    }
+}
+
+#[tokio::test]
+async fn adopt_external_service_rolls_back_after_corrupt_settings_and_releases_daemon_lock_before_restore() {
+    // Case A: Desktop bootstrap failure AFTER daemon.lock is held drops daemon.lock BEFORE restarting external service!
+    {
+        let home = tempfile::tempdir().unwrap();
+        let user_home = tempfile::tempdir().unwrap();
+        let spec = test_spec(home.path(), user_home.path());
+        std::fs::create_dir_all(spec.external_plist_path().parent().unwrap()).unwrap();
+        std::fs::write(&spec.external_plist_path(), "<plist>external</plist>").unwrap();
+        Settings::update(home.path(), |s| {
+            s.install_id = Some("app-1".into());
+            Ok(())
+        })
+        .unwrap();
+        test_cfg().save_to(home.path()).unwrap();
+
+        let lock = Lock::acquire(home.path()).unwrap();
+        let server = ControlServer::bind(
+            home.path(),
+            ControlServerConfig {
+                origin: DaemonOrigin::CliService,
+                install_id: None,
+                initial_mode: RuntimeMode::KeepAlive,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let daemon = Arc::new(
+            Daemon::start_with_lock(
+                lock,
+                Options {
+                    home: home.path().to_path_buf(),
+                    config: test_cfg(),
+                    adapter_cmd: Some("true".into()),
+                    self_upgrade: false,
+                    attach_gate: Some(server.attach_gate()),
+                    candidate_verify: false,
+                },
+            )
+            .unwrap(),
+        );
+        server.attach_daemon(daemon.clone());
+
+        let host = Host::new(home.path().to_path_buf(), Arc::new(|_| {}));
+        let runner = AdoptionRunner {
+            fail_contains: Some((DESKTOP_LABEL.into(), "desktop bootstrap denied".into())),
+            require_lock_free_on_external_bootstrap: Some(home.path().to_path_buf()),
+            ..Default::default()
+        };
+        set_last_reg_error(None);
+        let err = adopt_external_service_with_hook(&host, &spec, &runner, || async {})
+            .await
+            .expect_err("desktop bootstrap failure must abort adoption");
+        assert!(err.contains("desktop bootstrap denied"), "{err}");
+        assert!(
+            !err.contains("daemon.lock still held") && !err.contains("恢复原服务失败"),
+            "rollback must run AFTER releasing daemon.lock so external bootstrap can acquire it: {err}"
+        );
+        assert!(
+            !*runner.saw_lock_held_on_external_bootstrap.lock().unwrap(),
+            "daemon.lock MUST already be dropped before external service rollback runs"
+        );
+        assert_eq!(std::fs::read_to_string(spec.external_plist_path()).unwrap(), "<plist>external</plist>");
+        assert!(
+            runner
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.contains("launchctl bootstrap") && c.contains("com.gonggong.daemon.plist"))
+        );
+        assert!(last_reg_error().is_none(), "clean rollback must not record rollback failure: {:?}", last_reg_error());
+
+        let _ = daemon.wait_shared().await;
+        drop(server);
+    }
+
+    // Case B: Corrupt settings.json during adoption triggers rollback (and rollback failure is surfaced + recorded).
+    {
+        let home = tempfile::tempdir().unwrap();
+        let user_home = tempfile::tempdir().unwrap();
+        let spec = test_spec(home.path(), user_home.path());
+        std::fs::create_dir_all(spec.external_plist_path().parent().unwrap()).unwrap();
+        std::fs::write(&spec.external_plist_path(), "<plist>external</plist>").unwrap();
+        Settings::update(home.path(), |s| {
+            s.install_id = Some("app-1".into());
+            Ok(())
+        })
+        .unwrap();
+        test_cfg().save_to(home.path()).unwrap();
+
+        let lock = Lock::acquire(home.path()).unwrap();
+        let server = ControlServer::bind(
+            home.path(),
+            ControlServerConfig {
+                origin: DaemonOrigin::CliService,
+                install_id: None,
+                initial_mode: RuntimeMode::KeepAlive,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let daemon = Arc::new(
+            Daemon::start_with_lock(
+                lock,
+                Options {
+                    home: home.path().to_path_buf(),
+                    config: test_cfg(),
+                    adapter_cmd: Some("true".into()),
+                    self_upgrade: false,
+                    attach_gate: Some(server.attach_gate()),
+                    candidate_verify: false,
+                },
+            )
+            .unwrap(),
+        );
+        server.attach_daemon(daemon.clone());
+
+        let host = Host::new(home.path().to_path_buf(), Arc::new(|_| {}));
+        let runner = AdoptionRunner {
+            fail_contains: Some(("com.gonggong.daemon.plist".into(), "external restore bootstrap denied".into())),
+            ..Default::default()
+        };
+        let h_path = home.path().to_path_buf();
+        set_last_reg_error(None);
+        let err = adopt_external_service_with_hook(&host, &spec, &runner, move || async move {
+            // Corrupt settings after prepare_external_service_adoption so commit_desktop_side_of_adoption fails.
+            std::fs::write(h_path.join("settings.json"), "{corrupt").unwrap();
+        })
+        .await
+        .expect_err("corrupt settings + failed rollback must return explicit combined error");
+        assert!(
+            err.contains("external restore bootstrap denied") && last_reg_error().is_some(),
+            "rollback failure must be surfaced and recorded in last_reg_error: {err}"
+        );
+        set_last_reg_error(None);
+
         let _ = daemon.wait_shared().await;
         drop(server);
     }

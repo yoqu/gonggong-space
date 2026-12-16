@@ -1,5 +1,6 @@
 use super::{
-    DesktopSpec, MigrationOutcome, Platform, apply_headless_autostart, install_id_for, write_registration_record,
+    DesktopSpec, MigrationOutcome, Platform, apply_headless_autostart, clear_registration_record, install_id_for,
+    write_registration_record,
 };
 use crate::autostart::Runner;
 use crate::config::{Settings, file_lock};
@@ -108,6 +109,13 @@ fn verify_external_service_queryable(spec: &DesktopSpec, run: &dyn Runner) -> Re
                 if !unit_out.ok {
                     bail!("cannot query external systemd service state: {}", unit_out.stderr.trim());
                 }
+                if unit_out
+                    .stdout
+                    .lines()
+                    .any(|l| matches!(l.trim(), "LoadState=not-found" | "LoadState=error"))
+                {
+                    bail!("external systemd service failed to load: {}", unit_out.stdout.trim());
+                }
                 return Ok(unit_out.stdout.lines().any(|l| l.trim() == "ActiveState=active"));
             }
             Ok(false)
@@ -138,20 +146,114 @@ pub struct PreparedExternalAdoption {
     was_service_active: bool,
 }
 
+fn normalize_home(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
+fn unescape_plist_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("&amp;") {
+            out.push('&');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("&lt;") {
+            out.push('<');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("&gt;") {
+            out.push('>');
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("&quot;") {
+            out.push('"');
+            rest = after;
+        } else if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    out
+}
+
+fn unescape_systemd_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let inner = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(trimmed);
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(&next) = chars.peek() {
+                if next == '\\' || next == '"' {
+                    chars.next();
+                    out.push(next);
+                    continue;
+                }
+            }
+        } else if c == '%' && chars.peek() == Some(&'%') {
+            chars.next();
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn verify_external_service_home_matches(spec: &DesktopSpec, raw: &str) -> Result<()> {
+    let target_home = match spec.platform {
+        Platform::Macos => {
+            if let Some(idx) = raw.find("<key>GONGGONG_HOME</key>") {
+                let after = &raw[idx + "<key>GONGGONG_HOME</key>".len()..];
+                let start = after.find("<string>").context("malformed GONGGONG_HOME entry in plist")?;
+                let inner = &after[start + "<string>".len()..];
+                let end = inner.find("</string>").context("unclosed GONGGONG_HOME string in plist")?;
+                Some(PathBuf::from(unescape_plist_text(&inner[..end])))
+            } else if raw.contains("<key>ProgramArguments</key>") {
+                Some(spec.user_home.join(".gonggong"))
+            } else {
+                None
+            }
+        }
+        Platform::Linux => {
+            let explicit = raw.lines().find_map(|line| {
+                let rest = line.trim().strip_prefix("Environment=")?;
+                let kv = unescape_systemd_value(rest);
+                kv.strip_prefix("GONGGONG_HOME=").map(PathBuf::from)
+            });
+            if explicit.is_some() {
+                explicit
+            } else if raw.contains("ExecStart=") {
+                Some(spec.user_home.join(".gonggong"))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    if let Some(svc_home) = target_home
+        && normalize_home(&svc_home) != normalize_home(&spec.home)
+    {
+        bail!(
+            "external service belongs to a different GONGGONG_HOME ({} != {})",
+            svc_home.display(),
+            spec.home.display()
+        );
+    }
+    Ok(())
+}
+
 /// Backs up any external service definition and verifies the OS service manager is queryable without stopping anything.
 pub fn prepare_external_service_adoption(spec: &DesktopSpec, run: &dyn Runner) -> Result<PreparedExternalAdoption> {
     let _lock = file_lock(&spec.home, "settings.lock")?;
     let settings = Settings::load(&spec.home)?;
     let install_id = install_id_for(spec, &settings);
-    let backup_file = match external_service_file(spec) {
-        Some(src) if src.exists() => {
-            let dst = external_service_backup_path(spec, &src)?;
-            std::fs::copy(&src, &dst)
-                .with_context(|| format!("back up external service {} to {}", src.display(), dst.display()))?;
-            Some((src, dst))
-        }
-        _ => None,
+    let Some(src) = external_service_file(spec).filter(|p| p.is_file()) else {
+        bail!("external service definition file not found");
     };
+    let raw = std::fs::read_to_string(&src)
+        .with_context(|| format!("read external service definition {}", src.display()))?;
+    verify_external_service_home_matches(spec, &raw)?;
+    let dst = external_service_backup_path(spec, &src)?;
+    std::fs::copy(&src, &dst)
+        .with_context(|| format!("back up external service {} to {}", src.display(), dst.display()))?;
+    let backup_file = Some((src, dst));
     let was_service_active = verify_external_service_queryable(spec, run)?;
     Ok(PreparedExternalAdoption { install_id, backup_file, was_service_active })
 }
@@ -164,12 +266,16 @@ pub fn uninstall_external_os_service(
 ) -> Result<()> {
     let cli_spec = cli_spec_for(spec);
     if let Err(e) = crate::autostart::uninstall(&cli_spec, run) {
-        let _ = restore_external_os_service(
-            spec,
-            prepared.backup_file.as_ref(),
-            was_running || prepared.was_service_active,
-            run,
-        );
+        if prepared.backup_file.as_ref().is_some_and(|(src, _)| !src.exists()) {
+            if let Err(re) = restore_external_os_service(
+                spec,
+                prepared.backup_file.as_ref(),
+                was_running || prepared.was_service_active,
+                run,
+            ) {
+                return Err(e.context(format!("external service rollback also failed: {re:#}")));
+            }
+        }
         return Err(e);
     }
     Ok(())
@@ -181,13 +287,50 @@ pub fn restore_prepared_external_service(
     was_running: bool,
     run: &dyn Runner,
 ) -> Result<()> {
-    let _ = apply_headless_autostart(spec, false, run);
+    let cleanup_err = apply_headless_autostart(spec, false, run).err();
+    clear_registration_record(&spec.home);
     restore_external_os_service(
         spec,
         prepared.backup_file.as_ref(),
         was_running || prepared.was_service_active,
         run,
-    )
+    )?;
+    if let Some((ref src, _)) = prepared.backup_file
+        && !src.is_file()
+    {
+        bail!("restored external service file {} is missing", src.display());
+    }
+    let _ = verify_external_service_queryable(spec, run)?;
+    if let Some(err) = cleanup_err {
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Applies only desktop-side autostart & settings updates (never restarts the external OS service on failure,
+/// so callers holding `daemon.lock` can release it first before restoring the external service).
+pub fn commit_desktop_side_of_adoption(
+    spec: &DesktopSpec,
+    prepared: &PreparedExternalAdoption,
+    run: &dyn Runner,
+) -> Result<MigrationOutcome> {
+    let _lock = file_lock(&spec.home, "settings.lock")?;
+    let mut settings = Settings::load(&spec.home)?;
+    if settings.install_id.is_none() {
+        settings.install_id = Some(prepared.install_id.clone());
+    }
+    apply_headless_autostart(spec, true, run)?;
+    let _ = write_registration_record(spec, &prepared.install_id);
+    settings.keep_alive_on_quit = true;
+    settings.auto_connect_at_login = Some(true);
+    settings.autostart_pending_verify = false;
+    settings.autostart_migration_version = settings.autostart_migration_version.max(1);
+    if let Err(e) = settings.save(&spec.home) {
+        let _ = apply_headless_autostart(spec, false, run);
+        clear_registration_record(&spec.home);
+        return Err(e);
+    }
+    Ok(MigrationOutcome { settings, registration_error: None, external_service_detected: false })
 }
 
 pub fn complete_external_service_adoption(
@@ -196,28 +339,13 @@ pub fn complete_external_service_adoption(
     was_running: bool,
     run: &dyn Runner,
 ) -> Result<MigrationOutcome> {
-    let _lock = file_lock(&spec.home, "settings.lock")?;
-    let mut settings = Settings::load(&spec.home)?;
-    if settings.install_id.is_none() {
-        settings.install_id = Some(prepared.install_id.clone());
+    match commit_desktop_side_of_adoption(spec, prepared, run) {
+        Ok(outcome) => Ok(outcome),
+        Err(e) => match restore_prepared_external_service(spec, prepared, was_running, run) {
+            Ok(()) => Err(e),
+            Err(re) => Err(e.context(format!("external service rollback also failed: {re:#}"))),
+        },
     }
-    let should_restore_running = was_running || prepared.was_service_active;
-    if let Err(e) = apply_headless_autostart(spec, true, run) {
-        let _ = apply_headless_autostart(spec, false, run);
-        let _ = restore_external_os_service(spec, prepared.backup_file.as_ref(), should_restore_running, run);
-        return Err(e);
-    }
-    let _ = write_registration_record(spec, &prepared.install_id);
-    settings.keep_alive_on_quit = true;
-    settings.auto_connect_at_login = Some(true);
-    settings.autostart_pending_verify = false;
-    settings.autostart_migration_version = settings.autostart_migration_version.max(1);
-    if let Err(e) = settings.save(&spec.home) {
-        let _ = apply_headless_autostart(spec, false, run);
-        let _ = restore_external_os_service(spec, prepared.backup_file.as_ref(), should_restore_running, run);
-        return Err(e);
-    }
-    Ok(MigrationOutcome { settings, registration_error: None, external_service_detected: false })
 }
 
 /// Explicitly adopts an external CLI `gg service` registration after user confirmation:

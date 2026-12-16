@@ -587,6 +587,8 @@ pub enum ControlRequest {
         require_idle: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_instance_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_origin: Option<DaemonOrigin>,
     },
 }
 

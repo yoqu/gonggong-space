@@ -87,7 +87,7 @@ impl UnbindIntent {
         let Ok(_lock) = Lock::acquire(home) else {
             return;
         };
-        if !revoke::UncleanShutdown::check_settled(home).unwrap_or(false) {
+        if !revoke::UncleanShutdown::settle_under_lock(home, &_lock) {
             tracing::info!("deferring unbind workspace sweep until previous unclean daemon process exits");
             return;
         }
@@ -527,14 +527,14 @@ async fn wait_candidate_ipc(
     CandidateWait::TimedOut
 }
 
-async fn wait_lock_release(home: &Path, timeout: Duration) {
+async fn wait_lock_release(home: &Path, timeout: Duration) -> Option<Lock> {
     let deadline = Instant::now() + timeout;
     loop {
-        if Lock::acquire(home).is_ok() {
-            return;
+        if let Ok(lock) = Lock::acquire(home) {
+            return Some(lock);
         }
         if Instant::now() >= deadline {
-            return;
+            return None;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -551,7 +551,8 @@ pub async fn uninstall_cleanup_with_runner(
     force: bool,
     runner: &dyn crate::autostart::Runner,
 ) -> Result<i32> {
-    let spec = DesktopSpec::current(desktop_exe);
+    let mut spec = DesktopSpec::current(desktop_exe);
+    spec.home = home.to_path_buf();
     uninstall_cleanup_with_spec(home, &spec, check_busy, force, runner).await
 }
 
@@ -571,16 +572,22 @@ pub(crate) async fn uninstall_cleanup_with_spec(
         .unwrap_or_default();
 
     let mut client = None;
+    let mut held_lock = None;
     for attempt in 0..5 {
         match ControlClient::connect(home).await {
             Ok(c) => {
                 client = Some(c);
                 break;
             }
-            Err(_) if attempt < 4 && Lock::acquire(home).is_err() => {
-                tokio::time::sleep(Duration::from_millis(60)).await;
+            Err(_) => {
+                if let Ok(lock) = Lock::acquire(home) {
+                    held_lock = Some(lock);
+                    break;
+                }
+                if attempt < 4 {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                }
             }
-            Err(_) => break,
         }
     }
 
@@ -612,17 +619,21 @@ pub(crate) async fn uninstall_cleanup_with_spec(
                 }
                 Err(_) => return Ok(1),
             }
-            wait_lock_release(home, Duration::from_secs(6)).await;
-            if Lock::acquire(home).is_err() {
+            let Some(lock) = wait_lock_release(home, Duration::from_secs(6)).await else {
                 tracing::warn!("desktop daemon failed to release daemon.lock before uninstall cleanup");
                 return Ok(1);
-            }
+            };
+            held_lock = Some(lock);
         }
-    } else if Lock::acquire(home).is_err() {
-        return Ok(if check_busy && !force { UNINSTALL_BUSY_EXIT } else { 1 });
+    } else if held_lock.is_none() {
+        let Some(lock) = wait_lock_release(home, Duration::from_millis(300)).await else {
+            return Ok(if check_busy && !force { UNINSTALL_BUSY_EXIT } else { 1 });
+        };
+        held_lock = Some(lock);
     }
 
     if check_busy && !force {
+        drop(held_lock);
         return Ok(0);
     }
     if !std::env::var_os("GONGGONG_NO_OS_AUTOSTART").is_some_and(|v| v == "1")
@@ -638,6 +649,7 @@ pub(crate) async fn uninstall_cleanup_with_spec(
         tracing::error!("failed to remove desktop-bin {}: {e}", bin_root.display());
         return Ok(1);
     }
+    drop(held_lock);
     Ok(0)
 }
 

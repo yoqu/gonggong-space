@@ -671,13 +671,17 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
                 return err(ControlErrorCode::InvalidState, "daemon is shutting down");
             }
             if let Some(d) = state.daemon() {
-                if let Err(workload) =
-                    d.intake_gate().try_acquire_upgrade_lease(require_idle, || d.engine_workload_summary())
-                {
-                    return err(
-                        ControlErrorCode::WorkloadChanged,
-                        serde_json::to_string(&workload).unwrap_or_default(),
-                    );
+                match d.intake_gate().try_acquire_upgrade_lease(require_idle, || d.engine_workload_summary()) {
+                    Ok(()) => {}
+                    Err(crate::service::LeaseAcquireError::ShuttingDown) => {
+                        return err(ControlErrorCode::InvalidState, "daemon is shutting down or switching versions");
+                    }
+                    Err(crate::service::LeaseAcquireError::Busy(workload)) => {
+                        return err(
+                            ControlErrorCode::WorkloadChanged,
+                            serde_json::to_string(&workload).unwrap_or_default(),
+                        );
+                    }
                 }
             } else if require_idle {
                 return err(ControlErrorCode::InvalidState, "daemon is still starting");
@@ -747,10 +751,19 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
                 return err(ControlErrorCode::InvalidState, "daemon is still starting");
             };
             let mut rt = state.runtime.lock().unwrap();
+            if rt.force_shutdown {
+                return err(ControlErrorCode::InvalidState, "daemon is shutting down");
+            }
+            let (prepare_token, workload) = match d
+                .intake_gate()
+                .prepare_quit(&state.instance_id, || d.engine_workload_summary())
+            {
+                Ok(ok) => ok,
+                Err(msg) => return err(ControlErrorCode::InvalidState, msg),
+            };
             if let Some(h) = rt.quit_prepare_task.take() {
                 h.abort();
             }
-            let (prepare_token, workload) = d.intake_gate().prepare_quit(&state.instance_id, || d.engine_workload_summary());
             let timeout_state = Arc::clone(state);
             let timeout = state.config.prepare_timeout;
             let token_for_timer = prepare_token.clone();
@@ -850,9 +863,23 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
             d.approve_candidate();
             ControlResponse::Ok
         }
-        ControlRequest::ShutdownForUnbind { allow_external, install_id, require_idle, expected_instance_id } => {
+        ControlRequest::ShutdownForUnbind {
+            allow_external,
+            install_id,
+            require_idle,
+            expected_instance_id,
+            expected_origin,
+        } => {
             if let Err((code, msg)) = state.authorize_unbind(allow_external, install_id.as_deref()) {
                 return err(code, msg);
+            }
+            if let Some(expected_orig) = expected_origin
+                && expected_orig != state.config.origin
+            {
+                return err(
+                    ControlErrorCode::UnauthorizedOrigin,
+                    "daemon origin does not match expected origin",
+                );
             }
             if let Some(expected) = expected_instance_id.as_deref()
                 && expected != state.instance_id

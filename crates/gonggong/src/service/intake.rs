@@ -19,6 +19,12 @@ struct IntakeState {
     pending: VecDeque<ServerToDaemon>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeaseAcquireError {
+    ShuttingDown,
+    Busy(WorkloadSummary),
+}
+
 /// Suspends accepting new server-dispatched workload while keeping heartbeats and cancellations responsive.
 #[derive(Clone, Default)]
 pub struct IntakeGate {
@@ -69,7 +75,9 @@ impl IntakeGate {
         let should_notify = {
             let mut s = self.state.lock().unwrap();
             s.quit_paused = false;
-            s.manual_paused = false;
+            if !s.shutting_down {
+                s.manual_paused = false;
+            }
             s.active_prepare_token = None;
             !Self::is_paused_locked(&s) && !s.shutting_down
         };
@@ -187,15 +195,18 @@ impl IntakeGate {
         &self,
         instance_id: &str,
         engine_workload: impl FnOnce() -> WorkloadSummary,
-    ) -> (String, WorkloadSummary) {
+    ) -> Result<(String, WorkloadSummary), &'static str> {
         let mut s = self.state.lock().unwrap();
+        if s.shutting_down {
+            return Err("daemon is shutting down or switching versions");
+        }
         s.quit_paused = true;
         s.prepare_seq += 1;
         let token = format!("{instance_id}:{}", s.prepare_seq);
         s.active_prepare_token = Some(token.clone());
         let mut w = engine_workload();
         self.add_pending_counts_locked(&s, &mut w);
-        (token, w)
+        Ok((token, w))
     }
 
     /// Atomically validates the prepare token, rechecks workload against `seen`, and arms shutdown under lock.
@@ -208,6 +219,13 @@ impl IntakeGate {
         on_approve: impl FnOnce(),
     ) -> Result<(), (ControlErrorCode, WorkloadSummary, &'static str)> {
         let mut s = self.state.lock().unwrap();
+        if s.shutting_down {
+            return Err((
+                ControlErrorCode::InvalidState,
+                WorkloadSummary::default(),
+                "daemon is already shutting down",
+            ));
+        }
         let valid_token = prepare_token.is_some_and(|t| s.active_prepare_token.as_deref() == Some(t));
         if !s.quit_paused || !valid_token {
             return Err((
@@ -239,13 +257,16 @@ impl IntakeGate {
         &self,
         require_idle: bool,
         engine_workload: impl FnOnce() -> WorkloadSummary,
-    ) -> Result<(), WorkloadSummary> {
+    ) -> Result<(), LeaseAcquireError> {
         let mut s = self.state.lock().unwrap();
+        if s.shutting_down {
+            return Err(LeaseAcquireError::ShuttingDown);
+        }
         if require_idle {
             let mut w = engine_workload();
             self.add_pending_counts_locked(&s, &mut w);
             if !w.is_idle() {
-                return Err(w);
+                return Err(LeaseAcquireError::Busy(w));
             }
         }
         s.lease_paused = true;
@@ -562,5 +583,36 @@ mod tests {
             }
             other => panic!("expected PreviewsSync, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn switch_commit_and_lease_or_prepare_are_mutually_exclusive_in_both_orders() {
+        // Order A: prepare_quit / upgrade lease first blocks switch commit until released.
+        let gate_a = IntakeGate::default();
+        let (tok, _) = gate_a.prepare_quit("inst-1", WorkloadSummary::default).unwrap();
+        assert!(!gate_a.try_commit_switch(|| true));
+        assert!(gate_a.resume_if_token(&tok));
+        gate_a.try_acquire_upgrade_lease(true, WorkloadSummary::default).unwrap();
+        assert!(!gate_a.try_commit_switch(|| true));
+        gate_a.set_lease_paused(false);
+        assert!(gate_a.try_commit_switch(|| true));
+
+        // Order B: switch commit first rejects both prepare_quit and upgrade lease (even require_idle=false),
+        // and resume / cancel lease never reopen the committed switch gate.
+        let gate_b = IntakeGate::default();
+        assert!(gate_b.try_commit_switch(|| true));
+        assert!(gate_b.prepare_quit("inst-1", WorkloadSummary::default).is_err());
+        assert_eq!(
+            gate_b.try_acquire_upgrade_lease(true, WorkloadSummary::default),
+            Err(LeaseAcquireError::ShuttingDown)
+        );
+        assert_eq!(
+            gate_b.try_acquire_upgrade_lease(false, WorkloadSummary::default),
+            Err(LeaseAcquireError::ShuttingDown)
+        );
+        gate_b.resume();
+        gate_b.set_lease_paused(false);
+        assert!(gate_b.is_shutting_down());
+        assert!(gate_b.is_paused());
     }
 }

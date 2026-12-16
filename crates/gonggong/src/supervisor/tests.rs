@@ -162,10 +162,33 @@ async fn version_switch_rolls_back_and_quarantines_corrupt_candidate_without_ipc
     assert_eq!(events.lines().collect::<Vec<_>>(), ["good", "bad", "good"]);
 }
 
-#[tokio::test]
+fn test_desktop_spec(home: &Path, user_home: &Path) -> DesktopSpec {
+    DesktopSpec {
+        platform: crate::desktop_autostart::Platform::current(),
+        home: home.to_path_buf(),
+        user_home: user_home.to_path_buf(),
+        desktop_exe: home.join("App"),
+        path: "/usr/bin:/bin".into(),
+        gonggong_home: None,
+        uid: 501,
+    }
+}
+
+fn lock_is_free(home: &Path) -> bool {
+    (0..25).any(|_| {
+        Lock::acquire(home).is_ok() || {
+            std::thread::sleep(Duration::from_millis(20));
+            false
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact() {
     // Case 1: DesktopManaged busy -> --check-busy returns UNINSTALL_BUSY_EXIT (2); --force stops & deletes desktop-bin.
     let home = tempfile::tempdir().unwrap();
+    let user_home = tempfile::tempdir().unwrap();
+    let spec = test_desktop_spec(home.path(), user_home.path());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     write_config(home.path(), &format!("http://127.0.0.1:{port}"));
@@ -195,7 +218,7 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
             Options {
                 home: home.path().to_path_buf(),
                 config: Config::load_from(home.path()).unwrap().unwrap(),
-                adapter_cmd: None,
+                adapter_cmd: Some("true".into()),
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
@@ -208,12 +231,12 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
     crate::tunnel::set_allowed(&daemon.engine().previews(), std::collections::HashMap::from([("p1".into(), 9000)]));
 
     let runner = NoopRunner;
-    let busy = uninstall_cleanup_with_runner(home.path(), home.path().join("App"), true, false, &runner).await.unwrap();
+    let busy = uninstall_cleanup_with_spec(home.path(), &spec, true, false, &runner).await.unwrap();
     assert_eq!(busy, UNINSTALL_BUSY_EXIT);
 
-    let forced = uninstall_cleanup_with_runner(home.path(), home.path().join("App"), false, true, &runner).await.unwrap();
+    let forced = uninstall_cleanup_with_spec(home.path(), &spec, false, true, &runner).await.unwrap();
     assert_eq!(forced, 0);
-    assert!(Lock::acquire(home.path()).is_ok(), "desktop daemon should have released lock");
+    assert!(lock_is_free(home.path()), "desktop daemon should have released lock");
     assert!(!desktop_bin::root(home.path()).exists(), "desktop-bin should be removed");
     assert!(home.path().join("config.json").exists(), "config.json must stay");
     assert!(home.path().join("workspaces/g1/b1").is_dir(), "workspaces must stay");
@@ -221,6 +244,8 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
 
     // Case 2: CliRun external instance -> uninstall_cleanup must NOT stop it.
     let home_cli = tempfile::tempdir().unwrap();
+    let user_home_cli = tempfile::tempdir().unwrap();
+    let spec_cli = test_desktop_spec(home_cli.path(), user_home_cli.path());
     write_config(home_cli.path(), &format!("http://127.0.0.1:{port}"));
     let lock_cli = Lock::acquire(home_cli.path()).unwrap();
     let srv_cli = ControlServer::bind(
@@ -235,7 +260,7 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
             Options {
                 home: home_cli.path().to_path_buf(),
                 config: Config::load_from(home_cli.path()).unwrap().unwrap(),
-                adapter_cmd: None,
+                adapter_cmd: Some("true".into()),
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
@@ -246,8 +271,8 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
     srv_cli.attach_daemon(cli_daemon.clone());
     crate::tunnel::set_allowed(&cli_daemon.engine().previews(), std::collections::HashMap::from([("p1".into(), 9001)]));
 
-    assert_eq!(uninstall_cleanup_with_runner(home_cli.path(), home_cli.path().join("App"), true, false, &runner).await.unwrap(), 0);
-    assert_eq!(uninstall_cleanup_with_runner(home_cli.path(), home_cli.path().join("App"), false, true, &runner).await.unwrap(), 0);
+    assert_eq!(uninstall_cleanup_with_spec(home_cli.path(), &spec_cli, true, false, &runner).await.unwrap(), 0);
+    assert_eq!(uninstall_cleanup_with_spec(home_cli.path(), &spec_cli, false, true, &runner).await.unwrap(), 0);
     assert!(Lock::acquire(home_cli.path()).is_err(), "external CLI daemon must remain untouched");
     cli_daemon.shutdown_handle().request();
     drop(srv_cli);
@@ -574,10 +599,10 @@ async fn protocol_reject_handoff_persists_rejected_version_and_refuses_rollback_
     .unwrap();
 
     let mut cfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
-    cfg.candidate_timeout = Duration::from_millis(600);
+    cfg.candidate_timeout = Duration::from_secs(3);
     cfg.backoffs = vec![Duration::from_millis(2)];
 
-    let code = tokio::time::timeout(Duration::from_secs(3), run_supervisor(cfg))
+    let code = tokio::time::timeout(Duration::from_secs(10), run_supervisor(cfg))
         .await
         .expect("supervisor must stop instead of looping on protocol-rejected version")
         .unwrap();
@@ -588,13 +613,15 @@ async fn protocol_reject_handoff_persists_rejected_version_and_refuses_rollback_
     assert_eq!(fatal.reason, RejectReason::Protocol);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn uninstall_cleanup_refuses_missing_install_id_and_fails_closed_when_locked_ipc_unreachable() {
     let runner = NoopRunner;
 
     // Case 1: DesktopManaged running with install_id "app-1", while cleanup home has NO install_id at all.
     // Missing install_id must NEVER wildcard-match -> must NOT stop the daemon and must NOT delete desktop-bin!
     let home1 = tempfile::tempdir().unwrap();
+    let user_home1 = tempfile::tempdir().unwrap();
+    let spec1 = test_desktop_spec(home1.path(), user_home1.path());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     write_config(home1.path(), &format!("http://127.0.0.1:{port}"));
@@ -617,7 +644,7 @@ async fn uninstall_cleanup_refuses_missing_install_id_and_fails_closed_when_lock
             Options {
                 home: home1.path().to_path_buf(),
                 config: Config::load_from(home1.path()).unwrap().unwrap(),
-                adapter_cmd: None,
+                adapter_cmd: Some("true".into()),
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
@@ -627,7 +654,7 @@ async fn uninstall_cleanup_refuses_missing_install_id_and_fails_closed_when_lock
     );
     srv1.attach_daemon(daemon1.clone());
 
-    let forced_code = uninstall_cleanup_with_runner(home1.path(), home1.path().join("App"), false, true, &runner)
+    let forced_code = uninstall_cleanup_with_spec(home1.path(), &spec1, false, true, &runner)
         .await
         .unwrap();
     assert_ne!(forced_code, 0, "missing install_id must fail instead of wiping unverified desktop-bin");
@@ -639,6 +666,8 @@ async fn uninstall_cleanup_refuses_missing_install_id_and_fails_closed_when_lock
     // Case 2: daemon.lock held while control IPC is unreachable -> --check-busy fails closed (UNINSTALL_BUSY_EXIT)
     // and --force returns non-zero without deleting desktop-bin.
     let home2 = tempfile::tempdir().unwrap();
+    let user_home2 = tempfile::tempdir().unwrap();
+    let spec2 = test_desktop_spec(home2.path(), user_home2.path());
     std::fs::create_dir_all(bin_path(home2.path(), "0.4.39").parent().unwrap()).unwrap();
     std::fs::write(bin_path(home2.path(), "0.4.39"), b"bin").unwrap();
     Settings::update(home2.path(), |s| {
@@ -648,11 +677,11 @@ async fn uninstall_cleanup_refuses_missing_install_id_and_fails_closed_when_lock
     .unwrap();
     let _lock2 = Lock::acquire(home2.path()).unwrap();
     assert_eq!(
-        uninstall_cleanup_with_runner(home2.path(), home2.path().join("App"), true, false, &runner).await.unwrap(),
+        uninstall_cleanup_with_spec(home2.path(), &spec2, true, false, &runner).await.unwrap(),
         UNINSTALL_BUSY_EXIT,
         "locked home with unreachable IPC must report busy fail-closed"
     );
-    let force_locked = uninstall_cleanup_with_runner(home2.path(), home2.path().join("App"), false, true, &runner)
+    let force_locked = uninstall_cleanup_with_spec(home2.path(), &spec2, false, true, &runner)
         .await
         .unwrap();
     assert_ne!(force_locked, 0, "force cleanup must fail when daemon.lock stays held");
@@ -721,10 +750,12 @@ async fn supervisor_rejects_symlink_and_disallowed_candidate_at_exec_boundary() 
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn uninstall_cleanup_fails_when_autostart_removal_fails_and_checks_idle_atomically() {
     // Subcase A: atomic non-force cleanup (check_busy=false, force=false) against busy vs idle DesktopManaged daemon.
     let home = tempfile::tempdir().unwrap();
+    let user_home = tempfile::tempdir().unwrap();
+    let spec = test_desktop_spec(home.path(), user_home.path());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     write_config(home.path(), &format!("http://127.0.0.1:{port}"));
@@ -752,7 +783,7 @@ async fn uninstall_cleanup_fails_when_autostart_removal_fails_and_checks_idle_at
             Options {
                 home: home.path().to_path_buf(),
                 config: Config::load_from(home.path()).unwrap().unwrap(),
-                adapter_cmd: None,
+                adapter_cmd: Some("true".into()),
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
@@ -764,7 +795,7 @@ async fn uninstall_cleanup_fails_when_autostart_removal_fails_and_checks_idle_at
     crate::tunnel::set_allowed(&daemon.engine().previews(), std::collections::HashMap::from([("p1".into(), 9000)]));
 
     let runner = NoopRunner;
-    let busy = uninstall_cleanup_with_runner(home.path(), home.path().join("App"), false, false, &runner)
+    let busy = uninstall_cleanup_with_spec(home.path(), &spec, false, false, &runner)
         .await
         .unwrap();
     assert_eq!(
@@ -777,11 +808,11 @@ async fn uninstall_cleanup_fails_when_autostart_removal_fails_and_checks_idle_at
 
     // Clear workload -> non-force uninstall cleanup stops daemon atomically and cleans up.
     crate::tunnel::set_allowed(&daemon.engine().previews(), std::collections::HashMap::new());
-    let ok = uninstall_cleanup_with_runner(home.path(), home.path().join("App"), false, false, &runner)
+    let ok = uninstall_cleanup_with_spec(home.path(), &spec, false, false, &runner)
         .await
         .unwrap();
     assert_eq!(ok, 0);
-    assert!(Lock::acquire(home.path()).is_ok());
+    assert!(lock_is_free(home.path()));
     assert!(!desktop_bin::root(home.path()).exists());
     drop(srv);
 

@@ -440,11 +440,24 @@ impl ControlClient {
         require_idle: bool,
         expected_instance_id: Option<String>,
     ) -> Result<(), RpcError> {
+        self.shutdown_for_unbind_expected(allow_external, install_id, require_idle, expected_instance_id, None)
+            .await
+    }
+
+    pub async fn shutdown_for_unbind_expected(
+        &mut self,
+        allow_external: bool,
+        install_id: Option<String>,
+        require_idle: bool,
+        expected_instance_id: Option<String>,
+        expected_origin: Option<crate::control::DaemonOrigin>,
+    ) -> Result<(), RpcError> {
         self.expect_ok(ControlRequest::ShutdownForUnbind {
             allow_external,
             install_id,
             require_idle,
             expected_instance_id,
+            expected_origin,
         })
         .await
     }

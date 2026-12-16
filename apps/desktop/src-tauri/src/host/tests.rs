@@ -107,7 +107,15 @@ async fn inspect_daemon_for_unbind_distinguishes_stopped_starting_unsafe_and_rea
     assert!(host.inspect_daemon_for_unbind().await.unwrap().is_none());
 
     // Case 2: daemon.lock held with no discovery file -> Err (StartingOrUnreachable).
-    let lock = Lock::acquire(home.path()).unwrap();
+    // A concurrent test thread inside the same test process may briefly inherit the FD between fork() and execve().
+    let lock = (0..25)
+        .find_map(|_| {
+            Lock::acquire(home.path()).ok().or_else(|| {
+                std::thread::sleep(Duration::from_millis(20));
+                None
+            })
+        })
+        .expect("acquire daemon.lock for Case 2");
     assert!(host.inspect_daemon_for_unbind().await.is_err());
 
     // Case 3: ControlServer bound but still in ServerPhase::Starting -> Err.
@@ -216,4 +224,85 @@ async fn explicit_unbind_defers_workspace_wipe_while_unclean_pid_alive_then_swee
     assert!(!ws_file.exists(), "sweep_if_unbound must wipe once unclean worker PID has exited");
     assert!(!UnbindIntent::exists(h));
     assert!(!UncleanShutdown::path(h).exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn finalize_unbind_rechecks_unclean_marker_under_daemon_lock_and_blocks_poisoned_wipe() {
+    use gonggong::revoke::UncleanShutdown;
+    use gonggong::supervisor::UnbindIntent;
+    use std::process::Stdio;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    struct KillChild(std::process::Child);
+    impl Drop for KillChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    // Case A: At poll time no unclean-shutdown marker exists, while worker still holds daemon.lock.
+    // Worker writes unclean-shutdown.json (referencing a live child PID) before releasing daemon.lock.
+    // finalize_unbind acquires daemon.lock AFTER marker creation, settles under lock, sees live PID, and aborts wipe.
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let ws_file = h.join("workspaces/g1/b1/keep.txt");
+    std::fs::create_dir_all(ws_file.parent().unwrap()).unwrap();
+    std::fs::write(&ws_file, "keep-me").unwrap();
+    let cfg = Config {
+        server: "http://127.0.0.1:1".into(),
+        token: "mt_race".into(),
+        machine_id: "m1".into(),
+        owner_name: "Tester".into(),
+        tls_trust: None,
+    };
+    cfg.save_to(h).unwrap();
+
+    let live_child = KillChild(
+        std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let worker_lock = Arc::new(StdMutex::new(Some(Lock::acquire(h).unwrap())));
+    let host = Host::new(h.to_path_buf(), Arc::new(|_| {}));
+    let target_hash = host.prepare_unbind(false).unwrap();
+    assert!(!UncleanShutdown::path(h).exists(), "no unclean marker exists before worker shuts down");
+
+    let hook_lock = Arc::clone(&worker_lock);
+    let child_pid = live_child.0.id();
+    let h_buf = h.to_path_buf();
+    let err = host
+        .finalize_unbind_with_hook(false, target_hash.clone(), 1, move || {
+            // Simulate worker finishing unclean shutdown and releasing daemon.lock right before finalize_unbind locks.
+            UncleanShutdown::record_for_pid(&h_buf, child_pid, vec![]).unwrap();
+            *hook_lock.lock().unwrap() = None;
+        })
+        .await
+        .unwrap_err();
+    assert!(err.contains("后台进程尚未退出") || err.contains("has not exited"), "{err}");
+    assert!(ws_file.is_file(), "workspaces MUST NOT be wiped when unclean marker appears before daemon.lock");
+    assert!(Config::load_from(h).unwrap().is_none(), "credentials must still be removed");
+    assert!(UnbindIntent::exists(h));
+
+    // Case B: Persistence failure creates poison sentinel and blocks finalize_unbind even with no live PID/lock.
+    let home2 = tempfile::tempdir().unwrap();
+    let h2 = home2.path();
+    let ws2 = h2.join("workspaces/g1/b1/keep.txt");
+    std::fs::create_dir_all(ws2.parent().unwrap()).unwrap();
+    std::fs::write(&ws2, "keep-poison").unwrap();
+    cfg.save_to(h2).unwrap();
+    UncleanShutdown::set_fail_next_record_for_test(h2);
+    assert!(UncleanShutdown::record_current_process(h2, vec![]).is_err());
+
+    let host2 = Host::new(h2.to_path_buf(), Arc::new(|_| {}));
+    let target_hash2 = host2.prepare_unbind(false).unwrap();
+    let err2 = host2.finalize_unbind_with_hook(false, target_hash2, 1, || {}).await.unwrap_err();
+    assert!(err2.contains("后台进程尚未退出") || err2.contains("has not exited"), "{err2}");
+    assert!(ws2.is_file(), "workspaces MUST NOT be wiped when unclean marker is poisoned");
+    assert!(UncleanShutdown::poison_path(h2).is_file());
 }

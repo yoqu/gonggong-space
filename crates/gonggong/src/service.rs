@@ -3,7 +3,7 @@ pub mod drain;
 #[path = "service/intake.rs"]
 mod intake;
 
-pub use intake::{IntakeGate, collect_hello_active_runs};
+pub use intake::{IntakeGate, LeaseAcquireError, collect_hello_active_runs};
 
 use crate::config::Config;
 use crate::protocol::{
@@ -395,11 +395,9 @@ impl<H: Handler> Service<H> {
             }
             if !needs_reconcile
                 && let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
-                && rx.is_empty()
-                && backlog.is_idle_for_switch()
-                && !intake.has_pending()
-                && !intake.is_paused()
-                && self.handler.is_completely_idle()
+                && intake.try_commit_switch(|| {
+                    rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
+                })
             {
                 return drain::ServiceExit::VersionSwitch(switch.commit_handoff(
                     self.upgrader.as_ref(),
@@ -512,6 +510,7 @@ impl<H: Handler> Service<H> {
             || !backlog.is_idle_for_switch()
             || intake.has_pending()
             || intake.is_paused()
+            || intake.is_shutting_down()
             || !self.handler.is_completely_idle()
         {
             return None;
@@ -615,6 +614,7 @@ impl<H: Handler> Service<H> {
                         if let Some(handoff) =
                             switch.try_protocol_upgrade(&self.config, self.upgrader.as_ref(), &info).await
                         {
+                            intake.mark_shutting_down();
                             return Ok(SessionEnd::VersionSwitch(handoff));
                         }
                     } else if let Some(up) = &self.upgrader {

@@ -283,7 +283,7 @@ where
     Fut: std::future::Future<Output = ()>,
 {
     use gonggong::control::client::{ConnectError, ControlClient, RpcError};
-    use gonggong::control::{ControlErrorCode, ServerPhase};
+    use gonggong::control::{ControlErrorCode, DaemonOrigin, ServerPhase};
 
     let _mode_guard = host.mode_lock.lock().await;
     let prepared = prepare_external_service_adoption(spec, runner).map_err(|e| e.to_string())?;
@@ -294,6 +294,9 @@ where
             if st.phase != ServerPhase::Ready {
                 return Err(tr!("后台客户端未就绪，暂无法确认空闲状态").to_string());
             }
+            if st.origin != DaemonOrigin::CliService {
+                return Err(tr!("当前运行的后台进程并非系统服务（gg service），请先手动停止后再接管").to_string());
+            }
             if !st.workload.is_idle() {
                 return Err(tr!("后台仍有任务或终端运行中，请空闲后再接管外部服务").to_string());
             }
@@ -303,11 +306,20 @@ where
                 .await
                 .map_err(|_| tr!("后台进程状态已变化，请确认后重试").to_string())?;
             verify
-                .shutdown_for_unbind_checked(true, Some(host.install_id()), true, Some(st.instance_id))
+                .shutdown_for_unbind_expected(
+                    true,
+                    Some(host.install_id()),
+                    true,
+                    Some(st.instance_id),
+                    Some(DaemonOrigin::CliService),
+                )
                 .await
                 .map_err(|e| match e {
                     RpcError::Remote { code: ControlErrorCode::WorkloadChanged, .. } => {
                         tr!("后台仍有任务或终端运行中，请空闲后再接管外部服务").to_string()
+                    }
+                    RpcError::Remote { code: ControlErrorCode::UnauthorizedOrigin, .. } => {
+                        tr!("当前运行的后台进程并非系统服务（gg service），请先手动停止后再接管").to_string()
                     }
                     RpcError::Remote { code: ControlErrorCode::WrongInstance, .. } => {
                         tr!("后台进程状态已变化，请确认后重试").to_string()
@@ -341,15 +353,39 @@ where
             gonggong::async_rt::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         if held_lock.is_none() {
-            let _ = restore_prepared_external_service(spec, &prepared, true, runner);
-            return Err(tr!("原外部后台进程尚未退出，已恢复原服务，请稍后重试").to_string());
+            return match restore_prepared_external_service(spec, &prepared, true, runner) {
+                Ok(()) => Err(tr!("原外部后台进程尚未退出，已恢复原服务，请稍后重试").to_string()),
+                Err(re) => {
+                    let msg = tr!("原外部后台进程尚未退出，且恢复原服务失败：{err}", err = re);
+                    set_last_reg_error(Some(msg.clone()));
+                    Err(msg)
+                }
+            };
         }
     }
 
-    let outcome = complete_external_service_adoption(spec, &prepared, was_daemon_running, runner)
-        .map_err(|e| e.to_string())?;
-    drop(held_lock);
-    Ok(outcome.registration_error)
+    match gonggong::desktop_autostart::commit_desktop_side_of_adoption(spec, &prepared, runner) {
+        Ok(outcome) => {
+            drop(held_lock);
+            Ok(outcome.registration_error)
+        }
+        Err(commit_err) => {
+            // Release daemon.lock BEFORE restarting the external OS service so the restored daemon can acquire it.
+            drop(held_lock);
+            match restore_prepared_external_service(spec, &prepared, was_daemon_running, runner) {
+                Ok(()) => Err(format!("{commit_err:#}")),
+                Err(re) => {
+                    let msg = tr!(
+                        "接管外部服务失败（{err}），且恢复原服务失败：{rollback}",
+                        err = commit_err,
+                        rollback = re
+                    );
+                    set_last_reg_error(Some(msg.clone()));
+                    Err(msg)
+                }
+            }
+        }
+    }
 }
 
 #[tauri::command]

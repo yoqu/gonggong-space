@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UncleanShutdown {
+pub struct UncleanEntry {
     pub pid: u32,
     pub process_start_time: Option<u64>,
     #[serde(default)]
@@ -12,32 +12,188 @@ pub struct UncleanShutdown {
     pub recorded_at_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UncleanShutdown {
+    pub entries: Vec<UncleanEntry>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum UncleanFileFormat {
+    Multi { entries: Vec<UncleanEntry> },
+    Legacy(UncleanEntry),
+}
+
+fn fail_record_homes() -> &'static std::sync::Mutex<std::collections::HashSet<PathBuf>> {
+    static HOMES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    HOMES.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+fn take_fail_record_for_test(home: &Path) -> bool {
+    let mut guard = fail_record_homes().lock().unwrap();
+    let removed_raw = guard.remove(home);
+    let removed_canon = home.canonicalize().ok().is_some_and(|c| guard.remove(&c));
+    removed_raw || removed_canon
+}
+
+fn filter_alive_entries(entries: Vec<UncleanEntry>) -> Vec<UncleanEntry> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let self_pid = std::process::id();
+    let mut system = System::new();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let need_all = entries.iter().any(|e| !e.lingering_sids.is_empty());
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let need_all = false;
+    if need_all {
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    } else {
+        let pids: Vec<Pid> = entries.iter().map(|e| Pid::from_u32(e.pid)).collect();
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::nothing());
+    }
+    entries
+        .into_iter()
+        .filter(|entry| {
+            if entry.pid == self_pid {
+                return true;
+            }
+            let pid_alive = system.process(Pid::from_u32(entry.pid)).is_some_and(|proc| {
+                !matches!(proc.status(), ProcessStatus::Zombie | ProcessStatus::Dead)
+                    && entry.process_start_time.is_none_or(|ts| proc.start_time() == ts)
+            });
+            if pid_alive {
+                return true;
+            }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if !entry.lingering_sids.is_empty() {
+                return system.processes().values().any(|proc| {
+                    if matches!(proc.status(), ProcessStatus::Zombie | ProcessStatus::Dead) {
+                        return false;
+                    }
+                    let sid = unsafe { libc::getsid(proc.pid().as_u32() as i32) };
+                    sid > 0 && entry.lingering_sids.contains(&(sid as u32))
+                });
+            }
+            false
+        })
+        .collect()
+}
+
 impl UncleanShutdown {
     pub fn path(home: &Path) -> PathBuf {
         home.join("unclean-shutdown.json")
     }
 
-    /// Persists the PID and any un-reaped terminal session IDs of an unclean worker shutdown while holding `daemon.lock`.
+    pub fn poison_path(home: &Path) -> PathBuf {
+        home.join("unclean-shutdown.poison")
+    }
+
+    /// Creates a minimal poison sentinel blocking destructive cleanup after an unclean marker write/read failure.
+    pub fn poison(home: &Path) {
+        let _ = std::fs::create_dir_all(home);
+        let _ = std::fs::OpenOptions::new().create(true).write(true).open(Self::poison_path(home));
+    }
+
+    #[doc(hidden)]
+    pub fn set_fail_next_record_for_test(home: &Path) {
+        let mut guard = fail_record_homes().lock().unwrap();
+        guard.insert(home.to_path_buf());
+        if let Ok(canon) = home.canonicalize() {
+            guard.insert(canon);
+        }
+    }
+
+    fn load_entries_fail_closed(home: &Path) -> Result<Option<Vec<UncleanEntry>>, ()> {
+        match std::fs::symlink_metadata(Self::poison_path(home)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => {
+                tracing::warn!("deferring destructive cleanup because unclean-shutdown poison marker exists");
+                return Err(());
+            }
+        }
+        let path = Self::path(home);
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Ok(meta) if meta.is_file() => {
+                let Ok(bytes) = std::fs::read(&path) else {
+                    tracing::warn!("deferring destructive cleanup because unclean-shutdown.json could not be read");
+                    return Err(());
+                };
+                match serde_json::from_slice::<UncleanFileFormat>(&bytes) {
+                    Ok(UncleanFileFormat::Multi { entries }) => Ok(Some(entries)),
+                    Ok(UncleanFileFormat::Legacy(entry)) => Ok(Some(vec![entry])),
+                    Err(_) => {
+                        tracing::warn!("deferring destructive cleanup because unclean-shutdown.json could not be parsed");
+                        Err(())
+                    }
+                }
+            }
+            Ok(_) | Err(_) => {
+                tracing::warn!("deferring destructive cleanup due to unsafe or unreadable unclean-shutdown.json");
+                Err(())
+            }
+        }
+    }
+
+    fn write_entries_atomic(home: &Path, entries: Vec<UncleanEntry>) -> anyhow::Result<()> {
+        use std::io::Write;
+
+        let path = Self::path(home);
+        let tmp = home.join(format!(".unclean-shutdown.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
+        let json = serde_json::to_vec_pretty(&Self { entries })?;
+        let write_res = (|| -> anyhow::Result<()> {
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            f.write_all(&json)?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::rename(&tmp, &path)?;
+            Ok(())
+        })();
+        if write_res.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        write_res
+    }
+
+    /// Persists the PID and any un-reaped terminal session IDs while retaining still-alive prior generations.
+    /// Creates `unclean-shutdown.poison` if persistence fails so subsequent cleanups fail closed.
     pub fn record_for_pid(home: &Path, pid: u32, lingering_sids: Vec<u32>) -> anyhow::Result<()> {
         use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-        std::fs::create_dir_all(home)?;
-        let spid = Pid::from_u32(pid);
-        let mut system = System::new();
-        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[spid]), true, ProcessRefreshKind::nothing());
-        let process_start_time = system.process(spid).map(|p| p.start_time());
-        let recorded_at_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        let record = Self { pid, process_start_time, lingering_sids, recorded_at_ms };
-        let path = Self::path(home);
-        let tmp = home.join(format!(".unclean-shutdown.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&record)?)?;
-        std::fs::rename(&tmp, &path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })?;
-        Ok(())
+        let res = (|| -> anyhow::Result<()> {
+            if take_fail_record_for_test(home) {
+                anyhow::bail!("simulated unclean-shutdown marker persistence failure");
+            }
+            std::fs::create_dir_all(home)?;
+            let mut entries = match Self::load_entries_fail_closed(home) {
+                Ok(None) => Vec::new(),
+                Ok(Some(prev)) => {
+                    let mut alive = filter_alive_entries(prev);
+                    alive.retain(|e| e.pid != pid);
+                    alive
+                }
+                Err(()) => anyhow::bail!("existing unclean-shutdown state is poisoned or unreadable"),
+            };
+            let spid = Pid::from_u32(pid);
+            let mut system = System::new();
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&[spid]), true, ProcessRefreshKind::nothing());
+            let process_start_time = system.process(spid).map(|p| p.start_time());
+            let recorded_at_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            entries.push(UncleanEntry { pid, process_start_time, lingering_sids, recorded_at_ms });
+            Self::write_entries_atomic(home, entries)
+        })();
+        if res.is_err() {
+            Self::poison(home);
+        }
+        res
     }
 
     pub fn record_current_process(home: &Path, lingering_sids: Vec<u32>) -> anyhow::Result<()> {
@@ -46,52 +202,38 @@ impl UncleanShutdown {
 
     pub fn clear(home: &Path) {
         let _ = std::fs::remove_file(Self::path(home));
+        let _ = std::fs::remove_file(Self::poison_path(home));
     }
 
-    /// Returns `true` only once no prior unclean worker PID or lingering PTY session remains alive.
-    pub fn check_settled(home: &Path) -> anyhow::Result<bool> {
-        use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+    /// Side-effect-free readiness check for polling and preview (never deletes or modifies markers).
+    pub fn is_settled_readonly(home: &Path) -> bool {
+        match Self::load_entries_fail_closed(home) {
+            Ok(None) => true,
+            Ok(Some(entries)) => filter_alive_entries(entries).is_empty(),
+            Err(()) => false,
+        }
+    }
 
-        let path = Self::path(home);
-        if !path.exists() {
-            return Ok(true);
-        }
-        let Ok(bytes) = std::fs::read(&path) else {
-            tracing::warn!("deferring destructive cleanup because unclean-shutdown.json could not be read");
-            return Ok(false);
+    /// Settles/prunes exited entries under `daemon.lock`; preserves still-alive prior generations and returns `false`
+    /// while any generation (PID or lingering SID) remains alive or marker state is poisoned/unreadable.
+    pub fn settle_under_lock(home: &Path, _daemon_lock: &crate::lock::Lock) -> bool {
+        let entries = match Self::load_entries_fail_closed(home) {
+            Ok(None) => return true,
+            Ok(Some(v)) => v,
+            Err(()) => return false,
         };
-        let Ok(marker) = serde_json::from_slice::<Self>(&bytes) else {
-            tracing::warn!("deferring destructive cleanup because unclean-shutdown.json could not be parsed");
-            return Ok(false);
-        };
-        if marker.pid == std::process::id() {
-            return Ok(false);
+        let alive = filter_alive_entries(entries);
+        if alive.is_empty() {
+            return match std::fs::remove_file(Self::path(home)) {
+                Ok(()) => true,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                Err(_) => false,
+            };
         }
-        let mut system = System::new();
-        let pid = Pid::from_u32(marker.pid);
-        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
-        if let Some(proc) = system.process(pid)
-            && !matches!(proc.status(), ProcessStatus::Zombie | ProcessStatus::Dead)
-            && marker.process_start_time.is_none_or(|ts| proc.start_time() == ts)
-        {
-            return Ok(false);
+        if Self::write_entries_atomic(home, alive).is_err() {
+            Self::poison(home);
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if !marker.lingering_sids.is_empty() {
-            system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-            let any_sid_alive = system.processes().values().any(|proc| {
-                if matches!(proc.status(), ProcessStatus::Zombie | ProcessStatus::Dead) {
-                    return false;
-                }
-                let sid = unsafe { libc::getsid(proc.pid().as_u32() as i32) };
-                sid > 0 && marker.lingering_sids.contains(&(sid as u32))
-            });
-            if any_sid_alive {
-                return Ok(false);
-            }
-        }
-        let _ = std::fs::remove_file(&path);
-        Ok(true)
+        false
     }
 }
 
@@ -167,6 +309,18 @@ pub fn record_fatal_if_current(home: &Path, bound_token_hash: &str, record: &cra
     }
 }
 
+fn acquire_lock_after_release(home: &Path) -> Option<crate::lock::Lock> {
+    for attempt in 0..25 {
+        if let Ok(lock) = crate::lock::Lock::acquire(home) {
+            return Some(lock);
+        }
+        if attempt < 24 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    None
+}
+
 /// Handles server `Revoked` after releasing `daemon.lock`: preserves data if a newer login superseded this
 /// daemon's token or `config.json` is unreadable, and defers directory wipe if stragglers remain or lock is busy.
 pub fn finalize_revocation(
@@ -207,14 +361,16 @@ pub fn finalize_revocation(
         return Vec::new();
     }
 
-    let settled = clean_shutdown && UncleanShutdown::check_settled(home).unwrap_or(false);
-    let lock = if settled { crate::lock::Lock::acquire(home).ok() } else { None };
-    let wiped = if let Some(_daemon_lock) = lock {
-        crate::hosted::Services::new(home).sweep_orphans(&_daemon_lock);
+    let lock = if clean_shutdown { acquire_lock_after_release(home) } else { None };
+    let wiped = if let Some(ref daemon_lock) = lock
+        && UncleanShutdown::settle_under_lock(home, daemon_lock)
+    {
+        crate::hosted::Services::new(home).sweep_orphans(daemon_lock);
         let wiped = wipe(home);
         crate::supervisor::UnbindIntent::clear(home);
         wiped
     } else {
+        drop(lock);
         let _ = crate::config::Config::remove_if_token_matches(home, revoked_token_hash);
         if let Err(e) =
             crate::supervisor::UnbindIntent::write_for_token(home, true, Some(revoked_token_hash.to_string()))
@@ -278,137 +434,5 @@ fn remove(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    #[test]
-    fn wipes_managed_workspaces_and_the_token_but_not_cd_dirs_or_backups() {
-        let home = tempfile::tempdir().unwrap();
-        let cd = tempfile::tempdir().unwrap();
-        let h = home.path();
-        let managed = h.join("workspaces/g1/b1/_empty");
-        fs::create_dir_all(&managed).unwrap();
-        fs::write(managed.join("keep.txt"), "x").unwrap();
-        fs::create_dir_all(h.join("workspaces/g2/b1/repo/.git")).unwrap();
-        let names = crate::protocol::WorkspaceNames { group: "支付组".into(), bot: "小码".into() };
-        let named = crate::layout::assign(h, "g3/b1/r1", &names, "pay-server").unwrap();
-        fs::create_dir_all(named.join(".git")).unwrap();
-        fs::create_dir_all(h.join("backups/g1")).unwrap();
-        fs::write(h.join("backups/g1/old.patch"), "x").unwrap();
-        fs::write(h.join("config.json"), "{}").unwrap();
-        fs::write(cd.path().join("mine.go"), "x").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(cd.path(), h.join("workspaces/cd-link")).unwrap();
-
-        let mut removed = wipe(h);
-        removed.sort();
-        let mut expected =
-            vec![h.join("config.json"), h.join("workspaces/g1"), h.join("workspaces/g2"), h.join("named/支付组")];
-        #[cfg(unix)]
-        expected.push(h.join("workspaces/cd-link"));
-        expected.sort();
-        assert_eq!(removed, expected);
-        assert!(fs::read_dir(h.join("workspaces")).unwrap().next().is_none());
-        assert!(fs::read_dir(h.join("named")).unwrap().next().is_none());
-        assert!(crate::layout::read(h).is_empty(), "the record goes too");
-        assert!(h.join("backups/g1/old.patch").exists());
-        assert!(cd.path().join("mine.go").exists());
-    }
-
-    #[test]
-    fn a_machine_without_workspaces_or_token_removes_nothing() {
-        let home = tempfile::tempdir().unwrap();
-        assert!(wipe(home.path()).is_empty());
-    }
-
-    #[test]
-    fn wipes_local_wt_and_prunes_parent_repo_worktree_registry() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        let repo = root.path().join("repo");
-        fs::create_dir_all(&repo).unwrap();
-        let run = |dir: &Path, args: &[&str]| {
-            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
-            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8_lossy(&out.stdout).to_string()
-        };
-        run(&repo, &["init", "-q", "-b", "main"]);
-        fs::write(repo.join("README.md"), "hi\n").unwrap();
-        run(&repo, &["add", "."]);
-        run(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]);
-
-        let wt = home.join("local-wt/repo1/wt1");
-        fs::create_dir_all(wt.parent().unwrap()).unwrap();
-        run(&repo, &["worktree", "add", "-q", "-b", "feat/wt1", &wt.to_string_lossy()]);
-        assert!(run(&repo, &["worktree", "list", "--porcelain"]).contains("feat/wt1"));
-
-        wipe(&home);
-        assert!(!home.join("local-wt").exists());
-        let list_after = run(&repo, &["worktree", "list", "--porcelain"]);
-        assert!(!list_after.contains("feat/wt1"), "stale worktree entry left behind:\n{list_after}");
-    }
-
-    #[test]
-    fn finalize_revocation_preserves_corrupt_config_and_defers_unclean_shutdown() {
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        let ws = h.join("workspaces/g1/b1");
-        fs::create_dir_all(&ws).unwrap();
-        fs::write(ws.join("keep.txt"), "data").unwrap();
-
-        // Corrupt config.json must fail closed and preserve data.
-        fs::write(h.join("config.json"), "{corrupt").unwrap();
-        let wiped = finalize_revocation(h, "hash-a", true, "revoked", "https://gg.example", "0.1.0", 1);
-        assert!(wiped.is_empty());
-        assert!(ws.join("keep.txt").exists());
-        assert!(crate::config::LastFatal::load(h).unwrap().is_none());
-
-        // Valid matching config with unclean shutdown removes config and defers wipe via UnbindIntent.
-        let cfg = crate::config::Config {
-            server: "https://gg.example".into(),
-            token: "mt_a".into(),
-            machine_id: "m1".into(),
-            owner_name: "Tester".into(),
-            tls_trust: None,
-        };
-        cfg.save_to(h).unwrap();
-        let hash_a = crate::config::token_hash(&cfg.token);
-        let wiped = finalize_revocation(h, &hash_a, false, "revoked", "https://gg.example", "0.1.0", 2);
-        assert!(wiped.is_empty());
-        assert!(ws.join("keep.txt").exists(), "unclean shutdown must defer wipe");
-        assert!(crate::config::Config::load_from(h).unwrap().is_none(), "credentials must still be cleared");
-        assert_eq!(
-            crate::supervisor::UnbindIntent::load(h).unwrap().and_then(|i| i.target_token_hash).as_deref(),
-            Some(hash_a.as_str())
-        );
-
-        // Clean sweep afterwards completes deferred wipe.
-        crate::supervisor::UnbindIntent::sweep_if_unbound(h);
-        assert!(!ws.join("keep.txt").exists());
-        assert!(!crate::supervisor::UnbindIntent::exists(h));
-    }
-
-    #[test]
-    fn unclean_shutdown_marker_blocks_settle_while_pid_alive_and_clears_after_exit() {
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        assert!(UncleanShutdown::check_settled(h).unwrap());
-
-        UncleanShutdown::record_current_process(h, vec![12345]).unwrap();
-        assert!(UncleanShutdown::path(h).is_file());
-        assert!(!UncleanShutdown::check_settled(h).unwrap(), "same PID must not settle");
-
-        #[cfg(unix)]
-        {
-            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-            UncleanShutdown::record_for_pid(h, child.id(), vec![]).unwrap();
-            assert!(!UncleanShutdown::check_settled(h).unwrap(), "live recorded PID must block cleanup");
-            let _ = child.kill();
-            let _ = child.wait();
-            assert!(UncleanShutdown::check_settled(h).unwrap(), "dead recorded PID must settle and remove marker");
-            assert!(!UncleanShutdown::path(h).exists());
-        }
-        UncleanShutdown::clear(h);
-    }
-}
+#[path = "revoke/tests.rs"]
+mod tests;

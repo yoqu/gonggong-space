@@ -23,6 +23,18 @@ fn count_dir_entries(dir: &Path) -> Result<usize, String> {
     }
 }
 
+fn acquire_lock_briefly(home: &Path) -> Option<Lock> {
+    for attempt in 0..10 {
+        if let Ok(lock) = Lock::acquire(home) {
+            return Some(lock);
+        }
+        if attempt < 9 {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+    None
+}
+
 impl Host {
     /// Inspects daemon state fail-closed for unbind preview: distinguishes genuinely stopped (`Ok(None)`),
     /// running (`Ok(Some(state))`), and unreachable/starting/corrupt states (`Err`).
@@ -34,8 +46,8 @@ impl Host {
                 Err(e) => Err(tr!("后台客户端启动中或暂不可达：{msg}", msg = e)),
             },
             Err(ConnectError::NotRunning) => {
-                if Lock::acquire(&self.home).is_err()
-                    || !gonggong::revoke::UncleanShutdown::check_settled(&self.home).unwrap_or(false)
+                if acquire_lock_briefly(&self.home).is_none()
+                    || !gonggong::revoke::UncleanShutdown::is_settled_readonly(&self.home)
                 {
                     return Err(tr!("后台进程正在运行且暂不可达，无法安全停止").to_string());
                 }
@@ -189,10 +201,20 @@ impl Host {
         }
     }
 
-    pub async fn finalize_unbind(&self, _allow_external: bool, target_hash: Option<String>) -> Result<(), String> {
-        for _ in 0..50 {
+    pub async fn finalize_unbind(&self, allow_external: bool, target_hash: Option<String>) -> Result<(), String> {
+        self.finalize_unbind_with_hook(allow_external, target_hash, 50, || {}).await
+    }
+
+    pub async fn finalize_unbind_with_hook<F: FnOnce()>(
+        &self,
+        _allow_external: bool,
+        target_hash: Option<String>,
+        max_polls: usize,
+        before_daemon_lock: F,
+    ) -> Result<(), String> {
+        for _ in 0..max_polls {
             let lock_ok = Lock::acquire(&self.home).is_ok();
-            let settled = gonggong::revoke::UncleanShutdown::check_settled(&self.home).unwrap_or(false);
+            let settled = gonggong::revoke::UncleanShutdown::is_settled_readonly(&self.home);
             if lock_ok && settled {
                 break;
             }
@@ -215,9 +237,9 @@ impl Host {
             gonggong::supervisor::UnbindIntent::clear(&self.home);
             return Err(tr!("已检测到新的绑定状态，已取消旧解绑清理").into());
         }
-        let settled = gonggong::revoke::UncleanShutdown::check_settled(&self.home).unwrap_or(false);
-        let lock = if settled { Lock::acquire(&self.home).ok() } else { None };
-        let Some(_lock) = lock else {
+        before_daemon_lock();
+        let lock = acquire_lock_briefly(&self.home);
+        let Some(_lock) = lock.filter(|l| gonggong::revoke::UncleanShutdown::settle_under_lock(&self.home, l)) else {
             if let Some(h) = target_hash.as_deref() {
                 let _ = Config::remove_if_token_matches(&self.home, h);
             }

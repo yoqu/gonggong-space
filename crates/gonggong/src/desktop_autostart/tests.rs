@@ -376,3 +376,76 @@ fn sub_option_commit_preserves_concurrent_keep_alive_master_setting() {
     assert!(!outcome.settings.keep_alive_on_quit, "auto_connect commit must NOT clobber keep_alive_on_quit");
     assert_eq!(outcome.settings.auto_connect_at_login, Some(true));
 }
+
+#[test]
+fn adopt_external_service_checks_uninstall_commands_and_rolls_back_on_settings_load_error() {
+    // Case A: macOS launchctl bootout failure -> abort BEFORE removing external plist!
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let s = spec(Platform::Macos, dir.path());
+        std::fs::create_dir_all(s.external_plist_path().parent().unwrap()).unwrap();
+        std::fs::write(&s.external_plist_path(), "<plist>external</plist>").unwrap();
+
+        let r = FakeRunner::default();
+        *r.fail_prefix.borrow_mut() = Some(("launchctl bootout".into(), "Operation not permitted".into()));
+        assert!(adopt_external_service(&s, &r).is_err(), "bootout failure must fail adoption");
+        assert!(s.external_plist_path().is_file(), "external plist must remain on disk when bootout fails");
+    }
+
+    // Case B: Linux systemctl disable --now failure -> abort BEFORE removing external unit!
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let s = spec(Platform::Linux, dir.path());
+        std::fs::create_dir_all(s.external_unit_path().parent().unwrap()).unwrap();
+        std::fs::write(&s.external_unit_path(), "[Service]\n").unwrap();
+
+        let r = FakeRunner::default();
+        *r.fail_prefix.borrow_mut() = Some(("systemctl --user disable --now".into(), "Permission denied".into()));
+        assert!(adopt_external_service(&s, &r).is_err(), "systemctl disable --now failure must fail adoption");
+        assert!(s.external_unit_path().is_file(), "external unit must remain on disk when disable --now fails");
+    }
+
+    // Case C: Linux systemctl daemon-reload failure -> abort and restore external unit!
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let s = spec(Platform::Linux, dir.path());
+        std::fs::create_dir_all(s.external_unit_path().parent().unwrap()).unwrap();
+        std::fs::write(&s.external_unit_path(), "[Service]\n").unwrap();
+
+        let r = FakeRunner::default();
+        *r.fail_prefix.borrow_mut() = Some(("systemctl --user daemon-reload".into(), "bus offline".into()));
+        assert!(adopt_external_service(&s, &r).is_err(), "systemctl daemon-reload failure must fail adoption");
+        assert_eq!(
+            std::fs::read_to_string(&s.external_unit_path()).unwrap(),
+            "[Service]\n",
+            "external unit must be restored on disk if daemon-reload fails"
+        );
+    }
+
+    // Case D: Post-uninstall Settings::load failure -> must NOT bypass external service rollback!
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let s = spec(Platform::Macos, dir.path());
+        std::fs::create_dir_all(s.external_plist_path().parent().unwrap()).unwrap();
+        std::fs::write(&s.external_plist_path(), "<plist>external</plist>").unwrap();
+
+        let r = FakeRunner::default();
+        let prepared = prepare_external_service_adoption(&s, &r).unwrap();
+        uninstall_external_os_service(&s, &prepared, true, &r).unwrap();
+        assert!(!s.external_plist_path().exists());
+
+        // Corrupt settings.json before complete_external_service_adoption loads Settings.
+        std::fs::write(s.home.join("settings.json"), "{corrupt").unwrap();
+        assert!(complete_external_service_adoption(&s, &prepared, true, &r).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&s.external_plist_path()).unwrap(),
+            "<plist>external</plist>",
+            "settings.json load error MUST roll back external plist"
+        );
+        assert!(
+            r.calls.borrow().iter().any(|c| c.contains("launchctl bootstrap") && c.contains("com.gonggong.daemon.plist")),
+            "rollback must re-bootstrap external service: {:?}",
+            *r.calls.borrow()
+        );
+    }
+}

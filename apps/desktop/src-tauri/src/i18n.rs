@@ -51,6 +51,18 @@ const EN: &[(&str, &str)] = &[
     ("写入配置失败且回滚未完成（{err}）", "Failed to save settings and rollback remained incomplete ({err})"),
     ("无法读取托管工作区目录：{e}", "Cannot read managed workspaces directory: {e}"),
     ("原外部后台进程尚未退出，已恢复原服务，请稍后重试", "External background daemon has not exited yet; restored previous service, retry shortly"),
+    (
+        "当前运行的后台进程并非系统服务（gg service），请先手动停止后再接管",
+        "The running background daemon was not started by gg service; stop it manually before adopting",
+    ),
+    (
+        "原外部后台进程尚未退出，且恢复原服务失败：{err}",
+        "Previous external daemon has not exited yet, and restoring the external service failed: {err}",
+    ),
+    (
+        "接管外部服务失败（{err}），且恢复原服务失败：{rollback}",
+        "Failed to adopt external service ({err}), and restoring the external service also failed: {rollback}",
+    ),
 ];
 
 pub fn text(zh: &'static str) -> &'static str {

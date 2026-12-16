@@ -248,10 +248,15 @@ impl Daemon {
                 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                 let lingering = Vec::new();
                 if let Err(e) = crate::revoke::UncleanShutdown::record_current_process(&home, lingering) {
-                    tracing::warn!("cannot persist unclean-shutdown.json: {e:#}");
+                    tracing::error!("cannot persist unclean-shutdown.json: {e:#}");
+                    crate::revoke::UncleanShutdown::poison(&home);
+                    // Fail closed if even poison sentinel cannot be read back on disk: hold daemon.lock for process lifetime.
+                    if crate::revoke::UncleanShutdown::is_settled_readonly(&home) {
+                        std::mem::forget(task_lock.lock().unwrap().take());
+                    }
                 }
-            } else {
-                crate::revoke::UncleanShutdown::clear(&home);
+            } else if let Some(ref lock_ref) = *task_lock.lock().unwrap() {
+                let _ = crate::revoke::UncleanShutdown::settle_under_lock(&home, lock_ref);
             }
             // Release daemon.lock and App Nap guard BEFORE acquiring bind.lock inside revocation/fatal persistence,
             // preserving the global `bind.lock -> daemon.lock` acquisition order.

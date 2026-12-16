@@ -270,17 +270,48 @@ fn held(spec: &Spec, service_running: bool) -> Option<String> {
     }
 }
 
+fn is_launchd_not_loaded(out: &Output) -> bool {
+    let text = format!("{}\n{}", out.stdout, out.stderr).to_ascii_lowercase();
+    text.contains("no such process")
+        || text.contains("could not find service")
+        || text.contains("could not find specified service")
+}
+
+fn is_systemd_not_loaded(out: &Output) -> bool {
+    let text = format!("{}\n{}", out.stdout, out.stderr).to_ascii_lowercase();
+    text.contains("not exist") || text.contains("not loaded") || text.contains("no such file")
+}
+
 pub fn uninstall(spec: &Spec, run: &dyn Runner) -> Result<Vec<String>> {
     match spec.os {
         Os::Other => bail!(t!("当前系统不支持 gg service，请使用桌面客户端")),
         Os::Macos => {
-            let _ = run.run("launchctl", &["bootout", &format!("{}/{LABEL}", spec.target())]);
+            let out = run
+                .run("launchctl", &["bootout", &format!("{}/{LABEL}", spec.target())])
+                .with_context(|| t!("无法执行 {cmd}", cmd = "launchctl bootout"))?;
+            if !out.ok && !(is_launchd_not_loaded(&out) && state(spec, run) != State::Running) {
+                bail!(t!("{cmd} 失败：{err}", cmd = "launchctl bootout", err = out.stderr.trim()));
+            }
             remove(&spec.plist_path())?;
         }
         Os::Linux => {
-            let _ = run.run("systemctl", &["--user", "disable", "--now", UNIT]);
+            let out = run
+                .run("systemctl", &["--user", "disable", "--now", UNIT])
+                .with_context(|| t!("无法执行 {cmd}", cmd = "systemctl --user disable --now"))?;
+            if !out.ok && !(!spec.unit_path().exists() && is_systemd_not_loaded(&out)) {
+                bail!(t!("{cmd} 失败：{err}", cmd = "systemctl --user disable --now", err = out.stderr.trim()));
+            }
+            let prev_unit = std::fs::read(&spec.unit_path()).ok();
             remove(&spec.unit_path())?;
-            let _ = run.run("systemctl", &["--user", "daemon-reload"]);
+            let reload = run
+                .run("systemctl", &["--user", "daemon-reload"])
+                .with_context(|| t!("无法执行 {cmd}", cmd = "systemctl --user daemon-reload"))?;
+            if !reload.ok {
+                if let Some(bytes) = prev_unit {
+                    let _ = std::fs::write(&spec.unit_path(), bytes);
+                }
+                bail!(t!("{cmd} 失败：{err}", cmd = "systemctl --user daemon-reload", err = reload.stderr.trim()));
+            }
         }
     }
     Ok(vec![t!("已卸载后台服务").into()])
