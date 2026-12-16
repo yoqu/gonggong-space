@@ -1,6 +1,7 @@
 /* The canvas's left rail (PageRail): the page list over the command log. */
 .art-main {
   position: relative;
+  z-index: 1;
   display: flex;
   flex: 1;
   min-height: 0;

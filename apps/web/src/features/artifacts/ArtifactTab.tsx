@@ -1,5 +1,5 @@
 import type { ArtifactDto, ArtifactVersionDto } from '@gonggong/protocol'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { downloadUrl } from '../../lib/download'
@@ -245,6 +245,13 @@ function PrototypeArtifactTab({
 
   const rail = useRail()
   const floatingChat = useFloatingChat()
+  const setMainRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      rail.ref(el)
+      floatingChat.stageRef(el)
+    },
+    [rail.ref, floatingChat.stageRef],
+  )
   // The narrow drawer slips back out before it goes; the wide rail gives the canvas its room at once.
   const drawer = usePresence(rail.open && rail.narrow, { timeout: 150 })
   const firstIn = useFirstArrival(head)
@@ -567,7 +574,7 @@ function PrototypeArtifactTab({
       ) : (
         <div
           className={`art-main${rail.narrow ? ' art-main--narrow' : ''}`}
-          ref={rail.ref}
+          ref={setMainRef}
           data-drawer={rail.narrow && drawer.mounted ? drawer.state : undefined}
           data-rail-toggled={rail.toggled || undefined}
         >
@@ -598,7 +605,7 @@ function PrototypeArtifactTab({
             />
           ) : null}
           <div className="art-stage" data-first-version={firstIn || undefined}>
-            <div className="art-stage__canvas" ref={floatingChat.stageRef}>
+            <div className="art-stage__canvas">
               {!head && (a.running || a.queued) ? (
                 <Generating />
               ) : previewError ? (
@@ -648,14 +655,6 @@ function PrototypeArtifactTab({
                   }}
                 />
               )}
-              {a.access !== 'view' && floatingChat.open && !rail.narrow ? (
-                <FloatingCanvasChat
-                  artifactId={a.id}
-                  groupId={a.groupId}
-                  refreshKey={`${head ?? ''}|${a.running ? 1 : 0}`}
-                  state={floatingChat}
-                />
-              ) : null}
             </div>
             {chatRoot ? (
               <CanvasComposer
@@ -664,6 +663,14 @@ function PrototypeArtifactTab({
               />
             ) : null}
           </div>
+          {a.access !== 'view' && floatingChat.open && !rail.narrow ? (
+            <FloatingCanvasChat
+              artifactId={a.id}
+              groupId={a.groupId}
+              refreshKey={`${head ?? ''}|${a.running ? 1 : 0}`}
+              state={floatingChat}
+            />
+          ) : null}
         </div>
       )}
       {design.dialog}

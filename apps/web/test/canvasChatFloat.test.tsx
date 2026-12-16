@@ -190,7 +190,11 @@ function FloatHarness() {
   const float = useFloatingChat()
   return (
     <MemoryRouter>
-      <div style={{ display: 'flex', width: 1200, height: 800 }}>
+      <div
+        data-testid="art-main"
+        ref={float.stageRef}
+        style={{ position: 'relative', display: 'flex', width: 1200, height: 800 }}
+      >
         <PageRail
           artifactId="a1"
           groupId="g1"
@@ -210,45 +214,56 @@ function FloatHarness() {
           versionId={null}
           onPicked={() => {}}
         />
-        <div
-          data-testid="stage"
-          ref={float.stageRef}
-          style={{ position: 'relative', flex: 1, width: 950, height: 800 }}
-        >
-          {float.open ? (
-            <FloatingCanvasChat artifactId="a1" groupId="g1" refreshKey="v1" state={float} />
-          ) : null}
-        </div>
+        <div data-testid="stage" style={{ position: 'relative', flex: 1, width: 952, height: 800 }} />
+        {float.open ? (
+          <FloatingCanvasChat artifactId="a1" groupId="g1" refreshKey="v1" state={float} />
+        ) : null}
       </div>
     </MemoryRouter>
   )
+}
+
+function mockLayoutBounds() {
+  const main = screen.getByTestId('art-main')
+  vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: 1200,
+    bottom: 800,
+    width: 1200,
+    height: 800,
+    x: 0,
+    y: 0,
+    toJSON: () => {},
+  })
+  const rail = screen.getByTestId('art-rail')
+  vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: 248,
+    bottom: 800,
+    width: 248,
+    height: 800,
+    x: 0,
+    y: 0,
+    toJSON: () => {},
+  })
 }
 
 describe('detachable & resizable floating AI chat panel', () => {
   it('detaches onto the canvas bias-left vertically, resizes both width & height, drags, and docks back', async () => {
     mockApi(chatRoutes([]))
     render(<FloatHarness />)
-    const stage = screen.getByTestId('stage')
-    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
-      left: 248,
-      top: 0,
-      right: 1198,
-      bottom: 800,
-      width: 950,
-      height: 800,
-      x: 248,
-      y: 0,
-      toJSON: () => {},
-    })
+    mockLayoutBounds()
 
     // Initially docked inside the left rail.
     expect(screen.queryByTestId('art-chat-float')).toBeNull()
     const detachBtn = screen.getByRole('button', { name: '拖出到画布独立显示' })
     fireEvent.click(detachBtn)
 
-    // Detached on canvas: bias-left, vertical portrait dimensions.
+    // Detached on canvas: bias-left beside the rail (248 + 16), vertical portrait dimensions.
     const panel = await screen.findByTestId('art-chat-float')
-    expect(panel.style.left).toBe('16px')
+    expect(panel.style.left).toBe('264px')
     expect(panel.style.top).toBe('16px')
     expect(Number.parseInt(panel.style.width, 10)).toBeGreaterThanOrEqual(280)
     expect(Number.parseInt(panel.style.height, 10)).toBeGreaterThan(Number.parseInt(panel.style.width, 10))
@@ -288,13 +303,40 @@ describe('detachable & resizable floating AI chat panel', () => {
     fireEvent.pointerDown(head, { pointerId: 4, clientX: 320, clientY: 30 })
     fireEvent.pointerMove(window, { clientX: 390, clientY: 90 })
     fireEvent.pointerUp(window)
-    expect(panel.style.left).toBe('86px')
+    expect(panel.style.left).toBe('334px')
     expect(panel.style.top).toBe('76px')
 
-    // Dock back into the left rail.
+    // Dock back explicitly via the header button.
     fireEvent.click(screen.getByRole('button', { name: '收回左侧栏' }))
     expect(screen.queryByTestId('art-chat-float')).toBeNull()
     expect(screen.getByRole('button', { name: '拖出到画布独立显示' })).toBeTruthy()
+  })
+
+  it('can be dragged freely over the left operation rail without auto-docking back', async () => {
+    mockApi(chatRoutes([]))
+    render(<FloatHarness />)
+    mockLayoutBounds()
+
+    fireEvent.click(screen.getByRole('button', { name: '拖出到画布独立显示' }))
+    const panel = await screen.findByTestId('art-chat-float')
+    expect(panel.style.left).toBe('264px')
+
+    // Drag leftward onto the left rail (x = 14px, well inside the 248px rail).
+    const head = screen.getByTestId('art-chat-float-head')
+    head.setPointerCapture = () => {}
+    fireEvent.pointerDown(head, { pointerId: 1, clientX: 300, clientY: 30 })
+    fireEvent.pointerMove(window, { clientX: 50, clientY: 50 })
+    fireEvent.pointerUp(window)
+    expect(screen.getByTestId('art-chat-float')).toBeTruthy()
+    expect(panel.style.left).toBe('14px')
+    expect(panel.style.top).toBe('36px')
+
+    // Drag even further past the left edge (rawX < -36): stays floating clamped at 0px, never auto-docks.
+    fireEvent.pointerDown(head, { pointerId: 2, clientX: 100, clientY: 50 })
+    fireEvent.pointerMove(window, { clientX: 0, clientY: 50 })
+    fireEvent.pointerUp(window)
+    expect(screen.getByTestId('art-chat-float')).toBeTruthy()
+    expect(panel.style.left).toBe('0px')
   })
 
   it('detaches when dragging the docked AI chat header bar out toward the canvas', async () => {

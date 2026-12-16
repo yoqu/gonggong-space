@@ -1,4 +1,4 @@
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type PointerEvent, useCallback, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { Icon } from '../../ui'
@@ -17,7 +17,6 @@ const DEFAULT_W = 320
 const MIN_H = 220
 const MAX_H = 920
 const DEFAULT_H = 500
-const SNAP_DOCK_X = -36
 
 export interface FloatRect {
   open: boolean
@@ -84,14 +83,34 @@ function clampToStage(r: FloatRect, stageW: number, stageH: number): FloatRect {
   return { ...r, x, y, width, height }
 }
 
-/** Manages the detachable, resizable floating AI chat window over the prototype canvas. */
+/** Manages the detachable, resizable floating AI chat window across the workspace (rail + canvas). */
 export function useFloatingChat() {
   const [rect, setRectState] = useState<FloatRect>(readRect)
-  const stageRef = useRef<HTMLDivElement>(null)
+  const stageElRef = useRef<HTMLDivElement | null>(null)
+  const observerRef = useRef<ResizeObserver | null>(null)
+
+  const stageRef = useCallback((el: HTMLDivElement | null) => {
+    observerRef.current?.disconnect()
+    observerRef.current = null
+    stageElRef.current = el
+    if (!el || typeof ResizeObserver === 'undefined') return
+    observerRef.current = new ResizeObserver(([e]) => {
+      const w = e?.contentRect.width ?? 0
+      const h = e?.contentRect.height ?? 0
+      if (w > 0 && h > 0) setRectState((prev) => (prev.open ? clampToStage(prev, w, h) : prev))
+    })
+    observerRef.current.observe(el)
+  }, [])
 
   const stageSize = useCallback(() => {
-    const r = stageRef.current?.getBoundingClientRect()
+    const r = stageElRef.current?.getBoundingClientRect()
     return { w: r?.width ?? 0, h: r?.height ?? 0 }
+  }, [])
+
+  const defaultDetachX = useCallback(() => {
+    const railW =
+      stageElRef.current?.querySelector<HTMLElement>('.art-rail')?.getBoundingClientRect().width ?? 0
+    return Math.round(railW) + MARGIN
   }, [])
 
   const update = useCallback(
@@ -112,7 +131,7 @@ export function useFloatingChat() {
         {
           ...prev,
           open: true,
-          x: prev.open ? prev.x : MARGIN,
+          x: prev.open ? prev.x : defaultDetachX(),
           y: prev.open ? prev.y : MARGIN,
         },
         w,
@@ -121,7 +140,7 @@ export function useFloatingChat() {
       saveRect(next)
       return next
     })
-  }, [stageSize])
+  }, [stageSize, defaultDetachX])
 
   const dock = useCallback(() => {
     setRectState((prev) => {
@@ -129,18 +148,6 @@ export function useFloatingChat() {
       saveRect(next)
       return next
     })
-  }, [])
-
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(([e]) => {
-      const w = e?.contentRect.width ?? 0
-      const h = e?.contentRect.height ?? 0
-      if (w > 0 && h > 0) setRectState((prev) => (prev.open ? clampToStage(prev, w, h) : prev))
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
   }, [])
 
   return { ...rect, stageRef, detach, dock, update, stageSize }
@@ -190,18 +197,15 @@ export function FloatingCanvasChat({
     const y0 = e.clientY
     const start: FloatRect = { open: true, x: state.x, y: state.y, width: state.width, height: state.height }
     let latest = start
-    let rawX = start.x
     setDragging(true)
     startPointerDrag(
       e,
       (ev) => {
-        rawX = start.x + (ev.clientX - x0)
-        latest = state.update({ ...start, x: rawX, y: start.y + (ev.clientY - y0) })
+        latest = state.update({ ...start, x: start.x + (ev.clientX - x0), y: start.y + (ev.clientY - y0) })
       },
       () => {
         setDragging(false)
-        if (rawX <= SNAP_DOCK_X) state.dock()
-        else state.update(latest, true)
+        state.update(latest, true)
       },
     )
   }
