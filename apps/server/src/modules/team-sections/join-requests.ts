@@ -8,7 +8,7 @@ import { fail } from '../../lib/errors.js'
 import { idParam, isUuid } from '../../lib/ids.js'
 import { requireUser } from '../auth/session.js'
 import { pullIntoChat } from '../feishu/members.js'
-import { groupDto, publishGroup, requireAdmin } from '../groups/service.js'
+import { groupDto, latestGroupSeq, publishGroup, requireAdmin } from '../groups/service.js'
 import { forgetMembers, postEvent } from '../messages/service.js'
 import { mirrorShareDecision } from '../notifications/feishu.js'
 import { notify, resolveNotifications } from '../notifications/notify.js'
@@ -63,7 +63,11 @@ async function settle(ctx: Ctx, user: Decider, id: string, status: 'approved' | 
 /** 同意, on the web or an admin's Feishu card: the requester joins the group. */
 export async function approveJoinRequest(ctx: Ctx, user: Decider, id: string) {
   const { req: r, userName, group } = await pending(ctx, user, id)
-  await ctx.db.insert(groupMembers).values({ groupId: group.id, userId: r.userId }).onConflictDoNothing()
+  const lastReadSeq = await latestGroupSeq(ctx.db, group.id)
+  await ctx.db
+    .insert(groupMembers)
+    .values({ groupId: group.id, userId: r.userId, lastReadSeq })
+    .onConflictDoNothing()
   forgetMembers(group.id)
   await settle(ctx, user, r.id, 'approved')
   await postEvent(ctx, group.id, '{admin} 同意 {user} 加入群', { admin: user.name, user: userName })

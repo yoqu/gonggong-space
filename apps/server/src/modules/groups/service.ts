@@ -1,4 +1,5 @@
 import {
+  DEFAULT_UNREAD_EXPIRY_DAYS,
   type GroupDto,
   type GroupVisibility,
   type HtmlRenderRef,
@@ -8,7 +9,7 @@ import {
   type Question,
   type RunStatus,
 } from '@gonggong/protocol'
-import { and, asc, eq, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, max, ne, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import {
   approvals,
@@ -186,24 +187,47 @@ const latest = (col: string) =>
 const lastSeq = sql<number | null>`${latest('seq')}`
 const lastId = sql<string | null>`${latest('id')}`
 // System events and the viewer's own messages never count as unread. Counting stops at 100 (shown as 99+),
-// so a long-unread group costs no more than a busy one. A bare LIMIT (or EXISTS) tempts the planner into a
-// sequential scan it hopes to stop early, reading every group's messages per row; ordering by the index rules that out.
-export const unread =
-  sql<number>`${sql.raw(`(select count(*) from (select 1 from messages m where ${inGroupAfter('"group_members"."last_read_seq"')}
+// so a long-unread group costs no more than a busy one. Scanning backwards from newest to oldest keeps the
+// index scan bounded to 100 rows before filtering by the user's unread expiry window (`unreadExpireDays`).
+const unreadWindowSql = (col: string, now?: Date) => {
+  const days = `coalesce((select (usr.notify_prefs->>'unreadExpireDays')::int from users usr where usr.id = "group_members"."user_id"), ${DEFAULT_UNREAD_EXPIRY_DAYS})`
+  const clock = now ? `'${now.toISOString()}'::timestamptz` : 'now()'
+  return `(${days} <= 0 or ${col} >= ${clock} - make_interval(days => ${days}))`
+}
+
+export const unreadAt = (now?: Date) =>
+  sql<number>`${sql.raw(`(select count(*) from (select m.created_at from messages m where ${inGroupAfter('"group_members"."last_read_seq"')}
   and m.kind <> 'event' and m.author_user_id is distinct from "group_members"."user_id" and ${MAIN}
-  order by m.group_id, m.seq limit 100) u)`)}`.mapWith(Number)
+  order by m.group_id desc, m.seq desc limit 100) u where ${unreadWindowSql('u.created_at', now)})`)}`.mapWith(
+    Number,
+  )
+
+export const unread = unreadAt()
 
 // Unread messages that @ the viewer (@所有人 lists every member), up to 99. Served by the messages_user_mentions partial index.
-export const mentionCount =
-  sql<number>`${sql.raw(`(select count(*) from (select 1 from messages m where ${inGroupAfter('"group_members"."last_read_seq"')}
+export const mentionCountAt = (now?: Date) =>
+  sql<number>`${sql.raw(`(select count(*) from (select m.created_at from messages m where ${inGroupAfter('"group_members"."last_read_seq"')}
   and m.meta->'userMentions' @> jsonb_build_array("group_members"."user_id")
   and m.author_user_id is distinct from "group_members"."user_id" and m.recalled_at is null and ${MAIN}
-  order by m.group_id, m.seq limit 99) u)`)}`.mapWith(Number)
+  order by m.group_id desc, m.seq desc limit 99) u where ${unreadWindowSql('u.created_at', now)})`)}`.mapWith(
+    Number,
+  )
+
+export const mentionCount = mentionCountAt()
+
+/** Current highest message seq in `groupId` so new members start with pre-join history already read. */
+export async function latestGroupSeq(db: Pick<Ctx['db'], 'select'>, groupId: string) {
+  const [row] = await db
+    .select({ seq: max(messages.seq) })
+    .from(messages)
+    .where(eq(messages.groupId, groupId))
+  return row?.seq ?? 0
+}
 
 /** `userId`'s unread DM messages per team, as the 消息 badge counts them: live DMs whose 通知 is not off. */
 export async function unreadByTeam(ctx: Ctx, userId: string) {
   const rows = await ctx.db
-    .select({ teamId: groups.teamId, unread })
+    .select({ teamId: groups.teamId, unread: unreadAt(ctx.now()) })
     .from(groups)
     .innerJoin(groupMembers, and(eq(groupMembers.groupId, groups.id), eq(groupMembers.userId, userId)))
     .where(and(isNull(groups.archivedAt), eq(groups.kind, 'dm'), ne(groupMembers.notifyLevel, 'off')))
@@ -219,7 +243,15 @@ export async function unreadByTeam(ctx: Ctx, userId: string) {
 async function groupViews(ctx: Ctx, userIds: string[], where?: SQL) {
   if (!userIds.length) return []
   const rows = await ctx.db
-    .select({ group: groups, title: groupTitle, me: groupMembers, lastSeq, lastId, unread, mentionCount })
+    .select({
+      group: groups,
+      title: groupTitle,
+      me: groupMembers,
+      lastSeq,
+      lastId,
+      unread: unreadAt(ctx.now()),
+      mentionCount: mentionCountAt(ctx.now()),
+    })
     .from(groups)
     .innerJoin(groupMembers, and(eq(groupMembers.groupId, groups.id), inArray(groupMembers.userId, userIds)))
     .where(and(isNull(groups.archivedAt), where))

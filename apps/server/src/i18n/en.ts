@@ -1402,4 +1402,5 @@ export const en = {
     'This project has a chat in progress; wait for it to finish before changing the working directory',
   '该项目下有待执行的对话使用其他电脑的 Bot，请先停止后再修改工作目录':
     'This project has a pending chat using a Bot on another computer; stop it before changing the working directory',
+  已查看: 'Viewed',
 } satisfies Record<string, string>

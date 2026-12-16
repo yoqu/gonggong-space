@@ -29,7 +29,7 @@ import { markBound } from '../feishu/mirror.js'
 import { assertBindable, createGroup, liveBots } from '../groups/create.js'
 import { forgetGroupParams } from '../groups/params.js'
 import { normalizeWorkBranch } from '../groups/repo.js'
-import { activeBots, publishGroup } from '../groups/service.js'
+import { activeBots, latestGroupSeq, publishGroup } from '../groups/service.js'
 import { setNotice } from '../groups/settings.js'
 import { forgetMembers, postEvent } from '../messages/service.js'
 import { isManagedWorkspacePath, recordRepo } from '../repos/service.js'
@@ -335,6 +335,7 @@ async function syncExistingGroup(
             )
           : null
         const ownerIds = [...new Set(picked.map((b) => b.ownerId))]
+        const lastReadSeq = ownerIds.length ? await latestGroupSeq(ctx.db, groupId) : 0
         await ctx.db.transaction(async (tx) => {
           for (const b of picked) {
             await tx
@@ -348,7 +349,7 @@ async function syncExistingGroup(
           if (ownerIds.length) {
             await tx
               .insert(groupMembers)
-              .values(ownerIds.map((userId) => ({ groupId, userId })))
+              .values(ownerIds.map((userId) => ({ groupId, userId, lastReadSeq })))
               .onConflictDoNothing()
           }
         })

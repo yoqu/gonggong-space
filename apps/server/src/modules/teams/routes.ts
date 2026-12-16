@@ -29,7 +29,7 @@ import { assertNotDemo, sysParams } from '../admin/params.js'
 import { requireUser } from '../auth/session.js'
 import { dropAvatar } from '../avatars/store.js'
 import { forgetTeamParams, teamOverrides } from '../groups/params.js'
-import { groupDto, publishGroup } from '../groups/service.js'
+import { groupDto, latestGroupSeq, publishGroup } from '../groups/service.js'
 import { forgetMembers, postEvent } from '../messages/service.js'
 import { inviteDto, memberDtos, myTeam, myTeams, publishMember, publishTeam } from './dto.js'
 import { acceptInvite, archiveTeam, findInvite, removeFromTeam } from './members.js'
@@ -162,9 +162,10 @@ export function teamRoutes(ctx: Ctx) {
       if (!row) return fail('not_found', '群不存在')
       const { group, member } = row
       if (member?.isAdmin) return groupDto(ctx, me.id, group.id)
+      const lastReadSeq = member ? 0 : await latestGroupSeq(ctx.db, group.id)
       await ctx.db
         .insert(groupMembers)
-        .values({ groupId: group.id, userId: me.id, isAdmin: true })
+        .values({ groupId: group.id, userId: me.id, isAdmin: true, lastReadSeq })
         .onConflictDoUpdate({ target: [groupMembers.groupId, groupMembers.userId], set: { isAdmin: true } })
       forgetMembers(group.id)
       await postEvent(

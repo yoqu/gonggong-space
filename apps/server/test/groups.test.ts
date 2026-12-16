@@ -158,14 +158,18 @@ describe('reading groups', () => {
     const p = await people()
     const mine = await t.seed.group({ createdBy: p.wang.id, memberIds: [p.li.id], name: 'A' })
     await t.seed.group({ createdBy: p.zhao.id, name: 'B' })
-    await p.asLi.post(`/api/groups/${mine.id}/messages`, { body: '第一条', clientId: 'client-0001' })
-    await p.asLi.post(`/api/groups/${mine.id}/messages`, { body: '第二条\n换行', clientId: 'client-0002' })
-    await p.asWang.post(`/api/groups/${mine.id}/messages`, { body: '我自己的', clientId: 'client-0003' })
+    await p.asWang.post(`/api/groups/${mine.id}/messages`, { body: '我自己的', clientId: 'client-0001' })
+    expect((await p.asLi.get<GroupDto[]>('/api/groups')).body[0]).toMatchObject({
+      unread: 1,
+      last: '王磊：我自己的',
+    })
+    await p.asLi.post(`/api/groups/${mine.id}/messages`, { body: '第一条', clientId: 'client-0002' })
+    await p.asLi.post(`/api/groups/${mine.id}/messages`, { body: '第二条\n换行', clientId: 'client-0003' })
 
     const wangList = (await p.asWang.get<GroupDto[]>('/api/groups')).body
     expect(wangList.map((g) => g.name)).toEqual(['A'])
-    expect(wangList[0]).toMatchObject({ unread: 2, last: '王磊：我自己的' })
-    expect((await p.asLi.get<GroupDto[]>('/api/groups')).body[0]).toMatchObject({ unread: 1 })
+    expect(wangList[0]).toMatchObject({ unread: 2, last: '李建国：第二条' })
+    expect((await p.asLi.get<GroupDto[]>('/api/groups')).body[0]).toMatchObject({ unread: 0 })
 
     const tl = (await p.asWang.get<TimelineDto>(`/api/groups/${mine.id}/timeline`)).body
     const lastSeq = tl.messages.at(-1)!.seq

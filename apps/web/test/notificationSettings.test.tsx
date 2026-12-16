@@ -120,4 +120,37 @@ describe('勿扰', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: /^恢复通知/ }))
     await waitFor(() => expect(calls.at(-1)?.body).toEqual({ notifyPrefs: { pausedUntil: null } }))
   })
+
+  it('defaults 历史提醒时效 to 7 天 and updates unreadExpireDays via PATCH /me', async () => {
+    useSession.getState().setUser(me({}))
+    const calls = mockApi({
+      'GET /auth/options': { registrationOpen: false, feishuLogin: false },
+      'GET /me/feishu': { identity: null },
+      'GET /notifications/unread': { n: 0 },
+      'GET /groups': [],
+      'GET /threads/unread': { unread: 0, mentioned: 0, groups: {} },
+      'PATCH /me': (body: unknown) => me((body as { notifyPrefs: MeDto['notifyPrefs'] }).notifyPrefs),
+    })
+    show()
+    const select = await screen.findByRole('button', { name: '历史提醒时效' })
+    expect(select.textContent).toContain('7 天')
+    fireEvent.click(select)
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '3 天' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: '/me',
+        body: { notifyPrefs: { unreadExpireDays: 3 } },
+      }),
+    )
+    fireEvent.click(select)
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '不限' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: '/me',
+        body: { notifyPrefs: { unreadExpireDays: 0 } },
+      }),
+    )
+  })
 })

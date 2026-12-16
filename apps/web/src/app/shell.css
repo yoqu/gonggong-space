@@ -914,6 +914,12 @@ a.sidebar__open {
   font-size: var(--text-subheadline-size);
   color: var(--label-secondary);
 }
+.sidebar__unread-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex: none;
+}
 .sidebar__readall {
   padding: 2px var(--space-8);
   border: 0;
@@ -922,8 +928,13 @@ a.sidebar__open {
   color: var(--accent);
   font: inherit;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--fade-fast);
+}
+.sidebar__readall:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .sidebar__readall:hover {
   background: var(--control-stroke);

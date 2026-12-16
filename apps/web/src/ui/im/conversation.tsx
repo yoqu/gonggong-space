@@ -117,6 +117,12 @@ export function ConversationContent({ item: it }: { item: Conversation }) {
             ) : (
               <Badge count={it.unread} muted={it.muted} />
             )
+          ) : it.unreadDot ? (
+            <span
+              className={cx('pn-conv__dot', !it.muted && 'pn-conv__dot--accent')}
+              role="img"
+              aria-label={t('有未读')}
+            />
           ) : null}
         </span>
       </span>

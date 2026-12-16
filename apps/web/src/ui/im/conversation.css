@@ -188,6 +188,9 @@
   background: var(--badge-muted);
   flex: none;
 }
+.pn-conv__dot--accent {
+  background: var(--accent);
+}
 
 .pn-conv__kind {
   flex: none;

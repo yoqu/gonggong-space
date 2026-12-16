@@ -200,6 +200,9 @@
   opacity: 1;
   scale: 1;
 }
+.notif__item--read {
+  opacity: 0.72;
+}
 .notif__item--resolved {
   opacity: 0.55;
 }
@@ -235,6 +238,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.notif__item--read .notif__type {
+  font-weight: 500;
+}
 .notif__time {
   flex: none;
   font-size: var(--text-subheadline-size);
@@ -261,6 +267,10 @@
   gap: 2px;
   opacity: 0;
   transition: opacity var(--fade-fast);
+}
+.notif__hover-actions .notif__delete {
+  position: static;
+  opacity: 1;
 }
 .notif__row:hover .notif__delete,
 .notif__delete:focus-visible,

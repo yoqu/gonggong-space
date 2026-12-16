@@ -2,7 +2,7 @@ import type { FeishuMemberSyncDto } from '@gonggong/protocol'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { feishuChats, feishuIdentities, groupMembers, groups, teamMembers, users } from '../../db/schema.js'
-import { publishGroup, removeMember } from '../groups/service.js'
+import { latestGroupSeq, publishGroup, removeMember } from '../groups/service.js'
 import { forgetMembers, postEvent } from '../messages/service.js'
 import { mainApp } from './apps.js'
 import { FeishuError } from './client.js'
@@ -47,9 +47,10 @@ export async function joinFromFeishu(ctx: Ctx, group: { id: string; teamId: stri
   )
   const joining = (await linkedUsers(ctx, group.teamId, unionIds)).filter((u) => !current.has(u.id))
   if (!joining.length) return 0
+  const lastReadSeq = await latestGroupSeq(ctx.db, group.id)
   await ctx.db
     .insert(groupMembers)
-    .values(joining.map((u) => ({ groupId: group.id, userId: u.id })))
+    .values(joining.map((u) => ({ groupId: group.id, userId: u.id, lastReadSeq })))
     .onConflictDoNothing()
   forgetMembers(group.id)
   for (const u of joining) await postEvent(ctx, group.id, '{member} 随飞书群加入群', { member: u.name })

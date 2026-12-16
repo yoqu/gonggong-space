@@ -1,16 +1,17 @@
 import {
   type AwaitingNotificationType,
+  DEFAULT_UNREAD_EXPIRY_DAYS,
   type NotificationDto,
   NotificationType,
   PUSHED_NOTIFICATION_TYPES,
   QUIET_NOTIFICATION_TYPES,
 } from '@gonggong/protocol'
-import { and, count, eq, inArray, isNull, notInArray, type SQL, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, isNull, notInArray, type SQL, type SQLWrapper, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { messages, notifications } from '../../db/schema.js'
 import { groupTitles } from '../groups/title.js'
 import { teamOfBot, teamOfGroup } from '../teams/service.js'
-import { sendFeishuNotice } from './feishu.js'
+import { mirrorNotificationRead, sendFeishuNotice } from './feishu.js'
 import { sendPush } from './push.js'
 
 type Row = typeof notifications.$inferSelect
@@ -18,22 +19,36 @@ type Row = typeof notifications.$inferSelect
 /** Rows of retired types (the lock era's 'lock') stay stored but are neither listed nor counted. */
 export const knownNotification = inArray(notifications.type, NotificationType.options)
 
-/** What the 动态 badge counts: unread rows of known types that ask something of the reader. */
-export const badgeNotification = and(
-  knownNotification,
-  notInArray(notifications.type, [...QUIET_NOTIFICATION_TYPES]),
-  isNull(notifications.readAt),
-)
+/** True when `createdAt` falls inside `userId`'s `unreadExpireDays` window (`0` = unlimited). */
+export function withinUnreadWindow(createdAt: SQL | SQLWrapper, userId: SQL | SQLWrapper, now?: Date) {
+  const days = sql`coalesce((select (u.notify_prefs->>'unreadExpireDays')::int from users u where u.id = ${userId}), ${DEFAULT_UNREAD_EXPIRY_DAYS})`
+  const clock = now ? sql`${now.toISOString()}::timestamptz` : sql`now()`
+  return sql`(${days} <= 0 or ${createdAt} >= ${clock} - make_interval(days => ${days}))`
+}
 
-export const notificationDto = (n: Row): NotificationDto => ({
-  id: n.id,
-  teamId: n.teamId,
-  type: n.type as NotificationDto['type'],
-  payload: n.payload as NotificationDto['payload'],
-  readAt: n.readAt?.toISOString() ?? null,
-  resolvedAt: n.resolvedAt?.toISOString() ?? null,
-  createdAt: n.createdAt.toISOString(),
-})
+/** What the 动态 badge counts: unread rows of known types within the expiry window that ask something of the reader. */
+export const badgeNotificationAt = (now?: Date) =>
+  and(
+    knownNotification,
+    notInArray(notifications.type, [...QUIET_NOTIFICATION_TYPES]),
+    isNull(notifications.readAt),
+    withinUnreadWindow(notifications.createdAt, notifications.userId, now),
+  )
+
+export const badgeNotification = badgeNotificationAt()
+
+export const notificationDto = (n: Row, cutoff?: Date | null): NotificationDto => {
+  const readAt = n.readAt ?? (cutoff && n.createdAt < cutoff ? cutoff : null)
+  return {
+    id: n.id,
+    teamId: n.teamId,
+    type: n.type as NotificationDto['type'],
+    payload: n.payload as NotificationDto['payload'],
+    readAt: readAt?.toISOString() ?? null,
+    resolvedAt: n.resolvedAt?.toISOString() ?? null,
+    createdAt: n.createdAt.toISOString(),
+  }
+}
 
 /** Payloads name the group as it is titled now (a DM follows its Bot's current name). */
 export async function withGroupTitles(ctx: Ctx, payloads: NotificationDto['payload'][]) {
@@ -186,16 +201,17 @@ async function badge(ctx: Ctx, userId: string) {
   const [row] = await ctx.db
     .select({ n: count() })
     .from(notifications)
-    .where(and(eq(notifications.userId, userId), badgeNotification))
+    .where(and(eq(notifications.userId, userId), badgeNotificationAt(ctx.now())))
   return row?.n ?? 0
 }
 
 export async function publishResolved(ctx: Ctx, userId: string, rows: Row[]) {
   ctx.bus.publish([userId], {
     t: 'notification.resolved',
-    notifications: rows.map(notificationDto),
+    notifications: rows.map((r) => notificationDto(r)),
     unread: await badge(ctx, userId),
   })
+  void mirrorNotificationRead(ctx, rows).catch((e) => console.warn('feishu read mirror:', e))
 }
 
 export async function publishRemoved(ctx: Ctx, userId: string, ids: string[]) {

@@ -9,4 +9,5 @@ export default {
   '{n} 条新回复 · {group}': '{n} new {n:reply|replies} · {group}',
   改期: 'Snooze',
   'Bot 回复#activity': 'Bot reply',
+  '未读 · {n}': 'Unread · {n}',
 } satisfies Record<string, string>

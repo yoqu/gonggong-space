@@ -1,13 +1,21 @@
-import type { FeishuIdentityView, NotifyPrefs } from '@gonggong/protocol'
+import {
+  DEFAULT_UNREAD_EXPIRY_DAYS,
+  type FeishuIdentityView,
+  type GroupDto,
+  type NotifyPrefs,
+  type ThreadUnreadDto,
+} from '@gonggong/protocol'
 import { useState } from 'react'
 import { useLocation } from 'react-router'
 import { useSession } from '../../app/session'
+import { refreshNotifCount, useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { attempt, toastError } from '../../lib/errors'
 import { useGet } from '../../lib/useGet'
-import { Alert, Button, GroupBox, GroupRow, Input, Switch, toast } from '../../ui'
+import { Alert, Button, GroupBox, GroupRow, Input, Select, Switch, toast } from '../../ui'
 import { useAuthOptions } from '../auth/options'
+import { useThreadUnread } from '../chat/threadUnread'
 import { feishuStartUrl } from '../feishu/login'
 import { saveNotifyPrefs } from './dnd'
 import { enablePush, type PushState, pushState } from './push'
@@ -51,7 +59,53 @@ export function NotificationSettings() {
       )}
       <FeishuNotifyRow />
       <QuietHoursRow />
+      <UnreadExpiryRow />
     </GroupBox>
+  )
+}
+
+/** Historical unread messages and notifications older than this window stop reminding. */
+function UnreadExpiryRow() {
+  const days = useSession((s) => s.tenancy?.notifyPrefs?.unreadExpireDays ?? DEFAULT_UNREAD_EXPIRY_DAYS)
+  const [busy, setBusy] = useState(false)
+  const options = [
+    { value: '3', label: t('{n} 天', { n: 3 }) },
+    { value: '7', label: t('{n} 天', { n: 7 }) },
+    { value: '14', label: t('{n} 天', { n: 14 }) },
+    { value: '30', label: t('{n} 天', { n: 30 }) },
+    { value: '0', label: t('不限#expiry') },
+  ]
+  const change = async (value: string) => {
+    const unreadExpireDays = Number(value)
+    if (busy || Number.isNaN(unreadExpireDays)) return
+    setBusy(true)
+    try {
+      await attempt(() => saveNotifyPrefs({ unreadExpireDays }))
+      await Promise.all([
+        refreshNotifCount().catch(() => {}),
+        api
+          .get<GroupDto[]>('/groups')
+          .then((groups) => useWorkspace.setState({ groups }))
+          .catch(() => {}),
+        api
+          .get<ThreadUnreadDto>('/threads/unread')
+          .then((d) => useThreadUnread.setState(d))
+          .catch(() => {}),
+      ])
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <GroupRow label={t('历史提醒时效')} description={t('超过此时长的历史未读消息与通知不再提醒')}>
+      <Select
+        label={t('历史提醒时效')}
+        options={options}
+        value={String(days)}
+        disabled={busy}
+        onChange={(v) => void change(v)}
+      />
+    </GroupRow>
   )
 }
 

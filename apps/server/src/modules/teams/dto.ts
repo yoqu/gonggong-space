@@ -13,7 +13,7 @@ import { fail } from '../../lib/errors.js'
 import { sysParams } from '../admin/params.js'
 import { getWorkPermission } from '../artifacts/doc-permissions.js'
 import { unreadByTeam } from '../groups/service.js'
-import { badgeNotification } from '../notifications/notify.js'
+import { badgeNotificationAt } from '../notifications/notify.js'
 import { avatarUrl, toUserDto } from '../users/dto.js'
 import { teamUserIds } from './service.js'
 
@@ -40,7 +40,13 @@ export async function myTeams(ctx: Ctx, userId: string, where?: SQL): Promise<Te
     ctx.db
       .select({ teamId: notifications.teamId, n: count() })
       .from(notifications)
-      .where(and(eq(notifications.userId, userId), isNotNull(notifications.teamId), badgeNotification))
+      .where(
+        and(
+          eq(notifications.userId, userId),
+          isNotNull(notifications.teamId),
+          badgeNotificationAt(ctx.now()),
+        ),
+      )
       .groupBy(notifications.teamId),
   ])
   return rows.map(({ team, role }) =>

@@ -327,6 +327,7 @@ const GroupRow = memo(function GroupRow({
             preview,
             draft: current ? undefined : draftOf(g.id),
             unread: rowCount(g),
+            unreadDot: g.unread > 0 && !rowCount(g),
             bold: g.unread > 0 && g.notifyLevel !== 'off',
             mention: !!g.mentionCount,
             muted: g.notifyLevel === 'off',
@@ -563,6 +564,7 @@ export function Sidebar({
   onNewBot,
 }: SidebarProps) {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const builder = useIsBuilder()
   // A DM with a bot counts: the first conversation is what the last step asks for.
   const chatted = groups.length > 0
@@ -586,6 +588,10 @@ export function Sidebar({
   // Reading the last one ends the filter: the whole list comes back.
   if (onlyUnread && !anyUnread) setOnlyUnread(false)
   const openReadAll = useCallback(() => setAskingReadAll(true), [])
+  const locateNextUnread = () => {
+    const next = unreadGroups.find((g) => pathname !== `/g/${g.id}`) ?? unreadGroups[0]
+    if (next) navigate(`/g/${next.id}`)
+  }
   // The open conversation stays while it is being read.
   const shown = groups.filter((g) => !onlyUnread || unreadNow(g) || pathname === `/g/${g.id}`)
   const [hovered, setHovered] = useState(false)
@@ -830,9 +836,16 @@ export function Sidebar({
       {onlyUnread ? (
         <div className="sidebar__unreadbar">
           <span>{t('只看未读 · {n}', { n: unreadGroups.length })}</span>
-          <button type="button" className="sidebar__readall" onClick={() => setAskingReadAll(true)}>
-            {t('全部已读#action')}
-          </button>
+          <span className="sidebar__unread-actions">
+            {unreadGroups.length ? (
+              <button type="button" className="sidebar__readall" onClick={locateNextUnread}>
+                {t('定位未读')}
+              </button>
+            ) : null}
+            <button type="button" className="sidebar__readall" onClick={() => setAskingReadAll(true)}>
+              {t('全部已读#action')}
+            </button>
+          </span>
         </div>
       ) : null}
       <div

@@ -26,7 +26,11 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
   const worksShown = useWorksShown()
   const builder = useIsBuilder()
   const admin = useSession((s) => s.user?.role === 'sysadmin')
-  const unread = useWorkspace((s) => s.groups.reduce((n, g) => n + alertCount(g), 0) + s.notifCount)
+  const dmUnread = useWorkspace((s) => s.groups.reduce((n, g) => n + alertCount(g), 0))
+  const notifCount = useWorkspace((s) => s.notifCount)
+  const unread = dmUnread + notifCount
+  const activity = useActivityMode((s) => s.on)
+  const onlyUnread = useActivityMode((s) => s.onlyUnread)
   const setActivity = useActivityMode((s) => s.set)
   const sidebarCollapsed = useSidebarCollapse((s) => s.collapsed)
   const workbenchFull = useWorkbench((s) => !!s.groupId && s.open && s.mode === 'full')
@@ -34,6 +38,9 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
   const bar = orientation === 'horizontal'
   const canToggleSidebar = !bar && inChat
   const sidebarVisible = !workbenchFull && !sidebarCollapsed
+  const willJumpToUnread =
+    sidebarVisible &&
+    ((notifCount > 0 && !activity) || (notifCount === 0 && dmUnread > 0 && (activity || !onlyUnread)))
   const items: NavRailItem[] = [
     {
       id: 'chat',
@@ -43,7 +50,7 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
       ...(canToggleSidebar
         ? {
             expanded: sidebarVisible,
-            title: sidebarVisible ? t('收起会话列表') : t('展开会话列表'),
+            title: willJumpToUnread ? t('查看未读') : sidebarVisible ? t('收起会话列表') : t('展开会话列表'),
           }
         : {}),
     },
@@ -56,6 +63,10 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
   const adminItems: NavRailItem[] = admin
     ? [{ id: 'admin', label: t('管理后台#nav'), icon: 'shield-check' }]
     : []
+  const focusUnread = () => {
+    if (notifCount > 0) useActivityMode.setState({ on: true, tab: 'all' })
+    else if (dmUnread > 0) useActivityMode.setState({ on: false, onlyUnread: true })
+  }
   const select = (id: string) => {
     if (id === 'admin') {
       setActivity(false)
@@ -74,12 +85,25 @@ export function AppRail({ orientation = 'vertical' }: { orientation?: 'vertical'
       if (!factory) navigate('/sandbox')
     } else if (id === 'chat') {
       if (!inChat) {
-        setActivity(false)
+        if (unread > 0) {
+          useSidebarCollapse.getState().setCollapsed(false)
+          focusUnread()
+        } else {
+          setActivity(false)
+        }
         navigate('/')
       } else if (!bar) {
         if (workbenchFull) {
           useWorkbench.getState().setMode('split')
           useSidebarCollapse.getState().setCollapsed(false)
+          if (unread > 0) focusUnread()
+        } else if (sidebarCollapsed) {
+          useSidebarCollapse.getState().setCollapsed(false)
+          if (unread > 0) focusUnread()
+        } else if (notifCount > 0 && !activity) {
+          useActivityMode.setState({ on: true, tab: 'all' })
+        } else if (notifCount === 0 && dmUnread > 0 && (activity || !onlyUnread)) {
+          useActivityMode.setState({ on: false, onlyUnread: true })
         } else {
           useSidebarCollapse.getState().toggle()
         }

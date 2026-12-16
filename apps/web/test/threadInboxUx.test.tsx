@@ -365,4 +365,51 @@ describe('ThreadInbox & GroupThreads UX', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索话题' }), { target: { value: '不存在' } })
     await waitFor(() => expect(screen.getByText('没有匹配的话题')).toBeTruthy())
   })
+
+  it('sorts unread threads ahead of read ones and offers locate and read-all actions', async () => {
+    const readThread = {
+      root: msg('m-read', '已读话题', 20),
+      state: {
+        rootId: 'm-read',
+        groupId: 'g1',
+        following: true,
+        lastReadSeq: 20,
+        unread: 0,
+        mentioned: false,
+      },
+      live: false,
+    }
+    const unreadThread = {
+      root: msg('m-unread', '未读话题', 10),
+      state: {
+        rootId: 'm-unread',
+        groupId: 'g1',
+        following: true,
+        lastReadSeq: 5,
+        unread: 2,
+        mentioned: true,
+      },
+      live: false,
+    }
+    vi.spyOn(api, 'get').mockResolvedValue({ threads: [readThread, unreadThread], next: null })
+    const putSpy = vi.spyOn(api, 'put').mockResolvedValue({})
+
+    render(
+      <MemoryRouter>
+        <GroupThreads group={GROUP} onClose={() => {}} />
+      </MemoryRouter>,
+    )
+
+    const items = await screen.findAllByTestId('group-thread')
+    expect(items.map((el) => el.textContent)).toEqual([
+      expect.stringContaining('未读话题'),
+      expect.stringContaining('已读话题'),
+    ])
+    expect(screen.getByText('1 个未读')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '定位未读' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '全部已读' }))
+    await waitFor(() => expect(putSpy).toHaveBeenCalledWith('/messages/m-unread/thread/read', {}))
+    await waitFor(() => expect(screen.queryByText('1 个未读')).toBeNull())
+  })
 })

@@ -633,11 +633,21 @@ function settledNote(status: string, by: string | null) {
 }
 
 /** 飞书通知: one notification in the user's DM, with 打开共工 when 对外地址 is set. */
-export function notificationCard(o: { label: string; group: string; text: string; url: string | null }) {
+export function notificationCard(o: {
+  label: string
+  group: string
+  text: string
+  url: string | null
+  read?: boolean
+}) {
   return card(
     o.label,
-    'blue',
-    [markdown(o.text), ...(o.url ? [linkButton(zt('打开共工'), o.url, true)] : [])],
+    o.read ? 'grey' : 'blue',
+    [
+      markdown(o.text),
+      ...(o.read ? [markdown(grey(zt('已查看')))] : []),
+      ...(o.url ? [linkButton(zt('打开共工'), o.url, !o.read)] : []),
+    ],
     o.group || undefined,
   )
 }

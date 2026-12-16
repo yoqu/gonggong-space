@@ -15,7 +15,7 @@ import { credsOf } from '../feishu/gateway.js'
 import { pullIntoChat } from '../feishu/members.js'
 import { boundChat } from '../feishu/mirror.js'
 import { mirrorUserMessage } from '../feishu/outbound.js'
-import { activeBots, publishGroup } from '../groups/service.js'
+import { activeBots, latestGroupSeq, publishGroup } from '../groups/service.js'
 import { forgetMembers, type MessageRow, messageDto, postEvent, publishMessage } from '../messages/service.js'
 import { triggerRuns } from '../runs/trigger.js'
 
@@ -140,9 +140,10 @@ export async function welcomeToTeam(ctx: Ctx, teamId: string, user: User) {
   if (!team) return
   const { group, bot, examples } = await resolve(ctx, team)
   if (!group) return
+  const lastReadSeq = await latestGroupSeq(ctx.db, group.id)
   const [added] = await ctx.db
     .insert(groupMembers)
-    .values({ groupId: group.id, userId: user.id })
+    .values({ groupId: group.id, userId: user.id, lastReadSeq })
     .onConflictDoNothing()
     .returning()
   if (!added) return

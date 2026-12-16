@@ -3,6 +3,7 @@ import {
   type NotificationDto,
   type NotificationUnreadDto,
   PushSubscriptionReq,
+  unreadCutoff,
 } from '@gonggong/protocol'
 import { and, count, desc, eq, inArray, isNotNull, isNull, not, or } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
@@ -13,8 +14,9 @@ import { fail } from '../../lib/errors.js'
 import { idParam } from '../../lib/ids.js'
 import { requireUser } from '../auth/session.js'
 import { currentTeam } from '../teams/service.js'
+import { readAllThreadsInTeam } from '../threads/service.js'
 import {
-  badgeNotification,
+  badgeNotificationAt,
   knownNotification,
   notificationDto,
   publishRemoved,
@@ -50,7 +52,8 @@ export function notificationRoutes(ctx: Ctx) {
         ctx,
         rows.map((r) => r.payload as NotificationDto['payload']),
       )
-      return rows.map((r, i) => notificationDto({ ...r, payload: payloads[i] }))
+      const cutoff = unreadCutoff(user.notifyPrefs, ctx.now())
+      return rows.map((r, i) => notificationDto({ ...r, payload: payloads[i] }, cutoff))
     })
 
     app.get('/api/notifications/unread', async (req): Promise<NotificationUnreadDto> => {
@@ -58,7 +61,7 @@ export function notificationRoutes(ctx: Ctx) {
       const unread = ctx.db
         .select({ id: notifications.id })
         .from(notifications)
-        .where(and(await listed(req, user.id), badgeNotification))
+        .where(and(await listed(req, user.id), badgeNotificationAt(ctx.now())))
         .limit(UNREAD_CAP)
         .as('unread')
       const [row] = await ctx.db.select({ n: count() }).from(unread)
@@ -88,17 +91,23 @@ export function notificationRoutes(ctx: Ctx) {
 
     app.post('/api/notifications/read-all', async (req, reply) => {
       const user = await requireUser(ctx, req)
+      const teamId = await currentTeam(ctx, req, user.id)
       const rows = await ctx.db
         .update(notifications)
         .set({ readAt: ctx.now() })
         .where(
-          and(eq(notifications.userId, user.id), isNull(notifications.readAt), await inTeam(req, user.id)),
+          and(
+            eq(notifications.userId, user.id),
+            isNull(notifications.readAt),
+            or(eq(notifications.teamId, teamId), isNull(notifications.teamId)),
+          ),
         )
         .returning()
       if (rows.length) {
         await publishResolved(ctx, user.id, rows)
         await readMentionSources(ctx, user.id, rows)
       }
+      await readAllThreadsInTeam(ctx, user.id, teamId)
       return reply.status(204).send()
     })
 

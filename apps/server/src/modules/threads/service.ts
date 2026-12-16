@@ -2,10 +2,11 @@ import { TERMINAL_RUN_STATUS, type ThreadStateDto, type ThreadSummary } from '@g
 import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import type { Db } from '../../db/client.js'
-import { messages, runs, statusIn, threadFollows } from '../../db/schema.js'
+import { groups, messages, runs, statusIn, threadFollows } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { type MessageRow, memberIds } from '../messages/service.js'
+import { readThreadMentions, withinUnreadWindow } from '../notifications/notify.js'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 const PARTICIPANTS = 3
@@ -143,7 +144,7 @@ export async function threadStates(ctx: Ctx, rootIds: string[], userId: string) 
   const out = new Map<string, ThreadStateDto>()
   if (!rootIds.length) return out
   const rows = await ctx.db
-    .select(stateColumns)
+    .select(stateColumnsAt(ctx.now()))
     .from(threadFollows)
     .where(and(inArray(threadFollows.rootMessageId, rootIds), eq(threadFollows.userId, userId)))
   for (const r of rows) out.set(r.rootId, stateDto(r))
@@ -186,25 +187,27 @@ export async function readThread(db: Tx | Db, rootId: string, userId: string, se
     .where(and(eq(threadFollows.rootMessageId, rootId), eq(threadFollows.userId, userId)))
 }
 
-// Replies by others after the follower's read mark; an unfollowed thread counts nothing. A bot's reply to a run the
-// follower started counts as an @ to them.
-const unreadSql =
-  sql<number>`(select count(*) from messages m where m.thread_root_id = ${threadFollows.rootMessageId}
-  and m.seq > ${threadFollows.lastReadSeq} and m.author_user_id is distinct from ${threadFollows.userId}
-  and m.recalled_at is null and m.kind <> 'event')`.mapWith(Number)
-const mentionedSql = sql<boolean>`coalesce((select true from messages m where m.thread_root_id = ${threadFollows.rootMessageId}
-  and m.seq > ${threadFollows.lastReadSeq} and m.author_user_id is distinct from ${threadFollows.userId}
-  and m.recalled_at is null and (m.meta->'userMentions' @> jsonb_build_array(${threadFollows.userId})
-    or exists (select 1 from runs r where r.id = m.run_id and r.trigger_user_id = ${threadFollows.userId})) limit 1), false)`
-
-export const stateColumns = {
-  rootId: threadFollows.rootMessageId,
-  groupId: threadFollows.groupId,
-  following: threadFollows.following,
-  lastReadSeq: threadFollows.lastReadSeq,
-  unread: unreadSql,
-  mentioned: mentionedSql,
+// Replies by others after the follower's read mark within their unread window; an unfollowed thread counts nothing.
+// A bot's reply to a run the follower started counts as an @ to them.
+export function stateColumnsAt(now?: Date) {
+  const window = withinUnreadWindow(sql`m.created_at`, threadFollows.userId, now)
+  return {
+    rootId: threadFollows.rootMessageId,
+    groupId: threadFollows.groupId,
+    following: threadFollows.following,
+    lastReadSeq: threadFollows.lastReadSeq,
+    unread:
+      sql<number>`(select count(*) from messages m where m.thread_root_id = ${threadFollows.rootMessageId}
+    and m.seq > ${threadFollows.lastReadSeq} and m.author_user_id is distinct from ${threadFollows.userId}
+    and m.recalled_at is null and m.kind <> 'event' and ${window})`.mapWith(Number),
+    mentioned: sql<boolean>`coalesce((select true from messages m where m.thread_root_id = ${threadFollows.rootMessageId}
+    and m.seq > ${threadFollows.lastReadSeq} and m.author_user_id is distinct from ${threadFollows.userId}
+    and m.recalled_at is null and ${window} and (m.meta->'userMentions' @> jsonb_build_array(${threadFollows.userId})
+      or exists (select 1 from runs r where r.id = m.run_id and r.trigger_user_id = ${threadFollows.userId})) limit 1), false)`,
+  }
 }
+
+export const stateColumns = stateColumnsAt()
 
 export const stateDto = (r: {
   rootId: string
@@ -225,7 +228,7 @@ export const stateDto = (r: {
 /** `userId`'s state of the thread; not following it when they never did. */
 export async function threadState(ctx: Ctx, root: Pick<MessageRow, 'id' | 'groupId'>, userId: string) {
   const [row] = await ctx.db
-    .select(stateColumns)
+    .select(stateColumnsAt(ctx.now()))
     .from(threadFollows)
     .where(and(eq(threadFollows.rootMessageId, root.id), eq(threadFollows.userId, userId)))
   return row
@@ -245,7 +248,7 @@ export async function publishThread(ctx: Ctx, root: Pick<MessageRow, 'id' | 'gro
   const [summary, followers] = await Promise.all([
     threadSummaries(ctx, [root.id]),
     ctx.db
-      .select({ ...stateColumns, userId: threadFollows.userId })
+      .select({ ...stateColumnsAt(ctx.now()), userId: threadFollows.userId })
       .from(threadFollows)
       .where(and(eq(threadFollows.rootMessageId, root.id), eq(threadFollows.following, true)))
       .orderBy(asc(threadFollows.createdAt)),
@@ -257,6 +260,36 @@ export async function publishThread(ctx: Ctx, root: Pick<MessageRow, 'id' | 'gro
     thread: summary.get(root.id) ?? null,
   })
   for (const f of followers) ctx.bus.publish([f.userId], { t: 'thread.state', ...stateDto(f) })
+}
+
+/** Marks all unread followed threads of `userId` in live groups of `teamId` read and notifies their clients. */
+export async function readAllThreadsInTeam(ctx: Ctx, userId: string, teamId: string) {
+  const lastSeq = sql<number>`coalesce((select max(m.seq) from messages m where m.thread_root_id = ${threadFollows.rootMessageId}), 0)`
+  const rows = await ctx.db
+    .select({
+      rootId: threadFollows.rootMessageId,
+      groupId: threadFollows.groupId,
+      lastSeq,
+    })
+    .from(threadFollows)
+    .innerJoin(groups, eq(groups.id, threadFollows.groupId))
+    .where(
+      and(
+        eq(threadFollows.userId, userId),
+        eq(threadFollows.following, true),
+        eq(groups.teamId, teamId),
+        isNull(groups.archivedAt),
+        sql`${lastSeq} > ${threadFollows.lastReadSeq}`,
+      ),
+    )
+  for (const r of rows) {
+    await readThread(ctx.db, r.rootId, userId, r.lastSeq)
+    await readThreadMentions(ctx, userId, r.rootId, r.lastSeq)
+    ctx.bus.publish([userId], {
+      t: 'thread.state',
+      ...(await threadState(ctx, { id: r.rootId, groupId: r.groupId }, userId)),
+    })
+  }
 }
 
 /** Refreshes the root's thread summary when activity lands under `rootId` without a regular reply message. */

@@ -1,8 +1,11 @@
+import type { ThreadUnreadDto } from '@gonggong/protocol'
 import { useEffect } from 'react'
+import { useThreadUnread } from '../features/chat/threadUnread'
 import { escFree } from '../features/chat/unreadMark'
 import { t } from '../i18n'
 import { api } from '../lib/api'
 import { AlertDialog, Icon, Presence, toast } from '../ui'
+import { refreshNotifCount } from './workspace'
 
 export function SetupGuide({
   bound,
@@ -88,6 +91,11 @@ export function ReadAllDialog({
     onClose()
     try {
       await api.post('/groups/read-all', {})
+      void refreshNotifCount().catch(() => {})
+      void api
+        .get<ThreadUnreadDto>('/threads/unread')
+        .then((d) => useThreadUnread.setState(d))
+        .catch(() => {})
     } catch {
       toast({ type: 'error', message: t('操作失败，请重试') })
     }

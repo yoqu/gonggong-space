@@ -34,6 +34,7 @@ import { agentCommand, commands, parseCommand, runCommand } from '../commands/in
 import { mirrorEdit, mirrorUserMessage } from '../feishu/outbound.js'
 import { activeBots, findMember, requireMember, requireReader } from '../groups/service.js'
 import { pushToAll } from '../notifications/message-push.js'
+import { settleReplyRead } from '../notifications/settle.js'
 import {
   assertBotMatchesWorkspace,
   assertTaskWorkspaceSwitchSafe,
@@ -494,6 +495,7 @@ export function messageRoutes(ctx: Ctx) {
         if (root) await publishThread(ctx, root)
         await notifyMentions(ctx, row, me.name)
         await pushToAll(ctx, row, me.name)
+        if (member) await settleReplyRead(ctx, me.id, row)
         if (target) await sendAppend(ctx, target, dto)
         else if (command) await runCommand(ctx, { group, user: me, message: row, command, bots: inGroup })
         else if (mentions.length) {

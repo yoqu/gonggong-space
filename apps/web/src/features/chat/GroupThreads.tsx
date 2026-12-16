@@ -3,6 +3,7 @@ import { type CSSProperties, useCallback, useEffect, useRef, useState } from 're
 import { useIsMobile } from '../../app/viewport'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
+import { toastError } from '../../lib/errors'
 import { realtime } from '../../lib/realtime'
 import { ago } from '../../lib/time'
 import {
@@ -175,7 +176,11 @@ export function GroupThreads({ group, onClose }: { group: GroupDto; onClose: () 
   }
 
   const isLive = (x: GroupThreadItemDto) => x.live || liveRoots.has(x.root.id)
-  const rows = list && [...list.filter(isLive), ...list.filter((x) => !isLive(x))]
+  const rows = list && [
+    ...list.filter(isLive),
+    ...list.filter((x) => !isLive(x) && x.state.unread > 0),
+    ...list.filter((x) => !isLive(x) && x.state.unread <= 0),
+  ]
   shown.current = new Set(rows?.map((x) => x.root.id))
   // While another query loads, the last settled view stays (dimmed) so typing doesn't flash the list away and back.
   const settled: ThreadsView = failed && !list ? 'failed' : !rows ? 'loading' : rowsView(rows, query)
@@ -186,6 +191,28 @@ export function GroupThreads({ group, onClose }: { group: GroupDto; onClose: () 
   const busy = !!stale
   const view = stale ? stale.view : settled
   const shownRows = (stale ? stale.rows : rows) ?? []
+  const unreadRows = shownRows.filter((x) => x.state.unread > 0)
+  const [markingAll, setMarkingAll] = useState(false)
+  const readAllThreads = async () => {
+    const ids = unreadRows.map((x) => x.root.id)
+    if (!ids.length || markingAll) return
+    setMarkingAll(true)
+    const idSet = new Set(ids)
+    const clear = (items: GroupThreadItemDto[]) =>
+      items.map((x) =>
+        idSet.has(x.root.id) ? { ...x, state: { ...x.state, unread: 0, mentioned: false } } : x,
+      )
+    setFirst((f) => f && { ...f, threads: clear(f.threads) })
+    setRest((r) => r && { ...r, threads: clear(r.threads) })
+    try {
+      await Promise.all(ids.map((id) => api.put(`/messages/${id}/thread/read`, {})))
+    } catch (e) {
+      toastError(e)
+      void refresh()
+    } finally {
+      setMarkingAll(false)
+    }
+  }
   const mobile = useIsMobile()
   const layout = useThreadLayout()
   const sideFits = useThreadSideFits()
@@ -205,6 +232,33 @@ export function GroupThreads({ group, onClose }: { group: GroupDto; onClose: () 
         </div>
       </PanelHead>
       <SearchField className="group-threads__search" placeholder={t('搜索话题')} value={q} onChange={setQ} />
+      {view === 'list' && unreadRows.length > 0 ? (
+        <div className="group-threads__unreadbar">
+          <span>{t('{n} 个未读', { n: unreadRows.length })}</span>
+          <span className="sidebar__unread-actions">
+            <button
+              type="button"
+              className="sidebar__readall"
+              onClick={() => {
+                const first = unreadRows[0]
+                if (!first) return
+                keep.current = true
+                openThread(first.root.id, true)
+              }}
+            >
+              {t('定位未读')}
+            </button>
+            <button
+              type="button"
+              className="sidebar__readall"
+              disabled={markingAll}
+              onClick={() => void readAllThreads()}
+            >
+              {t('全部已读#action')}
+            </button>
+          </span>
+        </div>
+      ) : null}
       {view === 'failed' ? (
         <div key="failed" className="group-threads__center ui-panel-swap">
           <EmptyState

@@ -39,6 +39,7 @@ import {
 } from '../messages/service.js'
 import { decidedShareCard } from '../notifications/feishu.js'
 import { pushToAll } from '../notifications/message-push.js'
+import { settleReplyRead } from '../notifications/settle.js'
 import { answerQuestions } from '../questions/service.js'
 import { rerunFor, triggerRuns } from '../runs/trigger.js'
 import { groupRedactor } from '../secrets/resolve.js'
@@ -499,6 +500,7 @@ async function storeChatMessage(
   }
   await publishMessage(ctx, messageDto(row, author?.name ?? ''))
   await afterFeishuMessage(ctx, row, author?.name ?? name ?? '')
+  if (author) await settleReplyRead(ctx, author.id, row)
 }
 
 /**
@@ -590,6 +592,7 @@ async function onReceive(ctx: Ctx, app: FeishuAppRow, ev: Receive) {
   if (created) {
     await publishMessage(ctx, messageDto(row, user.name))
     await afterFeishuMessage(ctx, row, user.name)
+    await settleReplyRead(ctx, user.id, row)
     await triggerRuns(ctx, row)
   } else await rerunFor(ctx, row, [botId])
 }

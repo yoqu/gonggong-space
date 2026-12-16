@@ -49,6 +49,7 @@ const threadOf = (n: NotificationDto) =>
   n.type === 'mention' && typeof n.payload.threadRootId === 'string' ? n.payload.threadRootId : null
 const isUrgent = (it: Item) =>
   it.kind === 'n' && (awaitsAction(it.n) || (it.n.type === 'reminder' && !it.n.readAt))
+const isItemUnread = (it: Item) => (it.kind === 't' ? it.thread.state.unread > 0 : !it.n.readAt)
 
 /**
  * 动态 inside the messaging sidebar: 全部 / @我 / 话题 / 稍后.
@@ -177,6 +178,7 @@ export function ActivityList({
 
   const inFeed = tab === 'all' || tab === 'mentions'
   const items = inFeed ? merge(notes ?? [], threads).filter((it) => shows(it, tab)) : []
+  const unreadItems = items.filter(isItemUnread)
   const glide = useListGlide<HTMLDivElement>(
     items.map((x) => x.key).join(),
     '.notif__row[data-id]',
@@ -200,21 +202,13 @@ export function ActivityList({
   }
 
   const readAll = async () => {
-    const unreadThreads = threads.filter((x) => x.state.unread > 0).map((x) => x.root.id)
-    const ok = await runBulk(
-      'read',
-      () =>
-        Promise.all([
-          api.post('/notifications/read-all'),
-          ...unreadThreads.map((id) => api.put(`/messages/${id}/thread/read`, {})),
-        ]),
-      t('标记已读失败'),
-    )
+    const ok = await runBulk('read', () => api.post('/notifications/read-all'), t('标记已读失败'))
     if (!ok) return
     const now = new Date().toISOString()
     setNotes((list) => list?.map((n) => ({ ...n, readAt: n.readAt ?? now })) ?? null)
     useWorkspace.setState({ notifCount: 0 })
     setThreads((list) => list.map((x) => ({ ...x, state: { ...x.state, unread: 0, mentioned: false } })))
+    useThreadUnread.setState({ unread: 0, mentioned: 0, groups: {} })
   }
 
   const clearRead = async () => {
@@ -273,7 +267,53 @@ export function ActivityList({
     navigate(href)
   }
 
-  const openThread = (x: ThreadInboxItemDto) => navigate(`/g/${x.groupId}?thread=${x.root.id}`)
+  const openThread = (x: ThreadInboxItemDto, mentions?: NotificationDto[]) => {
+    const msgId = mentions?.find((m) => typeof m.payload.messageId === 'string')?.payload.messageId
+    if (mentions?.length) {
+      const now = new Date().toISOString()
+      const readIds = new Set(mentions.filter((m) => !m.readAt).map((m) => m.id))
+      if (readIds.size) {
+        setNotes(
+          (list) => list?.map((n) => (readIds.has(n.id) ? { ...n, readAt: n.readAt ?? now } : n)) ?? null,
+        )
+        for (const m of mentions) if (!m.readAt) uncount(m)
+      }
+    }
+    navigate(
+      typeof msgId === 'string'
+        ? `/g/${x.groupId}?thread=${x.root.id}&msg=${msgId}`
+        : `/g/${x.groupId}?thread=${x.root.id}`,
+    )
+  }
+
+  const locateItem = (it: Item) => (it.kind === 't' ? openThread(it.thread, it.mentions) : openNote(it.n))
+
+  const markReadNote = async (n: NotificationDto) => {
+    if (n.readAt) return
+    markLocalRead(n)
+    try {
+      await api.post(`/notifications/${n.id}/read`)
+    } catch (e) {
+      toastError(e, t('标记已读失败'))
+      load()
+    }
+  }
+
+  const markReadThread = async (x: ThreadInboxItemDto) => {
+    if (x.state.unread <= 0) return
+    setThreads((list) =>
+      list.map((it) =>
+        it.root.id === x.root.id ? { ...it, state: { ...it.state, unread: 0, mentioned: false } } : it,
+      ),
+    )
+    try {
+      await api.put(`/messages/${x.root.id}/thread/read`, {})
+    } catch (e) {
+      toastError(e, t('标记已读失败'))
+      void loadThreads().catch(() => {})
+    }
+  }
+
   const here = `${pathname}${search}`
 
   const actionsRef = useRef({ readAll, clearRead, runBulk, threadsReadAll })
@@ -339,6 +379,31 @@ export function ActivityList({
           )
         })}
       </div>
+      {inFeed && unreadItems.length > 0 ? (
+        <div className="sidebar__unreadbar">
+          <span>{t('未读 · {n}', { n: unreadItems.length })}</span>
+          <span className="sidebar__unread-actions">
+            <button
+              type="button"
+              className="sidebar__readall"
+              onClick={() => {
+                const first = unreadItems[0]
+                if (first) locateItem(first)
+              }}
+            >
+              {t('定位未读')}
+            </button>
+            <button
+              type="button"
+              className="sidebar__readall"
+              disabled={!!bulk}
+              onClick={() => void readAll()}
+            >
+              {t('全部已读#action')}
+            </button>
+          </span>
+        </div>
+      ) : null}
       <div className="sidebar__scroll activity__list" data-testid="notification-list" ref={glide}>
         {tab === 'threads' ? (
           <ActivityThreads onReadAllReady={handleThreadsReadAll} />
@@ -362,7 +427,8 @@ export function ActivityList({
                 item={it.thread}
                 mentioned={it.thread.state.mentioned || it.mentions.length > 0}
                 current={here === `/g/${it.thread.groupId}?thread=${it.thread.root.id}`}
-                onOpen={() => openThread(it.thread)}
+                onOpen={() => openThread(it.thread, it.mentions)}
+                onRead={() => void markReadThread(it.thread)}
               />
             ) : (
               <NoteRow
@@ -378,6 +444,7 @@ export function ActivityList({
                   !isTaskNote(it.n)
                 }
                 onOpen={() => openNote(it.n)}
+                onRead={() => void markReadNote(it.n)}
                 onRemove={() => void remove(it.n)}
                 onSettled={() => markLocalRead(it.n)}
               />
@@ -405,7 +472,12 @@ function merge(notes: NotificationDto[], threads: ThreadInboxItemDto[]): Item[] 
     const at = [threadAt(x), ...mentions.map((n) => n.createdAt)].sort().at(-1) ?? threadAt(x)
     out.push({ kind: 't', key: `thread:${x.root.id}`, at, thread: x, mentions })
   }
-  return out.sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || b.at.localeCompare(a.at))
+  return out.sort(
+    (a, b) =>
+      Number(isUrgent(b)) - Number(isUrgent(a)) ||
+      Number(isItemUnread(b)) - Number(isItemUnread(a)) ||
+      b.at.localeCompare(a.at),
+  )
 }
 
 function shows(it: Item, filter: 'all' | 'mentions') {
@@ -425,6 +497,7 @@ function NoteRow({
   arrived,
   outside,
   onOpen,
+  onRead,
   onRemove,
   onSettled,
 }: {
@@ -433,6 +506,7 @@ function NoteRow({
   arrived: boolean
   outside: boolean
   onOpen: () => void
+  onRead: () => void
   onRemove: () => void
   onSettled: () => void
 }) {
@@ -455,7 +529,7 @@ function NoteRow({
           type="button"
           className={cx(
             'notif__item',
-            !n.readAt && 'notif__item--unread',
+            !n.readAt ? 'notif__item--unread' : !awaitsAction(n) && 'notif__item--read',
             n.resolvedAt && 'notif__item--resolved',
           )}
           onClick={onOpen}
@@ -484,15 +558,22 @@ function NoteRow({
         {outside ? <ApprovalActions n={n} /> : null}
         {DECIDED_HERE.has(n.type) && !n.resolvedAt ? <DecideActions n={n} /> : null}
         {dueReminder ? <ReminderActions n={n} onSettled={onSettled} /> : null}
-        <IconButton
-          size="small"
-          variant="plain"
-          title={t('删除通知')}
-          className="notif__delete"
-          onClick={onRemove}
-        >
-          <Icon name="xmark" />
-        </IconButton>
+        <div className="notif__hover-actions">
+          {!n.readAt ? (
+            <IconButton size="small" variant="plain" title={t('标为已读')} onClick={onRead}>
+              <Icon name="check" />
+            </IconButton>
+          ) : null}
+          <IconButton
+            size="small"
+            variant="plain"
+            title={t('删除通知')}
+            className="notif__delete"
+            onClick={onRemove}
+          >
+            <Icon name="xmark" />
+          </IconButton>
+        </div>
       </div>
     </div>
   )
@@ -503,11 +584,13 @@ function ThreadRow({
   mentioned,
   current,
   onOpen,
+  onRead,
 }: {
   item: ThreadInboxItemDto
   mentioned: boolean
   current: boolean
   onOpen: () => void
+  onRead: () => void
 }) {
   const last = item.latest.at(-1)
   const unread = item.state.unread > 0
@@ -521,7 +604,11 @@ function ThreadRow({
         <button
           ref={ref}
           type="button"
-          className={cx('notif__item', unread && 'notif__item--unread', current && 'notif__item--current')}
+          className={cx(
+            'notif__item',
+            unread ? 'notif__item--unread' : 'notif__item--read',
+            current && 'notif__item--current',
+          )}
           aria-current={current || undefined}
           onClick={onOpen}
         >
@@ -549,6 +636,13 @@ function ThreadRow({
             </div>
           </div>
         </button>
+        {unread ? (
+          <div className="notif__hover-actions">
+            <IconButton size="small" variant="plain" title={t('标为已读')} onClick={onRead}>
+              <Icon name="check" />
+            </IconButton>
+          </div>
+        ) : null}
       </div>
     </div>
   )

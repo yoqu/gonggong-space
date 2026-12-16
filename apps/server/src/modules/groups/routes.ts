@@ -28,6 +28,7 @@ import { recordRepo } from '../repos/service.js'
 import { leaveReplica } from '../sync/switch.js'
 import { cancelJoinRequests } from '../team-sections/join-requests.js'
 import { currentTeam } from '../teams/service.js'
+import { readAllThreadsInTeam } from '../threads/service.js'
 import { avatarUrl } from '../users/dto.js'
 import { ensureWorkspace, joinWorkspace } from '../workspaces/provision.js'
 import { RESET_SESSION } from '../workspaces/state.js'
@@ -38,6 +39,7 @@ import {
   assertGroupKind,
   groupDto,
   groupDtos,
+  latestGroupSeq,
   publishGroup,
   readerGroupDto,
   removeMember,
@@ -173,6 +175,7 @@ export function groupRoutes(ctx: Ctx) {
           ),
         ))
           ctx.bus.publish([me.id], { t: 'group.updated', group })
+      await readAllThreadsInTeam(ctx, me.id, teamId)
       return reply.code(204).send()
     })
 
@@ -189,7 +192,10 @@ export function groupRoutes(ctx: Ctx) {
         .where(eq(groupMembers.groupId, group.id))
       const added = wanted.filter((u) => !current.some((m) => m.userId === u.id))
       if (added.length) {
-        await ctx.db.insert(groupMembers).values(added.map((u) => ({ groupId: group.id, userId: u.id })))
+        const lastReadSeq = await latestGroupSeq(ctx.db, group.id)
+        await ctx.db
+          .insert(groupMembers)
+          .values(added.map((u) => ({ groupId: group.id, userId: u.id, lastReadSeq })))
         forgetMembers(group.id)
         await cancelJoinRequests(
           ctx,
@@ -263,7 +269,11 @@ export function groupRoutes(ctx: Ctx) {
         : []
       if (!group) return fail('not_found', '频道不存在或不是公开频道')
       if (!(await isMember(ctx, group.id, me.id))) {
-        await ctx.db.insert(groupMembers).values({ groupId: group.id, userId: me.id }).onConflictDoNothing()
+        const lastReadSeq = await latestGroupSeq(ctx.db, group.id)
+        await ctx.db
+          .insert(groupMembers)
+          .values({ groupId: group.id, userId: me.id, lastReadSeq })
+          .onConflictDoNothing()
         forgetMembers(group.id)
         await postEvent(ctx, group.id, '{user} 加入了频道', { user: me.name })
         await auditAdmin(me.id, group.id, 'group.member.join', { userId: me.id, name: me.name })
@@ -307,6 +317,7 @@ export function groupRoutes(ctx: Ctx) {
         return groupDto(ctx, me.id, group.id)
 
       const ownerJoins = !dm && !(await isMember(ctx, group.id, bot.ownerId))
+      const lastReadSeq = ownerJoins ? await latestGroupSeq(ctx.db, group.id) : 0
       await ctx.db.transaction(async (tx) => {
         await tx
           .insert(groupBots)
@@ -315,7 +326,8 @@ export function groupRoutes(ctx: Ctx) {
             target: [groupBots.groupId, groupBots.botId],
             set: { removedAt: null, guest: false, addedAt: ctx.now() },
           })
-        if (ownerJoins) await tx.insert(groupMembers).values({ groupId: group.id, userId: bot.ownerId })
+        if (ownerJoins)
+          await tx.insert(groupMembers).values({ groupId: group.id, userId: bot.ownerId, lastReadSeq })
       })
       if (ownerJoins) forgetMembers(group.id)
       if (ownerJoins) {

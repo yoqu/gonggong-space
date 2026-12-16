@@ -61,7 +61,7 @@ import {
   isArtifactChat,
   readThread,
   standaloneThreadRun,
-  stateColumns,
+  stateColumnsAt,
   stateDto,
   threadState,
   threadStates,
@@ -359,9 +359,10 @@ export function threadRoutes(ctx: Ctx) {
       const me = await requireUser(ctx, req)
       const teamId = await currentTeam(ctx, req, me.id)
       const { before, limit, unread } = ThreadInboxQuery.parse(req.query)
+      const cols = stateColumnsAt(ctx.now())
       const lastSeq = sql<number>`(select max(m.seq) from messages m where m.thread_root_id = ${threadFollows.rootMessageId})`
       const rows = await ctx.db
-        .select({ ...stateColumns, lastSeq, groupName: groups.name })
+        .select({ ...cols, lastSeq, groupName: groups.name })
         .from(threadFollows)
         .innerJoin(
           groupMembers,
@@ -373,7 +374,7 @@ export function threadRoutes(ctx: Ctx) {
             followedBy(me.id, teamId),
             sql`${lastSeq} is not null`,
             before ? sql`${lastSeq} < ${before}` : undefined,
-            unread ? sql`${stateColumns.unread} > 0` : undefined,
+            unread ? sql`${cols.unread} > 0` : undefined,
           ),
         )
         .orderBy(desc(lastSeq))
@@ -410,11 +411,12 @@ export function threadRoutes(ctx: Ctx) {
     app.get('/api/threads/unread', async (req): Promise<ThreadUnreadDto> => {
       const me = await requireUser(ctx, req)
       const teamId = await currentTeam(ctx, req, me.id)
+      const cols = stateColumnsAt(ctx.now())
       const rows = await ctx.db
         .select({
           groupId: threadFollows.groupId,
-          unread: stateColumns.unread,
-          mentioned: stateColumns.mentioned,
+          unread: cols.unread,
+          mentioned: cols.mentioned,
         })
         .from(threadFollows)
         .innerJoin(

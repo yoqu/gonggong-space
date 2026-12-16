@@ -87,6 +87,7 @@ it('a group with unread only turns bold; its number is the @ of me, a DM’s its
   const row = (id: string) => screen.getByTestId(`group-item-${id}`)
   const badge = (id: string) => row(id).querySelector('.ui-badge')
   expect(row('g1').querySelector('.pn-conv__name--bold')).toBeTruthy()
+  expect(row('g1').querySelector('.pn-conv__dot--accent')).toBeTruthy()
   expect(badge('g1')).toBeNull()
   expect(badge('g2')?.textContent).toBe('2')
   expect(badge('g3')?.textContent).toBe('3')

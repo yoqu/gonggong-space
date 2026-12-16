@@ -139,4 +139,6 @@ export default {
   '全部已读#action': 'Read all',
   显示全部会话: 'Show all conversations',
   个人导航: 'Personal navigation',
+  定位未读: 'Locate unread',
+  查看未读: 'View unread',
 } satisfies Record<string, string>

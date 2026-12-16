@@ -40,6 +40,9 @@ export type UserDto = z.infer<typeof UserDto>
 /** 通知 per member and conversation: everything, only @ (incl. @所有人), or nothing (plan 未读与通知). */
 export const NotifyLevel = z.enum(['all', 'mentions', 'off'])
 export type NotifyLevel = z.infer<typeof NotifyLevel>
+/** Default retention window for unread badges and reminders; `0` keeps historical unreads forever. */
+export const DEFAULT_UNREAD_EXPIRY_DAYS = 7
+
 /** 勿扰: push is held back while paused or inside the daily quiet hours (HH:mm in `timezone`, may cross midnight). */
 export const NotifyPrefs = z.object({
   pausedUntil: z.string().nullable().optional(),
@@ -51,8 +54,16 @@ export const NotifyPrefs = z.object({
     })
     .nullable()
     .optional(),
+  /** Unread messages/notifications older than this many days no longer remind; `0` = never expire, null/unset = default. */
+  unreadExpireDays: z.number().int().min(0).max(365).nullable().optional(),
 })
 export type NotifyPrefs = z.infer<typeof NotifyPrefs>
+
+/** Cutoff timestamp before which unread items stop reminding, or `null` when expiry is disabled (`0`). */
+export function unreadCutoff(prefs: NotifyPrefs | undefined, now = new Date()): Date | null {
+  const days = prefs?.unreadExpireDays ?? DEFAULT_UNREAD_EXPIRY_DAYS
+  return days > 0 ? new Date(now.getTime() - days * 86_400_000) : null
+}
 /** How a thread opens beside the group chat: in a column at its right, or in the chat's place (返回群聊 leads back). */
 export const ThreadLayout = z.enum(['side', 'replace'])
 export type ThreadLayout = z.infer<typeof ThreadLayout>

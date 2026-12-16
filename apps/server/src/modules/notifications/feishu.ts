@@ -1,13 +1,14 @@
 import { type NotificationDto, notificationView } from '@gonggong/protocol'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { feishuApps, feishuIdentities, feishuMessageLinks, notifications } from '../../db/schema.js'
 import { translator } from '../../i18n/index.js'
+import { isUuid } from '../../lib/ids.js'
 import { mainApp } from '../feishu/apps.js'
 import { notificationCard, shareRequestCard } from '../feishu/cards.js'
 import { credsOf } from '../feishu/gateway.js'
 import { cardUrl } from '../feishu/identity.js'
-import { notificationDto } from './notify.js'
+import { notificationDto, withGroupTitles } from './notify.js'
 import { pushSuppressed } from './suppress.js'
 
 async function viewOf(ctx: Ctx, n: NotificationDto) {
@@ -47,6 +48,41 @@ export async function sendFeishuNotice(ctx: Ctx, userId: string, n: Notification
       kind: `${kind}_request`,
       refId: requestId,
     })
+  else if (isUuid(n.id))
+    await ctx.db.insert(feishuMessageLinks).values({
+      feishuMessageId: sent.messageId,
+      chatId: identity.openId,
+      appId: app.appId,
+      direction: 'out',
+      kind: 'notification',
+      refId: n.id,
+    })
+}
+
+/** Updates Feishu DM notification cards to grey ("已查看") once read/settled in Gonggong or Feishu. */
+export async function mirrorNotificationRead(ctx: Ctx, rows: (typeof notifications.$inferSelect)[]) {
+  const ids = rows.map((r) => r.id).filter(isUuid)
+  if (!ids.length) return
+  const links = await ctx.db
+    .select({
+      messageId: feishuMessageLinks.feishuMessageId,
+      refId: feishuMessageLinks.refId,
+      app: feishuApps,
+    })
+    .from(feishuMessageLinks)
+    .innerJoin(feishuApps, eq(feishuApps.appId, feishuMessageLinks.appId))
+    .where(and(eq(feishuMessageLinks.kind, 'notification'), inArray(feishuMessageLinks.refId, ids)))
+  if (!links.length) return
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  for (const l of links) {
+    const row = l.refId ? byId.get(l.refId) : undefined
+    if (!row) continue
+    const [titled] = await withGroupTitles(ctx, [row.payload as NotificationDto['payload']])
+    const view = await viewOf(ctx, notificationDto({ ...row, payload: titled }))
+    await ctx.feishu.api
+      .updateCard(credsOf(l.app), l.messageId, JSON.stringify(notificationCard({ ...view, read: true })))
+      .catch((err) => console.warn('feishu notification card:', err))
+  }
 }
 
 /** Notifications whose Feishu card carries 同意 / 拒绝, by the card's kind. */

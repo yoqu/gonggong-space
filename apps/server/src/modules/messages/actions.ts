@@ -8,6 +8,7 @@ import { mirrorReply } from '../feishu/mirror.js'
 import { mirrorUserMessage } from '../feishu/outbound.js'
 import { activeBots } from '../groups/service.js'
 import { pushToAll } from '../notifications/message-push.js'
+import { settleReplyRead } from '../notifications/settle.js'
 import { triggerRuns } from '../runs/trigger.js'
 import { followOnReply, publishThread } from '../threads/service.js'
 import { resolveQuote } from './quote.js'
@@ -94,6 +95,7 @@ export async function answerActions(
   await publishMessage(ctx, messageDto(sent, user.name))
   if (m.threadRootId) await publishThread(ctx, { id: m.threadRootId, groupId: m.groupId })
   await pushToAll(ctx, sent, user.name)
+  await settleReplyRead(ctx, user.id, sent)
   await audit(ctx, {
     category: 'question',
     actorUserId: user.id,

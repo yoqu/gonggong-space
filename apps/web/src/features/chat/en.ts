@@ -412,4 +412,5 @@ export default {
   '输入消息，直接发给 {name}': 'Message {name} directly',
   输入消息开始对话: 'Type a message to start',
   设为当前对话默认: 'Set as default for this chat',
+  '{n} 个未读': '{n} unread',
 } satisfies Record<string, string>

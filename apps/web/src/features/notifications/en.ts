@@ -37,4 +37,9 @@ export default {
     'Cleared {n}, kept {m} {m:request|requests} still waiting for you',
   飞书通知状态加载失败: "Couldn't load Feishu notification status",
   调整权限设置: 'Access settings',
+  历史提醒时效: 'Unread reminder expiry',
+  超过此时长的历史未读消息与通知不再提醒:
+    'Older unread messages and notifications stop reminding after this window',
+  '{n} 天': '{n} {n:day|days}',
+  '不限#expiry': 'Never',
 } satisfies Record<string, string>

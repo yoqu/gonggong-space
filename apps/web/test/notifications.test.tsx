@@ -673,7 +673,7 @@ describe('动态 list and badges', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '全部' }))
     fireEvent.click(within(list).getByText('李建国：要，周四开始'))
-    expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1')
+    expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1&msg=m2')
   })
 
   it('clears a thread card unread dot when read via thread.state or omitted from unread refetch', async () => {
@@ -801,6 +801,49 @@ describe('动态 list and badges', () => {
     expect(useWorkspace.getState().groups[0]?.unread).toBe(1)
     hidden.mockRestore()
     useWorkspace.setState({ activeGroupId: null })
+  })
+
+  it('pins unread items above read ones, locates folded thread @ replies, and supports single-item read', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    const calls = mockApi({
+      'GET /notifications': [
+        note({
+          id: 'n-read',
+          type: 'chain_done',
+          createdAt: at(10),
+          readAt: at(10),
+          payload: { groupId: 'g1', groupName: '发版群', hops: 2 },
+        }),
+        mention,
+      ],
+      'GET /threads?unread=true&limit=50': { threads: [thread] },
+      'POST /notifications/n5/read': undefined,
+      'POST /notifications/read-all': undefined,
+      'PUT /messages/m1/thread/read': undefined,
+    })
+    renderShell()
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
+    const list = await screen.findByTestId('notification-list')
+    const rows = [...list.querySelectorAll('.notif__row')]
+    expect(rows).toHaveLength(2)
+    // Unread thread card pins ahead of the newer already-read chain_done notice.
+    expect(rows[0]?.getAttribute('data-id')).toBe('thread:m1')
+    expect(rows[0]?.querySelector('.notif__item')?.className).toContain('notif__item--unread')
+    expect(rows[1]?.querySelector('.notif__item')?.className).toContain('notif__item--read')
+
+    expect(screen.getByText('未读 · 1')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '定位未读' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1&msg=m2'))
+
+    // Inline 标为已读 marks a single unread thread without deleting it.
+    const markReadBtn = within(rows[0] as HTMLElement).getByRole('button', { name: '标为已读' })
+    fireEvent.click(markReadBtn)
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({ method: 'PUT', path: '/messages/m1/thread/read' }),
+      ),
+    )
+    expect(rows[0]?.querySelector('.notif__item')?.className).toContain('notif__item--read')
   })
 })
 

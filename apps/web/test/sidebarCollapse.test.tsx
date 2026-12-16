@@ -8,6 +8,7 @@ import { useActivityMode } from '../src/app/activityMode'
 import { ChatLayout } from '../src/app/ChatLayout'
 import { useSidebarCollapse, useSidebarShortcut } from '../src/app/sidebarCollapse'
 import { useWorkbench, type WorkbenchTab } from '../src/app/workbench'
+import { useWorkspace } from '../src/app/workspace'
 import { Workbench } from '../src/features/workbench/Workbench'
 
 vi.mock('../src/features/workbench/tabs/WebTab', () => ({
@@ -31,7 +32,8 @@ beforeEach(() => {
   localStorage.clear()
   setWidth(1440)
   useSidebarCollapse.setState({ collapsed: false })
-  useActivityMode.setState({ on: false })
+  useActivityMode.setState({ on: false, onlyUnread: false, tab: 'all' })
+  useWorkspace.setState({ notifCount: 0, groups: [] })
   useWorkbench.setState({
     groupId: null,
     open: false,
@@ -44,7 +46,8 @@ beforeEach(() => {
 afterEach(() => {
   localStorage.clear()
   useSidebarCollapse.setState({ collapsed: false })
-  useActivityMode.setState({ on: false })
+  useActivityMode.setState({ on: false, onlyUnread: false, tab: 'all' })
+  useWorkspace.setState({ notifCount: 0, groups: [] })
 })
 
 describe('AppRail 消息 click toggles conversation sidebar', () => {
@@ -54,7 +57,7 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
         <AppRail />
       </MemoryRouter>,
     )
-    const btn = screen.getByRole('button', { name: '消息' })
+    const btn = screen.getByRole('button', { name: /^消息/ })
     expect(btn.getAttribute('aria-current')).toBe('page')
     expect(btn.getAttribute('aria-expanded')).toBe('true')
     expect(btn.getAttribute('title')).toBe('收起会话列表')
@@ -79,7 +82,7 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
         <PathProbe />
       </MemoryRouter>,
     )
-    const btn = screen.getByRole('button', { name: '消息' })
+    const btn = screen.getByRole('button', { name: /^消息/ })
     expect(btn.getAttribute('aria-expanded')).toBeNull()
     fireEvent.click(btn)
     expect(screen.getByTestId('path').textContent).toBe('/')
@@ -93,7 +96,7 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
         <AppRail />
       </MemoryRouter>,
     )
-    const btn = screen.getByRole('button', { name: '消息' })
+    const btn = screen.getByRole('button', { name: /^消息/ })
     fireEvent.click(btn)
     expect(useActivityMode.getState().on).toBe(true)
     expect(useSidebarCollapse.getState().collapsed).toBe(true)
@@ -105,7 +108,7 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
         <AppRail orientation="horizontal" />
       </MemoryRouter>,
     )
-    const btn = screen.getByRole('button', { name: '消息' })
+    const btn = screen.getByRole('button', { name: /^消息/ })
     expect(btn.getAttribute('aria-expanded')).toBeNull()
     fireEvent.click(btn)
     expect(useSidebarCollapse.getState().collapsed).toBe(false)
@@ -125,11 +128,65 @@ describe('AppRail 消息 click toggles conversation sidebar', () => {
         <AppRail />
       </MemoryRouter>,
     )
-    const btn = screen.getByRole('button', { name: '消息' })
+    const btn = screen.getByRole('button', { name: /^消息/ })
     expect(btn.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(btn)
     expect(useWorkbench.getState().mode).toBe('split')
     expect(useSidebarCollapse.getState().collapsed).toBe(false)
+  })
+
+  it('switches to 动态 before collapsing when clicking 消息 with unread notifications', () => {
+    useWorkspace.setState({ notifCount: 3, groups: [] })
+    render(
+      <MemoryRouter initialEntries={['/g/g1']}>
+        <AppRail />
+      </MemoryRouter>,
+    )
+    const btn = screen.getByRole('button', { name: /^消息/ })
+
+    // First click from 会话 focuses 动态 instead of collapsing the sidebar.
+    fireEvent.click(btn)
+    expect(useActivityMode.getState().on).toBe(true)
+    expect(useActivityMode.getState().tab).toBe('all')
+    expect(useSidebarCollapse.getState().collapsed).toBe(false)
+
+    // Second click while already viewing 动态 toggles sidebar collapse.
+    fireEvent.click(btn)
+    expect(useSidebarCollapse.getState().collapsed).toBe(true)
+
+    // Clicking again while collapsed restores sidebar to 动态.
+    fireEvent.click(btn)
+    expect(useSidebarCollapse.getState().collapsed).toBe(false)
+    expect(useActivityMode.getState().on).toBe(true)
+  })
+
+  it('switches to 会话 未读 filter when only DM unreads exist and opens 动态 when returning from /works', () => {
+    useWorkspace.setState({
+      notifCount: 0,
+      groups: [{ id: 'dm1', kind: 'dm', unread: 2, notifyLevel: 'all' } as never],
+    })
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/g/g1']}>
+        <AppRail />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /^消息/ }))
+    expect(useActivityMode.getState().on).toBe(false)
+    expect(useActivityMode.getState().onlyUnread).toBe(true)
+    expect(useSidebarCollapse.getState().collapsed).toBe(false)
+    unmount()
+
+    useWorkspace.setState({ notifCount: 1, groups: [] })
+    useActivityMode.setState({ on: false, onlyUnread: false, tab: 'all' })
+    render(
+      <MemoryRouter initialEntries={['/works']}>
+        <AppRail />
+        <PathProbe />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /^消息/ }))
+    expect(screen.getByTestId('path').textContent).toBe('/')
+    expect(useActivityMode.getState().on).toBe(true)
   })
 })
 
