@@ -57,6 +57,7 @@ import { mentions, useMention } from './mention'
 import { pendingOwner, reusedClientId, type SendBody, sendPending, usePending } from './pending'
 import { mentionedBots, type Picks, RunConfigChips, TaskBotPicker } from './RunConfigChips'
 import { useRecalled } from './recalled'
+import { filterTaskBots } from './TaskShareDialog'
 import './composer.css'
 import { t } from '../../i18n'
 
@@ -210,13 +211,10 @@ export const MessageComposer = memo(function MessageComposer({
   const [bypassCanvasBot, setBypassCanvasBot] = useState(false)
   const meId = useSession((s) => s.user?.id)
   const allBots = useWorkspace((s) => s.bots)
+  const groupBotStates = useWorkspace((s) => s.botStates[group.id])
   const groupBots = allBots.filter((b) => group.botIds.includes(b.id))
   const isTask = group.kind === 'task'
-  const taskBots = isTask
-    ? allBots.filter(
-        (b) => b.ownerId === meId || (!!meId && b.sharedWith.includes(meId)) || group.botIds.includes(b.id),
-      )
-    : []
+  const taskBots = isTask ? filterTaskBots(group, allBots, meId, groupBotStates) : []
   const selectedTaskBot = isTask
     ? (taskBots.find((b) => b.id === pickedTaskBotId) ??
       taskBots.find((b) => group.botIds.includes(b.id)) ??

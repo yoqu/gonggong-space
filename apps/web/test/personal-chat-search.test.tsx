@@ -438,6 +438,52 @@ describe('Personal ChatView reuse & MessageComposer task mode', () => {
     })
   })
 
+  it('restricts MessageComposer taskBot options to local machine owned bots when task has a local cd workspace', async () => {
+    const taskGroup = makeGroup({ id: TASK_ID, name: '本地任务', botIds: [BOT1_ID] })
+    const crossMachineBot = makeBot({
+      id: '88888888-8888-4888-8888-888888888884',
+      name: 'OtherMacBot',
+      ownerId: USER_ID,
+      machineId: 'mc2',
+      machineName: 'other-mac',
+    })
+    useWorkspace.setState({
+      bots: [...useWorkspace.getState().bots, crossMachineBot],
+      botStates: {
+        [TASK_ID]: {
+          [BOT1_ID]: {
+            botId: BOT1_ID,
+            workspace: 'cd',
+            state: 'ready',
+            path: '/Users/alice/repo',
+            git: null,
+            error: null,
+            reason: null,
+            tier: null,
+            model: null,
+            effort: null,
+            context: null,
+            extraDirs: [],
+            repoPaths: {},
+          },
+        },
+      },
+    })
+    mockApi(baseChatRoutes(TASK_ID))
+
+    render(
+      <MemoryRouter>
+        <MessageComposer group={taskGroup} onSent={() => {}} />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '执行的 Bot' }))
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getByText('Claude-MBP')).toBeTruthy()
+    expect(within(menu).queryByText('Codex-Shared')).toBeNull()
+    expect(within(menu).queryByText('OtherMacBot')).toBeNull()
+  })
+
   it('scrolls and flashes ?msg= and ?run= targets when opened from notifications or search', async () => {
     const scrollSpy = vi.fn()
     Element.prototype.scrollIntoView = scrollSpy
@@ -508,6 +554,14 @@ describe('TaskShareDialog & path sanitization', () => {
     expect(out).not.toContain('\\\\filesrv')
     expect(out).not.toContain('file://')
     expect(out).toContain('<path>')
+
+    // Windows forward-slash paths & UNC/mixed paths + URL preservation
+    const winSlash = sanitizeShareText(
+      '检查 C:/Work/Example/report.txt 和 D:/中文 目录/a.csv 与 file://C:/Work/a.ts 以及 https://example.com/C:/docs 和 mailto:u@example.com',
+    )
+    expect(winSlash).toBe(
+      '检查 <path> 和 <path> 与 <path> 以及 https://example.com/C:/docs 和 mailto:u@example.com',
+    )
 
     // Full sanitization leaves HTTPS URLs intact
     const full = sanitizeShareText('参考 https://example.com/home/docs 和 /Users/alice/中文 目录/app.ts')
@@ -642,7 +696,7 @@ describe('TaskShareDialog & path sanitization', () => {
 })
 
 describe('Scoped SearchOverlay (⌘K), ActivityList task routing & WorksPage task support', () => {
-  it('shows 个人 | 含团队 in personal mode, lists recent personal tasks on empty query, isolates cache by scope, and routes groupKind=task to /tasks/:id', async () => {
+  it('defaults to 全部 mixed search (omitting &scope=all) in both modes and isolates cache across 全部 | 个人 | 团队', async () => {
     const task1 = makeTaskDto({
       id: TASK_ID,
       group: makeGroup({ id: TASK_ID, name: '个人任务一' }),
@@ -676,8 +730,9 @@ describe('Scoped SearchOverlay (⌘K), ActivityList task routing & WorksPage tas
     }
     mockApi({
       'GET /personal/bootstrap': bootstrap,
+      'GET /search?q=%E5%91%BD%E4%B8%AD&tab=msg': [hitTask, hitCollab],
       'GET /search?q=%E5%91%BD%E4%B8%AD&tab=msg&scope=personal': [hitTask],
-      'GET /search?q=%E5%91%BD%E4%B8%AD&tab=msg&scope=all': [hitTask, hitCollab],
+      'GET /search?q=%E5%91%BD%E4%B8%AD&tab=msg&scope=collab': [hitCollab],
     })
 
     render(
@@ -696,35 +751,37 @@ describe('Scoped SearchOverlay (⌘K), ActivityList task routing & WorksPage tas
       </MemoryRouter>,
     )
 
-    // Scope toggle in personal mode: 个人 (default) | 含团队
+    // Default unified mixed scope: 全部 | 个人 | 团队
     const scopeGroup = screen.getByRole('radiogroup', { name: '搜索范围' })
-    expect(within(scopeGroup).getByRole('radio', { name: '个人' }).getAttribute('aria-checked')).toBe('true')
-    expect(within(scopeGroup).getByRole('radio', { name: '含团队' })).toBeTruthy()
+    expect(within(scopeGroup).getByRole('radio', { name: '全部' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(scopeGroup).getByRole('radio', { name: '个人' })).toBeTruthy()
+    expect(within(scopeGroup).getByRole('radio', { name: '团队' })).toBeTruthy()
 
-    // Empty query shows recent personal tasks (sorted newest first) and NOT collab groups
+    // Empty query in default 全部 mode shows BOTH personal tasks AND collab groups
     const results = screen.getByTestId('search-results')
     expect(await within(results).findByText('个人任务二')).toBeTruthy()
     expect(within(results).getByText('个人任务一')).toBeTruthy()
-    expect(within(results).queryByText('后端协作群')).toBeNull()
+    expect(within(results).getByText('后端协作群')).toBeTruthy()
 
-    // Type query in 个人 scope -> only personal task hit (search__title splits <mark> around matched text)
+    // Type query in default 全部 scope -> both personal & team hits
     const matchTitle = (text: string) => (_: string, el: Element | null) =>
       el?.className === 'search__title' && el.textContent === text
     const input = screen.getByRole('combobox')
     fireEvent.change(input, { target: { value: '命中' } })
     expect(await within(results).findByText(matchTitle('命中个人任务消息'))).toBeTruthy()
-    expect(within(results).queryByText(matchTitle('命中团队群消息'))).toBeNull()
+    expect(within(results).getByText(matchTitle('命中团队群消息'))).toBeTruthy()
 
-    // Switch to 含团队 -> cache separates and fetches scope=all
-    fireEvent.click(within(scopeGroup).getByRole('radio', { name: '含团队' }))
-    expect(await within(results).findByText(matchTitle('命中团队群消息'))).toBeTruthy()
+    // Switch to 个人 -> isolates cache and shows only personal hit
+    fireEvent.click(within(scopeGroup).getByRole('radio', { name: '个人' }))
+    expect(await within(results).findByText(matchTitle('命中个人任务消息'))).toBeTruthy()
+    expect(within(results).queryByText(matchTitle('命中团队群消息'))).toBeNull()
 
     // Clicking task hit navigates to /tasks/:id?msg=...
     fireEvent.click(within(results).getByText(matchTitle('命中个人任务消息')))
     expect(screen.getByTestId('where').textContent).toBe(`/tasks/${TASK_ID}?msg=${MSG_BOT_1}`)
   })
 
-  it('shows 团队 | 含个人 in collab mode and preserves default /search query without scope=collab', async () => {
+  it('defaults to 全部 mixed search in collab mode too and filters to 个人 or 团队 on click', async () => {
     const task1 = makeTaskDto({ id: TASK_ID, group: makeGroup({ id: TASK_ID, name: '个人任务一' }) })
     const hitCollab: SearchResultDto = {
       kind: 'msg',
@@ -748,8 +805,8 @@ describe('Scoped SearchOverlay (⌘K), ActivityList task routing & WorksPage tas
     }
     mockApi({
       'GET /personal/bootstrap': { projects: [], tasks: [task1], archivedCount: 0 },
-      'GET /search?q=%E7%BB%93%E6%9E%9C&tab=msg': [hitCollab],
-      'GET /search?q=%E7%BB%93%E6%9E%9C&tab=msg&scope=all': [hitCollab, hitTask],
+      'GET /search?q=%E7%BB%93%E6%9E%9C&tab=msg': [hitCollab, hitTask],
+      'GET /search?q=%E7%BB%93%E6%9E%9C&tab=msg&scope=collab': [hitCollab],
     })
 
     render(
@@ -769,17 +826,18 @@ describe('Scoped SearchOverlay (⌘K), ActivityList task routing & WorksPage tas
     )
 
     const scopeGroup = screen.getByRole('radiogroup', { name: '搜索范围' })
-    expect(within(scopeGroup).getByRole('radio', { name: '团队' }).getAttribute('aria-checked')).toBe('true')
-    expect(within(scopeGroup).getByRole('radio', { name: '含个人' })).toBeTruthy()
+    expect(within(scopeGroup).getByRole('radio', { name: '全部' }).getAttribute('aria-checked')).toBe('true')
 
     const matchTitle = (text: string) => (_: string, el: Element | null) =>
       el?.className === 'search__title' && el.textContent === text
     const results = screen.getByTestId('search-results')
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '结果' } })
     expect(await within(results).findByText(matchTitle('仅团队结果'))).toBeTruthy()
+    expect(within(results).getByText(matchTitle('跨入个人结果'))).toBeTruthy()
 
-    fireEvent.click(within(scopeGroup).getByRole('radio', { name: '含个人' }))
-    expect(await within(results).findByText(matchTitle('跨入个人结果'))).toBeTruthy()
+    fireEvent.click(within(scopeGroup).getByRole('radio', { name: '团队' }))
+    expect(await within(results).findByText(matchTitle('仅团队结果'))).toBeTruthy()
+    expect(within(results).queryByText(matchTitle('跨入个人结果'))).toBeNull()
   })
 
   it('routes personal task approval notifications in ActivityList straight to /tasks/:id?run=:runId', async () => {

@@ -12,6 +12,7 @@ import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { requireTeam } from '../teams/service.js'
 import {
+  assertBotMatchesWorkspace,
   loadTaskDtos,
   projectDto,
   publishTaskUpdated,
@@ -93,8 +94,11 @@ export async function createProject(
   teamId: string,
   input: z.output<typeof CreatePersonalProjectReq>,
 ): Promise<PersonalProjectDto> {
-  if (input.defaultBotId) await requireUsableBot(ctx, userId, teamId, input.defaultBotId)
   await validateLocalWorkspace(ctx, userId, input.workspaceConfig)
+  if (input.defaultBotId) {
+    const bot = await requireUsableBot(ctx, userId, teamId, input.defaultBotId)
+    assertBotMatchesWorkspace(bot, userId, input.workspaceConfig)
+  }
   const [last] = await ctx.db
     .select({ sortOrder: max(personalProjects.sortOrder) })
     .from(personalProjects)
@@ -127,8 +131,13 @@ export async function updateProject(
   input: z.output<typeof UpdatePersonalProjectReq>,
 ): Promise<PersonalProjectDto> {
   const existing = await requireProjectOwner(ctx, userId, projectId)
-  if (input.defaultBotId) await requireUsableBot(ctx, userId, existing.teamId, input.defaultBotId)
   if (input.workspaceConfig) await validateLocalWorkspace(ctx, userId, input.workspaceConfig)
+  const nextBotId = input.defaultBotId !== undefined ? input.defaultBotId : existing.defaultBotId
+  const nextWorkspace = input.workspaceConfig ?? existing.workspaceConfig
+  if (nextBotId) {
+    const bot = await requireUsableBot(ctx, userId, existing.teamId, nextBotId)
+    assertBotMatchesWorkspace(bot, userId, nextWorkspace)
+  }
   const now = ctx.now()
   const [updated] = await ctx.db
     .update(personalProjects)

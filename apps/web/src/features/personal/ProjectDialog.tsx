@@ -167,7 +167,6 @@ export function ProjectDialog({
 }) {
   const meId = useSession((s) => s.user?.id ?? '')
   const { bots, machines } = useWorkspace(useShallow((s) => ({ bots: s.bots, machines: s.machines })))
-  const availableBots = useMemo(() => availablePersonalBots(bots, meId), [bots, meId])
   const myMachines = useMemo(() => machines.filter((m) => m.ownerId === meId), [machines, meId])
 
   const initialMachine =
@@ -185,6 +184,11 @@ export function ProjectDialog({
   const [dirPath, setDirPath] = useState(initialPath)
   const [browsing, setBrowsing] = useState(false)
   const [busy, setBusy] = useState(false)
+  const localMachineId = dirPath && machineId ? machineId : null
+  const availableBots = useMemo(
+    () => availablePersonalBots(bots, meId, localMachineId),
+    [bots, meId, localMachineId],
+  )
 
   useEffect(() => {
     if (!open) return
@@ -291,11 +295,28 @@ export function ProjectDialog({
               machines={myMachines}
               machineId={machineId}
               initialPath={dirPath || null}
-              onMachineChange={setMachineId}
+              onMachineChange={(nextMachine) => {
+                setMachineId(nextMachine)
+                if (
+                  dirPath &&
+                  defaultBotId &&
+                  !availablePersonalBots(bots, meId, nextMachine).some((b) => b.id === defaultBotId)
+                ) {
+                  setDefaultBotId(null)
+                  setDefaultModel(null)
+                }
+              }}
               onCancel={() => setBrowsing(false)}
               onPick={(pickedMachine, pickedPath) => {
                 setMachineId(pickedMachine)
                 setDirPath(pickedPath)
+                if (
+                  defaultBotId &&
+                  !availablePersonalBots(bots, meId, pickedMachine).some((b) => b.id === defaultBotId)
+                ) {
+                  setDefaultBotId(null)
+                  setDefaultModel(null)
+                }
                 if (!nameEdited && !name.trim()) setName(baseName(pickedPath))
                 setBrowsing(false)
               }}

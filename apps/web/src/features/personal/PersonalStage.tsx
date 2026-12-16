@@ -22,6 +22,7 @@ import {
   saveLastBot,
   saveLastProject,
   savePersonalDraft,
+  useShellMode,
 } from './mode'
 import { ProjectDialog } from './ProjectDialog'
 import { usePersonalStore } from './store'
@@ -41,76 +42,104 @@ export function PersonalStage({
     useShallow((s) => ({ bots: s.bots, machines: s.machines, workspaceLoaded: s.loaded })),
   )
   const projects = usePersonalStore((s) => s.projects)
-
-  const availableBots = useMemo(() => availablePersonalBots(bots, meId), [bots, meId])
-  const myMachines = useMemo(() => machines.filter((m) => m.ownerId === meId), [machines, meId])
-
-  const [projectId, setProjectId] = useState<string | null>(() => readLastProject(meId, teamId))
+  const storeProjectId = useShellMode((s) => s.projectByKey[`${meId}:${teamId}`])
+  const requestedProjectId = storeProjectId !== undefined ? storeProjectId : readLastProject(meId, teamId)
   const activeProject = useMemo(
-    () => (projectId ? (projects.find((p) => p.id === projectId) ?? null) : null),
-    [projects, projectId],
+    () => (requestedProjectId ? (projects.find((p) => p.id === requestedProjectId) ?? null) : null),
+    [projects, requestedProjectId],
   )
   const effectiveProjectId = activeProject?.id ?? null
+  const requiredMachineId =
+    activeProject?.workspaceConfig.kind === 'local' ? activeProject.workspaceConfig.machineId : null
 
-  const [draft, setDraft] = useState(() => loadPersonalDraft(meId, effectiveProjectId))
-  const [pickedBotId, setPickedBotId] = useState<string | null>(null)
-  const [pickedModel, setPickedModel] = useState<string | null>(null)
-  const [files, setFiles] = useState<{ id: string; file: File }[]>([])
+  const availableBots = useMemo(
+    () => availablePersonalBots(bots, meId, requiredMachineId),
+    [bots, meId, requiredMachineId],
+  )
+  const myMachines = useMemo(() => machines.filter((m) => m.ownerId === meId), [machines, meId])
+  const scopeKey = `${meId}:${teamId}:${effectiveProjectId ?? 'none'}`
+
+  const [draft, setDraft] = useState(() => loadPersonalDraft(meId, effectiveProjectId, teamId))
+  const [botPick, setBotPick] = useState<{ scope: string; botId: string | null } | null>(null)
+  const [modelChoice, setModelChoice] = useState<{
+    scope: string
+    kind: 'picked'
+    botId: string
+    model: string | null
+  } | null>(null)
+  const [filesByScope, setFilesByScope] = useState<Record<string, { id: string; file: File }[]>>({})
   const [dropping, setDropping] = useState(false)
   const [busy, setBusy] = useState(false)
   const [creatingProject, setCreatingProject] = useState(false)
+  const files = filesByScope[scopeKey] ?? []
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const composingRef = useRef(false)
   const sendingRef = useRef(false)
 
-  // Keep project selection synced if stored project was deleted/archived or team changed.
+  // Reload isolated draft whenever active project, user, or team changes.
   useEffect(() => {
-    const stored = readLastProject(meId, teamId)
-    setProjectId(stored)
-  }, [meId, teamId])
-
-  // Load isolated draft & project defaults whenever the active project changes.
-  useEffect(() => {
-    setDraft(loadPersonalDraft(meId, effectiveProjectId))
-    if (activeProject) {
-      setPickedBotId(activeProject.defaultBotId)
-      setPickedModel(activeProject.defaultModel)
-    } else {
-      setPickedBotId(readLastBot(meId, teamId))
-      setPickedModel(null)
-    }
-  }, [meId, teamId, effectiveProjectId, activeProject])
+    setDraft(loadPersonalDraft(meId, effectiveProjectId, teamId))
+  }, [meId, teamId, effectiveProjectId])
 
   const selectedBot = useMemo(() => {
-    const byPick = pickedBotId ? availableBots.find((b) => b.id === pickedBotId) : null
+    const pickedId = botPick?.scope === scopeKey ? botPick.botId : null
+    const byPick = pickedId ? availableBots.find((b) => b.id === pickedId) : null
     if (byPick) return byPick
     const byProject = activeProject?.defaultBotId
       ? availableBots.find((b) => b.id === activeProject.defaultBotId)
       : null
     if (byProject) return byProject
-    const byRecent = readLastBot(meId, teamId)
-    return (byRecent ? availableBots.find((b) => b.id === byRecent) : null) ?? availableBots[0] ?? null
-  }, [availableBots, pickedBotId, activeProject, meId, teamId])
+    if (!activeProject) {
+      const byRecent = readLastBot(meId, teamId)
+      const recent = byRecent ? availableBots.find((b) => b.id === byRecent) : null
+      if (recent) return recent
+    }
+    return availableBots[0] ?? null
+  }, [availableBots, botPick, scopeKey, activeProject, meId, teamId])
 
-  const effectiveModel =
-    pickedModel !== null ? pickedModel : (activeProject?.defaultModel ?? selectedBot?.model ?? null)
+  const effectiveModel = useMemo(() => {
+    if (!selectedBot) return null
+    if (
+      modelChoice?.scope === scopeKey &&
+      modelChoice.kind === 'picked' &&
+      modelChoice.botId === selectedBot.id
+    ) {
+      return modelChoice.model
+    }
+    if (
+      activeProject?.defaultModel &&
+      (activeProject.defaultBotId === selectedBot.id ||
+        (!activeProject.defaultBotId &&
+          selectedBot.catalog?.models.some((m) => m.value === activeProject.defaultModel)))
+    ) {
+      return activeProject.defaultModel
+    }
+    return null
+  }, [selectedBot, modelChoice, scopeKey, activeProject])
 
   const selectProject = (nextId: string | null) => {
-    setProjectId(nextId)
-    saveLastProject(meId, teamId, nextId)
+    useShellMode.getState().selectProject(meId, teamId, nextId)
   }
 
   const updateDraft = (next: string) => {
     setDraft(next)
-    savePersonalDraft(meId, effectiveProjectId, next)
+    savePersonalDraft(meId, effectiveProjectId, next, teamId)
   }
+
+  const clearScopeFiles = () =>
+    setFilesByScope((prev) => {
+      if (!(scopeKey in prev)) return prev
+      const rest = { ...prev }
+      delete rest[scopeKey]
+      return rest
+    })
 
   const addFiles = (incoming: File[]) => {
     if (!incoming.length) return
-    setFiles((prev) => {
-      const next = [...prev]
+    setFilesByScope((prev) => {
+      const next = [...(prev[scopeKey] ?? [])]
       for (const file of incoming) {
         if (file.size > MAX_ATTACHMENT_BYTES) {
           toast({ type: 'error', message: t('{name} 超过 50 MB，未添加', { name: file.name }) })
@@ -122,7 +151,7 @@ export function PersonalStage({
         }
         next.push({ id: uuid(), file })
       }
-      return next
+      return { ...prev, [scopeKey]: next }
     })
   }
 
@@ -178,7 +207,7 @@ export function PersonalStage({
         ...(runOptions ? { runOptions: { [selectedBot.id]: runOptions } } : {}),
       })
       updateDraft('')
-      setFiles([])
+      clearScopeFiles()
       navigate(`/tasks/${created.id}`)
     } catch (e) {
       toastError(e)
@@ -285,7 +314,12 @@ export function PersonalStage({
                       type="button"
                       className="att-chip__rm"
                       aria-label={t('移除 {name}', { name: file.name })}
-                      onClick={() => setFiles((prev) => prev.filter((item) => item.id !== id))}
+                      onClick={() =>
+                        setFilesByScope((prev) => ({
+                          ...prev,
+                          [scopeKey]: (prev[scopeKey] ?? []).filter((item) => item.id !== id),
+                        }))
+                      }
                     >
                       <Icon name="xmark" size={10} weight={2.2} />
                     </button>
@@ -338,15 +372,24 @@ export function PersonalStage({
                   bots={availableBots}
                   selectedBot={selectedBot}
                   onSelect={(nextBotId) => {
-                    setPickedBotId(nextBotId)
-                    setPickedModel(null)
+                    setBotPick({ scope: scopeKey, botId: nextBotId })
+                    setModelChoice({ scope: scopeKey, kind: 'picked', botId: nextBotId, model: null })
                     saveLastBot(meId, teamId, nextBotId)
                   }}
                 />
                 <StageModelPicker
                   bot={selectedBot}
                   value={effectiveModel}
-                  onSelect={(nextModel) => setPickedModel(nextModel ?? '')}
+                  onSelect={(nextModel) => {
+                    if (selectedBot) {
+                      setModelChoice({
+                        scope: scopeKey,
+                        kind: 'picked',
+                        botId: selectedBot.id,
+                        model: nextModel,
+                      })
+                    }
+                  }}
                 />
               </div>
 
@@ -370,7 +413,11 @@ export function PersonalStage({
             <Button size="small" onClick={onBindMachine}>
               {t('绑定电脑#personal')}
             </Button>
-            <Button size="small" variant="primary" onClick={() => onNewBot(myMachines[0]?.id)}>
+            <Button
+              size="small"
+              variant="primary"
+              onClick={() => onNewBot(requiredMachineId ?? myMachines[0]?.id)}
+            >
               {t('创建 Bot')}
             </Button>
           </div>

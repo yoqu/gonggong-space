@@ -12,16 +12,7 @@ import {
 import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { Ctx } from '../../context.js'
-import {
-  botShares,
-  bots as botsTable,
-  groupBots,
-  groupMembers,
-  groups,
-  messages,
-  personalProjects,
-  personalTasks,
-} from '../../db/schema.js'
+import { botShares, bots as botsTable, groupBots, groups, messages, personalTasks } from '../../db/schema.js'
 import { t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { artifactGuestBot } from '../artifacts/chat.js'
@@ -29,16 +20,20 @@ import { artifactContextNote } from '../artifacts/commands.js'
 import { foregroundArtifact, requireArtifact, viewArtifact } from '../artifacts/service.js'
 import { claimAttachments } from '../attachments/service.js'
 import { requireUser } from '../auth/session.js'
-import { checkPicks } from '../bots/config.js'
+import { assertCanConfigure, assertPick, checkPicks, isEmptyPick, pickCatalog } from '../bots/config.js'
 import { agentCommand, commands, parseCommand, runCommand } from '../commands/index.js'
 import { mirrorEdit, mirrorUserMessage } from '../feishu/outbound.js'
-import { activeBots, findMember, groupDtos, requireMember, requireReader } from '../groups/service.js'
+import { activeBots, findMember, requireMember, requireReader } from '../groups/service.js'
 import { pushToAll } from '../notifications/message-push.js'
-import { requireUsableBot, syncPersonalTask } from '../personal/service.js'
+import {
+  assertBotMatchesWorkspace,
+  effectiveTaskWorkspace,
+  requireUsableBot,
+  syncPersonalTask,
+} from '../personal/service.js'
 import { deriveStage1Title } from '../personal/title.js'
 import { listRuns } from '../runs/dto.js'
 import { triggerRuns } from '../runs/trigger.js'
-import { currentTeam } from '../teams/service.js'
 import { loadMessages } from '../threads/routes.js'
 import {
   followOnReply,
@@ -47,7 +42,7 @@ import {
   publishThread,
   threadRoot,
 } from '../threads/service.js'
-import { joinWorkspace } from '../workspaces/provision.js'
+import { joinWorkspace, requestCd } from '../workspaces/provision.js'
 import { answerActions } from './actions.js'
 import { appendTarget, sendAppend } from './append.js'
 import { branchMessage } from './branch.js'
@@ -156,16 +151,17 @@ export function messageRoutes(ctx: Ctx) {
         replyInThread,
       } = input
       if (!body.trim() && !attachmentIds.length) return fail('invalid', '消息不能为空')
-      let taskTargetBot: { id: string; name: string; ownerId: string; machineId: string | null } | undefined
-      let accessibleTaskBots: { id: string; name: string; ownerId: string; machineId: string | null }[] = []
+      let taskTargetBot: typeof botsTable.$inferSelect | undefined
+      let accessibleTaskBots: (typeof botsTable.$inferSelect)[] = []
+      let projectLocal: { kind: 'local'; machineId: string; path: string } | null = null
+      let missingBots: (typeof botsTable.$inferSelect)[] = []
+      const inGroupInitial = await activeBots(ctx, group.id).execute()
+
       if (taskRow) {
+        const effectiveWs = await effectiveTaskWorkspace(ctx, taskRow)
+        if (effectiveWs.kind === 'local') projectLocal = effectiveWs
         accessibleTaskBots = await ctx.db
-          .select({
-            id: botsTable.id,
-            name: botsTable.name,
-            ownerId: botsTable.ownerId,
-            machineId: botsTable.machineId,
-          })
+          .select()
           .from(botsTable)
           .where(
             and(
@@ -178,21 +174,13 @@ export function messageRoutes(ctx: Ctx) {
             ),
           )
         if (picked) {
-          const pickedBot = await requireUsableBot(ctx, me.id, group.teamId, picked)
-          taskTargetBot = {
-            id: pickedBot.id,
-            name: pickedBot.name,
-            ownerId: pickedBot.ownerId,
-            machineId: pickedBot.machineId,
-          }
+          taskTargetBot = await requireUsableBot(ctx, me.id, group.teamId, picked)
+          if (projectLocal) assertBotMatchesWorkspace(taskTargetBot, me.id, projectLocal)
         } else if (taskRow.primaryBotId) {
           taskTargetBot = accessibleTaskBots.find((b) => b.id === taskRow.primaryBotId)
         }
-      }
-      let inGroupInitial = await activeBots(ctx, group.id).execute()
-      if (taskRow) {
         if (!taskTargetBot) {
-          taskTargetBot = inGroupInitial.find((b) => accessibleTaskBots.some((ab) => ab.id === b.id))
+          taskTargetBot = accessibleTaskBots.find((ab) => inGroupInitial.some((ig) => ig.id === ab.id))
         }
         const explicitTaskMentions = parseMentions(body, accessibleTaskBots)
         const toAttach = [
@@ -200,46 +188,20 @@ export function messageRoutes(ctx: Ctx) {
           ...accessibleTaskBots.filter((b) => explicitTaskMentions.includes(b.id)),
         ]
         const seenAttach = new Set<string>()
-        const missingBots = toAttach.filter((b) => {
+        missingBots = toAttach.filter((b) => {
           if (seenAttach.has(b.id)) return false
           seenAttach.add(b.id)
           return !inGroupInitial.some((ig) => ig.id === b.id)
         })
-        if (missingBots.length) {
-          let projectLocal: { machineId: string; path: string } | null = null
-          if (taskRow.projectId) {
-            const [proj] = await ctx.db
-              .select({ workspaceConfig: personalProjects.workspaceConfig })
-              .from(personalProjects)
-              .where(eq(personalProjects.id, taskRow.projectId))
-            if (proj?.workspaceConfig.kind === 'local') {
-              projectLocal = proj.workspaceConfig
-            }
-          }
-          for (const b of missingBots) {
-            await ctx.db
-              .insert(groupBots)
-              .values({ groupId: group.id, botId: b.id })
-              .onConflictDoUpdate({
-                target: [groupBots.groupId, groupBots.botId],
-                set: { removedAt: null, guest: false, addedAt: ctx.now() },
-              })
-            const chosen =
-              projectLocal && b.ownerId === me.id && (!b.machineId || b.machineId === projectLocal.machineId)
-                ? projectLocal.path
-                : null
-            await joinWorkspace(ctx, group.id, b, { joined: true, ...(chosen && { chosen }) })
-          }
-          inGroupInitial = await activeBots(ctx, group.id).execute()
-        }
-        if (picked && taskTargetBot && picked !== taskRow.primaryBotId) {
-          await ctx.db
-            .update(personalTasks)
-            .set({ primaryBotId: taskTargetBot.id, updatedAt: ctx.now() })
-            .where(eq(personalTasks.groupId, group.id))
+        if (projectLocal) {
+          for (const b of missingBots) assertBotMatchesWorkspace(b, me.id, projectLocal)
         }
       }
-      const bots = Promise.resolve(inGroupInitial)
+
+      const bots = Promise.resolve([
+        ...inGroupInitial,
+        ...missingBots.map((b) => ({ id: b.id, name: b.name, ownerId: b.ownerId, machineId: b.machineId })),
+      ])
       const target = appendTo ? await appendTarget(ctx, group.id, me.id, appendTo) : null
       // An append joins the run where it runs: its thread, or the main timeline.
       if (target && asked && asked !== target.threadRootId)
@@ -292,14 +254,24 @@ export function messageRoutes(ctx: Ctx) {
           : !explicit.length && fallback
             ? [fallback.id]
             : explicit)
-      const picks = await checkPicks(ctx, me, group.id, runOptions, target || command ? [] : mentions)
+      const pickTargets = target || command ? [] : mentions
+      const existingPickTargets = pickTargets.filter((id) => !missingBots.some((b) => b.id === id))
+      const picks = await checkPicks(ctx, me, group.id, runOptions, existingPickTargets)
+      for (const b of missingBots) {
+        if (!pickTargets.includes(b.id)) continue
+        const pick = runOptions[b.id]
+        if (!pick || isEmptyPick(pick)) continue
+        await assertCanConfigure(ctx, me, b, group.id)
+        assertPick(await pickCatalog(ctx, b), pick, b.model)
+        picks[b.id] = pick
+      }
       const foreground =
         foregroundArtifactId && !canvas && explicit.length && !command && !target
           ? await foregroundArtifact(ctx, group.id, me.id, foregroundArtifactId)
           : null
 
       // The advisory lock serializes retries/double-clicks carrying the same clientId.
-      const { row, created } = await ctx.db.transaction(async (tx) => {
+      const { row, created, attachedBots } = await ctx.db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${group.id}:${me.id}:${clientId}`}))`)
         const [existing] = await tx
           .select()
@@ -311,13 +283,47 @@ export function messageRoutes(ctx: Ctx) {
               sql`${messages.meta}->>'clientId' = ${clientId}`,
             ),
           )
-        if (existing) return { row: existing, created: false }
+        if (existing) return { row: existing, created: false, attachedBots: [] as typeof missingBots }
         const id = randomUUID()
         const files = await claimAttachments(tx, attachmentIds, {
           uploaderId: me.id,
           groupId: group.id,
           messageId: id,
         })
+        if (taskRow) {
+          for (const b of missingBots) {
+            await tx
+              .insert(groupBots)
+              .values({
+                groupId: group.id,
+                botId: b.id,
+                ...(projectLocal && {
+                  workspaceKind: 'cd',
+                  cdPath: projectLocal.path,
+                  workspaceState: 'pending',
+                }),
+              })
+              .onConflictDoUpdate({
+                target: [groupBots.groupId, groupBots.botId],
+                set: {
+                  removedAt: null,
+                  guest: false,
+                  addedAt: ctx.now(),
+                  ...(projectLocal && {
+                    workspaceKind: 'cd',
+                    cdPath: projectLocal.path,
+                    workspaceState: 'pending',
+                  }),
+                },
+              })
+          }
+          if (picked && taskTargetBot && picked !== taskRow.primaryBotId) {
+            await tx
+              .update(personalTasks)
+              .set({ primaryBotId: taskTargetBot.id, updatedAt: ctx.now() })
+              .where(eq(personalTasks.groupId, group.id))
+          }
+        }
         const meta: MessageMeta = {
           mentions,
           ...(userMentions.length > 0 && { userMentions }),
@@ -348,11 +354,18 @@ export function messageRoutes(ctx: Ctx) {
           })
           .returning()) as [MessageRow]
         if (root && !chat) await followOnReply(tx, root, inserted, userMentions)
-        return { row: inserted, created: true }
+        return { row: inserted, created: true, attachedBots: missingBots }
       })
 
       const dto = messageDto(row, me.name)
       if (created) {
+        if (attachedBots.length) {
+          for (const b of attachedBots) {
+            if (projectLocal)
+              await requestCd(ctx, { groupId: group.id, botId: b.id, path: projectLocal.path })
+            else await joinWorkspace(ctx, group.id, b, { joined: true, chosen: null })
+          }
+        }
         await publishMessage(ctx, dto)
         if (root) await publishThread(ctx, root)
         await notifyMentions(ctx, row, me.name)

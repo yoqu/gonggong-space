@@ -7,8 +7,8 @@ const lastProjectKey = (userId: string, teamId: string) => `gg.personal.lastProj
 const lastBotKey = (userId: string, teamId: string) => `gg.personal.lastBot:${userId}:${teamId}`
 const foldedProjectsKey = (userId: string) => `gg.personal.foldedProjects:${userId}`
 
-export const personalDraftKey = (userId: string, projectId: string | null) =>
-  `gg.personal.draft:${userId}:${projectId || 'none'}`
+export const personalDraftKey = (userId: string, projectId: string | null, teamId = '') =>
+  `gg.personal.draft:${userId}:${teamId || 'default'}:${projectId || 'none'}`
 
 function safeGet(key: string): string | null {
   try {
@@ -57,14 +57,14 @@ export function saveLastBot(userId: string, teamId: string, botId: string | null
   safeSet(lastBotKey(userId, teamId), botId || null)
 }
 
-export function loadPersonalDraft(userId: string, projectId: string | null): string {
+export function loadPersonalDraft(userId: string, projectId: string | null, teamId = ''): string {
   if (!userId) return ''
-  return safeGet(personalDraftKey(userId, projectId)) ?? ''
+  return safeGet(personalDraftKey(userId, projectId, teamId)) ?? ''
 }
 
-export function savePersonalDraft(userId: string, projectId: string | null, text: string) {
+export function savePersonalDraft(userId: string, projectId: string | null, text: string, teamId = '') {
   if (!userId) return
-  safeSet(personalDraftKey(userId, projectId), text ? text : null)
+  safeSet(personalDraftKey(userId, projectId, teamId), text ? text : null)
 }
 
 export function readFoldedProjects(userId: string): string[] {
@@ -114,8 +114,10 @@ interface ShellModeState {
   userId: string | undefined
   lastPersonalPath: string
   lastCollabPath: string
+  projectByKey: Record<string, string | null>
   hydrate: (userId?: string) => void
   setMode: (mode: ShellMode, userId?: string) => void
+  selectProject: (userId: string, teamId: string, projectId: string | null) => void
   syncRoute: (pathname: string, search: string, userId?: string, opts?: { isTaskGroup?: boolean }) => void
   switchMode: (
     next: ShellMode,
@@ -130,6 +132,7 @@ export const useShellMode = create<ShellModeState>()((set, get) => ({
   userId: undefined,
   lastPersonalPath: '/personal',
   lastCollabPath: '/',
+  projectByKey: {},
   hydrate(userId) {
     if (!userId || get().userId === userId) return
     set({
@@ -137,12 +140,19 @@ export const useShellMode = create<ShellModeState>()((set, get) => ({
       mode: readShellMode(userId),
       lastPersonalPath: '/personal',
       lastCollabPath: '/',
+      projectByKey: {},
     })
   },
   setMode(mode, userId) {
     const uid = userId ?? get().userId
     writeShellMode(uid, mode)
     set({ mode, ...(uid ? { userId: uid } : {}) })
+  },
+  selectProject(userId, teamId, projectId) {
+    saveLastProject(userId, teamId, projectId)
+    if (!userId || !teamId) return
+    const key = `${userId}:${teamId}`
+    set((s) => ({ projectByKey: { ...s.projectByKey, [key]: projectId } }))
   },
   syncRoute(pathname, search, userId, opts) {
     const uid = userId ?? get().userId

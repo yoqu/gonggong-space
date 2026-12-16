@@ -1,4 +1,4 @@
-import type { GroupDto, MessageDto, PersonalTaskDto, RunDto, ShareTaskRes } from '@gonggong/protocol'
+import type { BotDto, GroupBotStateDto, GroupDto, MessageDto, RunDto, ShareTaskRes } from '@gonggong/protocol'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useWorkspace } from '../../app/workspace'
@@ -7,28 +7,77 @@ import { api } from '../../lib/api'
 import { attempt, toastError } from '../../lib/errors'
 import { Dialog, Input, SegmentedControl, Select, toast, useEscape } from '../../ui'
 import { useGroupArtifacts } from '../artifacts/groupArtifacts'
+import { usePersonalStore } from '../personal/store'
 import { openTab } from '../workbench/open'
 import type { ThreadFocus } from './ThreadView'
 import { openThread } from './thread'
 
-const FILE_URI_RE =
-  /file:\/\/(?:\/[A-Za-z]:)?(?:\/(?:(?!\.[A-Za-z0-9]{1,8}\s)(?!\s+(?:file:\/\/|~\/|\/(?:Users|home|var|private|tmp|Volumes|opt|etc)\b|[A-Za-z]:\\|\\\\))[^\r\n/\\"'`<>()[\]{}，。、；：！？\t])+)*(?:\/[^\s"'`<>()[\]{}，。、；：！？]+|\/)?/gi
-const UNC_PATH_RE =
-  /(^|[\s"'`([：:，。、；！？\u4e00-\u9fff])(\\\\[A-Za-z0-9._-]+(?:\\(?:(?!\.[A-Za-z0-9]{1,8}\s)(?!\s+(?:file:\/\/|~\/|\/(?:Users|home|var|private|tmp|Volumes|opt|etc)\b|[A-Za-z]:\\|\\\\))[^\r\n/\\"'`<>()[\]{}，。、；：！？\t])+)*\\[^\s"'`<>()[\]{}，。、；：！？]+)/g
-const WIN_PATH_RE =
-  /(^|[\s"'`([：:，。、；！？\u4e00-\u9fff])([A-Za-z]:\\(?:(?:(?!\.[A-Za-z0-9]{1,8}\s)(?!\s+(?:file:\/\/|~\/|\/(?:Users|home|var|private|tmp|Volumes|opt|etc)\b|[A-Za-z]:\\|\\\\))[^\r\n/\\"'`<>()[\]{}，。、；：！？\t])+\\)*[^\s"'`<>()[\]{}，。、；：！？]*)/g
-const UNIX_PATH_RE =
-  /(^|[\s"'`([：:，。、；！？\u4e00-\u9fff])((?:~|\/(?:Users|home|var|private|tmp|Volumes|opt|etc))(?:\/(?:(?!\.[A-Za-z0-9]{1,8}\s)(?!\s+(?:file:\/\/|~\/|\/(?:Users|home|var|private|tmp|Volumes|opt|etc)\b|[A-Za-z]:\\|\\\\))[^\r\n/\\"'`<>()[\]{}，。、；：！？\t])+)*(?:\/[^\s"'`<>()[\]{}，。、；：！？]+|\/))/g
+const UNIX_ROOTS = 'Users|home|var|private|tmp|Volumes|opt|etc|usr|srv|mnt|root'
+const SEG_CHAR = `[^\\s"'\`<>()（）[\\]{},，。；：！？\\\\/|:.]`
+const SEG_CORE = `(?:${SEG_CHAR}|\\.(?=[A-Za-z0-9_-]))+`
+const TOKEN_END = `(?=[\\s/\\\\"'\`<>()（）[\\]{},，。；：！？|:]|$)`
+const NO_EXT_CORE = `(?!${SEG_CHAR}*\\.[A-Za-z0-9]{1,8}${TOKEN_END})${SEG_CORE}`
+const NEXT_PATH = `(?:file:\\/\\/|~\\/|[A-Za-z]:[\\\\/]|\\\\\\\\|\\/(?:${UNIX_ROOTS})\\/)`
+const UNIX_DIR = `(?:(?:${NO_EXT_CORE}(?:[ ]+(?!${NEXT_PATH})${NO_EXT_CORE}){1,3}|${SEG_CORE})\\/)`
+const FILE_WITH_SPACE = `(?:(?:${NO_EXT_CORE}[ ]+){1,2}${SEG_CORE}\\.[A-Za-z0-9]{1,8})`
+const UNIX_TAIL = `(?:${UNIX_DIR}*(?:${FILE_WITH_SPACE}|${SEG_CORE})|\\/?)`
+const WIN_DIR = `(?:(?:${NO_EXT_CORE}(?:[ ]+(?!${NEXT_PATH})${NO_EXT_CORE}){1,3}|${SEG_CORE})[\\\\/])`
+const WIN_TAIL = `(?:${WIN_DIR}*(?:${FILE_WITH_SPACE}|${SEG_CORE})|[\\\\/]?)`
 
-/** Strips local filesystem paths (including spaces and CJK segments) before any truncation. */
+const FILE_URI_RE = new RegExp(
+  `file:\\/\\/(?:localhost\\/|\\/?[A-Za-z]:[\\\\/]|\\/)(?:${WIN_TAIL}|${UNIX_TAIL})`,
+  'gi',
+)
+const QUOTED_PATH_RE = new RegExp(
+  `(["'\`])(?:file:\\/\\/[^"'\\n\`]+|~\\/[^"'\\n\`]+|\\/(?:${UNIX_ROOTS})\\/[^"'\\n\`]+|[A-Za-z]:[\\\\/][^"'\\n\`]+|\\\\\\\\[^\\s"'\\n\`\\\\/]+\\\\[^"'\\n\`]+)\\1`,
+  'g',
+)
+const UNC_PATH_RE = new RegExp(
+  `\\\\\\\\[A-Za-z0-9._-]+\\\\${WIN_DIR}+${FILE_WITH_SPACE}|\\\\\\\\[A-Za-z0-9._-]+\\\\${WIN_TAIL}`,
+  'g',
+)
+const WIN_PATH_RE = new RegExp(`(?<![A-Za-z0-9_./-])[A-Za-z]:(?:\\\\|\\/(?!\\/))${WIN_TAIL}`, 'g')
+const TILDE_PATH_RE = new RegExp(`(?<![\\w~./-])~\\/${UNIX_TAIL}`, 'g')
+const UNIX_PATH_RE = new RegExp(`(?<![/\\w.-])\\/(?:${UNIX_ROOTS})\\/${UNIX_TAIL}`, 'g')
+
+/** Strips local filesystem paths (including spaces, CJK segments, and C:/ paths) before any truncation. */
 export function sanitizeShareText(text: string, maxLen?: number): string {
   const sanitized = text
+    .replace(QUOTED_PATH_RE, (full, quote: string) =>
+      new RegExp(`[ ]${NEXT_PATH}`).test(full.slice(1, -1)) ? full : `${quote}<path>${quote}`,
+    )
     .replace(FILE_URI_RE, '<path>')
-    .replace(UNC_PATH_RE, '$1<path>')
-    .replace(WIN_PATH_RE, '$1<path>')
-    .replace(UNIX_PATH_RE, '$1<path>')
+    .replace(UNC_PATH_RE, '<path>')
+    .replace(WIN_PATH_RE, '<path>')
+    .replace(TILDE_PATH_RE, '<path>')
+    .replace(UNIX_PATH_RE, '<path>')
   if (!maxLen || sanitized.length <= maxLen) return sanitized
   return `${sanitized.slice(0, maxLen).trimEnd()}…`
+}
+
+/** Filters selectable bots for a personal task, restricting locally bound tasks to the bound machine's owned bots. */
+export function filterTaskBots(
+  group: GroupDto,
+  allBots: BotDto[],
+  meId: string | undefined,
+  botStates: Record<string, GroupBotStateDto> | undefined,
+): BotDto[] {
+  const { tasks, projects } = usePersonalStore.getState()
+  const task = tasks.find((x) => x.id === group.id)
+  const proj = task?.projectId ? projects.find((p) => p.id === task.projectId) : undefined
+  const cdBotId = Object.values(botStates ?? {}).find((s) => s.workspace === 'cd')?.botId
+  const localMachineId =
+    (proj?.workspaceConfig.kind === 'local' ? proj.workspaceConfig.machineId : null) ??
+    (task?.workspaceMode === 'local' && (cdBotId ?? task.primaryBotId)
+      ? (allBots.find((b) => b.id === (cdBotId ?? task.primaryBotId))?.machineId ?? null)
+      : null) ??
+    (cdBotId ? (allBots.find((b) => b.id === cdBotId)?.machineId ?? null) : null)
+  if (localMachineId) {
+    return allBots.filter((b) => b.ownerId === meId && b.machineId === localMachineId)
+  }
+  return allBots.filter(
+    (b) => b.ownerId === meId || (!!meId && b.sharedWith.includes(meId)) || group.botIds.includes(b.id),
+  )
 }
 
 /** Inline click-to-edit title in the personal task header, saving via PATCH /api/tasks/:id. */
@@ -66,7 +115,7 @@ export function TaskHeaderTitle({
       return
     }
     const ok = await attempt(async () => {
-      const updated = await api.patch<PersonalTaskDto>(`/tasks/${groupId}`, { title: next })
+      const updated = await api.patch<{ group?: { name?: string } }>(`/tasks/${groupId}`, { title: next })
       setShown(updated.group?.name ?? next)
     })
     if (ok) setDraft(null)

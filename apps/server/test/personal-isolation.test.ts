@@ -18,6 +18,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   artifactMembers,
   artifacts,
+  artifactVersions,
   groupBots,
   groupMembers,
   groups,
@@ -386,12 +387,16 @@ describe('personal task isolation', () => {
       return (await asAlice.get<SearchResultDto[]>(url)).body
     }
 
-    // Default scope = collab
+    // Default scope = all (unified mixed search: collab + own tasks, never bobTask!)
     const defMsg = await search('隔离检索', 'msg')
-    expect(new Set(defMsg.map((r) => r.groupId))).toEqual(new Set([gCollab.id, gDm.id]))
+    expect(new Set(defMsg.map((r) => r.groupId))).toEqual(new Set([gCollab.id, gDm.id, gTask.id]))
     expect(defMsg.find((r) => r.groupId === gCollab.id)?.groupKind).toBe('group')
     expect(defMsg.find((r) => r.groupId === gDm.id)?.groupKind).toBe('dm')
+    expect(defMsg.find((r) => r.groupId === gTask.id)?.groupKind).toBe('task')
 
+    // Explicit scope=collab excludes personal tasks
+    const collabMsg = await search('隔离检索', 'msg', 'collab')
+    expect(new Set(collabMsg.map((r) => r.groupId))).toEqual(new Set([gCollab.id, gDm.id]))
     const collabRun = await search('步骤', 'run', 'collab')
     expect(new Set(collabRun.map((r) => r.groupId))).toEqual(new Set([gCollab.id, gDm.id]))
 
@@ -456,6 +461,31 @@ describe('personal task isolation', () => {
     })
     const asAlice = client(t, await t.seed.cookie(alice.id))
     const asBob = client(t, await t.seed.cookie(bob.id))
+
+    // Duplicating a task artifact keeps visibility='private'
+    const [v1] = await t.db
+      .insert(artifactVersions)
+      .values({
+        artifactId: art!.id,
+        n: 1,
+        parentVersionId: null,
+        source: 'edit',
+        runId: null,
+        userId: alice.id,
+        submitKey: null,
+        files: [],
+        digest: '0'.repeat(64),
+        thumbnailHash: null,
+        screenThumbs: [],
+        stale: false,
+        issues: [],
+      })
+      .returning()
+    await t.db.update(artifacts).set({ headVersionId: v1!.id }).where(eq(artifacts.id, art!.id))
+    const dupRes = await asAlice.post<{ visibility: string }>(`/api/artifacts/${art!.id}/duplicate`, {})
+    expect(dupRes.status).toBe(200)
+    expect(dupRes.body.visibility).toBe('private')
+
     expect((await asAlice.get<WorkDto[]>('/api/works')).body.find((w) => w.id === art!.id)?.groupTitle).toBe(
       '私密任务标题',
     )

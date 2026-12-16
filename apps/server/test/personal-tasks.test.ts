@@ -629,3 +629,191 @@ describe('personal tasks creation, direct send, auto-title, and archive/delete',
     expect(bootAfterDel.body.archivedCount).toBe(0)
   })
 })
+
+describe('round-1 review regressions: local workspace bot matching & atomic message bot switching', () => {
+  it('enforces single-machine matching between local workspace directory and bot (never silent managed downgrade)', async () => {
+    const w = await setup()
+    const { machine: mAlice2 } = await t.seed.machine(w.alice.id, { name: 'alice-linux' })
+    const botOtherMachine = await t.seed.bot({
+      ownerId: w.alice.id,
+      name: 'LinuxBot',
+      machineId: mAlice2.id,
+      binding: 'bound',
+    })
+    await w.other.put(`/api/bots/${w.bobBot.id}/shares`, { userIds: [w.alice.id] })
+
+    // Cannot create project pairing a local dir on mAlice with a bot on mAlice2 or a shared bot
+    expect(
+      (
+        await w.me.post('/api/personal-projects', {
+          name: '错机项目',
+          defaultBotId: botOtherMachine.id,
+          workspaceConfig: { kind: 'local', machineId: w.mAlice.id, path: '/Users/alice/code/app' },
+        })
+      ).status,
+    ).toBe(409)
+    expect(
+      (
+        await w.me.post('/api/personal-projects', {
+          name: '共享Bot本地项目',
+          defaultBotId: w.bobBot.id,
+          workspaceConfig: { kind: 'local', machineId: w.mAlice.id, path: '/Users/alice/code/app' },
+        })
+      ).status,
+    ).toBe(403)
+
+    const proj = await w.me.post<PersonalProjectDto>('/api/personal-projects', {
+      name: 'Mac本地项目',
+      defaultBotId: w.botA.id,
+      workspaceConfig: { kind: 'local', machineId: w.mAlice.id, path: '/Users/alice/code/mac-app' },
+    })
+    expect(proj.status).toBe(200)
+
+    // Updating project directory to mAlice2 while defaultBotId stays on mAlice fails 409
+    expect(
+      (
+        await w.me.patch(`/api/personal-projects/${proj.body.id}`, {
+          workspaceConfig: { kind: 'local', machineId: mAlice2.id, path: '/home/alice/repo' },
+        })
+      ).status,
+    ).toBe(409)
+
+    // Creating a task under local proj with botOtherMachine fails 409 (no silent downgrade to managed/none)
+    expect(
+      (
+        await w.me.post('/api/tasks', {
+          projectId: proj.body.id,
+          botId: botOtherMachine.id,
+          body: '尝试异机执行',
+          clientId: 'cross-machine-task-1',
+        })
+      ).status,
+    ).toBe(409)
+    expect(
+      (
+        await w.me.post('/api/tasks', {
+          projectId: proj.body.id,
+          botId: w.bobBot.id,
+          body: '尝试共享Bot执行本地项目',
+          clientId: 'shared-bot-local-task-1',
+        })
+      ).status,
+    ).toBe(403)
+
+    // Task bound to local project rejects updateTask switching primaryBotId onto mAlice2
+    const localTask = await w.me.post<PersonalTaskDto>('/api/tasks', {
+      projectId: proj.body.id,
+      botId: w.botA.id,
+      body: '同机执行',
+      clientId: 'same-machine-task-1',
+    })
+    expect(localTask.status).toBe(200)
+    expect(
+      (
+        await w.me.patch(`/api/tasks/${localTask.body.id}`, {
+          primaryBotId: botOtherMachine.id,
+        })
+      ).status,
+    ).toBe(409)
+
+    // Message post inside local task switching to botOtherMachine also rejects 409 without mutating task
+    expect(
+      (
+        await w.me.post(`/api/groups/${localTask.body.id}/messages`, {
+          body: '异机切Bot',
+          clientId: 'cross-machine-msg-1',
+          botId: botOtherMachine.id,
+        })
+      ).status,
+    ).toBe(409)
+    const [ptAfter] = await t.db
+      .select()
+      .from(personalTasks)
+      .where(eq(personalTasks.groupId, localTask.body.id))
+    expect(ptAfter?.primaryBotId).toBe(w.botA.id)
+
+    // Unscoped task using LinuxBot cannot move into Mac本地项目 (409)
+    const linuxTask = await w.me.post<PersonalTaskDto>('/api/tasks', {
+      botId: botOtherMachine.id,
+      body: 'Linux任务',
+      clientId: 'linux-task-1',
+    })
+    expect(
+      (
+        await w.me.patch(`/api/tasks/${linuxTask.body.id}`, {
+          projectId: proj.body.id,
+        })
+      ).status,
+    ).toBe(409)
+  })
+
+  it('keeps group_bots and primary_bot_id untouched when validation fails or clientId replays', async () => {
+    const w = await setup()
+    await daemon(w.tokenAlice)
+
+    const task = await w.me.post<PersonalTaskDto>('/api/tasks', {
+      botId: w.botA.id,
+      body: '',
+      clientId: 'atomic-idle-1',
+    })
+    expect(task.status).toBe(200)
+
+    // Invalid runOptions when switching to botB MUST fail BEFORE attaching botB or updating primaryBotId
+    const badOpts = await w.me.post(`/api/groups/${task.body.id}/messages`, {
+      body: '带非法模型切换',
+      clientId: 'bad-opts-1',
+      botId: w.botB.id,
+      runOptions: { [w.botB.id]: { model: 'non-existent-model-xyz' } },
+    })
+    expect(badOpts.status).toBeGreaterThanOrEqual(400)
+    expect(
+      (await t.db.select().from(groupBots).where(eq(groupBots.groupId, task.body.id))).map((x) => x.botId),
+    ).toEqual([w.botA.id])
+    expect(
+      (await t.db.select().from(personalTasks).where(eq(personalTasks.groupId, task.body.id)))[0]
+        ?.primaryBotId,
+    ).toBe(w.botA.id)
+
+    // Missing attachmentIds MUST roll back without leaving botB attached or changing primaryBotId
+    const badAttach = await w.me.post(`/api/groups/${task.body.id}/messages`, {
+      body: '带无效附件切换',
+      clientId: 'bad-att-1',
+      botId: w.botB.id,
+      attachmentIds: ['00000000-0000-4000-8000-000000000999'],
+    })
+    expect(badAttach.status).toBeGreaterThanOrEqual(400)
+    expect(
+      (await t.db.select().from(groupBots).where(eq(groupBots.groupId, task.body.id))).map((x) => x.botId),
+    ).toEqual([w.botA.id])
+    expect(
+      (await t.db.select().from(personalTasks).where(eq(personalTasks.groupId, task.body.id)))[0]
+        ?.primaryBotId,
+    ).toBe(w.botA.id)
+
+    // Valid send switches primaryBotId to botB
+    const ok = await w.me.post<{ id: string }>(`/api/groups/${task.body.id}/messages`, {
+      body: '正式切换到 BotB',
+      clientId: 'atomic-dedup-key',
+      botId: w.botB.id,
+    })
+    expect(ok.status).toBe(200)
+    expect(
+      (await t.db.select().from(personalTasks).where(eq(personalTasks.groupId, task.body.id)))[0]
+        ?.primaryBotId,
+    ).toBe(w.botB.id)
+
+    // Switch back to botA, then replay the exact clientId with botB -> dedup replay MUST NOT revert primaryBotId to botB
+    await w.me.patch(`/api/tasks/${task.body.id}`, { primaryBotId: w.botA.id })
+    const replay = await w.me.post<{ id: string }>(`/api/groups/${task.body.id}/messages`, {
+      body: '正式切换到 BotB',
+      clientId: 'atomic-dedup-key',
+      botId: w.botB.id,
+    })
+    expect(replay.status).toBe(200)
+    expect(replay.body.id).toBe(ok.body.id)
+    expect(
+      (await t.db.select().from(personalTasks).where(eq(personalTasks.groupId, task.body.id)))[0]
+        ?.primaryBotId,
+    ).toBe(w.botA.id)
+  })
+})

@@ -130,7 +130,7 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
   const { pathname } = useLocation()
   const meId = useSession((s) => s.user?.id)
   const personalMode = isPersonalMode(pathname, meId)
-  const defaultScope: SearchScope = personalMode ? 'personal' : 'collab'
+  const defaultScope: SearchScope = 'all'
   const listId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -251,7 +251,7 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
     }
     const timer = setTimeout(() => {
       const params = new URLSearchParams({ q: trimmed, tab })
-      if (scope !== 'collab') params.set('scope', scope)
+      if (scope !== 'all') params.set('scope', scope)
       api.get<SearchResultDto[]>(`/search?${params}`).then(
         (list) => done(list),
         () => done([], true),
@@ -370,17 +370,11 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
               size="small"
               value={scope}
               onChange={switchScope}
-              items={
-                personalMode
-                  ? [
-                      { value: 'personal', label: t('个人') },
-                      { value: 'all', label: t('含团队') },
-                    ]
-                  : [
-                      { value: 'collab', label: t('团队') },
-                      { value: 'all', label: t('含个人') },
-                    ]
-              }
+              items={[
+                { value: 'all', label: t('全部#search') },
+                { value: 'personal', label: t('个人') },
+                { value: 'collab', label: t('团队') },
+              ]}
             />
           </div>
           <button type="button" className="search__esc" aria-label={t('关闭搜索')} onClick={onClose}>

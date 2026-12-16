@@ -336,7 +336,7 @@ describe('search scope and personal WebEvents', () => {
     expect(SearchQuery.parse({ q: 'hello', tab: 'msg' })).toEqual({
       q: 'hello',
       tab: 'msg',
-      scope: 'collab',
+      scope: 'all',
     })
     expect(SearchQuery.parse({ q: 'hello', tab: 'run', scope: 'personal' })).toEqual({
       q: 'hello',

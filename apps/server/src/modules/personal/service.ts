@@ -10,10 +10,11 @@ import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import {
   bots,
+  groupBots,
   groups,
   machines,
   messages,
-  type personalProjects,
+  personalProjects,
   personalTasks,
   runs,
 } from '../../db/schema.js'
@@ -153,6 +154,52 @@ export async function validateLocalWorkspace(ctx: Ctx, userId: string, config: P
   if (await isProtectedInstancePath(ctx.db, config.machineId, config.path)) {
     return fail('conflict', '不能将共工托管目录或独立工作区目录绑定为本机工作区')
   }
+}
+
+/** Enforces that a bot belongs to `userId` and lives on the same machine as `config` when bound to a local directory. */
+export function assertBotMatchesWorkspace(
+  bot: { ownerId: string; machineId: string | null },
+  userId: string,
+  config: PersonalWorkspaceConfig,
+) {
+  if (config.kind !== 'local') return
+  if (bot.ownerId !== userId) return fail('forbidden', '只有 Bot 主人可以操作其工作区')
+  if (bot.machineId !== config.machineId) return fail('conflict', '所选 Bot 不在该工作目录所在的电脑上')
+}
+
+/** Resolves the effective local workspace config of a personal task from its project (or task-level cd binding). */
+export async function effectiveTaskWorkspace(
+  ctx: Ctx,
+  task: Pick<PersonalTaskRow, 'groupId' | 'projectId' | 'workspaceMode'>,
+  opts?: { project?: PersonalProjectRow | null; projectIdOverride?: string | null },
+): Promise<PersonalWorkspaceConfig> {
+  if (opts?.project) return opts.project.workspaceConfig
+  const targetProjectId = opts?.projectIdOverride !== undefined ? opts.projectIdOverride : task.projectId
+  if (targetProjectId) {
+    const [proj] = await ctx.db
+      .select({ workspaceConfig: personalProjects.workspaceConfig })
+      .from(personalProjects)
+      .where(eq(personalProjects.id, targetProjectId))
+    if (proj) return proj.workspaceConfig
+  }
+  if (task.workspaceMode === 'local') {
+    const [cdRow] = await ctx.db
+      .select({ cdPath: groupBots.cdPath, machineId: bots.machineId })
+      .from(groupBots)
+      .innerJoin(bots, eq(bots.id, groupBots.botId))
+      .where(
+        and(
+          eq(groupBots.groupId, task.groupId),
+          isNull(groupBots.removedAt),
+          eq(groupBots.workspaceKind, 'cd'),
+        ),
+      )
+      .limit(1)
+    if (cdRow?.cdPath && cdRow.machineId) {
+      return { kind: 'local', machineId: cdRow.machineId, path: cdRow.cdPath }
+    }
+  }
+  return { kind: 'none' }
 }
 
 /** Loads a live personal task owned by `userId` in a live team. */

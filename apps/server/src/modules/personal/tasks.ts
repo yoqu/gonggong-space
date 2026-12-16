@@ -4,6 +4,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Ctx } from '../../context.js'
 import {
+  bots,
   groupBots,
   groupMembers,
   groups,
@@ -21,6 +22,8 @@ import { triggerRuns } from '../runs/trigger.js'
 import { requestCd } from '../workspaces/cd.js'
 import { joinWorkspace } from '../workspaces/provision.js'
 import {
+  assertBotMatchesWorkspace,
+  effectiveTaskWorkspace,
   loadTaskDto,
   requireTaskOwner,
   requireUsableBot,
@@ -57,16 +60,9 @@ export async function createTask(
   const effectiveConfig = input.workspaceConfig ?? project?.workspaceConfig ?? { kind: 'none' as const }
   if (effectiveConfig.kind === 'local') {
     await validateLocalWorkspace(ctx, me.id, effectiveConfig)
-    if (input.workspaceConfig?.kind === 'local' && bot.ownerId !== me.id) {
-      return fail('forbidden', '只有 Bot 主人可以操作其工作区')
-    }
+    assertBotMatchesWorkspace(bot, me.id, effectiveConfig)
   }
-  const useLocal =
-    effectiveConfig.kind === 'local' &&
-    bot.ownerId === me.id &&
-    (!bot.machineId || bot.machineId === effectiveConfig.machineId)
-      ? effectiveConfig
-      : null
+  const useLocal = effectiveConfig.kind === 'local' ? effectiveConfig : null
 
   const hasInitialMessage = Boolean(input.body.trim())
   const runOptions = input.runOptions
@@ -161,10 +157,11 @@ export async function updateTask(
   input: z.output<typeof UpdateTaskReq>,
 ): Promise<PersonalTaskDto> {
   const { task } = await requireTaskOwner(ctx, taskId, me.id)
+  let targetProject: typeof personalProjects.$inferSelect | null = null
   if (input.projectId !== undefined && input.projectId !== null) {
     if (!isUuid(input.projectId)) return fail('not_found', '项目不存在')
     const [project] = await ctx.db
-      .select({ id: personalProjects.id })
+      .select()
       .from(personalProjects)
       .where(
         and(
@@ -175,11 +172,28 @@ export async function updateTask(
         ),
       )
     if (!project) return fail('not_found', '项目不存在')
+    targetProject = project
   }
+
+  const targetConfig = await effectiveTaskWorkspace(ctx, task, {
+    project: targetProject,
+    ...(input.projectId !== undefined ? { projectIdOverride: input.projectId } : {}),
+  })
+  const localConfig = targetConfig.kind === 'local' ? targetConfig : null
 
   let newBot: Awaited<ReturnType<typeof requireUsableBot>> | null = null
   if (input.primaryBotId !== undefined && input.primaryBotId !== null) {
     newBot = await requireUsableBot(ctx, me.id, task.teamId, input.primaryBotId)
+    assertBotMatchesWorkspace(newBot, me.id, targetConfig)
+  } else if (localConfig && input.projectId !== undefined) {
+    const checkBotId = task.primaryBotId
+    if (checkBotId) {
+      const [currentBot] = await ctx.db
+        .select({ ownerId: bots.ownerId, machineId: bots.machineId })
+        .from(bots)
+        .where(eq(bots.id, checkBotId))
+      if (currentBot) assertBotMatchesWorkspace(currentBot, me.id, localConfig)
+    }
   }
 
   const now = ctx.now()
@@ -197,10 +211,24 @@ export async function updateTask(
         needsWorkspaceJoin = true
         await tx
           .insert(groupBots)
-          .values({ groupId: task.groupId, botId: newBot.id, workspaceState: 'ready', addedAt: now })
+          .values({
+            groupId: task.groupId,
+            botId: newBot.id,
+            workspaceKind: localConfig ? 'cd' : 'managed',
+            cdPath: localConfig ? localConfig.path : null,
+            workspaceState: localConfig ? 'pending' : 'ready',
+            addedAt: now,
+          })
           .onConflictDoUpdate({
             target: [groupBots.groupId, groupBots.botId],
-            set: { removedAt: null, guest: false, addedAt: now },
+            set: {
+              removedAt: null,
+              guest: false,
+              workspaceKind: localConfig ? 'cd' : 'managed',
+              cdPath: localConfig ? localConfig.path : null,
+              workspaceState: localConfig ? 'pending' : 'ready',
+              addedAt: now,
+            },
           })
       }
     }
@@ -210,6 +238,7 @@ export async function updateTask(
         ...(input.title !== undefined && { titleLocked: true }),
         ...(input.projectId !== undefined && { projectId: input.projectId }),
         ...(input.primaryBotId !== undefined && { primaryBotId: input.primaryBotId }),
+        ...(localConfig && input.projectId !== undefined && { workspaceMode: 'local' }),
         ...(input.archived !== undefined && { archivedAt: input.archived ? (task.archivedAt ?? now) : null }),
         updatedAt: now,
       })
@@ -217,7 +246,23 @@ export async function updateTask(
   })
 
   if (newBot && needsWorkspaceJoin) {
-    await joinWorkspace(ctx, task.groupId, newBot, { joined: true, chosen: null })
+    if (localConfig) {
+      await requestCd(ctx, { groupId: task.groupId, botId: newBot.id, path: localConfig.path })
+    } else {
+      await joinWorkspace(ctx, task.groupId, newBot, { joined: true, chosen: null })
+    }
+  } else if (localConfig && input.projectId !== undefined && task.primaryBotId) {
+    await ctx.db
+      .update(groupBots)
+      .set({
+        workspaceKind: 'cd',
+        cdPath: localConfig.path,
+        workspaceState: 'pending',
+        workspaceError: null,
+        workspaceReason: null,
+      })
+      .where(and(eq(groupBots.groupId, task.groupId), eq(groupBots.botId, task.primaryBotId)))
+    await requestCd(ctx, { groupId: task.groupId, botId: task.primaryBotId, path: localConfig.path })
   }
 
   const dto = await loadTaskDto(ctx, me.id, task.groupId)

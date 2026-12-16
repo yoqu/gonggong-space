@@ -260,6 +260,7 @@ beforeEach(() => {
     userId: undefined,
     lastPersonalPath: '/personal',
     lastCollabPath: '/',
+    projectByKey: {},
   })
 })
 
@@ -434,8 +435,8 @@ describe('PersonalStage (/personal)', () => {
       defaultModel: 'gpt-5.3-codex',
     })
     saveLastProject(UUID_USER, UUID_TEAM, UUID_PROJ_1)
-    localStorage.setItem(personalDraftKey(UUID_USER, UUID_PROJ_1), '重构登录页草稿')
-    localStorage.setItem(personalDraftKey(UUID_USER, UUID_PROJ_2), '导出 CSV 草稿')
+    localStorage.setItem(personalDraftKey(UUID_USER, UUID_PROJ_1, UUID_TEAM), '重构登录页草稿')
+    localStorage.setItem(personalDraftKey(UUID_USER, UUID_PROJ_2, UUID_TEAM), '导出 CSV 草稿')
 
     const createdTask = makeTask(UUID_TASK_1, '重构登录页草稿', { projectId: UUID_PROJ_1 })
     const calls = mockApi(
@@ -510,9 +511,218 @@ describe('PersonalStage (/personal)', () => {
     })
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/tasks/${UUID_TASK_1}`))
   })
+
+  it('exposes personalDraftKey per teamId even when projectId is null', () => {
+    expect(personalDraftKey(UUID_USER, null, 'team-1')).not.toBe(personalDraftKey(UUID_USER, null, 'team-2'))
+  })
+
+  it('isolates queued files per project, prevents stale defaultModel across bot switches, and enforces local machine bot matching', async () => {
+    const otherMachineId = '33333333-3333-4333-8333-333333333399'
+    const p1 = makeProject(UUID_PROJ_1, '前端重构', {
+      defaultBotId: UUID_BOT_1,
+      defaultModel: 'claude-opus-4-6',
+      workspaceConfig: { kind: 'local', machineId: UUID_MACHINE, path: '/Users/wanglei/code/app' },
+    })
+    const p2 = makeProject(UUID_PROJ_2, '无目录项目', {
+      defaultBotId: null,
+      defaultModel: null,
+      workspaceConfig: { kind: 'none' },
+    })
+    const sharedBot = makeBot('44444444-4444-4444-8444-444444444443', '共享Bot', {
+      ownerId: '99999999-9999-4999-8999-999999999999',
+      sharedWith: [UUID_USER],
+      machineId: UUID_MACHINE,
+      machineName: 'other-mac',
+    })
+    const otherMachineBot = makeBot('44444444-4444-4444-8444-444444444444', 'Linux同人Bot', {
+      ownerId: UUID_USER,
+      machineId: otherMachineId,
+      machineName: 'linux-box',
+    })
+    const createdTask = makeTask(UUID_TASK_1, '只发P2', { projectId: UUID_PROJ_2 })
+    saveLastProject(UUID_USER, UUID_TEAM, UUID_PROJ_1)
+    localStorage.setItem(personalDraftKey(UUID_USER, UUID_PROJ_1, UUID_TEAM), 'P1文稿')
+    localStorage.setItem(personalDraftKey(UUID_USER, UUID_PROJ_2, UUID_TEAM), 'P2纯文本')
+
+    const calls = mockApi(
+      baseRoutes(
+        { projects: [p1, p2], tasks: [], archivedCount: 0 },
+        {
+          'POST /tasks': createdTask,
+          'GET /bots/44444444-4444-4444-8444-444444444443/catalog': {
+            catalog: makeBot(UUID_BOT_1, '').catalog,
+          },
+          'GET /bots/44444444-4444-4444-8444-444444444444/catalog': {
+            catalog: makeBot(UUID_BOT_2, '').catalog,
+          },
+        },
+      ),
+    )
+
+    useWorkspace.setState({
+      bots: [
+        makeBot(UUID_BOT_1, 'Claude 助手'),
+        makeBot(UUID_BOT_2, 'Codex 助手', {
+          agentKind: 'codex',
+          model: 'gpt-5.3-codex',
+          catalog: {
+            current: 'gpt-5.3-codex',
+            efforts: [],
+            effort: null,
+            models: [{ value: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', efforts: [], effort: null }],
+          },
+        }),
+        sharedBot,
+        otherMachineBot,
+      ],
+      machines: [
+        makeMachine(UUID_MACHINE, true),
+        { ...makeMachine(otherMachineId, true), name: 'linux-box' },
+      ],
+      loaded: true,
+    })
+    usePersonalStore.setState({ projects: [p1, p2], tasks: [], archivedCount: 0, loaded: true })
+
+    render(
+      <MemoryRouter initialEntries={['/personal']}>
+        <PersonalStage onBindMachine={vi.fn()} onNewBot={vi.fn()} />
+        <Where />
+      </MemoryRouter>,
+    )
+
+    // 1. Switch Bot on p1 from UUID_BOT_1 (Claude Opus 4.6) -> UUID_BOT_2 (GPT-5.3 Codex): model MUST NOT keep Claude Opus 4.6
+    fireEvent.click(screen.getByRole('button', { name: '选择执行电脑与Bot' }))
+    const botMenu = await screen.findByRole('menu')
+    // Local p1 directory on UUID_MACHINE must exclude sharedBot and otherMachineBot
+    expect(within(botMenu).queryByText(/共享Bot/)).toBeNull()
+    expect(within(botMenu).queryByText(/Linux同人Bot/)).toBeNull()
+    fireEvent.click(within(botMenu).getByRole('menuitemcheckbox', { name: /Codex 助手/ }))
+
+    await waitFor(() => {
+      const modelBtn = screen.getByRole('button', { name: '选择模型' })
+      expect(modelBtn.textContent).not.toContain('Claude Opus 4.6')
+      expect(modelBtn.textContent).toContain('GPT-5.3 Codex')
+    })
+
+    // 2. Attach file-a.png on p1, switch to p2 -> file-a.png must disappear (no cross-project attachment leak)
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(fileInput, { target: { files: [new File(['a'], 'file-a.png', { type: 'image/png' })] } })
+    expect(screen.getByText('file-a.png')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /前端重构/ }))
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '无目录项目' }))
+    await waitFor(() => expect(screen.queryByText('file-a.png')).toBeNull())
+
+    // Send on p2 must NOT upload/reference file-a.png
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/tasks')).toBe(true))
+    expect(calls.filter((c) => c.path === '/uploads')).toHaveLength(0)
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/tasks')?.body).toMatchObject({
+      projectId: UUID_PROJ_2,
+      body: 'P2纯文本',
+      attachmentIds: [],
+    })
+  })
+
+  it('reactively updates PersonalStage active project when clicking sidebar project + while already on /personal', async () => {
+    const p1 = makeProject(UUID_PROJ_1, '项目一')
+    const p2 = makeProject(UUID_PROJ_2, '项目二')
+    saveLastProject(UUID_USER, UUID_TEAM, UUID_PROJ_1)
+    mockApi(baseRoutes({ projects: [p1, p2], tasks: [], archivedCount: 0 }))
+    useWorkspace.setState({
+      bots: [makeBot(UUID_BOT_1, 'Claude 助手')],
+      machines: [makeMachine()],
+      loaded: true,
+    })
+    usePersonalStore.setState({ projects: [p1, p2], tasks: [], archivedCount: 0, loaded: true })
+
+    render(
+      <MemoryRouter initialEntries={['/personal']}>
+        <PersonalSidebar />
+        <PersonalStage onBindMachine={vi.fn()} onNewBot={vi.fn()} />
+        <Where />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('button', { name: /选择项目: 项目一/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '在 项目二 中新建对话' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /选择项目: 项目二/ })).toBeTruthy())
+  })
+
+  it('drops incompatible project defaultModel when defaultBotId falls back to another bot, and filters ProjectDialog bots by picked dir machine', async () => {
+    const pMissing = makeProject(UUID_PROJ_1, '默认失效项目', {
+      defaultBotId: '44444444-4444-4444-8444-444444444499',
+      defaultModel: 'claude-opus-4-6',
+      workspaceConfig: { kind: 'none' },
+    })
+    saveLastProject(UUID_USER, UUID_TEAM, UUID_PROJ_1)
+    mockApi({
+      ...baseRoutes({ projects: [pMissing], tasks: [], archivedCount: 0 }),
+      [`GET /machines/${UUID_MACHINE}/dirs`]: {
+        path: '/Users/wanglei/code',
+        entries: [],
+        git: null,
+        unusable: null,
+        roots: ['/'],
+        places: [],
+        canCreate: false,
+      } satisfies DirListingDto,
+    })
+    const otherMachineBot = makeBot('44444444-4444-4444-8444-444444444444', 'Linux同人Bot', {
+      ownerId: UUID_USER,
+      machineId: '33333333-3333-4333-8333-333333333399',
+      machineName: 'linux-box',
+    })
+    const sharedBot = makeBot('44444444-4444-4444-8444-444444444443', '共享Bot', {
+      ownerId: '99999999-9999-4999-8999-999999999999',
+      sharedWith: [UUID_USER],
+      machineId: UUID_MACHINE,
+    })
+    useWorkspace.setState({
+      bots: [
+        makeBot(UUID_BOT_2, 'Codex 助手', {
+          agentKind: 'codex',
+          model: 'gpt-5.3-codex',
+          catalog: {
+            current: 'gpt-5.3-codex',
+            efforts: [],
+            effort: null,
+            models: [{ value: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', efforts: [], effort: null }],
+          },
+        }),
+        sharedBot,
+        otherMachineBot,
+      ],
+      machines: [makeMachine(UUID_MACHINE, true)],
+      loaded: true,
+    })
+    usePersonalStore.setState({ projects: [pMissing], tasks: [], archivedCount: 0, loaded: true })
+
+    render(
+      <MemoryRouter initialEntries={['/personal']}>
+        <PersonalStage onBindMachine={vi.fn()} onNewBot={vi.fn()} />
+        <ProjectDialog open onClose={vi.fn()} />
+      </MemoryRouter>,
+    )
+
+    // Stage falls back to Codex 助手 and MUST NOT show Claude Opus 4.6
+    const modelBtn = screen.getByRole('button', { name: '选择模型' })
+    expect(modelBtn.textContent).not.toContain('Claude Opus 4.6')
+    expect(modelBtn.textContent).toContain('GPT-5.3 Codex')
+
+    // In ProjectDialog, pick a dir on UUID_MACHINE -> defaultBot dropdown must exclude sharedBot and otherMachineBot
+    const dialog = await screen.findByRole('dialog', { name: '新建项目' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择目录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '选择此目录' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '默认Bot' }))
+    const botMenu = await screen.findByRole('menu', { name: '默认Bot' })
+    expect(within(botMenu).getByText(/Codex 助手/)).toBeTruthy()
+    expect(within(botMenu).queryByText(/共享Bot/)).toBeNull()
+    expect(within(botMenu).queryByText(/Linux同人Bot/)).toBeNull()
+  })
 })
 
-describe('ProjectDialog', () => {
+describe('PersonalStage fallback & ProjectDialog machine filtering', () => {
   it('selects single working directory without git branch hint text and pairs real Bot + Model pickers', async () => {
     const dirReply: DirListingDto = {
       path: '/Users/wanglei/code',

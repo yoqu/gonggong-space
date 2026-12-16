@@ -1320,4 +1320,5 @@ export const en = {
   '只能分享 Bot 的回复': 'Only Bot replies can be shared',
   '没有可用的 Bot': 'No available Bot',
   只有任务所有者可以操作: 'Only the task owner can do this',
+  '所选 Bot 不在该工作目录所在的电脑上': 'The selected Bot is not on the computer of this working directory',
 } satisfies Record<string, string>

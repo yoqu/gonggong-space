@@ -195,7 +195,7 @@ export type SearchScope = z.infer<typeof SearchScope>
 export const SearchQuery = z.object({
   q: z.string().min(1).max(200),
   tab: z.enum(['msg', 'file', 'run']),
-  scope: SearchScope.default('collab'),
+  scope: SearchScope.default('all'),
 })
 export type SearchQuery = z.infer<typeof SearchQuery>
 export const SearchResultDto = z.object({

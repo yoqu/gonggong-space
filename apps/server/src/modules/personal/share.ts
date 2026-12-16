@@ -106,12 +106,14 @@ export async function shareTask(
         meta: { mentions: [] },
       })
     }
+    const cleanTitle = sanitizeForShare(art.title)
+    const rawCard = await cardOf(ctx.db, art)
     const dto = await postEvent(
       ctx,
       target.id,
       '{user} 分享了作品「{title}」',
-      { user: me.name, title: sanitizeForShare(art.title) },
-      { card: await cardOf(ctx.db, art) },
+      { user: me.name, title: cleanTitle },
+      { card: { ...rawCard, title: sanitizeForShare(rawCard.title) } },
     )
     sharedMessageId = dto.id
   }

@@ -49,6 +49,12 @@ describe('sanitizeForShare', () => {
     expect(sanitizeForShare('共享目录 \\\\fileserver\\team share\\机密 报告\\q4.docx')).toBe(
       '共享目录 <path>',
     )
+    expect(sanitizeForShare('Windows 正斜杠 C:/Work/Example/report.txt 和 D:/中文 目录/secret 2.csv')).toBe(
+      'Windows 正斜杠 <path> 和 <path>',
+    )
+    expect(sanitizeForShare('混合斜杠 C:\\Work/mix\\notes.md 与 file://C:/Work/report.txt')).toBe(
+      '混合斜杠 <path> 与 <path>',
+    )
     expect(
       sanitizeForShare(
         'paths: /home/u/a b/c.ts, /var/log/x.log, /private/tmp/y, /tmp/my dir/z.txt, /Volumes/Disk A/f, /opt/bin/x, /etc/hosts',
@@ -56,9 +62,14 @@ describe('sanitizeForShare', () => {
     ).toBe('paths: <path>, <path>, <path>, <path>, <path>, <path>, <path>')
   })
 
-  it('preserves https URLs and relative API routes while stripping paths before truncation', () => {
-    expect(sanitizeForShare('文档见 https://example.com/Users/alice/docs 和 /api/tasks/123')).toBe(
-      '文档见 https://example.com/Users/alice/docs 和 /api/tasks/123',
+  it('preserves https URLs, mailto, and custom schemes while stripping paths before truncation', () => {
+    expect(
+      sanitizeForShare(
+        '文档见 https://example.com/Users/alice/docs 和 http://localhost:3000/c:/a 和 /api/tasks/123',
+      ),
+    ).toBe('文档见 https://example.com/Users/alice/docs 和 http://localhost:3000/c:/a 和 /api/tasks/123')
+    expect(sanitizeForShare('联系 mailto:user@example.com 或 x://foo/bar')).toBe(
+      '联系 mailto:user@example.com 或 x://foo/bar',
     )
     const longPath = `/Users/alice/中文 目录/${'very_long_segment_'.repeat(5)}secret.ts`
     const sanitized = sanitizeForShare(`prefix ${longPath} suffix`)
@@ -222,6 +233,7 @@ describe('POST /api/tasks/:id/share', () => {
 
     const task = await me.post<PersonalTaskDto>('/api/tasks', {
       botId: bot.id,
+      title: '私有任务标题：/Users/alice/中文 目录/secret',
       body: '私有对话内容不应泄漏给评审群',
       clientId: 'share-art-1',
     })
@@ -230,7 +242,7 @@ describe('POST /api/tasks/:id/share', () => {
       .values({
         groupId: task.body.id,
         botId: bot.id,
-        title: '登录原型',
+        title: '登录原型 /Users/alice/中文 目录/spec.md C:/Work/Example/report.txt',
         dir: 'design/login-proto',
         kind: 'prototype',
         visibility: 'private',
@@ -256,16 +268,29 @@ describe('POST /api/tasks/:id/share', () => {
       .where(and(eq(artifactMembers.artifactId, art!.id), eq(artifactMembers.userId, bob.id)))
     expect(grant?.role).toBe('view')
 
-    // Bob can view the artifact, CANNOT view the private task timeline or open artifact AI chat
-    expect((await other.get(`/api/artifacts/${art!.id}`)).status).toBe(200)
+    // Bob can view the artifact (with masked groupTitle!), CANNOT view the private task timeline or open artifact AI chat
+    const bobView = await other.get<{ title: string; groupTitle: string }>(`/api/artifacts/${art!.id}`)
+    expect(bobView.status).toBe(200)
+    expect(bobView.body.groupTitle).toBe('')
+    const aliceView = await me.get<{ title: string; groupTitle: string }>(`/api/artifacts/${art!.id}`)
+    expect(aliceView.status).toBe(200)
+    expect(aliceView.body.groupTitle).toContain('私有任务标题')
     expect((await other.get(`/api/groups/${task.body.id}/timeline`)).status).toBe(404)
     expect((await other.post(`/api/artifacts/${art!.id}/chat`, {})).status).toBe(403)
 
-    // Target group received the artifact card message and sanitized note without leaking private task chat
+    // Target group received the artifact card message and sanitized card.title/note without leaking private paths or task chat
     const targetMsgs = await other.get<{ messages: MessageDto[] }>(`/api/groups/${collabGroup.id}/timeline`)
     const combined = targetMsgs.body.messages.map((m) => m.body).join('\n')
-    expect(combined).toContain('登录原型')
+    expect(combined).toContain('登录原型 <path> <path>')
     expect(combined).not.toContain('私有对话内容')
     expect(combined).not.toContain('/Users/alice')
+    expect(combined).not.toContain('C:/Work/Example/report.txt')
+    const sharedEvent = targetMsgs.body.messages.find((m) => m.id === shared.body.messageId)
+    expect(sharedEvent?.card?.type).toBe('artifact')
+    if (sharedEvent?.card?.type === 'artifact') {
+      expect(sharedEvent.card.title).toBe('登录原型 <path> <path>')
+      expect(sharedEvent.card.title).not.toContain('/Users/alice')
+      expect(sharedEvent.card.title).not.toContain('C:/Work/Example/report.txt')
+    }
   })
 })

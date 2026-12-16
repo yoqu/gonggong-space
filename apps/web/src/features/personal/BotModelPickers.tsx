@@ -6,9 +6,15 @@ import { Icon, MenuButton, type MenuItem, PopUpButton } from '../../ui'
 
 const isLiveBot = (b: BotDto) => b.presence === 'online' || b.presence === 'running'
 
-/** Owned and shared bots ordered by availability (online + owned first). */
-export function availablePersonalBots(bots: BotDto[], meId: string): BotDto[] {
-  const list = bots.filter((b) => b.ownerId === meId || b.sharedWith.includes(meId))
+/** Owned and shared bots ordered by availability, narrowed to `localMachineId`'s own bots when bound locally. */
+export function availablePersonalBots(
+  bots: BotDto[],
+  meId: string,
+  localMachineId?: string | null,
+): BotDto[] {
+  const list = localMachineId
+    ? bots.filter((b) => b.ownerId === meId && b.machineId === localMachineId)
+    : bots.filter((b) => b.ownerId === meId || b.sharedWith.includes(meId))
   const score = (b: BotDto) => (isLiveBot(b) ? 2 : 0) + (b.ownerId === meId ? 1 : 0)
   return list
     .map((b, i) => ({ b, i }))

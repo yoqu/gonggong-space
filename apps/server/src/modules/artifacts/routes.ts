@@ -403,7 +403,7 @@ export function artifactRoutes(ctx: Ctx) {
     app.get<{ Params: { id: string } }>('/api/artifacts/:id', async (req): Promise<ArtifactDto> => {
       const me = await requireUser(ctx, req)
       const { a, access, teamId, manager } = await viewArtifact(ctx, req.params.id, me.id)
-      return { ...(await artifactDetail(ctx, a)), access, canManage: manager, teamId }
+      return { ...(await artifactDetail(ctx, a, me.id)), access, canManage: manager, teamId }
     })
 
     app.get<{ Params: { id: string } }>(
@@ -455,7 +455,7 @@ export function artifactRoutes(ctx: Ctx) {
         const me = await requireUser(ctx, req)
         const a = await requireArtifact(ctx, req.params.id, me.id)
         await restoreVersion(ctx, a, req.params.vid)
-        return artifactDetail(ctx, (await findArtifact(ctx.db, a.id)) as Artifact)
+        return artifactDetail(ctx, (await findArtifact(ctx.db, a.id)) as Artifact, me.id)
       },
     )
 
@@ -657,7 +657,7 @@ export function artifactRoutes(ctx: Ctx) {
         if (!(e instanceof QuotaExceeded)) throw e
         return quotaFull(reply)
       }
-      return artifactDetail(ctx, (await findArtifact(ctx.db, a.id)) as Artifact)
+      return artifactDetail(ctx, (await findArtifact(ctx.db, a.id)) as Artifact, me.id)
     })
 
     app.post<{ Params: { id: string } }>(
@@ -683,7 +683,7 @@ export function artifactRoutes(ctx: Ctx) {
         const me = await requireUser(ctx, req)
         const a = await requireArtifact(ctx, req.params.id, me.id)
         const { designSystemId } = ArtifactDesignSystemReq.parse(req.body)
-        return artifactDetail(ctx, await setArtifactDesignSystem(ctx, a, designSystemId))
+        return artifactDetail(ctx, await setArtifactDesignSystem(ctx, a, designSystemId), me.id)
       },
     )
 
@@ -719,7 +719,7 @@ export function artifactRoutes(ctx: Ctx) {
     app.patch<{ Params: { id: string } }>('/api/artifacts/:id', async (req): Promise<ArtifactDto> => {
       const me = await requireUser(ctx, req)
       const a = await requireArtifact(ctx, req.params.id, me.id)
-      return artifactDetail(ctx, await renameArtifact(ctx, a, ArtifactPatchReq.parse(req.body).title))
+      return artifactDetail(ctx, await renameArtifact(ctx, a, ArtifactPatchReq.parse(req.body).title), me.id)
     })
 
     app.post<{ Params: { id: string } }>(
@@ -727,7 +727,7 @@ export function artifactRoutes(ctx: Ctx) {
       async (req): Promise<ArtifactDto> => {
         const me = await requireUser(ctx, req)
         const a = await requireArtifact(ctx, req.params.id, me.id)
-        return artifactDetail(ctx, await duplicateArtifact(ctx, a, me.id))
+        return artifactDetail(ctx, await duplicateArtifact(ctx, a, me.id), me.id)
       },
     )
 
@@ -738,7 +738,7 @@ export function artifactRoutes(ctx: Ctx) {
       try {
         const moved = await moveArtifact(ctx, view.a, me.id, groupId)
         return {
-          ...(await artifactDetail(ctx, moved)),
+          ...(await artifactDetail(ctx, moved, me.id)),
           access: view.access,
           canManage: view.manager,
           teamId: view.teamId,
@@ -766,7 +766,7 @@ export function artifactRoutes(ctx: Ctx) {
         .set({ favorites: [...new Set(screenIds)] })
         .where(eq(artifacts.id, a.id))
         .returning()
-      return artifactDetail(ctx, updated as Artifact)
+      return artifactDetail(ctx, updated as Artifact, me.id)
     })
 
     app.post<{ Params: { id: string } }>('/api/artifacts/:id/commands', async (req): Promise<MessageDto> => {

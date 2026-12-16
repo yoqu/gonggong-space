@@ -6,7 +6,7 @@ import { t } from '../../i18n'
 import { toastError } from '../../lib/errors'
 import { storedTeam } from '../../lib/team'
 import { ConfirmActionDialog, Icon, Presence, PullDownButton } from '../../ui'
-import { saveLastProject } from './mode'
+import { useShellMode } from './mode'
 import { usePersonalStore } from './store'
 
 export function TaskStatusDot({ task }: { task: PersonalTaskDto }) {
@@ -263,7 +263,7 @@ export function ProjectRow({
             aria-label={t('在 {name} 中新建对话', { name: project.name })}
             title={t('在 {name} 中新建对话', { name: project.name })}
             onClick={() => {
-              saveLastProject(meId, teamId, project.id)
+              useShellMode.getState().selectProject(meId, teamId, project.id)
               onNewChat()
               navigate('/personal')
             }}
