@@ -178,6 +178,7 @@ body {
 }
 .chat__center[hidden],
 .chat__sidebar[hidden],
+.chat__dock[hidden],
 .chat--full > .ui-frame__sidebar {
   display: none;
 }

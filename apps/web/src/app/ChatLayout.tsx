@@ -271,12 +271,13 @@ export function ChatLayout({
   // 全屏 hides the chat but floats its composer over the workbench: one composer, draft and selection kept.
   const floating = full && !over && !phoneBench
   // Short of room the rail opens in the chat's column, at its width, so the workbench keeps its place; in 全屏 it
-  // floats over the workbench's left side, right of the chat when that is out too.
+  // hides with the chat so it never covers the fullscreen workbench until the user expands the chat overlay.
   const dock = (
     <aside
       aria-label={t('侧栏')}
       className={cx('chat__dock', railTakesChat && 'chat__dock--in-chat', full && 'chat__dock--over')}
       data-chat-over={full && over ? '' : undefined}
+      hidden={full && !over}
     >
       {railTakesChat ? null : (
         <Splitter label={t('调整侧栏宽度')} resize={resize} className="chat__rail-handle" />

@@ -4,7 +4,7 @@
   border-left: 0;
   animation: var(--spring-smooth) ui-enter;
 }
-/* 全屏: the rail floats over the workbench, which keeps its full width. */
+/* 全屏: when the chat overlay is expanded, the rail floats beside it over the workbench, which keeps its full width. */
 .chat__dock--over {
   position: absolute;
   top: 0;

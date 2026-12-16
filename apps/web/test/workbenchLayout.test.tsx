@@ -219,14 +219,24 @@ describe('inspector while the workbench is open', () => {
     expect(bench()).toBe(before)
   })
 
-  it('floats over the workbench in full, which keeps its width', () => {
-    useWorkbench.setState({ mode: 'full' })
-    render(layout({ rail: <div>群信息</div> }))
-    const dock = screen.getByRole('complementary', { name: '侧栏' })
+  it('hides the rail in full until the chat overlay is expanded, keeping it mounted', () => {
+    useWorkbench.setState({ mode: 'full', previous: 'split' })
+    render(layout({ rail: <div>话题详情</div> }))
+    expect(screen.queryByRole('complementary', { name: '侧栏' })).toBeNull()
+    const dock = screen.getByText('话题详情').closest('aside') as HTMLElement
+    expect(dock.hidden).toBe(true)
     expect(dock.className).toContain('chat__dock--over')
     expect(dock.hasAttribute('data-chat-over')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: '展开聊天' }))
+    expect(dock.hidden).toBe(false)
     expect(dock.hasAttribute('data-chat-over')).toBe(true)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(dock.hidden).toBe(true)
+    expect(dock.hasAttribute('data-chat-over')).toBe(false)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(useWorkbench.getState().mode).toBe('split')
+    expect(dock.hidden).toBe(false)
+    expect(dock.className).not.toContain('chat__dock--over')
   })
 
   it('folds the list to the icon strip when that leaves room for the chat, without changing the stored mode', () => {
