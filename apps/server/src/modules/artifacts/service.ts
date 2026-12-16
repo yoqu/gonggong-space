@@ -8,6 +8,7 @@ import {
   type ArtifactLink,
   type ArtifactVersionDetail,
   type ArtifactVersionDto,
+  type ArtifactVersionKind,
   type ArtifactVersionSource,
   type ArtifactVersionSummary,
   type ArtifactVisibility,
@@ -45,6 +46,7 @@ import {
   messageDto,
   postEvent,
 } from '../messages/service.js'
+import { avatarUrl } from '../users/dto.js'
 import { type Artifact, findArtifact, readableBy, readableInTeam } from './access.js'
 import { artifactActivity, endRunActivity } from './activity.js'
 import { artifactBlobs, readBlob } from './blobs.js'
@@ -55,6 +57,7 @@ import { pluginKit } from './kit.js'
 import { lintVersion, parseManifest } from './lint.js'
 import { clearBurst } from './publish.js'
 import { snapshotPending } from './snapshots.js'
+import { resolveUndoRedo, restoreVersion } from './versions.js'
 
 export {
   type Artifact,
@@ -69,6 +72,7 @@ export {
   requireArtifact,
   viewArtifact,
 } from './access.js'
+export { restoreVersion }
 export type Version = typeof artifactVersions.$inferSelect
 type Read = Pick<Db, 'select'>
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
@@ -137,7 +141,13 @@ async function fallbacks(db: Read, vs: Version[]) {
 
 const versionRows = (db: Read, where: SQL | undefined) =>
   db
-    .select({ v: artifactVersions, bot: bots.name, user: users.name })
+    .select({
+      v: artifactVersions,
+      bot: bots.name,
+      botAvatar: bots.avatarImage,
+      user: users.name,
+      userAvatar: users.avatar,
+    })
     .from(artifactVersions)
     .leftJoin(runs, eq(runs.id, artifactVersions.runId))
     .leftJoin(bots, eq(bots.id, runs.botId))
@@ -149,7 +159,7 @@ type VersionRow = Awaited<ReturnType<typeof versionRows>>[number]
 const screenThumbUrl = (artifactId: string, versionId: string, screenId: string) =>
   `/api/artifacts/${artifactId}/versions/${versionId}/screens/${screenId}/thumbnail`
 
-function summary({ v, bot, user }: VersionRow, fb?: Fallback): ArtifactVersionSummary {
+function summary({ v, bot, botAvatar, user, userAvatar }: VersionRow, fb?: Fallback): ArtifactVersionSummary {
   const screens = [
     ...v.screenThumbs.map((x) => ({
       screenId: x.screenId,
@@ -167,6 +177,10 @@ function summary({ v, bot, user }: VersionRow, fb?: Fallback): ArtifactVersionSu
     n: v.n,
     parentVersionId: v.parentVersionId,
     source: v.source as ArtifactVersionSource,
+    kind: v.kind as ArtifactVersionKind,
+    label: v.label,
+    sessionId: v.sessionId,
+    summary: v.summary,
     runId: v.runId,
     userId: v.userId,
     digest: v.digest,
@@ -177,7 +191,18 @@ function summary({ v, bot, user }: VersionRow, fb?: Fallback): ArtifactVersionSu
     issues: v.issues,
     createdAt: v.createdAt.toISOString(),
     authorName: bot ?? user ?? null,
+    authorAvatar: avatarUrl(botAvatar ?? userAvatar ?? null),
   }
+}
+
+export async function versionSummaryById(
+  ctx: Ctx,
+  versionId: string,
+): Promise<ArtifactVersionSummary | null> {
+  const [row] = await versionRows(ctx.db, eq(artifactVersions.id, versionId))
+  if (!row) return null
+  const fb = (await fallbacks(ctx.db, [row.v])).get(row.v.id)
+  return summary(row, fb)
 }
 
 const versionDto = (row: VersionRow, fb?: Fallback): ArtifactVersionDto => ({
@@ -302,21 +327,8 @@ export async function listArtifacts(
 
 export async function artifactDetail(ctx: Ctx, a: Artifact): Promise<ArtifactDto> {
   const [head] = a.headVersionId ? await versionRows(ctx.db, eq(artifactVersions.id, a.headVersionId)) : []
-  const [redo] = a.headVersionId
-    ? await ctx.db
-        .select({ id: artifactVersions.id })
-        .from(artifactVersions)
-        .where(
-          and(
-            eq(artifactVersions.artifactId, a.id),
-            eq(artifactVersions.parentVersionId, a.headVersionId),
-            eq(artifactVersions.stale, false),
-          ),
-        )
-        .orderBy(desc(artifactVersions.n))
-        .limit(1)
-    : []
-  const [[creator], [home], fb, runnerMap, waits] = await Promise.all([
+  const [{ undoVersionId, redoVersionId }, [creator], [home], fb, runnerMap, waits] = await Promise.all([
+    resolveUndoRedo(ctx, a.id, head?.v),
     a.createdBy ? ctx.db.select({ name: users.name }).from(users).where(eq(users.id, a.createdBy)) : [],
     ctx.db.select({ title: groupTitle, kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId)),
     head ? fallbacks(ctx.db, [head.v]) : Promise.resolve(new Map<string, Fallback>()),
@@ -331,8 +343,8 @@ export async function artifactDetail(ctx: Ctx, a: Artifact): Promise<ArtifactDto
     groupTitle: groupKind === 'works' ? '' : home ? translateGroupTitle(home.title) : '',
     ...(groupKind && { groupKind }),
     manifest: await manifestOf(a, head?.v),
-    undoVersionId: head?.v.parentVersionId ?? null,
-    redoVersionId: redo?.id ?? null,
+    undoVersionId,
+    redoVersionId,
   }
 }
 
@@ -431,6 +443,10 @@ export type SubmitInput = {
   submitKey: string | null
   files: ArtifactFile[]
   source: ArtifactVersionSource
+  kind?: ArtifactVersionKind
+  label?: string | null
+  sessionId?: string | null
+  summary?: string | null
   runId: string | null
   userId: string | null
   /** Refuse (409) instead of keeping a stale candidate when it does not merge into the head: members' edits. */
@@ -514,6 +530,10 @@ export async function submitVersion(ctx: Ctx, a: Artifact, input: SubmitInput) {
           n: ++n,
           parentVersionId: v.parent,
           source: input.source,
+          kind: input.kind ?? 'auto',
+          label: input.label ?? null,
+          sessionId: input.sessionId ?? null,
+          summary: input.summary ?? null,
           runId: input.runId,
           userId: input.userId,
           submitKey: v.head && merged ? null : input.submitKey,
@@ -550,34 +570,6 @@ export async function submitVersion(ctx: Ctx, a: Artifact, input: SubmitInput) {
   }
   if (!out.retried && out.head && input.source === 'edit') await snapshotPending(ctx, eq(artifacts.id, a.id))
   return { version: out.version, head: out.head, stale: out.version.stale }
-}
-
-/**
- * 设为当前版本 / 采用此版本 / Undo / Redo: moves the head to an existing version (versions stay immutable; a stale
- * candidate adopted this way stops being one). The next run checks the new head out.
- */
-export async function restoreVersion(ctx: Ctx, a: Artifact, versionId: string) {
-  const v = await requireVersion(ctx.db, a, versionId)
-  const changes = await ctx.db.transaction(async (tx) => {
-    const [locked] = await tx.select().from(artifacts).where(eq(artifacts.id, a.id)).for('update')
-    if (locked?.headVersionId === v.id) fail('conflict', '已经是当前版本')
-    const [prevHead] = locked?.headVersionId
-      ? await tx
-          .select({ files: artifactVersions.files })
-          .from(artifactVersions)
-          .where(eq(artifactVersions.id, locked.headVersionId))
-      : []
-    if (v.stale) await tx.update(artifactVersions).set({ stale: false }).where(eq(artifactVersions.id, v.id))
-    await tx
-      .update(artifacts)
-      .set({ headVersionId: v.id, updatedAt: ctx.now() })
-      .where(eq(artifacts.id, a.id))
-    clearBurst(a.id)
-    return diffFileLists(prevHead?.files ?? [], v.files)
-  })
-  await refreshCard(ctx, a.id)
-  await publishArtifactFiles(ctx, a, { versionId: v.id, n: v.n, changes })
-  await snapshotPending(ctx, eq(artifacts.id, a.id))
 }
 
 export async function cardOf(db: Read, a: Artifact): Promise<ArtifactCard> {

@@ -33,6 +33,7 @@ import { designSystemFiles } from './kit.js'
 import { parseManifest } from './lint.js'
 import { readStagedBlob } from './publish.js'
 import { type Artifact, requireVersion, submitVersion } from './service.js'
+import { summarizeEditOps } from './summary.js'
 
 const DOC_ASSET_REF_RE = /(?:\/api\/artifacts\/[^/]+\/assets\/|\/_blob\/)([0-9a-f]{32})/g
 
@@ -401,11 +402,15 @@ export async function applyEdits(ctx: Ctx, a: Artifact, userId: string, req: Art
   }
   const list = ArtifactFiles.safeParse([...files.values()])
   if (!list.success) fail('invalid', '超出单版大小上限')
+  const summary = summarizeEditOps(req.ops, await manifest())
   const out = await submitVersion(ctx, a, {
     parent: base.id,
     submitKey: null,
     files: [...files.values()],
     source: 'edit',
+    kind: 'action',
+    sessionId: req.sessionId ?? null,
+    summary,
     runId: null,
     userId,
     onlyHead: true,

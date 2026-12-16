@@ -17,15 +17,22 @@ import {
   ArtifactLinkMetaReq,
   type ArtifactLinkMetaRes,
   type ArtifactManifestRes,
+  ArtifactManualVersionReq,
   ArtifactMoveReq,
   ArtifactPatchReq,
   type ArtifactPluginCommandDto,
   ArtifactPostReq,
+  ArtifactPresenceReq,
   ArtifactPublishReq,
   type ArtifactPublishRes,
+  ArtifactRenameVersionReq,
+  type ArtifactRestoreCheckRes,
   ArtifactRestoreFilesReq,
   type ArtifactRestoreFilesRes,
+  ArtifactRestoreVersionReq,
   ArtifactScreenId,
+  ArtifactSealSessionReq,
+  type ArtifactSealSessionRes,
   type ArtifactShareDto,
   ArtifactShareReq,
   ArtifactSubmitReq,
@@ -75,6 +82,7 @@ import { pluginCommands, pluginDesignSystems } from './kit.js'
 import { artifactLinkMeta } from './link-meta.js'
 import { moveArtifact } from './move.js'
 import { setArtifactDesignSystem } from './new-work.js'
+import { touchArtifactPresence } from './presence.js'
 import {
   ASSET_UPLOAD_MAX_BYTES,
   diffVersionFile,
@@ -118,6 +126,12 @@ import {
   replyThread,
   updateThread,
 } from './threads.js'
+import {
+  checkRestoreConflicts,
+  createManualVersion,
+  renameManualVersion,
+  sealEditingSession,
+} from './versions.js'
 import { registerWorkRoutes } from './work-routes.js'
 import { postWork } from './works.js'
 
@@ -449,12 +463,60 @@ export function artifactRoutes(ctx: Ctx) {
       },
     )
 
+    app.post<{ Params: { id: string } }>(
+      '/api/artifacts/:id/versions/manual',
+      async (req): Promise<ArtifactVersionSummary> => {
+        const me = await requireUser(ctx, req)
+        const a = await requireArtifact(ctx, req.params.id, me.id)
+        const body = ArtifactManualVersionReq.parse(req.body)
+        return createManualVersion(ctx, a, me.id, body)
+      },
+    )
+
+    app.post<{ Params: { id: string } }>(
+      '/api/artifacts/:id/versions/seal',
+      async (req): Promise<ArtifactSealSessionRes> => {
+        const me = await requireUser(ctx, req)
+        const a = await requireArtifact(ctx, req.params.id, me.id)
+        const body = ArtifactSealSessionReq.parse(req.body)
+        return sealEditingSession(ctx, a, me.id, body.sessionId)
+      },
+    )
+
+    app.patch<{ Params: { id: string; vid: string } }>(
+      '/api/artifacts/:id/versions/:vid',
+      async (req): Promise<ArtifactVersionSummary> => {
+        const me = await requireUser(ctx, req)
+        const a = await requireArtifact(ctx, req.params.id, me.id)
+        const body = ArtifactRenameVersionReq.parse(req.body)
+        return renameManualVersion(ctx, a, req.params.vid, body.label)
+      },
+    )
+
+    app.get<{ Params: { id: string; vid: string } }>(
+      '/api/artifacts/:id/versions/:vid/restore-check',
+      async (req): Promise<ArtifactRestoreCheckRes> => {
+        const me = await requireUser(ctx, req)
+        const a = await requireArtifact(ctx, req.params.id, me.id)
+        return checkRestoreConflicts(ctx, a, req.params.vid, me.id)
+      },
+    )
+
+    app.put<{ Params: { id: string } }>('/api/artifacts/:id/presence', async (req) => {
+      const me = await requireUser(ctx, req)
+      const a = await requireArtifact(ctx, req.params.id, me.id)
+      const body = ArtifactPresenceReq.parse(req.body)
+      touchArtifactPresence(a.id, me, body.sessionId, body.active ?? true, ctx.now())
+      return { ok: true }
+    })
+
     app.post<{ Params: { id: string; vid: string } }>(
       '/api/artifacts/:id/versions/:vid/restore',
       async (req): Promise<ArtifactDto> => {
         const me = await requireUser(ctx, req)
         const a = await requireArtifact(ctx, req.params.id, me.id)
-        await restoreVersion(ctx, a, req.params.vid)
+        const body = req.body ? ArtifactRestoreVersionReq.parse(req.body) : {}
+        await restoreVersion(ctx, a, req.params.vid, { backup: body.backup, userId: me.id })
         return artifactDetail(ctx, (await findArtifact(ctx.db, a.id)) as Artifact)
       },
     )
@@ -650,7 +712,14 @@ export function artifactRoutes(ctx: Ctx) {
     app.post<{ Params: { id: string } }>('/api/artifacts/:id/edits', async (req, reply) => {
       const me = await requireUser(ctx, req)
       const a = await requireArtifact(ctx, req.params.id, me.id)
-      const body = ArtifactEditReq.parse(req.body)
+      const rawHeader = req.headers['x-edit-session']
+      const headerSession = typeof rawHeader === 'string' && rawHeader.trim() ? rawHeader.trim() : undefined
+      const body = ArtifactEditReq.parse({
+        ...(req.body as Record<string, unknown>),
+        ...(headerSession && !(req.body as Record<string, unknown>)?.sessionId
+          ? { sessionId: headerSession }
+          : {}),
+      })
       try {
         await applyEdits(ctx, a, me.id, body)
       } catch (e) {

@@ -31,7 +31,9 @@ import { IssuesButton } from './IssuesButton'
 import { MoveDialog } from './MoveDialog'
 import { PageRail, useRail } from './PageRail'
 import { PrototypeEditor } from './PrototypeEditor'
+import { RestoreVersionDialog } from './RestoreVersionDialog'
 import { type RunnerStatus, runnerText } from './runner'
+import { SaveVersionDialog } from './SaveVersionDialog'
 import { ShareDialog, useArtifactManager } from './share'
 import { ArtifactShell } from './shell/ArtifactShell'
 import {
@@ -39,11 +41,11 @@ import {
   archiveArtifact,
   artifactFileUrl,
   duplicateArtifact,
-  editArtifact,
   loadArtifact,
   openArtifact,
   readArtifactFile,
   renameArtifact,
+  renameVersion,
   restoreVersion,
   setFavorites,
   useArtifact,
@@ -52,6 +54,8 @@ import {
   useArtifactPreview,
   useVersionDetail,
 } from './store'
+import { useEditSession } from './useEditSession'
+import { VersionHistoryPanel } from './VersionHistoryPanel'
 import './artifacts.css'
 import './art-bar-narrow.css'
 import './prototype.css'
@@ -149,6 +153,9 @@ function PrototypeArtifactTab({
   /** The prototype editor, on the screen it opened on; null: the canvas. */
   const [proto, setProto] = useState<string | null>(null)
   const [sharing, setSharing] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [savingVersion, setSavingVersion] = useState(false)
+  const [restoringVersion, setRestoringVersion] = useState<ArtifactVersionDto | null>(null)
   const [request, setRequest] = useState<CanvasRequest | null>(null)
   const ask = (what: CanvasRequest['what']) => setRequest((r) => ({ what, n: (r?.n ?? 0) + 1 }))
   /** null until first renamed: the name fades back in after the field, not on first show. */
@@ -256,6 +263,13 @@ function PrototypeArtifactTab({
   const drawer = usePresence(rail.open && rail.narrow, { timeout: 150 })
   const firstIn = useFirstArrival(head)
   const isSite = !!a.site
+  const canEdit = a.access !== 'view' && !isSite
+  const editSession = useEditSession({
+    artifactId: tab.artifactId,
+    enabled: canEdit && !!head,
+    active,
+    readOnly: !!viewing,
+  })
   const siteFrame = useRef<HTMLIFrameElement>(null)
   // In front, the canvas has its own composer, talking to its AI 对话 and never to the group.
   const chatRoot = useFrontCanvasChat(
@@ -328,7 +342,7 @@ function PrototypeArtifactTab({
           versionKey={shown ?? ''}
           readOnly={readOnly}
           start={proto}
-          onEdit={(ops) => editArtifact(tab.artifactId, base, ops)}
+          onEdit={(ops) => editSession.editWithSession(base, ops)}
           onBack={() => setProto(null)}
           onCanvasRules={(screen) => {
             setProto(null)
@@ -352,7 +366,10 @@ function PrototypeArtifactTab({
             variant="plain"
             icon="chevron-left"
             aria-label={t('返回作品')}
-            onClick={page.back}
+            onClick={() => {
+              void editSession.sealNow({ keepalive: true })
+              page.back?.()
+            }}
           >
             {t('作品')}
           </Button>
@@ -412,20 +429,41 @@ function PrototypeArtifactTab({
           </h2>
         )}
         {versions.length ? (
-          <MenuButton
-            className="ui-btn ui-btn--plain ui-btn--small art-bar__version"
-            aria-label={t('版本')}
-            items={versions.map((v) => ({
-              label: v.id === head ? t('v{n}（当前）', { n: v.n }) : `v${v.n}`,
-              value: v.id,
-              shortcut: versionNote(v),
-              checked: v.id === shown,
-            }))}
-            onSelect={(id) => setViewing(id === head ? null : id)}
-          >
-            {current ? `v${current.n}` : t('版本')}
-            <Icon name="chevron-down" size={10} weight={2} />
-          </MenuButton>
+          isSite ? (
+            <MenuButton
+              className="ui-btn ui-btn--plain ui-btn--small art-bar__version"
+              aria-label={t('版本')}
+              items={versions.map((v) => ({
+                label: v.id === head ? t('v{n}（当前）', { n: v.n }) : `v${v.n}`,
+                value: v.id,
+                shortcut: versionNote(v),
+                checked: v.id === shown,
+              }))}
+              onSelect={(id) => setViewing(id === head ? null : id)}
+            >
+              {current ? `v${current.n}` : t('版本')}
+              <Icon name="chevron-down" size={10} weight={2} />
+            </MenuButton>
+          ) : (
+            <>
+              <Button
+                size="small"
+                variant="plain"
+                icon="clock"
+                className="art-bar__version"
+                aria-label={t('版本')}
+                aria-pressed={historyOpen}
+                onClick={() => setHistoryOpen((o) => !o)}
+              >
+                {current?.label ? current.label : current ? `v${current.n}` : t('版本')}
+              </Button>
+              {canEdit && head && !viewing ? (
+                <Button size="small" variant="plain" icon="pin" onClick={() => setSavingVersion(true)}>
+                  {t('保存版本')}
+                </Button>
+              ) : null}
+            </>
+          )
         ) : null}
         {a.runner ? (
           <Runner status={a.runner.status} name={allBots.find((b) => b.id === a.runner?.botId)?.name} />
@@ -527,13 +565,26 @@ function PrototypeArtifactTab({
       {viewing && current ? (
         <div className="art-past" role="status">
           <Icon name="clock" size={14} />
-          <span>{t('正在查看 v{n}（只读）', { n: current.n })}</span>
-          <Button size="small" variant="plain" onClick={() => setViewing(null)}>
-            {t('回到当前版本')}
+          <span>
+            {current.label
+              ? t('正在查看「{label}」（v{n} · 只读）', { label: current.label, n: current.n })
+              : t('正在查看 v{n}（只读）', { n: current.n })}
+            {current.kind === 'action' && current.summary ? ` · ${current.summary}` : ''}
+          </span>
+          <Button size="small" variant="plain" icon="chevron-left" onClick={() => setViewing(null)}>
+            {isSite ? t('回到当前版本') : t('返回编辑')}
           </Button>
-          <Button size="small" loading={busy} disabled={busy} onClick={() => void adopt()}>
-            {t('设为当前版本')}
-          </Button>
+          {a.access !== 'view' ? (
+            isSite ? (
+              <Button size="small" loading={busy} disabled={busy} onClick={() => void adopt()}>
+                {t('设为当前版本')}
+              </Button>
+            ) : (
+              <Button size="small" disabled={busy} onClick={() => setRestoringVersion(current)}>
+                {t('还原此版本')}
+              </Button>
+            )
+          ) : null}
         </div>
       ) : null}
       {isSite ? (
@@ -598,7 +649,7 @@ function PrototypeArtifactTab({
               chatDetached={floatingChat.open && !rail.narrow}
               onDetachChat={floatingChat.detach}
               refreshKey={`${head ?? ''}|${a.running ? 1 : 0}`}
-              onEdit={(ops) => (head ? editArtifact(tab.artifactId, head, ops) : Promise.resolve())}
+              onEdit={(ops) => (head ? editSession.editWithSession(head, ops) : Promise.resolve())}
               onClose={() => rail.setOpen(false)}
               versionId={viewing}
               onPicked={() => rail.narrow && rail.setOpen(false)}
@@ -634,8 +685,9 @@ function PrototypeArtifactTab({
                   readOnly={readOnly}
                   undo={undo}
                   redo={redo}
+                  hideInspector={historyOpen}
                   onEdit={(ops) =>
-                    headRef.current ? editArtifact(tab.artifactId, headRef.current, ops) : Promise.resolve()
+                    headRef.current ? editSession.editWithSession(headRef.current, ops) : Promise.resolve()
                   }
                   onFavourites={(ids) => void attempt(() => setFavorites(tab.artifactId, ids))}
                   onPresent={present}
@@ -671,10 +723,48 @@ function PrototypeArtifactTab({
               state={floatingChat}
             />
           ) : null}
+          {historyOpen ? (
+            <VersionHistoryPanel
+              versions={entry.versions}
+              headId={head}
+              shownId={shown}
+              canEdit={a.access !== 'view'}
+              onSelect={(id) => setViewing(id === head ? null : id)}
+              onSaveManual={() => setSavingVersion(true)}
+              onRename={async (vid, label) => {
+                await renameVersion(tab.artifactId, vid, label)
+              }}
+              onRequestRestore={(v) => setRestoringVersion(v)}
+              onClose={() => setHistoryOpen(false)}
+            />
+          ) : null}
         </div>
       )}
       {design.dialog}
       {shareDialog}
+      <Presence>
+        {savingVersion ? (
+          <SaveVersionDialog
+            artifactId={a.id}
+            sessionId={editSession.getSessionId()}
+            onSaved={editSession.onManualSaved}
+            onClose={() => setSavingVersion(false)}
+          />
+        ) : null}
+      </Presence>
+      <Presence>
+        {restoringVersion ? (
+          <RestoreVersionDialog
+            artifactId={a.id}
+            target={restoringVersion}
+            onRestored={() => {
+              setViewing(null)
+              editSession.onManualSaved()
+            }}
+            onClose={() => setRestoringVersion(null)}
+          />
+        ) : null}
+      </Presence>
       <Presence>
         {archiving ? (
           <ConfirmActionDialog

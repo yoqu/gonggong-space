@@ -279,15 +279,16 @@ describe('artifact tab', () => {
     expect(screen.getByTestId('art-select-home')).toBeTruthy()
   })
 
-  it('shows a past version read-only from the version menu', async () => {
+  it('shows a past version read-only from the version history panel', async () => {
     const calls = mockApi(routes())
     renderTab()
     await screen.findByTitle('首页')
     fireEvent.click(screen.getByRole('button', { name: '版本' }))
-    const items = screen.getAllByRole('menuitemcheckbox')
-    expect(items.map((i) => i.querySelector('.ui-menu__label')?.textContent)).toEqual(['v2（当前）', 'v1'])
-    expect(items[1]?.textContent).toContain('AI 生成 · 设计助手')
-    fireEvent.click(items[1] as HTMLElement)
+    const panel = await screen.findByTestId('art-version-panel')
+    const v1Row = within(panel).getByTestId('art-vh-v1')
+    expect(v1Row.textContent).toContain('AI 生成')
+    expect(v1Row.textContent).toContain('设计助手')
+    fireEvent.click(within(v1Row).getByRole('button', { pressed: false }))
     expect(await screen.findByText('正在查看 v1（只读）')).toBeTruthy()
     await waitFor(() =>
       expect(calls).toContainEqual({
@@ -297,7 +298,7 @@ describe('artifact tab', () => {
       }),
     )
     expect(screen.getByRole('button', { name: '撤销' }).hasAttribute('disabled')).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: '回到当前版本' }))
+    fireEvent.click(screen.getByRole('button', { name: '返回编辑' }))
     expect(screen.queryByText('正在查看 v1（只读）')).toBeNull()
   })
 
@@ -364,7 +365,7 @@ describe('artifact tab', () => {
     expect(openSpy).toHaveBeenCalledWith('/api/previews/pw1/open', '_blank', 'noopener')
   })
 
-  it('guards duplicateArtifact against double-clicks and spins 设为当前版本 while restoring', async () => {
+  it('guards duplicateArtifact against double-clicks and spins 确认还原 while restoring', async () => {
     let resolveDup!: (a: ArtifactDto) => void
     let resolveRestore!: (a: ArtifactDto) => void
     const calls = mockApi(
@@ -373,6 +374,14 @@ describe('artifact tab', () => {
           new Promise<ArtifactDto>((r) => {
             resolveDup = r
           }),
+        'GET /artifacts/a1/versions/v1/restore-check': {
+          target: version(1),
+          currentHead: version(2),
+          activeCollaborators: [],
+          activeBot: null,
+          otherChanges: [],
+          laterVersionCount: 1,
+        },
         'POST /artifacts/a1/versions/v1/restore': () =>
           new Promise<ArtifactDto>((r) => {
             resolveRestore = r
@@ -389,11 +398,15 @@ describe('artifact tab', () => {
     await act(async () => resolveDup(artifact({ id: 'a2', title: '副本' })))
 
     fireEvent.click(screen.getByRole('button', { name: '版本' }))
-    fireEvent.click(screen.getAllByRole('menuitemcheckbox')[1]!)
-    const btn = await screen.findByRole('button', { name: '设为当前版本' })
-    fireEvent.click(btn)
-    await waitFor(() => expect(btn.getAttribute('aria-busy')).toBe('true'))
-    await act(async () => resolveRestore(artifact({ headVersionId: 'v1' })))
+    const panel = await screen.findByTestId('art-version-panel')
+    fireEvent.click(within(within(panel).getByTestId('art-vh-v1')).getByRole('button', { pressed: false }))
+    fireEvent.click(await screen.findByRole('button', { name: '还原此版本' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(await within(dialog).findByRole('button', { name: '继续还原' }))
+    const confirmBtn = await within(dialog).findByRole('button', { name: '确认还原' })
+    fireEvent.click(confirmBtn)
+    await waitFor(() => expect(confirmBtn.getAttribute('aria-busy')).toBe('true'))
+    await act(async () => resolveRestore(artifact({ headVersionId: 'v3' })))
   })
 })
 

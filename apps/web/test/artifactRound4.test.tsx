@@ -493,11 +493,12 @@ describe('thumbnails', () => {
     expect(screen.getByTestId('art-thumb-stale').textContent).toBe('缩略图为旧版本')
   })
 
-  it('notes stale thumbnails in the version menu', async () => {
+  it('notes stale thumbnails in the version history panel', async () => {
     mockApi(routes({ 'GET /artifacts/a1/versions': [version(1), version(2, { thumbnailStale: true })] }))
     await renderTab()
     fireEvent.click(screen.getByRole('button', { name: '版本' }))
-    expect(item(screen.getByRole('menu'), /v2/).textContent).toContain('缩略图为旧版本')
+    const panel = await screen.findByTestId('art-version-panel')
+    expect(within(panel).getByTestId('art-vh-v2').textContent).toContain('缩略图为旧版本')
   })
 
   it('copies a screen as PNG once its thumbnail exists, else says it cannot yet', async () => {

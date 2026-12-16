@@ -2180,7 +2180,7 @@ export const workMemberPermissions = pgTable('work_member_permissions', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
-/** Immutable. */
+/** Immutable file snapshots; `kind` and `label` may be updated when sealing a session or renaming a milestone. */
 export const artifactVersions = pgTable(
   'artifact_versions',
   {
@@ -2190,8 +2190,16 @@ export const artifactVersions = pgTable(
       .references(() => artifacts.id),
     n: integer('n').notNull(),
     parentVersionId: uuid('parent_version_id'),
-    /** 'run' | 'edit' | 'local' */
+    /** 'run' | 'edit' | 'local' | 'host' */
     source: text('source').notNull(),
+    /** 'manual' | 'auto' | 'action' */
+    kind: text('kind').notNull().default('auto'),
+    /** Custom name for manual versions (or system backup tag). */
+    label: text('label'),
+    /** Client editing session identifier grouping per-step actions. */
+    sessionId: text('session_id'),
+    /** Human-readable summary of what changed in this step or version. */
+    summary: text('summary'),
     runId: uuid('run_id').references(() => runs.id),
     userId: uuid('user_id').references(() => users.id),
     submitKey: text('submit_key'),
@@ -2206,7 +2214,11 @@ export const artifactVersions = pgTable(
     issues: jsonb('issues').$type<LintIssue[]>().notNull().default([]),
     createdAt: createdAt(),
   },
-  (t) => [unique().on(t.artifactId, t.n), unique().on(t.artifactId, t.submitKey)],
+  (t) => [
+    unique().on(t.artifactId, t.n),
+    unique().on(t.artifactId, t.submitKey),
+    index('artifact_versions_session').on(t.artifactId, t.sessionId),
+  ],
 )
 
 /** Superseded by artifact_threads (migrated in 0119); kept one release for rollback, nothing reads or writes it. */

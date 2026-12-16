@@ -10,6 +10,7 @@ import r4 from './en-r4'
 import r5 from './en-r5'
 import rail from './en-rail'
 import rules from './en-rules'
+import versions from './en-versions'
 import shell from './shell/en-shell'
 
 export default {
@@ -25,6 +26,7 @@ export default {
   ...r4,
   ...r5,
   ...rules,
+  ...versions,
   ...shell,
   // Card
   '{title} 缩略图': '{title} thumbnail',

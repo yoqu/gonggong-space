@@ -1,0 +1,334 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type {
+  ArtifactDto,
+  ArtifactRestoreCheckRes,
+  ArtifactSealSessionRes,
+  ArtifactSubmitRes,
+  ArtifactVersionSummary,
+} from '@gonggong/protocol'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { artifacts, artifactVersions, users } from '../src/db/schema.js'
+import { createTestApp, type TestApp } from './support/app.js'
+import { artifactWorld, L1 } from './support/artifacts.js'
+
+let t: TestApp
+beforeAll(() => {
+  process.env.GONGGONG_DATA_DIR = mkdtempSync(join(tmpdir(), 'gonggong-ver-'))
+})
+beforeEach(async () => {
+  t = await createTestApp()
+})
+afterEach(() => t.close())
+
+const HOME = `<!doctype html>
+<html><body>
+  <h1 class="t">首页标题</h1>
+  <p>正文</p>
+</body></html>
+`
+const FILES = { ...L1, 'screens/home.html': HOME }
+const ggId = (html: string, needle: string) => String(html.indexOf(needle))
+
+async function setup() {
+  const w = await artifactWorld(t)
+  await t.db.update(users).set({ avatar: 'https://img.test/li.png' }).where(eq(users.id, w.li.id))
+  await t.db.update(users).set({ avatar: 'avatars/wang-1' }).where(eq(users.id, w.wang.id))
+  const a = await w.artifact()
+  const run = await w.run([a.id], { status: 'succeeded' })
+  const v1 = (await w.submit(run.id, a.id, FILES)).json() as ArtifactSubmitRes
+  const liCookie = await t.seed.cookie(w.li.id)
+  const wangCookie = await t.seed.cookie(w.wang.id)
+  const edit = (cookie: string, ops: unknown[], base: string, sessionId?: string) =>
+    t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${a.id}/edits`,
+      headers: { cookie },
+      payload: { baseVersionId: base, ops, ...(sessionId ? { sessionId } : {}) },
+    })
+  const versions = async (cookie = liCookie) =>
+    (
+      await t.app.inject({
+        url: `/api/artifacts/${a.id}/versions`,
+        headers: { cookie },
+      })
+    ).json() as ArtifactVersionSummary[]
+  const detail = async (cookie = liCookie) =>
+    (
+      await t.app.inject({
+        url: `/api/artifacts/${a.id}`,
+        headers: { cookie },
+      })
+    ).json() as ArtifactDto
+  const file = async (path: string, cookie = liCookie) =>
+    (
+      await t.app.inject({
+        url: `/api/artifacts/${a.id}/files/${path}`,
+        headers: { cookie },
+      })
+    ).body
+  return { ...w, a, v1, liCookie, wangCookie, edit, versions, detail, file }
+}
+
+describe('prototype version management', () => {
+  it('records each edit as an action with summary, sessionId and avatar, and seals the session into auto', async () => {
+    const s = await setup()
+    const r1 = await s.edit(
+      s.liCookie,
+      [{ kind: 'text', file: 'screens/home.html', ggId: ggId(HOME, '<h1'), text: '新标题' }],
+      s.v1.versionId,
+      'sess-1',
+    )
+    expect(r1.statusCode).toBe(200)
+    const d1 = r1.json() as ArtifactDto
+    expect(d1.head).toMatchObject({
+      n: 2,
+      kind: 'action',
+      sessionId: 'sess-1',
+      authorName: '李建国',
+      authorAvatar: 'https://img.test/li.png',
+    })
+    expect(d1.head?.summary).toContain('首页')
+
+    const r2 = await t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${s.a.id}/edits`,
+      headers: { cookie: s.liCookie, 'x-edit-session': 'sess-1' },
+      payload: {
+        baseVersionId: d1.headVersionId!,
+        ops: [{ kind: 'manifest', op: 'rename', screenId: 'home', title: '欢迎页' }],
+      },
+    })
+    expect(r2.statusCode).toBe(200)
+    const d2 = r2.json() as ArtifactDto
+    expect(d2.head).toMatchObject({ n: 3, kind: 'action', sessionId: 'sess-1' })
+    expect(d2.head?.summary).toContain('欢迎页')
+
+    // Seal the session: latest action (v3) becomes auto, earlier action (v2) remains action in the same session.
+    const sealRes = await t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${s.a.id}/versions/seal`,
+      headers: { cookie: s.liCookie },
+      payload: { sessionId: 'sess-1' },
+    })
+    expect(sealRes.statusCode).toBe(200)
+    expect(sealRes.json() as ArtifactSealSessionRes).toEqual({
+      sealed: true,
+      versionId: d2.headVersionId,
+    })
+
+    // Sealing again is an idempotent no-op.
+    const sealAgain = await t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${s.a.id}/versions/seal`,
+      headers: { cookie: s.liCookie },
+      payload: { sessionId: 'sess-1' },
+    })
+    expect(sealAgain.json()).toEqual({ sealed: false, versionId: null })
+
+    const list = await s.versions()
+    expect(list.map((v) => ({ n: v.n, kind: v.kind, sessionId: v.sessionId }))).toEqual([
+      { n: 3, kind: 'auto', sessionId: 'sess-1' },
+      { n: 2, kind: 'action', sessionId: 'sess-1' },
+      { n: 1, kind: 'auto', sessionId: null },
+    ])
+  })
+
+  it('creates and renames manual milestone versions, with smart undo/redo skipping identical-digest manual snapshots', async () => {
+    const s = await setup()
+    const d2 = (
+      await s.edit(
+        s.liCookie,
+        [{ kind: 'text', file: 'screens/home.html', ggId: ggId(HOME, '<h1'), text: '改动一' }],
+        s.v1.versionId,
+        'sess-a',
+      )
+    ).json() as ArtifactDto
+
+    const saveRes = await t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${s.a.id}/versions/manual`,
+      headers: { cookie: s.liCookie },
+      payload: { label: '评审前定稿', sessionId: 'sess-a' },
+    })
+    expect(saveRes.statusCode).toBe(200)
+    const saved = saveRes.json() as ArtifactVersionSummary
+    expect(saved).toMatchObject({
+      n: 3,
+      kind: 'manual',
+      label: '评审前定稿',
+      authorName: '李建国',
+    })
+
+    // The open session action v2 was sealed to auto before creating v3.
+    const list = await s.versions()
+    expect(list.find((v) => v.n === 2)?.kind).toBe('auto')
+
+    // Undo from v3 (manual, same digest as v2) skips v2 and targets v1 directly.
+    const cur = await s.detail()
+    expect(cur.headVersionId).toBe(saved.id)
+    expect(cur.undoVersionId).toBe(s.v1.versionId)
+
+    // Rename the manual milestone.
+    const renameRes = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/artifacts/${s.a.id}/versions/${saved.id}`,
+      headers: { cookie: s.liCookie },
+      payload: { label: '终版评审稿' },
+    })
+    expect(renameRes.statusCode).toBe(200)
+    expect((renameRes.json() as ArtifactVersionSummary).label).toBe('终版评审稿')
+
+    // Non-manual versions cannot be renamed via this endpoint.
+    const badRename = await t.app.inject({
+      method: 'PATCH',
+      url: `/api/artifacts/${s.a.id}/versions/${d2.headVersionId}`,
+      headers: { cookie: s.liCookie },
+      payload: { label: '不行' },
+    })
+    expect(badRename.statusCode).toBe(400)
+  })
+
+  it('reports active collaborators, active AI bot, and subsequent collaborator updates on restore-check', async () => {
+    const s = await setup()
+    // Wang makes an edit after v1.
+    const d2 = (
+      await s.edit(
+        s.wangCookie,
+        [{ kind: 'text', file: 'screens/home.html', ggId: ggId(HOME, '<h1'), text: '王磊改的' }],
+        s.v1.versionId,
+        'sess-w',
+      )
+    ).json() as ArtifactDto
+
+    // Wang is actively editing (heartbeat).
+    const hb = await t.app.inject({
+      method: 'PUT',
+      url: `/api/artifacts/${s.a.id}/presence`,
+      headers: { cookie: s.wangCookie },
+      payload: { sessionId: 'sess-w', active: true },
+    })
+    expect(hb.statusCode).toBe(200)
+
+    // Li also heartbeats (should be excluded from Li's own restore-check).
+    await t.app.inject({
+      method: 'PUT',
+      url: `/api/artifacts/${s.a.id}/presence`,
+      headers: { cookie: s.liCookie },
+      payload: { sessionId: 'sess-l', active: true },
+    })
+
+    // An AI run is also active on this artifact.
+    await s.run([s.a.id], { status: 'running' })
+
+    const checkRes = await t.app.inject({
+      url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore-check`,
+      headers: { cookie: s.liCookie },
+    })
+    expect(checkRes.statusCode).toBe(200)
+    const check = checkRes.json() as ArtifactRestoreCheckRes
+    expect(check.target.id).toBe(s.v1.versionId)
+    expect(check.currentHead?.id).toBe(d2.headVersionId)
+    expect(check.activeCollaborators).toHaveLength(1)
+    expect(check.activeCollaborators[0]).toMatchObject({
+      userId: s.wang.id,
+      name: '王磊',
+      avatar: '/api/avatars/wang-1',
+    })
+    expect(check.activeBot).toMatchObject({ botId: s.bot.id, name: s.bot.name })
+    expect(check.otherChanges).toHaveLength(1)
+    expect(check.otherChanges[0]).toMatchObject({
+      versionId: d2.headVersionId,
+      authorId: s.wang.id,
+      authorName: '王磊',
+      authorAvatar: '/api/avatars/wang-1',
+    })
+    expect(check.laterVersionCount).toBe(1)
+
+    // When Wang leaves, Wang disappears from activeCollaborators.
+    await t.app.inject({
+      method: 'PUT',
+      url: `/api/artifacts/${s.a.id}/presence`,
+      headers: { cookie: s.wangCookie },
+      payload: { sessionId: 'sess-w', active: false },
+    })
+    const checkAfterLeave = (
+      await t.app.inject({
+        url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore-check`,
+        headers: { cookie: s.liCookie },
+      })
+    ).json() as ArtifactRestoreCheckRes
+    expect(checkAfterLeave.activeCollaborators).toHaveLength(0)
+  })
+
+  it('backs up current head and creates a new restored version when backup=true, preserving undo', async () => {
+    const s = await setup()
+    const d2 = (
+      await s.edit(
+        s.wangCookie,
+        [{ kind: 'text', file: 'screens/home.html', ggId: ggId(HOME, '<h1'), text: '最新内容' }],
+        s.v1.versionId,
+        'sess-w2',
+      )
+    ).json() as ArtifactDto
+
+    const restoreRes = await t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore`,
+      headers: { cookie: s.liCookie },
+      payload: { backup: true },
+    })
+    expect(restoreRes.statusCode).toBe(200)
+    const after = restoreRes.json() as ArtifactDto
+    expect(after.head).toMatchObject({
+      n: 3,
+      kind: 'auto',
+      parentVersionId: d2.headVersionId,
+      userId: s.li.id,
+    })
+    expect(after.head?.summary).toContain('v1')
+    expect(await s.file('screens/home.html')).toBe(HOME)
+
+    // Pre-restore head (v2) was sealed and marked as backup.
+    const rows = await t.db.select().from(artifactVersions).where(eq(artifactVersions.artifactId, s.a.id))
+    const v2Row = rows.find((r) => r.n === 2)
+    expect(v2Row?.kind).toBe('auto')
+    expect(v2Row?.label).toBe('还原前自动备份')
+
+    // Undo from v3 goes right back to v2 (the backed-up pre-restore state).
+    expect(after.undoVersionId).toBe(d2.headVersionId)
+  })
+
+  it('forbids view-only members from saving manual versions, sealing, renaming, or restoring', async () => {
+    const s = await setup()
+    // Make Li the explicit owner so Wang (group member without edit grant) has view-only access.
+    await t.db.update(artifacts).set({ createdBy: s.li.id }).where(eq(artifacts.id, s.a.id))
+
+    const endpoints: Array<{ method: 'POST' | 'PATCH' | 'GET'; url: string; payload?: unknown }> = [
+      { method: 'POST', url: `/api/artifacts/${s.a.id}/versions/manual`, payload: { label: '试图保存' } },
+      { method: 'POST', url: `/api/artifacts/${s.a.id}/versions/seal`, payload: { sessionId: 'x' } },
+      {
+        method: 'PATCH',
+        url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}`,
+        payload: { label: 'x' },
+      },
+      { method: 'GET', url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore-check` },
+      {
+        method: 'POST',
+        url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore`,
+        payload: { backup: true },
+      },
+    ]
+    for (const ep of endpoints) {
+      const res = await t.app.inject({
+        method: ep.method,
+        url: ep.url,
+        headers: { cookie: s.wangCookie },
+        ...(ep.payload ? { payload: ep.payload } : {}),
+      })
+      expect(res.statusCode, `${ep.method} ${ep.url}`).toBe(403)
+    }
+  })
+})

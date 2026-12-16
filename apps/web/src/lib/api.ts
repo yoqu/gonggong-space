@@ -33,11 +33,12 @@ async function request<T>(
   body?: unknown,
   responseType: 'json' | 'text' | 'bytes' = 'json',
   signal?: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<T> {
   const init: RequestInit = {
     method,
     credentials: 'include',
-    headers: { 'accept-language': locale, ...teamHeader() },
+    headers: { 'accept-language': locale, ...teamHeader(), ...extraHeaders },
     signal,
   }
   if (body instanceof FormData) init.body = body
@@ -80,7 +81,8 @@ export const api = {
   text: (path: string) => request<string>('GET', path, undefined, 'text'),
   /** Raw bytes (Uint8Array). */
   bytes: (path: string) => request<Uint8Array>('GET', path, undefined, 'bytes'),
-  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
+  post: <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
+    request<T>('POST', path, body, 'json', undefined, headers),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
   del: <T = void>(path: string) => request<T>('DELETE', path),

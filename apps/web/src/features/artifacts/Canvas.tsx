@@ -262,6 +262,8 @@ export interface CanvasProps {
   onPrototypeAsked: () => void
   /** The `request` is done (the tab marks it). */
   onRequestHandled: () => void
+  /** Hides the property inspector while an external right-hand panel (e.g. Version History) is open. */
+  hideInspector?: boolean
 }
 
 /** 项目简报 in the export panel: the plugin command that writes brief.md (notes.ts reads it), when the plugin has one. */
@@ -331,6 +333,7 @@ export function Canvas({
   request,
   onPrototypeAsked,
   onRequestHandled,
+  hideInspector,
 }: CanvasProps) {
   const root = useRef<HTMLDivElement>(null)
   const plane = useRef<HTMLDivElement>(null)
@@ -2255,7 +2258,7 @@ export function Canvas({
             ) : null}
           </Presence>
         </div>
-        {inspector ? (
+        {inspector && !hideInspector ? (
           <Inspector tab={tab} element={!!element && tool === 'edit'} notes={openNotes} onTab={onTab}>
             {sidePanel}
           </Inspector>

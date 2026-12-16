@@ -2,8 +2,11 @@ import type {
   ArtifactDto,
   ArtifactEditOp,
   ArtifactLink,
+  ArtifactRestoreCheckRes,
+  ArtifactSealSessionRes,
   ArtifactVersionDetail,
   ArtifactVersionDto,
+  ArtifactVersionSummary,
   ArtifactVisibility,
   WebEvent,
 } from '@gonggong/protocol'
@@ -66,16 +69,97 @@ export function useArtifact(id: string): ArtifactEntry | undefined {
   return entry
 }
 
-/** Makes `versionId` the head (设为当前版本; undo and redo step through versions this way). */
-export async function restoreVersion(artifactId: string, versionId: string) {
-  await api.post(`/artifacts/${artifactId}/versions/${versionId}/restore`)
+/** Makes `versionId` the head (Undo/Redo step, or safe restore with auto-backup when `backup: true`). */
+export async function restoreVersion(artifactId: string, versionId: string, opts?: { backup?: boolean }) {
+  await api.post(
+    `/artifacts/${artifactId}/versions/${versionId}/restore`,
+    opts?.backup ? { backup: true } : undefined,
+  )
   await loadArtifact(artifactId)
 }
 
+/** GET /api/artifacts/:id/versions/:vid/restore-check — checks online collaborators and later edits before restoring. */
+export const checkRestoreVersion = (artifactId: string, versionId: string) =>
+  api.get<ArtifactRestoreCheckRes>(`/artifacts/${artifactId}/versions/${versionId}/restore-check`)
+
+/** POST /api/artifacts/:id/versions/manual — saves a named manual milestone version. */
+export async function saveManualVersion(
+  artifactId: string,
+  label: string,
+  opts?: { versionId?: string; sessionId?: string },
+) {
+  const saved = await api.post<ArtifactVersionSummary>(`/artifacts/${artifactId}/versions/manual`, {
+    label,
+    ...(opts?.versionId ? { versionId: opts.versionId } : {}),
+    ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
+  })
+  await loadArtifact(artifactId)
+  return saved
+}
+
+/** PATCH /api/artifacts/:id/versions/:vid — renames a manual version milestone. */
+export async function renameVersion(artifactId: string, versionId: string, label: string) {
+  const updated = await api.patch<ArtifactVersionSummary>(`/artifacts/${artifactId}/versions/${versionId}`, {
+    label,
+  })
+  await loadArtifact(artifactId)
+  return updated
+}
+
+/** POST /api/artifacts/:id/versions/seal — seals an editing session's latest action into an auto-saved version. */
+export async function sealEditSession(
+  artifactId: string,
+  sessionId: string,
+  opts?: { keepalive?: boolean; reload?: boolean },
+) {
+  if (opts?.keepalive) {
+    void fetch(`/api/artifacts/${artifactId}/versions/seal`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+      keepalive: true,
+    }).catch(() => {})
+    return null
+  }
+  const res = await api.post<ArtifactSealSessionRes>(`/artifacts/${artifactId}/versions/seal`, { sessionId })
+  if (opts?.reload && res.sealed) await loadArtifact(artifactId)
+  return res
+}
+
+/** PUT /api/artifacts/:id/presence — heartbeats active collaborative editing on this artifact. */
+export function sendArtifactPresence(
+  artifactId: string,
+  sessionId: string,
+  active: boolean,
+  opts?: { keepalive?: boolean },
+) {
+  if (opts?.keepalive) {
+    void fetch(`/api/artifacts/${artifactId}/presence`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId, active }),
+      keepalive: true,
+    }).catch(() => {})
+    return
+  }
+  void api.put(`/artifacts/${artifactId}/presence`, { sessionId, active }).catch(() => {})
+}
+
 /** POST /api/artifacts/:id/edits: one new version from `ops` on top of `baseVersionId` (409 when it is not the head). */
-export async function editArtifact(artifactId: string, baseVersionId: string, ops: ArtifactEditOp[]) {
+export async function editArtifact(
+  artifactId: string,
+  baseVersionId: string,
+  ops: ArtifactEditOp[],
+  sessionId?: string,
+) {
   try {
-    await api.post(`/artifacts/${artifactId}/edits`, { baseVersionId, ops })
+    await api.post(
+      `/artifacts/${artifactId}/edits`,
+      { baseVersionId, ops },
+      sessionId ? { 'x-edit-session': sessionId } : undefined,
+    )
   } finally {
     await loadArtifact(artifactId)
   }

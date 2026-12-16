@@ -1377,4 +1377,5 @@ export const en = {
   交互式变基只能作用于当前分支: 'An interactive rebase only works on the current branch',
   '贮藏列表已变化，请刷新后重试': 'The stash list changed; refresh and try again',
   '改动已变化，请刷新后重试': 'The file changes have updated; refresh and try again',
+  只能重命名手动保存的版本: 'Only manually saved versions can be renamed',
 } satisfies Record<string, string>

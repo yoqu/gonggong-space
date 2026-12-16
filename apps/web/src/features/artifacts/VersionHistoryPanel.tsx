@@ -1,0 +1,365 @@
+import type { ArtifactVersionDto } from '@gonggong/protocol'
+import { useMemo, useRef, useState } from 'react'
+import { t } from '../../i18n'
+import { cx } from '../../lib/cx'
+import { attempt } from '../../lib/errors'
+import { ago } from '../../lib/time'
+import { Avatar, Button, CloseButton, EmptyState, Icon, Tag } from '../../ui'
+import { groupVersionTimeline, type VersionTimelineItem, versionDisplayTitle } from './versionTimeline'
+import './version-history.css'
+
+type Filter = 'all' | 'manual'
+
+function formatClockTime(iso: string) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+function formatFullTime(iso: string) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString()
+}
+
+/** Inline input for renaming a manual version milestone in place. */
+function InlineRename({
+  initial,
+  onDone,
+}: {
+  initial: string
+  onDone: (next: string | null) => Promise<boolean>
+}) {
+  const [value, setValue] = useState(initial)
+  const done = useRef(false)
+  const finish = async (next: string | null) => {
+    if (done.current) return
+    done.current = true
+    if (!(await onDone(next))) done.current = false
+  }
+  return (
+    <input
+      className="ui-input art-vh__rename-input"
+      aria-label={t('修改版本名称')}
+      value={value}
+      maxLength={60}
+      // biome-ignore lint/a11y/noAutofocus: opened directly by clicking rename
+      autoFocus
+      onClick={(e) => e.stopPropagation()}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => {
+        if (
+          e.key === 'Enter' &&
+          !e.nativeEvent.isComposing &&
+          e.keyCode !== 229 &&
+          e.nativeEvent.keyCode !== 229
+        ) {
+          e.preventDefault()
+          void finish(value.trim() || null)
+        } else if (e.key === 'Escape') {
+          e.stopPropagation()
+          done.current = false
+          void finish(null)
+        }
+      }}
+      onBlur={() => void finish(value.trim() || null)}
+    />
+  )
+}
+
+/**
+ * Modao-style right-hand linear version history sidebar:
+ * - displays manual milestones and auto-saved versions in one reverse-chronological timeline
+ * - expands each auto-save session into its per-step action sequence
+ * - clicks preview any version or step in-place on the canvas
+ * - supports inline rename of manual milestones and safe 2-step restore
+ */
+export function VersionHistoryPanel({
+  versions,
+  headId,
+  shownId,
+  canEdit,
+  onSelect,
+  onSaveManual,
+  onRename,
+  onRequestRestore,
+  onClose,
+}: {
+  versions: ArtifactVersionDto[]
+  headId: string | null
+  shownId: string | null
+  canEdit: boolean
+  onSelect: (versionId: string) => void
+  onSaveManual: () => void
+  onRename: (versionId: string, label: string) => Promise<void>
+  onRequestRestore: (version: ArtifactVersionDto) => void
+  onClose: () => void
+}) {
+  const [filter, setFilter] = useState<Filter>('all')
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+
+  const timeline = useMemo(() => groupVersionTimeline(versions, headId), [versions, headId])
+  const visible = useMemo(
+    () => (filter === 'manual' ? timeline.filter((g) => g.kind === 'manual') : timeline),
+    [timeline, filter],
+  )
+  const manualCount = useMemo(() => timeline.filter((g) => g.kind === 'manual').length, [timeline])
+
+  const toggleExpand = (id: string) => setExpanded((m) => ({ ...m, [id]: !m[id] }))
+
+  const finishRename = async (v: ArtifactVersionDto, next: string | null) => {
+    const trimmed = next?.trim()
+    if (!trimmed || trimmed === v.label) {
+      setRenamingId(null)
+      return true
+    }
+    const ok = await attempt(() => onRename(v.id, trimmed))
+    if (ok) setRenamingId(null)
+    return !!ok
+  }
+
+  return (
+    <aside className="art-vh" aria-label={t('版本记录')} data-testid="art-version-panel">
+      <header className="art-vh__head">
+        <h3>{t('版本记录')}</h3>
+        {canEdit && headId ? (
+          <Button size="small" variant="primary" icon="pin" onClick={onSaveManual}>
+            {t('保存版本')}
+          </Button>
+        ) : null}
+        <CloseButton onClick={onClose} />
+      </header>
+      <div className="art-vh__filters" role="tablist" aria-label={t('版本筛选')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={filter === 'all'}
+          className="art-vh__filter"
+          onClick={() => setFilter('all')}
+        >
+          {t('全部')}
+          <span className="art-vh__count">{timeline.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={filter === 'manual'}
+          className="art-vh__filter"
+          onClick={() => setFilter('manual')}
+        >
+          {t('手动保存')}
+          <span className="art-vh__count">{manualCount}</span>
+        </button>
+      </div>
+      <div className="art-vh__body">
+        {visible.length ? (
+          <ol className="art-vh__list">
+            {visible.map((item) => (
+              <TimelineRow
+                key={item.id}
+                item={item}
+                headId={headId}
+                shownId={shownId}
+                canEdit={canEdit}
+                open={!!expanded[item.id]}
+                renaming={renamingId === item.version.id}
+                onToggleExpand={() => toggleExpand(item.id)}
+                onSelect={onSelect}
+                onStartRename={() => setRenamingId(item.version.id)}
+                onFinishRename={(next) => finishRename(item.version, next)}
+                onRequestRestore={onRequestRestore}
+              />
+            ))}
+          </ol>
+        ) : (
+          <EmptyState
+            compact
+            icon="clock"
+            title={filter === 'manual' ? t('还没有手动保存的版本') : t('还没有版本记录')}
+          />
+        )}
+      </div>
+    </aside>
+  )
+}
+
+function TimelineRow({
+  item,
+  headId,
+  shownId,
+  canEdit,
+  open,
+  renaming,
+  onToggleExpand,
+  onSelect,
+  onStartRename,
+  onFinishRename,
+  onRequestRestore,
+}: {
+  item: VersionTimelineItem
+  headId: string | null
+  shownId: string | null
+  canEdit: boolean
+  open: boolean
+  renaming: boolean
+  onToggleExpand: () => void
+  onSelect: (versionId: string) => void
+  onStartRename: () => void
+  onFinishRename: (next: string | null) => Promise<boolean>
+  onRequestRestore: (version: ArtifactVersionDto) => void
+}) {
+  const v = item.version
+  const title = versionDisplayTitle(v)
+  const isManual = item.kind === 'manual'
+  const isSelected = shownId === v.id
+  const hasSteps = item.actions.length > 0
+  const authorLabel = v.authorName ?? (v.source === 'run' ? 'AI' : t('系统'))
+
+  return (
+    <li
+      className={cx(
+        'art-vh__item',
+        isManual && 'art-vh__item--manual',
+        isSelected && 'art-vh__item--selected',
+      )}
+      data-testid={`art-vh-v${v.n}`}
+    >
+      <span
+        className={cx(
+          'art-vh__dot',
+          isManual && 'art-vh__dot--manual',
+          item.isCurrent && 'art-vh__dot--head',
+        )}
+      />
+      <div className="art-vh__card">
+        {renaming ? (
+          <div className="art-vh__main">
+            <div className="art-vh__top">
+              <InlineRename initial={v.label ?? ''} onDone={onFinishRename} />
+            </div>
+            <div className="art-vh__meta">
+              <Avatar name={authorLabel} src={v.authorAvatar ?? undefined} size={18} />
+              <span className="art-vh__author">{authorLabel}</span>
+              <span className="art-vh__sep">·</span>
+              <time className="art-vh__time" dateTime={v.createdAt} title={formatFullTime(v.createdAt)}>
+                {ago(v.createdAt)}
+              </time>
+              <span className="art-vh__ver">v{v.n}</span>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="art-vh__main"
+            aria-pressed={isSelected}
+            onClick={() => onSelect(v.id)}
+          >
+            <div className="art-vh__top">
+              <strong className="art-vh__title" title={title}>
+                {title}
+              </strong>
+              <div className="art-vh__tags">
+                {item.isCurrent ? <Tag tone="green">{t('当前')}</Tag> : null}
+                {isManual ? <Tag tone="blue">{t('手动')}</Tag> : null}
+                {v.stale ? <Tag tone="orange">{t('候选')}</Tag> : null}
+                {v.thumbnailStale ? <Tag>{t('缩略图为旧版本')}</Tag> : null}
+              </div>
+            </div>
+            {!isManual && v.summary && v.summary !== title ? (
+              <div className="art-vh__summary" title={v.summary}>
+                {v.summary}
+              </div>
+            ) : null}
+            <div className="art-vh__meta">
+              <Avatar name={authorLabel} src={v.authorAvatar ?? undefined} size={18} />
+              <span className="art-vh__author">{authorLabel}</span>
+              <span className="art-vh__sep">·</span>
+              <time className="art-vh__time" dateTime={v.createdAt} title={formatFullTime(v.createdAt)}>
+                {ago(v.createdAt)}
+              </time>
+              <span className="art-vh__ver">v{v.n}</span>
+            </div>
+          </button>
+        )}
+
+        <div className="art-vh__foot">
+          {hasSteps ? (
+            <button type="button" className="art-vh__steps-btn" aria-expanded={open} onClick={onToggleExpand}>
+              <Icon name={open ? 'chevron-down' : 'chevron-right'} size={11} weight={2} />
+              <span>{t('{n} 步改动', { n: item.actions.length })}</span>
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="art-vh__ops">
+            {canEdit && isManual && !renaming ? (
+              <button
+                type="button"
+                className="art-vh__op"
+                aria-label={t('重命名 {name}', { name: title })}
+                title={t('重命名')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onStartRename()
+                }}
+              >
+                <Icon name="pencil" size={12} />
+              </button>
+            ) : null}
+            {canEdit && v.id !== headId ? (
+              <button
+                type="button"
+                className="art-vh__op art-vh__op--restore"
+                aria-label={t('还原 {name}', { name: title })}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onRequestRestore(v)
+                }}
+              >
+                {t('还原#restore')}
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {hasSteps && open ? (
+          <ol className="art-vh__steps" aria-label={t('动作序列')}>
+            {item.actions.map((step) => {
+              const stepSelected = shownId === step.id
+              const stepIsHead = step.id === headId
+              const stepTitle = step.summary || t('编辑画布')
+              return (
+                <li key={step.id} className={cx('art-vh__step', stepSelected && 'art-vh__step--selected')}>
+                  <button type="button" className="art-vh__step-main" onClick={() => onSelect(step.id)}>
+                    <span className="art-vh__step-time">{formatClockTime(step.createdAt)}</span>
+                    <span className="art-vh__step-text" title={stepTitle}>
+                      {stepTitle}
+                    </span>
+                    <span className="art-vh__step-ver">v{step.n}</span>
+                  </button>
+                  {canEdit && !stepIsHead ? (
+                    <button
+                      type="button"
+                      className="art-vh__step-restore"
+                      aria-label={t('还原到此步 v{n}', { n: step.n })}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onRequestRestore(step)
+                      }}
+                    >
+                      {t('还原#restore')}
+                    </button>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ol>
+        ) : null}
+      </div>
+    </li>
+  )
+}

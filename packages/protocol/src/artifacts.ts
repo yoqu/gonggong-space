@@ -75,6 +75,9 @@ export type LintIssue = z.infer<typeof LintIssue>
 /** `run`: uploaded after a run; `edit`: the panel's direct edits; `local`: changes found on the machine before a run; `host`: a hosted site's upload. */
 export const ArtifactVersionSource = z.enum(['run', 'edit', 'local', 'host'])
 export type ArtifactVersionSource = z.infer<typeof ArtifactVersionSource>
+/** `manual`: named milestone; `auto`: auto-saved version / AI run / restore; `action`: per-step edit inside a session. */
+export const ArtifactVersionKind = z.enum(['manual', 'auto', 'action'])
+export type ArtifactVersionKind = z.infer<typeof ArtifactVersionKind>
 export const ArtifactVersionDto = z.object({
   id: z.string(),
   artifactId: z.string(),
@@ -82,6 +85,10 @@ export const ArtifactVersionDto = z.object({
   n: z.number().int().min(1),
   parentVersionId: z.string().nullable(),
   source: ArtifactVersionSource,
+  kind: ArtifactVersionKind.optional(),
+  label: z.string().nullable().optional(),
+  sessionId: z.string().nullable().optional(),
+  summary: z.string().nullable().optional(),
   runId: z.string().nullable(),
   userId: z.string().nullable(),
   files: z.array(ArtifactFile),
@@ -106,6 +113,8 @@ export const ArtifactVersionDto = z.object({
   createdAt: z.string(),
   /** The bot of `runId` or the user of `userId`. */
   authorName: z.string().nullable(),
+  /** Avatar URL of the author user or bot. */
+  authorAvatar: z.string().nullable().optional(),
 })
 export type ArtifactVersionDto = z.infer<typeof ArtifactVersionDto>
 export const ArtifactVersionSummary = ArtifactVersionDto.omit({ files: true })
@@ -517,6 +526,8 @@ export type ArtifactEditOp = z.infer<typeof ArtifactEditOp>
 export const ArtifactEditReq = z.object({
   baseVersionId: z.string(),
   ops: z.array(ArtifactEditOp).min(1).max(50),
+  /** Editing session id for grouping per-step actions under one auto-saved version. */
+  sessionId: z.string().trim().min(1).max(64).optional(),
 })
 export type ArtifactEditReq = z.infer<typeof ArtifactEditReq>
 
