@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useNavigate } from 'react-router'
 import { InspectorPortal, useInspector } from '../../app/inspector'
 import { useSession } from '../../app/session'
 import { useIsMobile } from '../../app/viewport'
@@ -28,6 +28,7 @@ import {
   Badge,
   Button,
   ChatHeader,
+  type ChatHeaderProps,
   ChatNotice,
   DropZone,
   EmptyChatArt,
@@ -57,7 +58,6 @@ import { PreviewTags } from '../previews/PreviewTags'
 import { ScheduleTag } from '../schedules/ScheduleTag'
 import { SecretBanner } from '../secrets/SecretBanner'
 import { LinkedConflict, SyncBar, useLinkedSync } from '../sync/SyncBar'
-import { openTab } from '../workbench/open'
 import { ComposerDock } from './ComposerDock'
 import { useRunDeltas } from './deltas'
 import { eventCard, progressOfRuns, runReplies } from './EventCard'
@@ -77,7 +77,8 @@ import { useOnQueued } from './pending'
 import { repoName } from './repo'
 import { BottomScrollPill, TopUnreadPill } from './ScrollPills'
 import { TaskDock } from './TaskDock'
-import { type ThreadFocus, ThreadView } from './ThreadView'
+import { TaskHeaderTitle, TaskShareDialog, useTimelineFocus } from './TaskShareDialog'
+import { ThreadView } from './ThreadView'
 import {
   BotReply,
   dayLabel,
@@ -105,41 +106,33 @@ const GroupSettingsDialog = named(() => import('../groups/GroupSettingsDialog'),
 /** Distance from the bottom (px) within which new items keep the view pinned to the end. */
 const STICK_PX = 80
 const LOAD_OLDER_PX = 40
-/** Older pages loaded at most while looking for a `?msg=` target. */
-const LINK_PAGES = 10
 /** Older pages loaded on entry to reach the first unread message (unread is counted up to 100). */
 const UNREAD_PAGES = 3
-const FLASH_MS = 2000
 /** Run states a recall of its trigger message stops (unstarted ones the server voids itself). */
 const STARTED: RunStatus[] = ['running', 'awaiting_approval', 'awaiting_answer']
 
 /** Files dragged over the chat (not text or links): shows the drop zone until they leave or land. */
 function useFileDrag() {
   const [over, setOver] = useState(false)
-  // dragenter/dragleave fire for every child crossed; the depth tells when the pointer really left.
   const depth = useRef(0)
-  const files = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files')
-  const reset = () => {
-    depth.current = 0
-    setOver(false)
+  const has = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files')
+  const step = (e: DragEvent, d: number) => {
+    if (!has(e)) return
+    depth.current = Math.max(0, depth.current + d)
+    setOver(depth.current > 0)
   }
   return {
     over,
     handlers: {
-      onDragEnter: (e: DragEvent) => {
-        if (!files(e)) return
-        depth.current++
-        setOver(true)
-      },
-      onDragLeave: (e: DragEvent) => {
-        if (!files(e)) return
-        depth.current = Math.max(0, depth.current - 1)
-        if (!depth.current) setOver(false)
-      },
+      onDragEnter: (e: DragEvent) => step(e, 1),
+      onDragLeave: (e: DragEvent) => step(e, -1),
       onDragOver: (e: DragEvent) => {
-        if (files(e)) e.preventDefault()
+        if (has(e)) e.preventDefault()
       },
-      onDrop: reset,
+      onDrop: () => {
+        depth.current = 0
+        setOver(false)
+      },
     },
   }
 }
@@ -192,43 +185,25 @@ export function ChatView({
   const threadsUnread = useThreadUnread((s) => s.groups[group.id] ?? 0)
   const benchOpen = useWorkbench((s) => s.open)
   const [settings, setSettings] = useState<SettingsTab | null>(null)
+  const [sharing, setSharing] = useState(false)
+  const isTask = group.kind === 'task'
   useGroupPlugins(group.id)
   const plugins = useEnabledPlugins(group.id)
   const isAdmin = group.members.some((m) => m.userId === me?.id && m.isAdmin)
-  const [params, setParams] = useSearchParams()
-  const linked = params.get('msg')
-  const patchParams = useCallback(
-    (fn: (p: URLSearchParams) => void) =>
-      setParams(
-        (p) => {
-          fn(p)
-          return p
-        },
-        { replace: true },
-      ),
-    [setParams],
-  )
+  const {
+    params,
+    patchParams,
+    linked,
+    linkedRun,
+    flash,
+    threadFocus,
+    setThreadFocus,
+    resetLinkPages,
+    linkRun,
+  } = useTimelineFocus(box, stick, tl)
   const linkedConnector = params.get('connector')
   const clearLinkedConnector = useCallback(() => patchParams((p) => p.delete('connector')), [patchParams])
-  // `?thread=<root id>` (links, notifications, search hits): opens that thread in the rail.
-  const linkedThread = params.get('thread')
-  useEffect(() => {
-    if (!linkedThread) return
-    // `&msg=<reply id>` locates that reply inside the thread; old links carry the thread alone.
-    setThreadFocus(linked ? { rootId: linkedThread, messageId: linked } : null)
-    openThread(linkedThread)
-    patchParams((p) => {
-      p.delete('thread')
-      p.delete('msg')
-    })
-  }, [linkedThread, linked, patchParams])
   useLinkedSync(group.id)
-  const linkPages = useRef(0)
-  /** Run located from the live runs bar: its process opens when the link target can't be found. */
-  const linkRun = useRef<string | null>(null)
-  const [flash, setFlash] = useState<string | null>(null)
-  /** A run (or its pending card) to scroll to once its thread shows; see ThreadView. */
-  const [threadFocus, setThreadFocus] = useState<ThreadFocus | null>(null)
   /** Unread count when entering; the divider stays where it was placed while new messages arrive. */
   const [entryUnread] = useState(group.unread)
   const [unreadAt, setUnreadAt] = useState<string | null | undefined>(undefined)
@@ -304,7 +279,13 @@ export function ChatView({
     } else if (stick.current) {
       el.scrollTop = el.scrollHeight
       const d = unreadAt ? divider() : null
-      if (!landed.current && d && !linked && d.getBoundingClientRect().top < el.getBoundingClientRect().top) {
+      if (
+        !landed.current &&
+        d &&
+        !linked &&
+        !linkedRun &&
+        d.getBoundingClientRect().top < el.getBoundingClientRect().top
+      ) {
         d.scrollIntoView?.({ block: 'start' })
         stick.current = false
         setAway(true)
@@ -404,36 +385,6 @@ export function ChatView({
     return () => window.removeEventListener('keydown', onKey)
   }, [readOnly, markAllRead])
 
-  // Each link pages back afresh: a later one (pin, quote) must not inherit an earlier link's spent budget.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset per link
-  useEffect(() => {
-    linkPages.current = 0
-  }, [linked])
-  // `?msg=<id>` (search hits, pins, quotes): page back until the message is loaded, then scroll to and flash it.
-  useEffect(() => {
-    if (!linked || linkedThread || !tl.loaded) return
-    if (tl.messages.some((m) => m.id === linked)) {
-      stick.current = false
-      const items = box.current?.querySelectorAll<HTMLElement>('[data-msg-id]') ?? []
-      ;[...items].find((e) => e.dataset.msgId === linked)?.scrollIntoView?.({ block: 'center' })
-      setFlash(linked)
-    } else if (tl.hasMore && tl.older === 'idle' && linkPages.current < LINK_PAGES) {
-      linkPages.current++
-      tl.loadOlder().catch(() => {})
-      return
-    } else if (tl.older === 'loading') return
-    else if (linkRun.current) openTab({ kind: 'run', runId: linkRun.current, view: 'process', file: null })
-    else toast({ message: t('没有找到这条消息，它可能在话题里或已太久远') })
-    linkRun.current = null
-    patchParams((p) => p.delete('msg'))
-  }, [linked, linkedThread, tl.loaded, tl.messages, tl.hasMore, tl.older, tl.loadOlder, patchParams])
-
-  useEffect(() => {
-    if (!flash) return
-    const timer = setTimeout(() => setFlash(null), FLASH_MS)
-    return () => clearTimeout(timer)
-  }, [flash])
-
   const botsById = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots])
   /** Runs by trigger message, and each run's final reply (the card moves to it, see runReplies). */
   const { runsByTrigger, replies, byId } = useMemo(() => {
@@ -507,7 +458,7 @@ export function ChatView({
       setThreadFocus({ rootId: r.threadRootId, runId: r.id, pendingId })
       return openThread(r.threadRootId)
     }
-    linkPages.current = 0
+    resetLinkPages()
     linkRun.current = r.id
     patchParams((p) => p.set('msg', replies.get(r.id)?.id ?? r.triggerMessageId))
   }
@@ -569,11 +520,13 @@ export function ChatView({
   const { progressByRun, shown, dividerShown } = useMemo(() => {
     const progressByRun = progressOfRuns(tl.messages, tl.runs)
     const absorbed = (_m: MessageDto, i: number) => isAbsorbedMessage(tl.messages, i, progressByRun)
-    const shown = tl.messages.filter((m, i) => !absorbed(m, i))
+    const shown = tl.messages.filter(
+      (m, i) => !absorbed(m, i) && (!isTask || m.kind !== 'event' || !!eventCard(m)),
+    )
     const at = tl.messages.findIndex((m) => m.id === dividerAt)
     const dividerShown = at < 0 ? dividerAt : tl.messages.slice(at).find((m, i) => !absorbed(m, at + i))?.id
     return { progressByRun, shown, dividerShown }
-  }, [tl.messages, tl.runs, dividerAt])
+  }, [tl.messages, tl.runs, dividerAt, isTask])
 
   /** Each fold's events by its first index; stable slices keep the memoized folds from re-rendering. */
   const { folds, folded } = useMemo(() => {
@@ -631,25 +584,29 @@ export function ChatView({
 
   const botCount = group.botIds.length
   const dm = group.kind === 'dm'
-  const noBots = !dm && !readOnly && group.botIds.length === 0
-  const pluginLabel = plugins.length ? (
-    <>
-      <Icon name="apps" size={12} />
-      <span>{t('插件 · {n}', { n: plugins.length })}</span>
-    </>
-  ) : null
-  const pluginBadge = !pluginLabel ? null : isAdmin && !readOnly ? (
-    <button
-      type="button"
-      className="chat-view__plugins"
-      title={t('管理本群插件')}
-      onClick={() => setSettings('plugins')}
-    >
-      {pluginLabel}
-    </button>
-  ) : (
-    <span className="chat-view__plugins">{pluginLabel}</span>
-  )
+  const noBots = !dm && !isTask && !readOnly && group.botIds.length === 0
+  const pluginBadge = !plugins.length
+    ? null
+    : (() => {
+        const label = (
+          <>
+            <Icon name="apps" size={12} />
+            <span>{t('插件 · {n}', { n: plugins.length })}</span>
+          </>
+        )
+        return isAdmin && !readOnly ? (
+          <button
+            type="button"
+            className="chat-view__plugins"
+            title={t('管理本群插件')}
+            onClick={() => setSettings('plugins')}
+          >
+            {label}
+          </button>
+        ) : (
+          <span className="chat-view__plugins">{label}</span>
+        )
+      })()
   const dmBot = dm ? bots.find((b) => b.id === group.botIds[0]) : undefined
   const dmCostume = botCostume(dmBot)
   const sharer = dmBot && dmBot.ownerId !== meId ? dmBot.ownerName : undefined
@@ -663,7 +620,108 @@ export function ChatView({
     dm && !readOnly && !closed && tl.loaded && !tl.failed && !shown.some((m) => m.kind === 'user')
   const kind = channelKind(group.visibility)
   // The notice banner already shows it; once hidden, its first line stays in the header as the channel topic.
-  const topic = dm || !group.noticeHidden ? '' : (group.notice ?? '').trim().split('\n')[0]?.trim()
+  const topic = dm || isTask || !group.noticeHidden ? '' : (group.notice ?? '').trim().split('\n')[0]?.trim()
+  const benchBtn = {
+    icon: 'dashboard' as const,
+    label: t('工作台'),
+    text: benchTabs || undefined,
+    active: benchOpen,
+    onClick: () => useWorkbench.getState().setOpen(!benchOpen),
+  }
+  const membersLabel = botCount
+    ? t('群成员：{n} 人，{bots} 个 Bot', { n: group.members.length, bots: botCount })
+    : t('群成员：{n} 人', { n: group.members.length })
+  const actions: NonNullable<ChatHeaderProps['actions']> = []
+  if (isTask) {
+    if (!readOnly) {
+      actions.push({ icon: 'share', label: t('分享'), text: t('分享'), onClick: () => setSharing(true) })
+    }
+    actions.push(benchBtn)
+  } else {
+    if (!dm) {
+      actions.push({
+        icon: 'person-2',
+        label: membersLabel,
+        text: String(group.members.length),
+        onClick: () => inspect('group-info', 'members'),
+      })
+    }
+    actions.push({
+      icon: 'thread',
+      label: threadsUnread ? t('话题，{n} 个未读', { n: threadsUnread }) : t('话题#inbox'),
+      text: (
+        <>
+          <span className="chat-view__threads-label">{t('话题#inbox')}</span>
+          <Badge count={threadsUnread} />
+        </>
+      ),
+      active: threadsOpen,
+      onClick: () => (threadsOpen && !threadBack ? closeInspector() : inspect('threads')),
+    })
+    actions.push(benchBtn)
+    if (!readOnly) {
+      actions.push({
+        icon: 'cog',
+        label: dm ? t('私聊设置') : t('群设置'),
+        active: infoOpen,
+        onClick: () => (infoOpen ? closeInspector() : inspect('group-info', 'main')),
+      })
+    }
+  }
+  const avatarProps =
+    readOnly || isTask
+      ? {}
+      : dm
+        ? group.botIds[0]
+          ? { avatarLabel: t('查看 Bot'), onAvatarClick: () => navigate(`/bot/${group.botIds[0]}`) }
+          : {}
+        : {
+            avatarLabel: isAdmin ? t('打开群设置') : t('打开群信息'),
+            onAvatarClick: () => (isAdmin ? setSettings('basic') : inspect('group-info', 'main')),
+          }
+  const subtitle = isTask ? undefined : (
+    <>
+      {group.notifyLevel === 'off' ? (
+        <Icon name="bell-slash" size={11} label={t('消息免打扰#muted')} className="chat-view__muted" />
+      ) : null}
+      {dm ? (
+        <>
+          {dmLead(bots, group.botIds[0], sharer)}
+          <span title={group.repo?.url}>
+            {group.repo
+              ? `${repoName(group.repo.url)} · ${group.repo.branch}`
+              : dmWorkspace === 'managed'
+                ? t('未绑定仓库 · Bot 使用托管工作区')
+                : dmWorkspace === 'cd'
+                  ? t('未绑定仓库 · Bot 使用本机目录')
+                  : t('未绑定仓库')}
+          </span>
+        </>
+      ) : (
+        <>
+          {topic ? (
+            // Slack's channel topic: the notice's first line; the whole notice is one click away.
+            <>
+              <button
+                type="button"
+                className="pn-chathead__link chat-view__topic"
+                title={group.notice}
+                onClick={() => inspect('group-info', 'notices')}
+              >
+                {topic}
+              </button>
+              {' · '}
+            </>
+          ) : null}
+          <span title={group.repo?.url}>
+            {group.repo
+              ? `${repoName(group.repo.url)} · ${group.repo.branch}`
+              : t('未绑定仓库 · 各 Bot 使用本机目录')}
+          </span>
+        </>
+      )}
+    </>
+  )
   return (
     <ActiveRunsContext.Provider value={liveRuns}>
       <MentionNames.Provider value={mentionNames}>
@@ -677,6 +735,8 @@ export function ChatView({
             title={
               dm ? (
                 group.name
+              ) : isTask ? (
+                <TaskHeaderTitle key={group.id} groupId={group.id} title={group.name} readOnly={readOnly} />
               ) : (
                 <span className="chat-view__title">
                   <Icon name={kind.icon} size={14} />
@@ -685,161 +745,65 @@ export function ChatView({
               )
             }
             onBack={onBack}
-            {...(readOnly
-              ? {}
-              : dm
-                ? group.botIds[0]
-                  ? { avatarLabel: t('查看 Bot'), onAvatarClick: () => navigate(`/bot/${group.botIds[0]}`) }
-                  : {}
-                : isAdmin
-                  ? { avatarLabel: t('打开群设置'), onAvatarClick: () => setSettings('basic') }
-                  : {
-                      avatarLabel: t('打开群信息'),
-                      onAvatarClick: () => inspect('group-info', 'main'),
-                    })}
+            {...avatarProps}
             badges={
-              group.feishu || pluginBadge ? (
+              !isTask && (group.feishu || pluginBadge) ? (
                 <>
                   {group.feishu ? <FeishuChatLink chat={group.feishu} /> : null}
                   {pluginBadge}
                 </>
               ) : null
             }
-            subtitle={
-              <>
-                {group.notifyLevel === 'off' ? (
-                  <Icon
-                    name="bell-slash"
-                    size={11}
-                    label={t('消息免打扰#muted')}
-                    className="chat-view__muted"
+            subtitle={subtitle}
+            actions={actions}
+          />
+          {dm || isTask || readOnly ? null : <GroupTabBar group={group} />}
+          {isTask ? null : (
+            <>
+              <InspectorPortal view="thread">
+                {threadRoot ? (
+                  <ThreadView
+                    key={threadRoot}
+                    group={group}
+                    rootId={threadRoot}
+                    readOnly={readOnly}
+                    focus={threadFocus?.rootId === threadRoot ? threadFocus : null}
+                    onFocused={() => setThreadFocus(null)}
+                    onBack={threadBack ? () => inspect(threadBack) : undefined}
+                    onClose={closeInspector}
                   />
                 ) : null}
-                {dm ? (
-                  <>
-                    {dmLead(bots, group.botIds[0], sharer)}
-                    <span title={group.repo?.url}>
-                      {group.repo
-                        ? `${repoName(group.repo.url)} · ${group.repo.branch}`
-                        : dmWorkspace === 'managed'
-                          ? t('未绑定仓库 · Bot 使用托管工作区')
-                          : dmWorkspace === 'cd'
-                            ? t('未绑定仓库 · Bot 使用本机目录')
-                            : t('未绑定仓库')}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    {topic ? (
-                      // Slack's channel topic: the notice's first line; the whole notice is one click away.
-                      <>
-                        <button
-                          type="button"
-                          className="pn-chathead__link chat-view__topic"
-                          title={group.notice}
-                          onClick={() => inspect('group-info', 'notices')}
-                        >
-                          {topic}
-                        </button>
-                        {' · '}
-                      </>
-                    ) : null}
-                    <span title={group.repo?.url}>
-                      {group.repo
-                        ? `${repoName(group.repo.url)} · ${group.repo.branch}`
-                        : t('未绑定仓库 · 各 Bot 使用本机目录')}
-                    </span>
-                  </>
-                )}
-              </>
-            }
-            actions={[
-              ...(!dm
-                ? [
-                    {
-                      icon: 'person-2' as const,
-                      label: botCount
-                        ? t('群成员：{n} 人，{bots} 个 Bot', { n: group.members.length, bots: botCount })
-                        : t('群成员：{n} 人', { n: group.members.length }),
-                      text: String(group.members.length),
-                      onClick: () => inspect('group-info', 'members'),
-                    },
-                  ]
-                : []),
-              {
-                icon: 'thread' as const,
-                label: threadsUnread ? t('话题，{n} 个未读', { n: threadsUnread }) : t('话题#inbox'),
-                text: (
-                  <>
-                    <span className="chat-view__threads-label">{t('话题#inbox')}</span>
-                    <Badge count={threadsUnread} />
-                  </>
-                ),
-                active: threadsOpen,
-                onClick: () => (threadsOpen && !threadBack ? closeInspector() : inspect('threads')),
-              },
-              {
-                icon: 'dashboard' as const,
-                label: t('工作台'),
-                text: benchTabs || undefined,
-                active: benchOpen,
-                onClick: () => useWorkbench.getState().setOpen(!benchOpen),
-              },
-              ...(readOnly
-                ? []
-                : [
-                    {
-                      icon: 'cog' as const,
-                      label: dm ? t('私聊设置') : t('群设置'),
-                      active: infoOpen,
-                      onClick: () => (infoOpen ? closeInspector() : inspect('group-info', 'main')),
-                    },
-                  ]),
-            ]}
-          />
-          {dm || readOnly ? null : <GroupTabBar group={group} />}
-          <InspectorPortal view="thread">
-            {threadRoot ? (
-              <ThreadView
-                key={threadRoot}
+              </InspectorPortal>
+              <InspectorPortal view="threads">
+                <GroupThreads group={group} onClose={closeInspector} />
+              </InspectorPortal>
+              <InspectorPortal view="group-info">
+                <GroupInfo
+                  key={String(infoView)}
+                  group={group}
+                  initialView={infoView ?? 'main'}
+                  readOnly={readOnly}
+                  onClose={closeInspector}
+                  onSettings={setSettings}
+                />
+              </InspectorPortal>
+              <Presence>
+                {settings ? (
+                  <Suspense fallback={null}>
+                    <GroupSettingsDialog group={group} tab={settings} onClose={() => setSettings(null)} />
+                  </Suspense>
+                ) : null}
+              </Presence>
+              <SyncBar
                 group={group}
-                rootId={threadRoot}
-                readOnly={readOnly}
-                focus={threadFocus?.rootId === threadRoot ? threadFocus : null}
-                onFocused={() => setThreadFocus(null)}
-                onBack={threadBack ? () => inspect(threadBack) : undefined}
-                onClose={closeInspector}
+                isAdmin={isAdmin}
+                hidden={readOnly}
+                onSettings={isAdmin ? () => setSettings('repo') : undefined}
               />
-            ) : null}
-          </InspectorPortal>
-          <InspectorPortal view="threads">
-            <GroupThreads group={group} onClose={closeInspector} />
-          </InspectorPortal>
-          <InspectorPortal view="group-info">
-            <GroupInfo
-              key={String(infoView)}
-              group={group}
-              initialView={infoView ?? 'main'}
-              readOnly={readOnly}
-              onClose={closeInspector}
-              onSettings={setSettings}
-            />
-          </InspectorPortal>
-          <Presence>
-            {settings ? (
-              <Suspense fallback={null}>
-                <GroupSettingsDialog group={group} tab={settings} onClose={() => setSettings(null)} />
-              </Suspense>
-            ) : null}
-          </Presence>
-          <SyncBar
-            group={group}
-            isAdmin={isAdmin}
-            hidden={readOnly}
-            onSettings={isAdmin ? () => setSettings('repo') : undefined}
-          />
-          <LinkedConflict groupId={group.id} />
-          <LinkedGitOperation groupId={group.id} />
+              <LinkedConflict groupId={group.id} />
+              <LinkedGitOperation groupId={group.id} />
+            </>
+          )}
           {readOnly ? null : <GitBar group={group} />}
           <div className="chat-view__body">
             {drag.over ? (
@@ -850,7 +814,7 @@ export function ChatView({
                   aria-label={t('添加附件')}
                   title={t('将文件拖到这里')}
                   overTitle={t('松开以添加附件')}
-                  description={t('随下一条消息发送给群里的 Bot')}
+                  description={isTask ? t('随下一条消息一起发送') : t('随下一条消息发送给群里的 Bot')}
                   onFiles={(files) => dropFiles.current?.(files)}
                 />
               </div>
@@ -865,8 +829,16 @@ export function ChatView({
                     text={t('Bot 已取消共享或已删除，只能查看历史消息。')}
                   />
                 ) : null}
-                <GroupNotice group={group} readOnly={readOnly} />
-                <PinnedMessages groupId={group.id} readOnly={readOnly || closed} onLocate={locateMessage} />
+                {isTask ? null : (
+                  <>
+                    <GroupNotice group={group} readOnly={readOnly} />
+                    <PinnedMessages
+                      groupId={group.id}
+                      readOnly={readOnly || closed}
+                      onLocate={locateMessage}
+                    />
+                  </>
+                )}
                 {readOnly ? null : <WorkspaceBanner group={group} />}
                 {readOnly ? null : <SecretBanner groupId={group.id} />}
               </div>
@@ -912,10 +884,10 @@ export function ChatView({
                       if (folded.has(i)) return null
                       return (
                         <Fragment key={messageKey(m)}>
-                          {prev && sameDay(prev.createdAt, m.createdAt) ? null : (
+                          {isTask || (prev && sameDay(prev.createdAt, m.createdAt)) ? null : (
                             <ChatNotice kind="date" day={dayLabel(m.createdAt)} />
                           )}
-                          {m.id === dividerShown ? (
+                          {!isTask && m.id === dividerShown ? (
                             <ChatNotice kind="unread">
                               <span className="chat-unread-divider">
                                 <span>{t('以下为新消息')}</span>
@@ -966,9 +938,11 @@ export function ChatView({
                     illustration={<EmptyChatArt costume={dmCostume} />}
                     title={t('还没有消息')}
                     description={
-                      noBots
-                        ? t('群里还没有 Bot，先添加一个进来再 @ 它开始工作。')
-                        : t('@ 一个 Bot 让它开始工作，不 @ 的消息会作为上下文补送。')
+                      isTask
+                        ? t('直接输入消息即可开始')
+                        : noBots
+                          ? t('群里还没有 Bot，先添加一个进来再 @ 它开始工作。')
+                          : t('@ 一个 Bot 让它开始工作，不 @ 的消息会作为上下文补送。')
                     }
                     action={
                       noBots ? (
@@ -1005,7 +979,9 @@ export function ChatView({
                 onFocusCapture={leaveImmersive}
               >
                 <div className="chat-view__pins">
-                  <ScheduleTag groupId={group.id} onManage={() => inspect('group-info', 'schedules')} />
+                  {isTask ? null : (
+                    <ScheduleTag groupId={group.id} onManage={() => inspect('group-info', 'schedules')} />
+                  )}
                   <PreviewTags groupId={group.id} />
                 </div>
                 <TaskDock runs={runList} progress={progressByRun} root={box} onLocate={locate} />
@@ -1021,9 +997,19 @@ export function ChatView({
                   />
                 </ComposerDock>
               </div>
-              <CreationHost group={group} onSent={onSent} />
+              {isTask ? null : <CreationHost group={group} onSent={onSent} />}
             </>
           )}
+          <Presence>
+            {sharing ? (
+              <TaskShareDialog
+                group={group}
+                messages={tl.messages}
+                hasMore={tl.hasMore}
+                onClose={() => setSharing(false)}
+              />
+            ) : null}
+          </Presence>
         </div>
       </MentionNames.Provider>
     </ActiveRunsContext.Provider>

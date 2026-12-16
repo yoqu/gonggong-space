@@ -30,6 +30,8 @@ export default {
     'Read-only · standalone work (creator and collaborators only can edit)',
   加入群并编辑: 'Join & edit',
   来自私聊: 'Direct chats',
+  个人任务: 'Personal task',
+  '只读 · 个人任务': 'Read-only · personal task',
   独立作品: 'Standalone works',
   全部来源: 'All sources',
   排序: 'Sort',

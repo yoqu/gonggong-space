@@ -3,6 +3,7 @@ import {
   countsInBadge,
   type NotificationDto,
   notificationView,
+  type PersonalBootstrapDto,
   type ThreadInboxDto,
   type ThreadInboxItemDto,
 } from '@gonggong/protocol'
@@ -69,6 +70,7 @@ export function ActivityList({
   const setTools = useActivityMode((s) => s.setTools)
   const [notes, setNotes] = useState<NotificationDto[] | null>(null)
   const [threads, setThreads] = useState<ThreadInboxItemDto[]>([])
+  const [taskIds, setTaskIds] = useState<ReadonlySet<string>>(() => new Set())
   const [failed, setFailed] = useState(false)
   const [bulk, setBulk] = useState<'read' | 'clear' | null>(null)
   const [threadsReadAll, setThreadsReadAll] = useState<{ run: () => Promise<void> } | null>(null)
@@ -113,6 +115,10 @@ export function ActivityList({
       ([list]) => setNotes(list),
       () => setFailed(true),
     )
+    api
+      .get<PersonalBootstrapDto>('/personal/bootstrap')
+      .then((d) => setTaskIds(new Set(d.tasks.map((x) => x.id))))
+      .catch(() => {})
   }, [loadThreads])
 
   useEffect(load, [load])
@@ -138,6 +144,15 @@ export function ActivityList({
           clearTimeout(timer)
           timer = setTimeout(() => void loadThreads().catch(() => {}), 300)
         }
+      } else if (e.t === 'personal.taskUpdated') {
+        setTaskIds((prev) => (prev.has(e.task.id) ? prev : new Set(prev).add(e.task.id)))
+      } else if (e.t === 'personal.taskRemoved') {
+        setTaskIds((prev) => {
+          if (!prev.has(e.taskId)) return prev
+          const next = new Set(prev)
+          next.delete(e.taskId)
+          return next
+        })
       }
     })
     const offReconnect = realtime.onReconnect(load)
@@ -229,12 +244,21 @@ export function ActivityList({
     uncount(n)
   }
 
+  const isTaskNote = (n: NotificationDto) => {
+    const gid = typeof n.payload.groupId === 'string' ? n.payload.groupId : null
+    return !!gid && (n.payload.groupKind === 'task' || taskIds.has(gid))
+  }
+
   const openNote = (n: NotificationDto) => {
     if (!n.readAt) {
       markLocalRead(n)
       void api.post(`/notifications/${n.id}/read`).catch(() => {})
     }
-    navigate(notificationView(n, t.text).href)
+    let href = notificationView(n, t.text).href
+    const gid = typeof n.payload.groupId === 'string' ? n.payload.groupId : null
+    if (gid && (n.payload.groupKind === 'task' || taskIds.has(gid)) && href.startsWith(`/g/${gid}`))
+      href = `/tasks/${gid}${href.slice(`/g/${gid}`.length)}`
+    navigate(href)
   }
 
   const openThread = (x: ThreadInboxItemDto) => navigate(`/g/${x.groupId}?thread=${x.root.id}`)
@@ -338,7 +362,8 @@ export function ActivityList({
                   it.n.type === 'approval' &&
                   !it.n.resolvedAt &&
                   !!it.n.payload.options &&
-                  !groups.some((g) => g.id === it.n.payload.groupId)
+                  !groups.some((g) => g.id === it.n.payload.groupId) &&
+                  !isTaskNote(it.n)
                 }
                 onOpen={() => openNote(it.n)}
                 onRemove={() => void remove(it.n)}

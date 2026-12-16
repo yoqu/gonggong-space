@@ -1,3 +1,4 @@
+import type { GroupKind } from '@gonggong/protocol'
 import { createContext, useContext } from 'react'
 import { useWorkbench } from '../../app/workbench'
 
@@ -11,7 +12,7 @@ export interface ArtifactPageHost {
   back?: () => void
   /** Opens the send-to-group dialog when hosted on /works/:id. */
   onShareToGroup?: () => void
-  groupKind?: 'group' | 'dm' | 'works'
+  groupKind?: GroupKind
 }
 
 export const ArtifactPage = createContext<ArtifactPageHost | null>(null)
