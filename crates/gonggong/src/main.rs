@@ -11,7 +11,7 @@ use gonggong::protocol::RejectReason;
 use gonggong::service::Fatal;
 use gonggong::t;
 use gonggong::workspace::{Entry, EntryKind, human_size};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(name = "gg", version, about = "Gonggong client: runs your team bots on this computer")]
@@ -80,8 +80,8 @@ enum Cmd {
     Doctor,
     /// List this computer's workspaces and local backups.
     Workspaces {
-        /// Delete the removed / unused managed workspaces of <group>/<bot> (IDs or names). /cd dirs are never deleted.
-        #[arg(long, value_name = "GROUP/BOT")]
+        /// Delete the removed / unused managed workspaces (all deletable when omitted, or `<group>/<bot>`). /cd dirs are never deleted.
+        #[arg(long, value_name = "GROUP/BOT", num_args = 0..=1, default_missing_value = "")]
         delete: Option<String>,
         /// Skip confirmation when deleting workspaces.
         #[arg(short = 'y', long, requires = "delete")]
@@ -363,7 +363,7 @@ async fn main() -> anyhow::Result<()> {
             eprintln!("{}", stopped.fatal);
             let Fatal::Rejected { reason, .. } = &stopped.fatal;
             if *reason == RejectReason::Revoked {
-                eprintln!("{}", t!("已清理托管工作区和本机凭据："));
+                eprintln!("{}", t!("已清理本机托管/独立工作区、仓库缓存与登录凭据："));
                 for path in &stopped.wiped {
                     eprintln!("  {}", t!("已删除 {path}", path = path.display()));
                 }
@@ -409,10 +409,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Workspaces { delete: Some(target), yes, .. } => {
             let entries = list_workspaces(&config()?).await;
-            let doomed: Vec<_> = entries.iter().filter(|e| e.matches(&target) && e.deletable()).collect();
-            if doomed.is_empty() {
-                bail!(t!("「{target}」没有可删除的工作区（只能删除已移出或未使用的托管工作区）", target = target));
-            }
+            let doomed = select_deletable_workspaces(&entries, &target)?;
             let mut items = Vec::with_capacity(doomed.len());
             for e in &doomed {
                 items.push((*e, gonggong::workspace::changes(e).await));
@@ -430,14 +427,7 @@ async fn main() -> anyhow::Result<()> {
             }
             for e in doomed {
                 gonggong::workspace::delete(&config::home(), e).map_err(anyhow::Error::msg)?;
-                println!(
-                    "{}",
-                    t!(
-                        "已删除 {path}（{size}）",
-                        path = e.path.display(),
-                        size = e.size.map(human_size).unwrap_or_default()
-                    )
-                );
+                println!("{}", format_deleted_workspace(e));
             }
         }
         Cmd::Workspaces { reset_cd: Some(target), .. } => {
@@ -466,6 +456,32 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Provider { cmd } => gonggong::provider_cli::run(&config::home(), cmd).await?,
     }
     Ok(())
+}
+
+fn select_deletable_workspaces<'a>(entries: &'a [Entry], target: &str) -> anyhow::Result<Vec<&'a Entry>> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        let doomed: Vec<_> = entries.iter().filter(|e| e.deletable()).collect();
+        if doomed.is_empty() {
+            bail!(t!("没有可删除的工作区（只能删除已移出或未使用的托管工作区）"));
+        }
+        return Ok(doomed);
+    }
+    if !trimmed.contains('/') && !trimmed.contains('×') && !entries.iter().any(|e| e.path == Path::new(trimmed)) {
+        bail!(t!("目标格式不正确，请使用 <群名/Bot名>、工作区路径，或直接执行 gg workspaces --delete"));
+    }
+    let doomed: Vec<_> = entries.iter().filter(|e| e.matches(trimmed) && e.deletable()).collect();
+    if doomed.is_empty() {
+        bail!(t!("「{target}」没有可删除的工作区（只能删除已移出或未使用的托管工作区）", target = trimmed));
+    }
+    Ok(doomed)
+}
+
+fn format_deleted_workspace(e: &Entry) -> String {
+    match e.size {
+        Some(size) => t!("已删除 {path}（{size}）", path = e.path.display(), size = human_size(size)),
+        None => t!("已删除 {path}", path = e.path.display()),
+    }
 }
 
 fn confirm_workspace_delete<R: std::io::BufRead, W: std::io::Write>(
@@ -558,5 +574,52 @@ mod tests {
         assert!(!confirm_workspace_delete(&items, false, true, &b"\n"[..], &mut out).unwrap());
         assert!(confirm_workspace_delete(&items, false, true, &b"y\n"[..], &mut out).unwrap());
         assert!(confirm_workspace_delete(&items, true, false, &b""[..], &mut out).unwrap());
+    }
+
+    #[test]
+    fn workspaces_delete_parses_without_value_and_with_yes() {
+        use clap::Parser;
+        let cli = Cli::try_parse_from(["gg", "workspaces", "--delete"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::Workspaces { delete: Some(ref d), yes: false, .. } if d.is_empty()));
+
+        let cli_yes = Cli::try_parse_from(["gg", "workspaces", "--delete", "--yes"]).unwrap();
+        assert!(matches!(cli_yes.cmd, Cmd::Workspaces { delete: Some(ref d), yes: true, .. } if d.is_empty()));
+
+        let cli_yes_first = Cli::try_parse_from(["gg", "workspaces", "--yes", "--delete"]).unwrap();
+        assert!(matches!(
+            cli_yes_first.cmd,
+            Cmd::Workspaces { delete: Some(ref d), yes: true, .. } if d.is_empty()
+        ));
+
+        let cli_target = Cli::try_parse_from(["gg", "workspaces", "--delete=支付/Claude", "--yes"]).unwrap();
+        assert!(matches!(
+            cli_target.cmd,
+            Cmd::Workspaces { delete: Some(ref d), yes: true, .. } if d == "支付/Claude"
+        ));
+    }
+
+    #[test]
+    fn select_deletable_handles_bare_and_rejects_malformed_target_and_formats_none_size() {
+        let removed = sample_entry();
+        let active = Entry {
+            group_id: "g2".into(),
+            group_name: Some("研发".into()),
+            bot_id: "b2".into(),
+            bot_name: Some("Codex".into()),
+            path: PathBuf::from("/tmp/ws/rd/codex"),
+            size: None,
+            state: EntryState::Idle,
+            ..sample_entry()
+        };
+        let entries = vec![removed, active];
+
+        assert_eq!(select_deletable_workspaces(&entries, "").unwrap().len(), 1);
+        assert_eq!(select_deletable_workspaces(&entries, "支付 × Claude").unwrap().len(), 1);
+        assert_eq!(select_deletable_workspaces(&entries, "/tmp/ws/pay/claude").unwrap().len(), 1);
+        let bad = select_deletable_workspaces(&entries, "支付").unwrap_err().to_string();
+        assert!(bad.contains("gg workspaces --delete"), "{bad}");
+
+        let no_size = Entry { size: None, ..sample_entry() };
+        assert_eq!(format_deleted_workspace(&no_size), "已删除 /tmp/ws/pay/claude");
     }
 }

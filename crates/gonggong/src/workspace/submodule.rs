@@ -187,7 +187,7 @@ pub async fn inspect_commit(dir: &Path, commit: &str) -> Result<TargetLayout, St
             return Err(t!("子模块 {path} 缺少仓库地址", path = path));
         }
         let Some(oid) = gitlinks.get(&path).cloned() else {
-            return Err(t!("子模块 {path} 在 .gitmodules 中声明，但目录树缺少对应 gitlink 记录", path = path));
+            return Err(t!("子模块 {path} 在 .gitmodules 中声明，但仓库中缺少对应的子模块版本记录", path = path));
         };
         if by_path.insert(path.clone(), SubmoduleSpec { name, path: path.clone(), url, oid }).is_some() {
             return Err(t!("目标提交存在重复的子模块路径：{path}", path = path));

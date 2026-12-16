@@ -203,7 +203,7 @@ export const CreateDesignSystemReq = z
     description: z.string().trim().max(200).optional(),
     designMd: z.string().trim().min(1).max(CREATION_INPUT_MAX).optional(),
     tokensCss: z.string().trim().min(1).max(CREATION_INPUT_MAX).optional(),
-    url: z.string().trim().url().max(500).optional(),
+    url: z.string().trim().url('参考网站地址格式不正确').max(500).optional(),
     repo: z.string().trim().min(1).max(500).optional(),
   })
   .refine((r) => r.designMd || r.tokensCss || r.url || r.repo, '请粘贴 DESIGN.md，或填写参考网站、参考仓库')
@@ -215,7 +215,7 @@ export const UpdateDesignSystemReq = z.object({
   description: z.string().trim().max(200).optional(),
   designMd: z.string().trim().max(CREATION_INPUT_MAX).nullable().optional(),
   tokensCss: z.string().trim().max(CREATION_INPUT_MAX).nullable().optional(),
-  url: z.string().trim().url().max(500).nullable().optional(),
+  url: z.string().trim().url('参考网站地址格式不正确').max(500).nullable().optional(),
   repo: z.string().trim().max(500).nullable().optional(),
 })
 export type UpdateDesignSystemReq = z.infer<typeof UpdateDesignSystemReq>

@@ -654,7 +654,7 @@ export function webhookNotificationCard(o: {
   return card(o.title, o.tone === 'success' ? 'green' : 'red', [
     { tag: 'div', text: text(summary) },
     ...(detail ? [{ tag: 'hr' }, { tag: 'div', text: text(detail) }] : []),
-    ...(o.url ? [linkButton('查看 Jenkins 控制台', o.url, true)] : []),
+    ...(o.url ? [linkButton(zt('打开控制台'), o.url, true)] : []),
   ])
 }
 

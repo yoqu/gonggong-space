@@ -79,7 +79,7 @@ export const cd: CommandHandler = async (ctx, input) => {
       return updated
     })
     if (blocked === 'busy')
-      return void (await say('{bot} 当前有正在执行或收尾的任务，完成后再执行 /cd', { bot: bot.name }))
+      return void (await say('{bot} 当前正在运行或收尾，等运行结束后再执行 /cd', { bot: bot.name }))
     if (blocked) await publishBotState(ctx, blocked)
   }
   if (!(await requestCd(ctx, { groupId: group.id, botId: bot.id, path })))

@@ -24,7 +24,7 @@ import { idParam } from '../../lib/ids.js'
 import { requireUser } from '../auth/session.js'
 import { activeBots, requireMember } from '../groups/service.js'
 import { currentRepo, extraRepos, onlineMachine } from './provision.js'
-import { resolveWorkspaceBinding } from './state.js'
+import { resolveWorkspaceBinding, translateKnown } from './state.js'
 
 type Answer = Extract<
   DaemonToServer,
@@ -109,7 +109,7 @@ export function workspaceFileRoutes(ctx: Ctx) {
         ((await ctx.hub.request(machineId, full as Ask, reply, TIMEOUT_MS)) as
           | Extract<Answer, { t: T }>
           | undefined) ?? offline(t.bot.name)
-      if (res.error) throw new HttpError('conflict', res.error)
+      if (res.error) throw new HttpError('conflict', translateKnown(res.error))
       return res
     }
 

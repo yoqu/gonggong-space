@@ -271,4 +271,27 @@ describe('team design systems and new prototype workflow', () => {
     expect(cmd.body.body).toContain('麓湖水岸品牌')
     w.ws.close()
   })
+
+  it('localizes default My design title and Zod URL error in English', async () => {
+    const w = await world()
+    const cookie = await t.seed.cookie(w.li.id)
+    const created = await t.app.inject({
+      method: 'POST',
+      url: '/api/design-systems',
+      headers: { cookie, 'accept-language': 'en' },
+      payload: { tokensCss: ':root { --color-primary: #155332; }' },
+    })
+    expect(created.statusCode).toBe(201)
+    expect((created.json() as DesignSystemDto).title).toBe('My design')
+
+    const badUrl = await t.app.inject({
+      method: 'POST',
+      url: '/api/design-systems',
+      headers: { cookie, 'accept-language': 'en' },
+      payload: { url: 'not-a-valid-url' },
+    })
+    expect(badUrl.statusCode).toBe(400)
+    expect((badUrl.json() as { message?: string }).message).toBe('Enter a valid reference website URL')
+    w.ws.close()
+  })
 })

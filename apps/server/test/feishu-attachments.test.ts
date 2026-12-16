@@ -134,7 +134,7 @@ describe('共工 → 飞书 attachments', () => {
     const texts = t.feishu.sent.filter((s) => s.msgType === 'text').map((s) => s.content.text)
     expect(texts).toEqual([
       '@codex 大文件',
-      `big.zip（31 MB，超过飞书上限，请在共工查看）https://gg.example.com/g/${group.id}?msg=${sent.body.id}`,
+      `big.zip（31 MB，超过飞书上限，请在共工查看） https://gg.example.com/g/${group.id}?msg=${sent.body.id}`,
     ])
     expect(t.feishu.uploads).toEqual([])
   })
@@ -248,7 +248,7 @@ describe('共工 → 飞书 attachments', () => {
         chatId: 'oc_p2p1',
         msgType: 'text',
         content: {
-          text: `shot.png（未开通飞书传文件权限，请在共工查看）https://gg.example.com/g/${dmRun!.groupId}?msg=${message.id}`,
+          text: `shot.png（未开通飞书传文件权限，请在应用管理中点「更新权限」或在共工查看） https://gg.example.com/g/${dmRun!.groupId}?msg=${message.id}`,
         },
         replyTo: inbound.messageId,
         replyInThread: true,

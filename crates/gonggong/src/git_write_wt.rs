@@ -238,14 +238,14 @@ impl Writer<'_> {
             _ => None,
         };
         if !detach {
-            let b = need(branch, "branch")?;
+            let b = need(branch, t!("分支名称"))?;
             if new_branch {
                 new_name(self.dir, b).await?;
             } else {
                 arg(b)?;
             }
         }
-        let target_rev = if detach || new_branch { from.unwrap_or("HEAD") } else { need(branch, "branch")? };
+        let target_rev = if detach || new_branch { from.unwrap_or("HEAD") } else { need(branch, t!("分支名称"))? };
         let target_commit = crate::workspace::submodule::resolve_target_commit(self.dir, target_rev)
             .await
             .map_err(Failed::from)?;
@@ -269,13 +269,13 @@ impl Writer<'_> {
                 args.push(start);
             }
         } else if new_branch {
-            let b = need(branch, "branch")?;
+            let b = need(branch, t!("分支名称"))?;
             args.extend(["-b", b, &dest_str]);
             if let Some(start) = from {
                 args.push(start);
             }
         } else {
-            let b = need(branch, "branch")?;
+            let b = need(branch, t!("分支名称"))?;
             args.extend([&dest_str, b]);
         }
         if let Err(err) = self.run(&args).await {

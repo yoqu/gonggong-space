@@ -82,6 +82,14 @@ describe('team design systems protocol', () => {
     expect(UpdateDesignSystemReq.safeParse({ title: 'Updated' }).success).toBe(true)
     expect(UpdateDesignSystemReq.safeParse({ title: '' }).success).toBe(false)
 
+    const badCreateUrl = CreateDesignSystemReq.safeParse({ url: 'not-a-url' })
+    expect(badCreateUrl.success).toBe(false)
+    if (!badCreateUrl.success) expect(badCreateUrl.error.issues[0]?.message).toBe('参考网站地址格式不正确')
+
+    const badUpdateUrl = UpdateDesignSystemReq.safeParse({ url: 'not-a-url' })
+    expect(badUpdateUrl.success).toBe(false)
+    if (!badUpdateUrl.success) expect(badUpdateUrl.error.issues[0]?.message).toBe('参考网站地址格式不正确')
+
     expect(NewWorkReq.parse({ botId: 'b1', designSystemId: 'luke-plus' }).designSystemId).toBe('luke-plus')
     expect(NewWorkReq.parse({ botId: 'b1', designSystemId: 'team:abc' }).designSystemId).toBe('team:abc')
     expect(ArtifactDesignSystemReq.parse({ designSystemId: null }).designSystemId).toBeNull()

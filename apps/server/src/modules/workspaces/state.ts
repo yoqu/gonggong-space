@@ -2,6 +2,7 @@ import {
   type ContextUsage,
   GitStatus,
   type GroupBotStateDto,
+  protocolEn,
   type RepoAccessReason,
   type RepoSpec,
   type Tier,
@@ -10,6 +11,8 @@ import {
 import { and, eq, inArray, isNotNull, isNull, ne, or, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { bots, groupBots, groupRepos, workspaceInstances } from '../../db/schema.js'
+import { en as serverEn } from '../../i18n/en.js'
+import { type MessageKey, t } from '../../i18n/index.js'
 import { memberIds } from '../messages/service.js'
 import { refreshProviderState } from '../providers/state.js'
 
@@ -249,6 +252,13 @@ export async function resolveWorkspaceBinding(db: Pick<Ctx['db'], 'select'>, gro
     }
   }
   return { mode, gb, instance, ready, workspaceSpec }
+}
+
+/** Translates a known parameterless error string from the daemon; passes arbitrary stderr/text through untouched. */
+export function translateKnown(err: string): string {
+  if (err.includes('{')) return err
+  if (Object.hasOwn(serverEn, err) || Object.hasOwn(protocolEn, err)) return t(err as MessageKey)
+  return err
 }
 
 /** A (group, bot)'s own directories and local clones of extra repos. */

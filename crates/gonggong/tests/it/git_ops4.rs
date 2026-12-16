@@ -192,7 +192,7 @@ async fn a_stash_is_restored_or_dropped_only_while_it_is_the_one_expected() {
     // A guard naming one stash never clears them all.
     assert_eq!(
         r.git(GitActionKind::StashDrop, stash(None, Some(&two), false)).await.unwrap_err(),
-        "缺少参数：args.stash"
+        "缺少参数：贮藏编号"
     );
     assert_eq!(sh(&w, &["stash", "list", "--format=%H"]), format!("{two}\n{one}"));
 
@@ -260,7 +260,7 @@ async fn add_stages_the_given_untracked_files_alone() {
     assert_eq!(sh(&w, &["diff", "--cached", "--name-only"]), "notes/todo.md\nw*.txt");
     assert_eq!(unignored(&w), [".gonggong/x", "wx.txt"]);
     assert!(r.git(GitActionKind::Add, add(&["../work/wx.txt"])).await.unwrap_err().contains("超出"));
-    assert_eq!(r.git(GitActionKind::Add, add(&[".gonggong/x"])).await.unwrap_err(), "缺少参数：paths");
+    assert_eq!(r.git(GitActionKind::Add, add(&[".gonggong/x"])).await.unwrap_err(), "缺少参数：文件路径");
     assert!(r.git(GitActionKind::Add, add(&["nope.txt"])).await.is_err());
 }
 
@@ -331,4 +331,32 @@ async fn the_new_actions_are_refused_while_a_turn_holds_the_directory() {
     assert!(!r.work.join(".gitignore").exists());
     assert_eq!(sh(&r.work, &["diff", "--cached", "--name-only"]), "");
     r.send(ServerToDaemon::RunCancel { run_id: "r1".into() });
+}
+
+#[tokio::test]
+async fn missing_param_errors_use_human_labels_instead_of_wire_field_names() {
+    let mut r = rig();
+    assert_eq!(r.git(GitActionKind::Rebase, |_| {}).await.unwrap_err(), "缺少参数：目标基准分支或提交");
+    assert_eq!(r.git(GitActionKind::BranchRename, |_| {}).await.unwrap_err(), "缺少参数：分支名称");
+    assert_eq!(
+        r.git(GitActionKind::BranchRename, |q| q.branch = Some("main".into())).await.unwrap_err(),
+        "缺少参数：新名称"
+    );
+    assert_eq!(r.git(GitActionKind::Reset, |_| {}).await.unwrap_err(), "缺少参数：目标提交");
+    assert_eq!(
+        r.git(GitActionKind::Resolve, |q| {
+            q.paths = paths(&["README.md", "src/a.txt"]);
+            q.args = Some(GitActionArgs { path: Some("README.md".into()), ..a() });
+        })
+        .await
+        .unwrap_err(),
+        "缺少参数：保留方向"
+    );
+    assert_eq!(
+        r.git(GitActionKind::TagPush, |q| q.args = Some(GitActionArgs { name: Some("v1".into()), ..a() }))
+            .await
+            .unwrap_err(),
+        "缺少参数：远程仓库"
+    );
+    assert_eq!(r.git(GitActionKind::Checkout, |_| {}).await.unwrap_err(), "缺少参数：分支名称");
 }

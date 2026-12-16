@@ -175,4 +175,32 @@ describe('作品 新建 with an AI, no group', () => {
     expect(bad.status).toBe(400)
     expect(bad.body.message).toBe('模板不存在')
   })
+
+  it('localizes default works space and untitled work/slides titles under Accept-Language: en', async () => {
+    const w = await world()
+    const cookie = await t.seed.cookie(w.li.id)
+    const slidesRes = await t.app.inject({
+      method: 'POST',
+      url: '/api/works',
+      headers: { cookie, 'accept-language': 'en' },
+      payload: { botId: w.gz.id, type: 'slides' },
+    })
+    expect(slidesRes.statusCode).toBe(200)
+    const slidesId = (slidesRes.json() as { artifactId: string }).artifactId
+    const [slidesArt] = await t.db.select().from(artifacts).where(eq(artifacts.id, slidesId))
+    expect(slidesArt?.title).toBe('Untitled slides')
+    const [space] = await t.db.select().from(groups).where(eq(groups.id, slidesArt!.groupId))
+    expect(space?.name).toBe('Works space')
+
+    const protoRes = await t.app.inject({
+      method: 'POST',
+      url: '/api/works',
+      headers: { cookie, 'accept-language': 'en' },
+      payload: { botId: w.gz.id },
+    })
+    expect(protoRes.statusCode).toBe(200)
+    const protoId = (protoRes.json() as { artifactId: string }).artifactId
+    const [protoArt] = await t.db.select().from(artifacts).where(eq(artifacts.id, protoId))
+    expect(protoArt?.title).toBe('Untitled work')
+  })
 })

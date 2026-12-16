@@ -587,3 +587,34 @@ async fn gc_entry_on_linked_worktree_allows_busy_sibling_under_repo_lock_and_blo
     let (before, after) = ws.gc_entry(&e1).await.unwrap();
     assert!(before > 0 && after > 0);
 }
+
+#[test]
+fn entry_matches_slash_cross_path_and_dm_aliases() {
+    let managed = Entry {
+        group_id: "g1".into(),
+        group_name: Some("支付组".into()),
+        dm: false,
+        bot_id: "b1".into(),
+        bot_name: Some("Claude".into()),
+        kind: EntryKind::Managed,
+        path: PathBuf::from("/tmp/ws/pay/claude"),
+        size: Some(128),
+        state: EntryState::Removed,
+        last_used_at: None,
+        changes: None,
+        backing: None,
+        cache_key: None,
+    };
+    assert!(managed.matches("支付组/Claude"));
+    assert!(managed.matches("支付组 × Claude"));
+    assert!(managed.matches("g1 × b1"));
+    assert!(managed.matches("/tmp/ws/pay/claude"));
+    assert!(!managed.matches("支付组"));
+
+    let dm = Entry { group_name: None, dm: true, ..managed };
+    assert!(dm.matches("私聊/Claude"));
+    assert!(dm.matches("私聊 × Claude"));
+    assert!(dm.matches("Direct chat/Claude"));
+    assert!(dm.matches("DM/Claude"));
+    assert!(dm.matches("dm × b1"));
+}

@@ -1242,4 +1242,181 @@ describe('Isolated workspace lifecycle, atomic switch, and safety guards', () =>
 
     await d.close()
   })
+
+  it('localizes workspace fallbacks, unified copy, and known daemon errors under Accept-Language: en', async () => {
+    const w = await world()
+    const repo = bareRepo()
+    const g = (
+      await w.asAlice.post<GroupDto>('/api/groups', {
+        name: '英文报错测试群',
+        kind: 'group',
+        memberIds: [w.bob.id],
+        botIds: [w.aliceBot.id],
+        repo: { url: repo.url, branch: 'main' },
+      })
+    ).body
+    const aliceCookie = await t.seed.cookie(w.alice.id)
+    const d = await daemon(w.a.token, w.a.machine.id)
+    const enPost = (url: string, payload?: object) =>
+      t.app.inject({
+        method: 'POST',
+        url,
+        headers: { cookie: aliceCookie, 'accept-language': 'en' },
+        payload,
+      })
+
+    // 1. Unified DM/group cache copy on migrateWorkspaceToWorktree + migrate-worktree daemon error translation
+    const { migrateWorkspaceToWorktree } = await import('../src/modules/workspaces/provision.js')
+    const dmGroup = await t.seed.group({ createdBy: w.bob.id, kind: 'dm', botIds: [w.aliceBot.id] })
+    await t.db
+      .insert(groupRepos)
+      .values({ groupId: dmGroup.id, url: repo.url, baseBranch: 'main', isPrimary: true })
+    await expect(migrateWorkspaceToWorktree(t.ctx, dmGroup.id, w.aliceBot.id)).rejects.toThrow(
+      '当前群或私聊不支持共享工作树缓存',
+    )
+
+    await t.db
+      .update(groupBots)
+      .set({ workspaceState: 'ready', workspacePath: '/home/alice/.gonggong/workspaces/g/b/app' })
+      .where(and(eq(groupBots.groupId, g.id), eq(groupBots.botId, w.aliceBot.id)))
+    const migErrP = enPost(`/api/groups/${g.id}/bots/${w.aliceBot.id}/migrate-worktree`, {})
+    const migReq = await d.next('workspace.migrate')
+    d.send({
+      t: 'workspace.migrate.result',
+      requestId: migReq.requestId,
+      path: null,
+      error: '工作区不是 Git 仓库',
+    })
+    const migErr = await migErrP
+    expect(migErr.statusCode).toBe(409)
+    expect((migErr.json() as { message?: string }).message).toBe('Workspace is not a Git repository')
+
+    // 2. Unified isolated dir guard error
+    const instId = randomUUID()
+    const instPath = `/home/alice/.gonggong/isolated/${instId}`
+    await t.db.insert(workspaceInstances).values({
+      id: instId,
+      machineId: w.a.machine.id,
+      groupId: g.id,
+      botId: w.aliceBot.id,
+      repoKey: repoKey(repo.url),
+      sourceKind: 'group_repo',
+      path: instPath,
+      baseRef: 'main',
+      branch: 'feat/en-err',
+      newBranch: true,
+      backing: 'clone',
+      state: 'ready',
+      requestId: 'seed-en-1',
+      attempt: 1,
+      revision: 1,
+    })
+    const localFromIso = await enPost(`/api/groups/${g.id}/bots/${w.aliceBot.id}/workspaces`, {
+      sourceKind: 'local_path',
+      localPath: instPath,
+      baseRef: 'main',
+      branch: 'feat/from-iso',
+      newBranch: true,
+      requestId: 'req-en-iso',
+    })
+    expect(localFromIso.statusCode).toBe(409)
+    expect((localFromIso.json() as { message?: string }).message).toBe(
+      'Cannot derive an isolated workspace from a managed or isolated workspace directory',
+    )
+
+    // 3. bindCheck fallback & daemon known error translation + raw error passthrough
+    const swFallbackP = enPost(`/api/groups/${g.id}/bots/${w.aliceBot.id}/workspaces/switch`, {
+      targetKind: 'isolated',
+      workspaceId: instId,
+      expectedBindingVersion: 1,
+    })
+    const chkReq1 = await d.next('workspace.instance.bindCheck')
+    d.send({
+      t: 'workspace.instance.bindCheck.result',
+      requestId: chkReq1.requestId,
+      leaseId: String(chkReq1.leaseId),
+      ok: false,
+      instance: null,
+      error: null,
+    })
+    const swFallback = await swFallbackP
+    expect(swFallback.statusCode).toBe(409)
+    expect((swFallback.json() as { message?: string }).message).toBe(
+      'Workspace is not ready or failed validation; cannot switch',
+    )
+
+    const swKnownP = enPost(`/api/groups/${g.id}/bots/${w.aliceBot.id}/workspaces/switch`, {
+      targetKind: 'isolated',
+      workspaceId: instId,
+      expectedBindingVersion: 1,
+    })
+    const chkReq2 = await d.next('workspace.instance.bindCheck')
+    d.send({
+      t: 'workspace.instance.bindCheck.result',
+      requestId: chkReq2.requestId,
+      leaseId: String(chkReq2.leaseId),
+      ok: false,
+      instance: null,
+      error: '独立工作区尚未就绪',
+    })
+    const swKnown = await swKnownP
+    expect(swKnown.statusCode).toBe(409)
+    expect((swKnown.json() as { message?: string }).message).toBe('Isolated workspace is not ready')
+
+    // 4. remove fallback localized in English
+    const rmFailP = enPost(`/api/groups/${g.id}/bots/${w.aliceBot.id}/workspaces/${instId}/remove`, {
+      restore: false,
+    })
+    const rmReq = await d.next('workspace.instance.remove')
+    d.send({
+      t: 'workspace.instance.remove.result',
+      requestId: rmReq.requestId,
+      instance: null,
+      error: null,
+    })
+    const rmFail = await rmFailP
+    expect(rmFail.statusCode).toBe(409)
+    expect((rmFail.json() as { message?: string }).message).toBe('Failed to remove workspace')
+
+    // 5. git.routes translateKnown vs raw stderr passthrough
+    const dirBadP = enPost(`/api/machines/${w.a.machine.id}/dirs`, { parent: '/tmp', name: 'x' })
+    const dirReq = await d.next('dir.create')
+    d.send({ t: 'dir.create.result', requestId: dirReq.requestId, path: null, error: '目标目录不存在' })
+    const dirBad = await dirBadP
+    expect(dirBad.statusCode).toBe(400)
+    expect((dirBad.json() as { message?: string }).message).toBe('Target directory does not exist')
+
+    // 6. Unified busy run error
+    const [mBusy] = await t.db
+      .insert(messages)
+      .values({ groupId: g.id, kind: 'user', authorUserId: w.alice.id, body: '@bot busy' })
+      .returning()
+    await rerunFor(t.ctx, mBusy!, [w.aliceBot.id])
+    const busyStart = await d.next<RunStart>('run.start')
+    const busySw = await enPost(`/api/groups/${g.id}/bots/${w.aliceBot.id}/workspaces/switch`, {
+      targetKind: 'isolated',
+      workspaceId: instId,
+      expectedBindingVersion: 1,
+    })
+    expect(busySw.statusCode).toBe(409)
+    expect((busySw.json() as { message?: string }).message).toBe(
+      '小王的 Claude is running or finalizing; wait for it to finish before switching workspaces',
+    )
+    d.send({
+      t: 'run.done',
+      runId: busyStart.runId,
+      outcome: 'completed',
+      reply: 'done',
+      filesChanged: 0,
+      usage: null,
+      sessionId: null,
+      newSessionReason: null,
+      error: null,
+      git: null,
+      patch: null,
+      appendsApplied: 0,
+    })
+
+    await d.close()
+  })
 })

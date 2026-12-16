@@ -17,6 +17,7 @@ import {
   teamSections,
   users,
 } from '../../db/schema.js'
+import { translator } from '../../i18n/index.js'
 import { audit } from '../../lib/audit.js'
 import { fail, HttpError } from '../../lib/errors.js'
 import { mainApp } from '../feishu/apps.js'
@@ -38,6 +39,14 @@ import { ensureWorkspace, joinWorkspace, onlineMachine } from '../workspaces/pro
 import { RESET_SESSION } from '../workspaces/state.js'
 import { feishuProjectBotRoutes } from './feishu-project-bots.js'
 import { integrationTeam } from './tokens.js'
+
+const zt = translator('zh')
+
+function workItemNotice(workItem: { name: string; url: string }): string {
+  const name = workItem.name.trim()
+  const url = workItem.url.trim()
+  return [name ? zt('需求：{name}', { name }) : '', url].filter(Boolean).join('\n')
+}
 
 /** Feishu failing is worth retrying, unlike a bad request. */
 const feishu = <T>(call: Promise<T>) =>
@@ -242,8 +251,9 @@ async function syncExistingGroup(
   const hadNotice = Boolean(group.notice?.trim())
   let changed = false
 
-  if (!hadNotice && (req.workItem.name.trim() || req.workItem.url.trim())) {
-    await setNotice(ctx, groupId, `需求：${req.workItem.name}\n${req.workItem.url}`, group.createdBy)
+  const notice = workItemNotice(req.workItem)
+  if (!hadNotice && notice) {
+    await setNotice(ctx, groupId, notice, group.createdBy)
     changed = true
   }
 
@@ -426,7 +436,8 @@ export function feishuProjectRoutes(ctx: Ctx) {
       }
       await apply(ctx, teamId, groupId, body, sectionId)
       markBound(ctx, groupId)
-      await setNotice(ctx, groupId, `需求：${workItem.name}\n${workItem.url}`, owner.id)
+      const notice = workItemNotice(workItem)
+      if (notice) await setNotice(ctx, groupId, notice, owner.id)
       await syncFromFeishu(ctx, { id: groupId, teamId }, members)
       await postSkippedWorkspaces(ctx, groupId, prepared?.skipped)
       await pullBotIntoChat(ctx, groupId)

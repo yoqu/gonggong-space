@@ -62,7 +62,7 @@ export async function setVisibility(
   { a, manager }: { a: Artifact; manager: boolean },
   visibility: ArtifactVisibility,
 ) {
-  if (!manager) return fail('forbidden', '只有作品所有者能修改可见范围')
+  if (!manager) return fail('forbidden', '只有作品所有者或文档管理员能修改可见范围')
   if (a.visibility === visibility) return a
   const [updated] = await ctx.db
     .update(artifacts)
@@ -148,7 +148,7 @@ export async function setArtifactMember(
   userId: string,
   role: ArtifactAccess | null,
 ) {
-  if (!manager) return fail('forbidden', '只有作品所有者能设置权限')
+  if (!manager) return fail('forbidden', '只有作品所有者或文档管理员能设置权限')
   if (!isUuid(userId) || !(await inTeamOfGroup(ctx, a.groupId, userId)))
     return fail('not_found', '成员不在本团队')
   if (userId === a.createdBy) return fail('conflict', '所有者始终拥有全部权限')
@@ -176,7 +176,7 @@ export async function setArtifactOwner(
   userId: string,
   keepCollaborator = true,
 ) {
-  if (!manager) return fail('forbidden', '只有作品所有者能转让所有权')
+  if (!manager) return fail('forbidden', '只有作品所有者或文档管理员能转让所有权')
   if (!isUuid(userId) || !(await inTeamOfGroup(ctx, a.groupId, userId)))
     return fail('not_found', '成员不在本团队')
   if (userId === a.createdBy) return fail('conflict', '该成员已是所有者')

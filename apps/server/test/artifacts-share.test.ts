@@ -164,7 +164,9 @@ describe('artifact sharing', () => {
       password: null,
     }
     expect((await s.req('GET', url, s.liCookie)).json()).toEqual(off)
-    expect((await s.req('POST', url, s.liCookie, { enabled: true })).statusCode).toBe(403)
+    const shareDeny = await s.req('POST', url, s.liCookie, { enabled: true })
+    expect(shareDeny.statusCode).toBe(403)
+    expect(shareDeny.json().message).toBe('只有作品所有者或文档管理员能管理公开链接')
 
     const on = await s.req('POST', url, s.wangCookie, { enabled: true })
     expect(on.statusCode).toBe(200)

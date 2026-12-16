@@ -19,13 +19,29 @@ pub fn wipe(home: &Path) -> Vec<PathBuf> {
     if std::fs::remove_file(&worktrees).is_ok() {
         removed.push(worktrees);
     }
+    let local_wt = home.join("local-wt");
+    let local_wt_commondirs = collect_local_wt_commondirs(&local_wt);
     for dir in [
         crate::workspace::instance::isolated_root(home),
-        home.join("local-wt"),
+        local_wt.clone(),
         home.join("worktrees"),
     ] {
         if remove(&dir) {
             removed.push(dir);
+        }
+    }
+    for common_dir in local_wt_commondirs {
+        if common_dir.is_dir() {
+            let _ = std::process::Command::new("git")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .arg("--git-dir")
+                .arg(&common_dir)
+                .args(["worktree", "prune"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
         }
     }
     let instances = crate::workspace::instance::instances_file(home);
@@ -37,6 +53,37 @@ pub fn wipe(home: &Path) -> Vec<PathBuf> {
         removed.push(config);
     }
     removed
+}
+
+fn collect_local_wt_commondirs(local_wt: &Path) -> std::collections::BTreeSet<PathBuf> {
+    let mut dirs = std::collections::BTreeSet::new();
+    let Ok(buckets) = std::fs::read_dir(local_wt) else {
+        return dirs;
+    };
+    for bucket in buckets.flatten() {
+        if !bucket.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let bpath = bucket.path();
+        if let Some(common) = crate::git::resolve_common_dir(&bpath)
+            && !common.starts_with(local_wt)
+        {
+            dirs.insert(common);
+        }
+        if let Ok(wts) = std::fs::read_dir(&bpath) {
+            for wt in wts.flatten() {
+                if !wt.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
+                if let Some(common) = crate::git::resolve_common_dir(&wt.path())
+                    && !common.starts_with(local_wt)
+                {
+                    dirs.insert(common);
+                }
+            }
+        }
+    }
+    dirs
 }
 
 fn remove(path: &Path) -> bool {
@@ -90,5 +137,32 @@ mod tests {
     fn a_machine_without_workspaces_or_token_removes_nothing() {
         let home = tempfile::tempdir().unwrap();
         assert!(wipe(home.path()).is_empty());
+    }
+
+    #[test]
+    fn wipes_local_wt_and_prunes_parent_repo_worktree_registry() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let repo = root.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let run = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+        run(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("README.md"), "hi\n").unwrap();
+        run(&repo, &["add", "."]);
+        run(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]);
+
+        let wt = home.join("local-wt/repo1/wt1");
+        fs::create_dir_all(wt.parent().unwrap()).unwrap();
+        run(&repo, &["worktree", "add", "-q", "-b", "feat/wt1", &wt.to_string_lossy()]);
+        assert!(run(&repo, &["worktree", "list", "--porcelain"]).contains("feat/wt1"));
+
+        wipe(&home);
+        assert!(!home.join("local-wt").exists());
+        let list_after = run(&repo, &["worktree", "list", "--porcelain"]);
+        assert!(!list_after.contains("feat/wt1"), "stale worktree entry left behind:\n{list_after}");
     }
 }

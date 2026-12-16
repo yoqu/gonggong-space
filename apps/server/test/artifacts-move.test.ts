@@ -243,9 +243,9 @@ describe('moving an artifact to another group', () => {
       await s.req(s.wang, 'GET', `/api/groups/${s.target.id}/artifacts`)
     ).json() as ArtifactDto[]
     expect(inGroup.find((x) => x.id === solo.id)).toMatchObject({ access: 'view', canManage: false })
-    expect(
-      (await s.req(s.wang, 'POST', `/api/artifacts/${solo.id}/move`, { groupId: s.g.id })).statusCode,
-    ).toBe(403)
+    const moveDeny = await s.req(s.wang, 'POST', `/api/artifacts/${solo.id}/move`, { groupId: s.g.id })
+    expect(moveDeny.statusCode).toBe(403)
+    expect(moveDeny.json().message).toBe('只有作品所有者或文档管理员能更改关联群')
 
     // Unbind back to personal works space.
     const unbound = await s.req(s.li, 'POST', `/api/artifacts/${solo.id}/move`, { groupId: null })

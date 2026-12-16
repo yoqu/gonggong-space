@@ -135,11 +135,21 @@ impl Entry {
         self.bot_name.as_deref().unwrap_or(&self.bot_id)
     }
 
-    /// `<group>/<bot>` given as ids or names.
+    /// `<group>/<bot>` (using `/` or `×`, with DM aliases) or an exact workspace path.
     pub fn matches(&self, target: &str) -> bool {
-        let Some((g, b)) = target.split_once('/') else { return false };
-        (g == self.group_id || self.group_name.as_deref() == Some(g))
-            && (b == self.bot_id || self.bot_name.as_deref() == Some(b))
+        let trimmed = target.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if self.path == Path::new(trimmed) {
+            return true;
+        }
+        let Some((g, b)) = split_group_bot(trimmed) else { return false };
+        let group_ok = g == self.group_id
+            || self.group_name.as_deref() == Some(g)
+            || (self.dm && (g == "私聊" || g.eq_ignore_ascii_case("dm") || g.eq_ignore_ascii_case("direct chat")));
+        let bot_ok = b == self.bot_id || self.bot_name.as_deref() == Some(b);
+        group_ok && bot_ok
     }
 
     pub fn kind_label(&self) -> &'static str {
@@ -160,6 +170,11 @@ impl Entry {
             EntryState::Unused => t!("未使用{size}", size = size),
         }
     }
+}
+
+fn split_group_bot(target: &str) -> Option<(&str, &str)> {
+    let (g, b) = target.split_once('/').or_else(|| target.split_once('×'))?;
+    Some((g.trim(), b.trim()))
 }
 
 /// Metadata for every workspace of this machine without walking directory sizes.

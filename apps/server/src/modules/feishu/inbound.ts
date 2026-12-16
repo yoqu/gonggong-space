@@ -420,7 +420,7 @@ async function storeChatMessage(
   const name = author
     ? undefined
     : ((unionId && (await ctx.feishu.api.chatMemberNames(credsOf(app), msg.chat_id)).get(unionId)) ??
-      '飞书用户')
+      zt('飞书用户'))
   const mentions = (msg.mentions ?? []).map((m) => ({ key: m.key, name: m.name }))
   const { body, files } = parseContent(msg.message_type, msg.content, mentions)
   // Files of a sender without a 共工 account are kept under whoever bound the chat.

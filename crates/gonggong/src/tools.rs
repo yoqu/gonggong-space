@@ -538,12 +538,16 @@ async fn exec(mut cmd: tokio::process::Command, program: &str, progress: Progres
     }
     let status = child.wait().await?;
     if !status.success() {
-        bail!(t!(
-            "{program} 执行失败（{status}）：{output}",
-            program = program,
-            status = status,
-            output = Vec::from(tail).join("\n")
-        ));
+        let output = Vec::from(tail).join("\n");
+        match status.code() {
+            Some(code) => bail!(t!(
+                "{program} 执行失败（退出码 {code}）：{output}",
+                program = program,
+                code = code,
+                output = output
+            )),
+            None => bail!(t!("{program} 执行被信号中断：{output}", program = program, output = output)),
+        }
     }
     Ok(())
 }

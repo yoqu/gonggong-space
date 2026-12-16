@@ -29,16 +29,23 @@ async fn run_git_env(
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
         cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     }
-    let child = cmd.spawn().map_err(|e| format!("git spawn failed: {e}"))?;
+    let child = cmd.spawn().map_err(|e| t!("无法执行 git：{e}", e = e))?;
     let out = tokio::select! {
         _ = cancelled(cancel) => return Err(t!("已取消").into()),
-        res = child.wait_with_output() => res.map_err(|e| format!("git failed: {e}"))?,
+        res = child.wait_with_output() => res.map_err(|e| t!("无法执行 git：{e}", e = e))?,
     };
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() { format!("git exited {}", out.status) } else { err })
+        Err(if err.is_empty() {
+            match out.status.code() {
+                Some(code) => t!("git 执行失败（退出码 {code}）", code = code),
+                None => t!("git 执行被信号中断").into(),
+            }
+        } else {
+            err
+        })
     }
 }
 
@@ -299,7 +306,7 @@ impl Workspaces {
                 if let Some(parent) = dest.parent()
                     && let Err(e) = std::fs::create_dir_all(parent)
                 {
-                    return fail(false, "io_error", format!("create dir failed: {e}"), 0, 0, vec![]);
+                    return fail(false, "io_error", t!("无法创建独立工作区目录：{e}", e = e), 0, 0, vec![]);
                 }
                 let dest_str = dest.to_string_lossy().into_owned();
                 let branch_flag = if new_branch { "-b" } else { "-B" };
@@ -341,7 +348,7 @@ impl Workspaces {
             if let Some(parent) = dest.parent()
                 && let Err(e) = std::fs::create_dir_all(parent)
             {
-                return fail(false, "io_error", format!("create dir failed: {e}"), 0, 0, vec![]);
+                return fail(false, "io_error", t!("无法创建独立工作区目录：{e}", e = e), 0, 0, vec![]);
             }
             let dest_str = dest.to_string_lossy().into_owned();
             if let Some(ref src) = local_source_dir {

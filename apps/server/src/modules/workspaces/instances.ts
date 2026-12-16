@@ -30,7 +30,7 @@ import { UNFINISHED } from '../runs/dto.js'
 import { schedule } from '../runs/scheduler.js'
 import { ABSOLUTE } from './cd.js'
 import { canUseWorktree, currentRepo, extraRepos, onlineMachine } from './provision.js'
-import { publishBotState, RESET_SESSION, sanitizeWorkspaceText } from './state.js'
+import { publishBotState, RESET_SESSION, sanitizeWorkspaceText, translateKnown } from './state.js'
 
 const RPC_TIMEOUT_MS = 15_000
 const CANCEL_WAIT_MS = 4_000
@@ -252,7 +252,7 @@ export async function createWorkspaceInstance(
     const lp = o.body.localPath?.trim()
     if (!lp || !ABSOLUTE.test(lp)) return fail('invalid', '需要本机绝对路径')
     if (await isProtectedInstanceOrManagedPath(ctx.db, machineId, lp)) {
-      return fail('conflict', '不能从共工托管工作区或隔离工作区目录再派生独立工作区')
+      return fail('conflict', '不能从共工托管工作区或独立工作区目录再派生独立工作区')
     }
     if (repoPathsOverlap(gb.repoPaths, lp)) {
       return fail('conflict', '所选本机目录与群内附加仓库本地路径存在重叠')
@@ -516,7 +516,7 @@ async function performWorkspaceSwitch(
     .where(and(eq(runs.botId, o.bot.id), or(inArray(runs.status, UNFINISHED), eq(runs.finalizing, true))))
     .limit(1)
   if (blocking) {
-    return fail('conflict', '{bot} 当前有正在执行或收尾的任务，完成后再切换工作区', { bot: o.bot.name })
+    return fail('conflict', '{bot} 当前正在运行或收尾，等运行结束后再切换工作区', { bot: o.bot.name })
   }
 
   let leaseId: string | null = null
@@ -568,7 +568,10 @@ async function performWorkspaceSwitch(
       RPC_TIMEOUT_MS,
     )
     if (!chk) return fail('conflict', '{bot} 未响应工作区切换校验，请稍后重试', { bot: o.bot.name })
-    if (!chk.ok) throw new HttpError('conflict', chk.error ?? '工作区未就绪或校验未通过，无法切换')
+    if (!chk.ok) {
+      if (chk.error) throw new HttpError('conflict', translateKnown(chk.error))
+      return fail('conflict', '工作区未就绪或校验未通过，无法切换')
+    }
     leaseId = chk.leaseId
     bindGit = chk.instance?.git ? GitStatus.parse(chk.instance.git) : null
     targetInstance = inst
@@ -601,7 +604,7 @@ async function performWorkspaceSwitch(
         .where(and(eq(runs.botId, o.bot.id), or(inArray(runs.status, UNFINISHED), eq(runs.finalizing, true))))
         .limit(1)
       if (busyRun) {
-        return fail('conflict', '{bot} 当前有正在执行或收尾的任务，完成后再切换工作区', {
+        return fail('conflict', '{bot} 当前正在运行或收尾，等运行结束后再切换工作区', {
           bot: o.bot.name,
         })
       }
@@ -750,7 +753,8 @@ export async function removeWorkspaceInstance(
   )
   if (!res) return fail('conflict', '{name} 未响应，请稍后重试', { name: bot.name })
   if (res.error || !res.instance) {
-    throw new HttpError('conflict', res.error ?? (o.restore ? '恢复工作区失败' : '移除工作区失败'))
+    if (res.error) throw new HttpError('conflict', translateKnown(res.error))
+    return fail('conflict', o.restore ? '恢复工作区失败' : '移除工作区失败')
   }
 
   const [updated] = await ctx.db

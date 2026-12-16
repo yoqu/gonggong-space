@@ -46,6 +46,7 @@ import { requireMember } from '../groups/service.js'
 import { notify, resolveNotifications } from '../notifications/notify.js'
 import { groupRedactor } from '../secrets/resolve.js'
 import { onlineMachine } from '../workspaces/provision.js'
+import { translateKnown } from '../workspaces/state.js'
 import {
   assertFeature,
   assertIdle,
@@ -133,7 +134,7 @@ export function gitRoutes(ctx: Ctx) {
       ((await ctx.hub.request(machineId, full as Read, reply, timeoutMs)) as
         | Extract<Answer, { t: T }>
         | undefined) ?? offline()
-    if (res.error) throw new HttpError('conflict', res.error)
+    if (res.error) throw new HttpError('conflict', translateKnown(res.error))
     return res
   }
 

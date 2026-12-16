@@ -344,4 +344,51 @@ describe('GET /api/bots/:id/capabilities', () => {
       sourceLabel: expect.stringContaining('米娅'),
     })
   })
+
+  it('uses CJK spacing around Bot in unbound-machine and unsupported-engine reasons', async () => {
+    const owner = await t.seed.user({ name: '张磊' })
+    const root = await t.seed.user({ name: '根', role: 'sysadmin', teamId: null })
+    await saveSysParams(t.ctx, { pluginsEnabled: true }, root.id)
+    const group = await t.seed.group({ createdBy: owner.id, name: '测试群' })
+    const apiOwner = client(t, await t.seed.cookie(owner.id))
+    const apiRoot = client(t, await t.seed.cookie(root.id))
+    const proto = (
+      await apiRoot.post<ListingSummary>('/api/admin/plugins', {
+        files: pluginFiles('web-prototype', { title: '产品原型', category: 'web', agents: ['claude'] }),
+      })
+    ).body
+    await apiOwner.put(`/api/groups/${group.id}/installs/${proto.id}`, { enabled: true })
+
+    const unboundBot = await t.seed.bot({
+      teamId: group.teamId,
+      ownerId: owner.id,
+      machineId: null,
+      name: 'Unbound',
+      agentKind: 'claude',
+    })
+    await t.db.insert(groupBots).values({ groupId: group.id, botId: unboundBot.id })
+    const unboundRes = await apiOwner.get<BotCapabilitiesDto>(
+      `/api/bots/${unboundBot.id}/capabilities?groupId=${group.id}`,
+    )
+    expect(unboundRes.body.unavailable.find((u) => u.name === 'web-prototype')?.reason).toBe(
+      '该 Bot 尚未绑定运行电脑',
+    )
+
+    const { machine: m } = await t.seed.machine(owner.id, { name: 'Mac', daemonVersion: '0.5.0' })
+    t.ctx.hub.register(m.id, { send() {}, close() {} }, ['plugins', 'pluginMcp', 'connectors'])
+    const codexBot = await t.seed.bot({
+      teamId: group.teamId,
+      ownerId: owner.id,
+      machineId: m.id,
+      name: 'CodexBot',
+      agentKind: 'codex',
+    })
+    await t.db.insert(groupBots).values({ groupId: group.id, botId: codexBot.id })
+    const codexRes = await apiOwner.get<BotCapabilitiesDto>(
+      `/api/bots/${codexBot.id}/capabilities?groupId=${group.id}`,
+    )
+    expect(codexRes.body.unavailable.find((u) => u.name === 'web-prototype')?.reason).toBe(
+      '该插件暂不支持此 Bot 使用的引擎',
+    )
+  })
 })

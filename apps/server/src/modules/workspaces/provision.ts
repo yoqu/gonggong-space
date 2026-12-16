@@ -20,7 +20,7 @@ import { forgetLocalPath, isProtectedInstanceOrManagedPath, recordRepo } from '.
 import { schedule } from '../runs/scheduler.js'
 import { autoAlign } from '../sync/switch.js'
 import { onInstanceState, reconcileMachineInstances } from './instances.js'
-import { botDirs, splitExtras, updateBotState } from './state.js'
+import { botDirs, splitExtras, translateKnown, updateBotState } from './state.js'
 
 type BotRef = { id: string; name: string; machineId: string | null }
 
@@ -534,7 +534,7 @@ export async function repairWorkspace(ctx: Ctx, groupId: string, botId: string):
       workspaceError: res.error,
       workspaceReason: 'worktree_broken',
     })
-    throw new HttpError('conflict', res.error)
+    throw new HttpError('conflict', translateKnown(res.error))
   }
   const state = await updateBotState(ctx, groupId, bot.id, {
     workspaceState: 'ready',
@@ -567,7 +567,7 @@ export async function migrateWorkspaceToWorktree(
   if (!features.includes('worktree') || !features.includes('worktreeSubmoduleGuard'))
     return fail('conflict', '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用工作树', { bot: bot.name })
   if (!(await canUseWorktree(ctx, groupId, bot.id, { machineId })))
-    return fail('conflict', '当前群聊不支持共享工作树缓存')
+    return fail('conflict', '当前群或私聊不支持共享工作树缓存')
   const names = await workspaceNames(ctx, groupId, bot.id)
   const res = await ctx.hub.request(
     machineId,
@@ -583,7 +583,7 @@ export async function migrateWorkspaceToWorktree(
     REPAIR_TIMEOUT_MS,
   )
   if (!res) return fail('conflict', '{name} 未响应，请稍后重试', { name: bot.name })
-  if (res.error) throw new HttpError('conflict', res.error)
+  if (res.error) throw new HttpError('conflict', translateKnown(res.error))
   const state = await updateBotState(ctx, groupId, bot.id, {
     workspaceState: 'ready',
     workspaceError: null,

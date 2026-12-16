@@ -5,7 +5,7 @@ import type { MessageKey } from '../../i18n/index.js'
 import { fail, HttpError } from '../../lib/errors.js'
 import { postEvent } from '../messages/service.js'
 import { ensureWorkspace, onlineMachine } from './provision.js'
-import { botDirs, RESET_SESSION, updateBotState } from './state.js'
+import { botDirs, RESET_SESSION, translateKnown, updateBotState } from './state.js'
 
 const DIR_TIMEOUT_MS = 10_000
 
@@ -23,7 +23,7 @@ export async function listDirs(
   const res =
     (await ctx.hub.request(machineId, ask, 'dir.result', DIR_TIMEOUT_MS)) ??
     fail('conflict', '{name} 未响应，请稍后重试', { name: m.name })
-  if (res.error) throw new HttpError('invalid', res.error)
+  if (res.error) throw new HttpError('invalid', translateKnown(res.error))
   return res
 }
 

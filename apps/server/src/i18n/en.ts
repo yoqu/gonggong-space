@@ -493,19 +493,19 @@ export const en = {
     'Cross-group checked-out artifacts are read-only reference and cannot be modified',
   '只有创建人、Bot 主人或群管理员能设置权限':
     'Only the creator, the Bot owner, or a group admin can set access',
-  只有作品所有者能设置权限: 'Only the work owner can manage permissions',
-  只有作品所有者能转让所有权: 'Only the work owner can transfer ownership',
+  只有作品所有者或文档管理员能设置权限: 'Only the work owner or a doc admin can manage permissions',
+  只有作品所有者或文档管理员能转让所有权: 'Only the work owner or a doc admin can transfer ownership',
   该成员已是所有者: 'This person is already the owner',
   成员不在本团队: 'This person is not in the team',
   创建人始终可以编辑: 'The creator can always edit',
   所有者始终拥有全部权限: 'The owner always has full permissions',
   '只有创建人、Bot 主人或群管理员能修改可见范围':
     "Only its creator, the Bot's owner or a group admin can change who sees it",
-  只有作品所有者能修改可见范围: 'Only the work owner can change visibility',
+  只有作品所有者或文档管理员能修改可见范围: 'Only the work owner or a doc admin can change visibility',
   '只有创建人、Bot 主人或群管理员能关闭公开链接':
     "Only its creator, the Bot's owner or a group admin can turn the public link off",
-  只有作品所有者能管理公开链接: 'Only the work owner can manage the public link',
-  只有作品所有者能关闭公开链接: 'Only the work owner can turn off the public link',
+  只有作品所有者或文档管理员能管理公开链接: 'Only the work owner or a doc admin can manage the public link',
+  只有作品所有者或文档管理员能关闭公开链接: 'Only the work owner or a doc admin can turn off the public link',
 
   // Computers, tools and providers
   电脑不存在: 'Computer not found',
@@ -1115,7 +1115,7 @@ export const en = {
   'Bot 正在修改这个产物，等本轮结束后再移动': 'A Bot is working on this artifact; move it once its turn ends',
   '只有产物创建人、Bot 主人或群管理员能移动产物':
     "Only the artifact's creator, its Bot's owner or a group admin can move it",
-  只有作品所有者能更改关联群: 'Only the work owner can change the linked group',
+  只有作品所有者或文档管理员能更改关联群: 'Only the work owner or a doc admin can change the linked chat',
   作品未关联群: 'This work is not linked to a group',
   '文件不存在：{path}': 'File not found: {path}',
   '元素在源码里找不到：{ggId}': 'Element not found in the source: {ggId}',
@@ -1203,8 +1203,6 @@ export const en = {
   '删除 Webhook「{name}」': 'Deleted webhook "{name}"',
   '触发 Webhook「{name}」': 'Triggered webhook "{name}"',
   'Webhook「{name}」已自动停用（创建人已离群）': 'Webhook "{name}" auto-disabled (owner left the group)',
-  '上次排查尚未结束，本次不触发 Bot。':
-    'The previous investigation is still running; no Bot was triggered this time.',
   '只有创建人、Bot 主人或群管理员能管理公开链接':
     'Only the creator, the Bot owner, or a group admin can manage the public link',
   '其他：{text}': 'Other: {text}',
@@ -1227,10 +1225,10 @@ export const en = {
   其他: 'Other',
   'Bot 内置能力': 'Bot built-in capability',
   记忆条目不存在: 'Memory entry not found',
-  '每个 Bot 最多 {n} 条记忆条目': 'Each bot can have at most {n} memory entries',
+  '每个 Bot 最多 {n} 条记忆条目': 'Each Bot can have up to {n} memory entries',
   历史版本不存在: 'Version not found',
-  '只有 Bot 主人可以管理 Bot 的内置能力': 'Only the bot owner can manage built-in bot capabilities',
-  '只有 Bot 主人可以管理 Bot 的工具配置': 'Only the bot owner can manage bot tool settings',
+  '只有 Bot 主人可以管理 Bot 的内置能力': 'Only the Bot owner can manage built-in Bot capabilities',
+  '只有 Bot 主人可以管理 Bot 的工具配置': 'Only the Bot owner can manage Bot tool settings',
   '只有 Bot 主人或群管理员可以修复工作区': 'Only the Bot owner or a group admin can repair the workspace',
   仅托管工作区支持修复: 'Only managed workspaces can be repaired',
   '该工作区未损坏，无需修复': 'This workspace is not broken and does not need repair',
@@ -1242,7 +1240,7 @@ export const en = {
   '{bot} 离线，无法转为工作树': '{bot} is offline and cannot be converted to a worktree',
   '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用工作树':
     "{bot}'s computer is running an outdated Gonggong client; upgrade it to use worktrees",
-  当前群聊不支持共享工作树缓存: 'This chat does not support shared worktree caches',
+  当前群或私聊不支持共享工作树缓存: 'This chat or direct chat does not support shared worktree caches',
   仅托管工作区支持转为工作树: 'Only managed workspaces can be converted to a worktree',
   '工作区未就绪，暂不能转为工作树': 'Workspace is not ready and cannot be converted to a worktree yet',
   '请填写分支名称或选择游离 HEAD': 'Enter a branch name or choose detached HEAD',
@@ -1271,8 +1269,8 @@ export const en = {
   '{bot} 所在电脑的共工客户端版本过旧，升级后才能使用独立工作区':
     "{bot}'s computer is running an outdated Gonggong client; upgrade it to use isolated workspaces",
   '{bot} 离线，无法操作独立工作区': '{bot} is offline and isolated workspaces cannot be changed',
-  不能从共工托管工作区或隔离工作区目录再派生独立工作区:
-    'Cannot create an isolated workspace from a Gonggong managed or isolated directory',
+  不能从共工托管工作区或独立工作区目录再派生独立工作区:
+    'Cannot derive an isolated workspace from a managed or isolated workspace directory',
   所选本机目录与群内附加仓库本地路径存在重叠:
     'Selected local directory overlaps with a shared extra repository path in this group',
   '当前已有独立工作区正在准备中，请等待完成或先取消':
@@ -1287,8 +1285,8 @@ export const en = {
   '当前工作区未在准备中，无法取消': 'Workspace is not being prepared and cannot be cancelled',
   '{bot} 离线，无法切换工作区': '{bot} is offline and workspaces cannot be switched',
   '工作区绑定已发生变化，请刷新后再试': 'Workspace binding changed; refresh and try again',
-  '{bot} 当前有正在执行或收尾的任务，完成后再切换工作区':
-    '{bot} has an active or finalizing run; wait for it to finish before switching workspaces',
+  '{bot} 当前正在运行或收尾，等运行结束后再切换工作区':
+    '{bot} is running or finalizing; wait for it to finish before switching workspaces',
   '缺少目标工作区 ID': 'Target workspace ID is required',
   仅已就绪且完成子模块校验的工作区可切换: 'Only ready and verified workspaces can be switched to',
   '共享附加仓库本地路径与目标独立工作区冲突，请先调整后再切换':
@@ -1306,4 +1304,77 @@ export const en = {
   当前正在使用的独立工作区不能从列表移除: 'Cannot remove the active isolated workspace from the list',
   '正在准备中的工作区不能移除，请先取消': 'Cannot remove a workspace while it is preparing; cancel it first',
   '当前独立工作区未就绪，无法打开终端': 'Current isolated workspace is not ready to open a terminal',
+  参考网站地址格式不正确: 'Enter a valid reference website URL',
+  打开控制台: 'Open console',
+  作品空间: 'Works space',
+  未命名作品: 'Untitled work',
+  未命名幻灯片: 'Untitled slides',
+  自动选择: 'Auto',
+  我的设计: 'My design',
+  '工作区未就绪或校验未通过，无法切换': 'Workspace is not ready or failed validation; cannot switch',
+  恢复工作区失败: 'Failed to restore workspace',
+  移除工作区失败: 'Failed to remove workspace',
+  '{name}（{mb} MB，超过飞书上限，请在共工查看）': '{name} ({mb} MB, exceeds Feishu limit; view in Gonggong)',
+  '{name}（未开通飞书传文件权限，请在应用管理中点「更新权限」或在共工查看）':
+    '{name} (missing Feishu file-upload permission; click "Update permissions" in app settings or view in Gonggong)',
+  '（原消息已撤回）': '(original message recalled)',
+  话题: 'Topic',
+  飞书用户: 'Feishu user',
+  '需求：{name}': 'Work item: {name}',
+  // Known parameterless daemon errors returned to routes
+  '工作区不是 Git 仓库': 'Workspace is not a Git repository',
+  目标目录不存在: 'Target directory does not exist',
+  '不是 Git 仓库': 'Not a Git repository',
+  目录不存在: "Directory doesn't exist",
+  '目录范围过大，请选择具体的项目目录': 'Directory is too broad; choose a specific project directory',
+  不能使用系统目录: "System directories can't be used",
+  文件夹名称不合法: 'Invalid folder name',
+  已有同名文件或文件夹: 'A file or folder with that name already exists',
+  '该目录不是关联工作树，无需修复': 'This directory is not a linked worktree and does not need repair',
+  '缺少 Git 公共目录': 'Missing Git common directory',
+  '缓存正在拉取或使用中，请稍后再试': 'Repository cache is currently in use; try again later',
+  '当前系统 Git 版本不支持工作树（需要 Git 2.30+）':
+    "This computer's Git version does not support worktrees (requires Git 2.30+)",
+  '该工作区已是工作树，无需迁移': 'This workspace is already a worktree and needs no migration',
+  '当前目录不是独立的 Git 克隆，无法转为工作树':
+    'This directory is not a standalone Git clone and cannot be converted to a worktree',
+  '包含子模块的仓库保持独立克隆，暂不支持转为工作树':
+    'Repositories with submodules stay as standalone clones and cannot be converted to a worktree',
+  '工作区有未提交修改，请先提交或贮藏后再转为工作树':
+    'Workspace has uncommitted changes; commit or stash them before converting to a worktree',
+  '工作区存在未清理的贮藏记录，请先处理后再转为工作树':
+    'Workspace has stashes; clear or apply them before converting to a worktree',
+  目标工作树正被运行占用: 'The target worktree is busy with an active run',
+  不能移除主工作树: 'Cannot remove the main worktree',
+  不能移除当前工作树: 'Cannot remove the current worktree',
+  '该工作树已锁定，请先在本机解锁': 'This worktree is locked; unlock it locally first',
+  '工作树有未提交或未推送改动，确认后可强制移除':
+    'Worktree has uncommitted or unpushed changes; confirm to force remove',
+  '工作区 ID 与参数不一致': 'Workspace ID conflicts with existing parameters',
+  '该 Bot 正在准备另一个独立工作区，请稍后再试':
+    'This Bot is already preparing another isolated workspace; try again shortly',
+  找不到该独立工作区记录: 'Isolated workspace record not found',
+  工作区归属不匹配: 'Workspace ownership mismatch',
+  独立工作区尚未就绪: 'Isolated workspace is not ready',
+  '目标工作区正在被占用，请稍后再试': 'Target workspace is currently busy; try again shortly',
+  '独立工作区目录缺失，无法重新登记': 'Isolated workspace directory is missing; cannot restore registration',
+  '工作区正在准备中，请先取消后再移除': 'Workspace is still preparing; cancel it before removing',
+  '当前绑定的独立工作区不存在，请重新选择或切回默认工作区':
+    'Active isolated workspace does not exist; choose another or return to default',
+  当前绑定的独立工作区归属异常: 'Active isolated workspace ownership mismatch',
+  '当前独立工作区尚未就绪，请先修复或切回其他工作区':
+    'Active isolated workspace is not ready; repair it or switch back',
+  缺少共享缓存目录: 'Missing shared repository cache directory',
+  工作树状态校验未通过: 'Worktree verification failed',
+  工作目录正被运行占用: 'A run is using the working directory',
+  '当前分支没有上游分支，无法拉取': 'The current branch has no upstream to pull from',
+  缺少提交说明: 'A commit message is required',
+  没有可提交的改动: 'Nothing to commit',
+  没有可贮藏的改动: 'No local changes to stash',
+  已清空贮藏: 'Cleared every stash',
+  没有进行中的操作: 'Nothing is in progress',
+  合并不能跳过: "A merge can't be skipped",
+  交互式变基只能作用于当前分支: 'An interactive rebase only works on the current branch',
+  '贮藏列表已变化，请刷新后重试': 'The stash list changed; refresh and try again',
+  '改动已变化，请刷新后重试': 'The file changes have updated; refresh and try again',
 } satisfies Record<string, string>

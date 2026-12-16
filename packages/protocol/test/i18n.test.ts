@@ -83,4 +83,16 @@ describe('i18n', () => {
       "a is a symbolic link and can't be synced",
     )
   })
+
+  it('includes CJK-spaced bot capability, /cd busy, and webhook busy keys in protocolEn', () => {
+    const dict = protocolEn as Record<string, string>
+    expect(dict['该 Bot 尚未绑定运行电脑']).toBe('This Bot is not bound to a computer yet')
+    expect(dict['该插件暂不支持此 Bot 使用的引擎']).toBe("This plugin does not support this Bot's engine")
+    expect(dict['{bot} 当前正在运行或收尾，等运行结束后再执行 /cd']).toBe(
+      '{bot} is running or finalizing; wait for it to finish before running /cd',
+    )
+    expect(dict['上次排查尚未结束，本次不触发 Bot。']).toBe(
+      'The previous run has not finished yet, so the Bot was not triggered this time.',
+    )
+  })
 })

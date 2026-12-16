@@ -36,7 +36,7 @@ export async function moveArtifact(ctx: Ctx, a: Artifact, userId: string, groupI
   if (!fromGroup) return fail('not_found', '群不存在或你已不在群内')
   const fromMember = await findMember(ctx, a.groupId, userId)
   if (!(await isArtifactManager(ctx, a, userId, !!fromMember?.member.isAdmin)))
-    return fail('forbidden', '只有作品所有者能更改关联群')
+    return fail('forbidden', '只有作品所有者或文档管理员能更改关联群')
   if (a.archivedAt) return fail('conflict', '已删除的产物不能移动')
 
   let targetGroup: typeof groups.$inferSelect

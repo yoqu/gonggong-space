@@ -11,6 +11,7 @@ import {
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { artifacts, groups, messages, pluginVersions } from '../../db/schema.js'
+import { t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { designSource, instructions, resolve } from '../plugins/creations.js'
 import { groupPluginList, requirePluginsOn } from '../plugins/service.js'
@@ -34,7 +35,7 @@ export async function worksSpace(ctx: Ctx, userId: string, teamId: string) {
     if (found) return found
     const [made] = await tx
       .insert(groups)
-      .values({ teamId, name: '作品空间', kind: 'works', visibility: 'private', createdBy: userId })
+      .values({ teamId, name: t('作品空间'), kind: 'works', visibility: 'private', createdBy: userId })
       .returning()
     return made as typeof groups.$inferSelect
   })
@@ -154,7 +155,7 @@ export async function newWork(ctx: Ctx, me: { id: string }, teamId: string, req:
         designSystemId: design?.kind === 'auto' ? null : (card.designSystem?.id ?? null),
         kind,
         editorVersion: editorVersionFor(kind),
-        title: req.type === 'slides' ? '未命名幻灯片' : '未命名作品',
+        title: req.type === 'slides' ? t('未命名幻灯片') : t('未命名作品'),
         dir: newArtifactDir(template?.id ?? m.name),
         botId: bot.id,
         visibility: 'private',
@@ -196,7 +197,7 @@ export async function setArtifactDesignSystem(ctx: Ctx, a: Artifact, designSyste
   const design = m
     ? await designSource(ctx, a.groupId, m, want)
     : want === AUTO_DESIGN_SYSTEM
-      ? { kind: 'auto' as const, key: AUTO_DESIGN_SYSTEM, title: '自动选择', swatches: [] }
+      ? { kind: 'auto' as const, key: AUTO_DESIGN_SYSTEM, title: t('自动选择'), swatches: [] }
       : fail('invalid', '设计系统不存在')
   const stored = design && design.kind !== 'auto' ? design.key : null
   const [updated] = await ctx.db

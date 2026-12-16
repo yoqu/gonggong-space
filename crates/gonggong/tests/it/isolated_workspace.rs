@@ -134,7 +134,8 @@ async fn inspect_commit_handles_single_nested_submodules_and_mismatches() {
     run_git(&bad, &["add", ".gitmodules"]);
     run_git(&bad, &["commit", "-qm", "orphan gitmodules"]);
     let bad_oid = resolve_target_commit(&bad, "HEAD").await.unwrap();
-    assert!(inspect_commit(&bad, &bad_oid).await.is_err(), "missing gitlink must fail inspection");
+    let mismatch_err = inspect_commit(&bad, &bad_oid).await.unwrap_err();
+    assert!(!mismatch_err.contains("gitlink"), "must not leak git plumbing term: {mismatch_err}");
 
     // 4. Mismatch: corrupt .gitmodules -> MUST error.
     std::fs::write(bad.join(".gitmodules"), "[submodule \"broken\n").unwrap();

@@ -110,7 +110,7 @@ async fn act_inner(
     let paths = req.paths.as_deref().unwrap_or_default();
     let output = match req.action {
         GitActionKind::Checkout => {
-            let target = need(branch, "branch")?;
+            let target = need(branch, t!("分支名称"))?;
             return w.checkout(target, on(a.detach), a.mode.as_deref(), a.local_commits).await;
         }
         GitActionKind::Pull => return w.pull(branch, a.mode.as_deref(), a.from.as_deref()).await,
@@ -119,25 +119,25 @@ async fn act_inner(
             w.commit(message.unwrap_or_default(), req.paths.as_deref(), on(a.amend)).await?
         }
         GitActionKind::Push => {
-            let remote = need(remote, "remote")?;
+            let remote = need(remote, t!("远程仓库"))?;
             let branch = match branch {
                 Some(b) => b.to_string(),
-                None => git::branch(dir).await.ok_or_else(|| missing("branch"))?,
+                None => git::branch(dir).await.ok_or_else(|| missing(t!("分支名称")))?,
             };
             w.push(remote, &branch, a.target.as_deref(), a.commit.as_deref(), on(a.force), on(a.tags)).await?
         }
         GitActionKind::BranchCreate => {
-            w.branch_create(need(branch, "branch")?, a.from.as_deref(), on(a.checkout), on(a.force)).await?
+            w.branch_create(need(branch, t!("分支名称"))?, a.from.as_deref(), on(a.checkout), on(a.force)).await?
         }
         GitActionKind::BranchRename => {
-            w.branch_rename(need(branch, "branch")?, need(a.name.as_deref(), "args.name")?).await?
+            w.branch_rename(need(branch, t!("分支名称"))?, need(a.name.as_deref(), t!("新名称"))?).await?
         }
-        GitActionKind::BranchDelete => w.branch_delete(need(branch, "branch")?, on(a.force)).await?,
+        GitActionKind::BranchDelete => w.branch_delete(need(branch, t!("分支名称"))?, on(a.force)).await?,
         GitActionKind::Merge => {
-            return w.merge(need(branch, "branch")?, a.mode.as_deref(), on(a.no_commit), message).await;
+            return w.merge(need(branch, t!("分支名称"))?, a.mode.as_deref(), on(a.no_commit), message).await;
         }
         GitActionKind::Rebase => {
-            let onto = need(a.onto.as_deref(), "args.onto")?;
+            let onto = need(a.onto.as_deref(), t!("目标基准分支或提交"))?;
             return match a.todo.as_deref() {
                 Some(todo) => w.rebase_todo(onto, branch, todo).await,
                 None => w.rebase(onto, branch).await,
@@ -146,7 +146,7 @@ async fn act_inner(
         GitActionKind::CherryPick => w.pick(false, a.commits.as_deref().unwrap_or_default()).await?,
         GitActionKind::Revert => w.pick(true, a.commits.as_deref().unwrap_or_default()).await?,
         GitActionKind::Reset => {
-            let commit = need(a.commit.as_deref(), "args.commit")?;
+            let commit = need(a.commit.as_deref(), t!("目标提交"))?;
             expect_head(dir, a.expect.as_deref()).await?;
             w.reset(commit, a.mode.as_deref()).await?
         }
@@ -156,7 +156,7 @@ async fn act_inner(
         },
         GitActionKind::Stash => w.stash(message, on(a.untracked), req.paths.as_deref()).await?,
         GitActionKind::Unstash => {
-            let stash = a.stash.ok_or_else(|| missing("args.stash"))?;
+            let stash = a.stash.ok_or_else(|| missing(t!("贮藏编号")))?;
             if w.daemon_wt_id().is_none() {
                 expect_stash(dir, stash, a.expect.as_deref()).await?;
             }
@@ -167,31 +167,33 @@ async fn act_inner(
                 (Some(n), expect) if w.daemon_wt_id().is_none() => expect_stash(dir, n, expect).await?,
                 (Some(_), _) => {}
                 // A guard naming one stash never clears them all.
-                (None, Some(_)) => return Err(missing("args.stash").into()),
+                (None, Some(_)) => return Err(missing(t!("贮藏编号")).into()),
                 (None, None) => {}
             }
             w.stash_drop(a.stash, a.expect.as_deref()).await?
         }
         GitActionKind::TagCreate => {
-            w.tag_create(need(a.name.as_deref(), "args.name")?, a.from.as_deref(), message).await?
+            w.tag_create(need(a.name.as_deref(), t!("新名称"))?, a.from.as_deref(), message).await?
         }
-        GitActionKind::TagDelete => w.tag_delete(need(a.name.as_deref(), "args.name")?, remote).await?,
-        GitActionKind::TagPush => w.tag_push(need(a.name.as_deref(), "args.name")?, need(remote, "remote")?).await?,
+        GitActionKind::TagDelete => w.tag_delete(need(a.name.as_deref(), t!("新名称"))?, remote).await?,
+        GitActionKind::TagPush => {
+            w.tag_push(need(a.name.as_deref(), t!("新名称"))?, need(remote, t!("远程仓库"))?).await?
+        }
         GitActionKind::Continue => w.proceed(message).await?,
         GitActionKind::Abort => w.abort().await?,
         GitActionKind::Skip => w.skip().await?,
         GitActionKind::Resolve => {
-            w.resolve(need(a.path.as_deref(), "args.path")?, paths, a.side, a.content.as_deref()).await?
+            w.resolve(need(a.path.as_deref(), t!("文件路径"))?, paths, a.side, a.content.as_deref()).await?
         }
         GitActionKind::Add => w.add(paths).await?,
         GitActionKind::Ignore => ignore(dir, paths)?,
-        GitActionKind::Apply => w.apply(need(a.commit.as_deref(), "args.commit")?, paths, on(a.reverse)).await?,
-        GitActionKind::Restore => w.restore(need(a.commit.as_deref(), "args.commit")?, paths).await?,
+        GitActionKind::Apply => w.apply(need(a.commit.as_deref(), t!("目标提交"))?, paths, on(a.reverse)).await?,
+        GitActionKind::Restore => w.restore(need(a.commit.as_deref(), t!("目标提交"))?, paths).await?,
         GitActionKind::WorktreeAdd => {
             return w.worktree_add(branch, a.from.as_deref(), a.new_branch.unwrap_or(true), on(a.detach)).await;
         }
         GitActionKind::WorktreeRemove => {
-            w.worktree_remove(need(a.path.as_deref(), "args.path")?, on(a.force)).await?
+            w.worktree_remove(need(a.path.as_deref(), t!("文件路径"))?, on(a.force)).await?
         }
         GitActionKind::WorktreePrune => w.worktree_prune().await?,
     };
@@ -707,7 +709,7 @@ impl Writer<'_> {
     async fn pick(&self, revert: bool, commits: &[String]) -> Result<String, Failed> {
         let dir = self.dir;
         if commits.is_empty() {
-            return Err(missing("args.commits").into());
+            return Err(missing(t!("目标提交")).into());
         }
         let mut list = commits.iter().map(|c| arg(c)).collect::<Result<Vec<_>, _>>()?;
         if revert {
@@ -761,7 +763,7 @@ impl Writer<'_> {
         let dir = self.dir;
         let picked = picked(paths)?;
         if picked.is_empty() {
-            return Err(missing("paths").into());
+            return Err(missing(t!("文件路径")).into());
         }
         let untracked = git_ops::untracked(dir).await?;
         let (gone, tracked): (Vec<String>, Vec<String>) = picked.into_iter().partition(|p| untracked.contains(p));
@@ -810,7 +812,7 @@ impl Writer<'_> {
     async fn add(&self, paths: &[String]) -> Result<String, Failed> {
         let picked = picked(paths)?;
         if picked.is_empty() {
-            return Err(missing("paths").into());
+            return Err(missing(t!("文件路径")).into());
         }
         let args = ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"];
         self.run_input(&args, Some(&nul_list(&picked))).await?;
@@ -857,7 +859,7 @@ impl Writer<'_> {
         let dir = self.dir;
         let picked = picked(paths)?;
         if picked.is_empty() {
-            return Err(missing("paths").into());
+            return Err(missing(t!("文件路径")).into());
         }
         let hash = commit_hash(dir, commit).await?;
         let short = git(dir, &["rev-parse", "--short", &hash]).await?.trim().to_string();
@@ -895,7 +897,7 @@ impl Writer<'_> {
         let dir = self.dir;
         let picked = picked(paths)?;
         if picked.is_empty() {
-            return Err(missing("paths").into());
+            return Err(missing(t!("文件路径")).into());
         }
         let hash = commit_hash(dir, commit).await?;
         let names: Vec<&str> = picked.iter().map(String::as_str).collect();
@@ -974,7 +976,7 @@ impl Writer<'_> {
             }
         }
         if paths.len() > 1 && side.is_none() {
-            return Err(missing("args.side").into());
+            return Err(missing(t!("保留方向")).into());
         }
         let unmerged = git_ops::unmerged(dir).await?;
         let mut conflicts = vec![];
@@ -1009,7 +1011,7 @@ impl Writer<'_> {
                     }
                 }
             }
-            (None, None) => return Err(missing("args.side").into()),
+            (None, None) => return Err(missing(t!("保留方向")).into()),
         }
         Ok(match &paths[..] {
             [path] => t!("已解决 {path}", path = path),
@@ -1334,7 +1336,7 @@ async fn upstream(dir: &Path, branch: &str) -> Option<(String, String)> {
 fn ignore(dir: &Path, paths: &[String]) -> Result<String, String> {
     let picked = picked(paths)?;
     if picked.is_empty() {
-        return Err(missing("paths"));
+        return Err(missing(t!("文件路径")));
     }
     let lines = picked.iter().map(|p| ignore_line(p)).collect::<Result<Vec<_>, _>>()?;
     let file = dir.join(".gitignore");

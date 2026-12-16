@@ -106,6 +106,24 @@ describe('飞书项目 · 需求群建群接口', () => {
     expect(await t.db.select().from(feishuChats).where(eq(feishuChats.chatId, CHAT))).toHaveLength(1)
   })
 
+  it('formats group notice cleanly when workItem name is blank', async () => {
+    const s = await setup()
+    t.feishu.chats.set(MAIN, [{ chatId: 'oc_only_url', name: '无名需求群', avatar: null }])
+    t.feishu.chats.set(BOT_APP, [{ chatId: 'oc_only_url', name: '无名需求群', avatar: null }])
+    t.feishu.members.set('oc_only_url', t.feishu.members.get(CHAT) ?? [])
+
+    const onlyUrl = await call(
+      body({
+        feishuChatId: 'oc_only_url',
+        workItem: { id: 1, name: '   ', url: 'https://project.feishu.cn/1' },
+      }),
+    )
+    expect(onlyUrl.status).toBe(200)
+    expect((await s.liHttp.get<GroupDto>(`/api/groups/${onlyUrl.body.groupId}`)).body.notice).toBe(
+      'https://project.feishu.cn/1',
+    )
+  })
+
   it('falls back to the team owner when the chat owner is not in 共工', async () => {
     const s = await setup()
     t.feishu.chats.set(MAIN, [

@@ -167,13 +167,13 @@ function describePluginBlocker(
         reasonLabel: t('电脑离线'),
         reason: machine.id
           ? t('运行电脑「{machine}」当前离线，上线后自动恢复', { machine: mName })
-          : t('该Bot尚未绑定运行电脑'),
+          : t('该 Bot 尚未绑定运行电脑'),
       }
     case 'agent':
       return {
         action: 'none',
         reasonLabel: t('当前引擎暂不支持'),
-        reason: t('该插件暂不支持此Bot使用的引擎'),
+        reason: t('该插件暂不支持此 Bot 使用的引擎'),
       }
     case 'code':
       return {
@@ -446,7 +446,7 @@ export async function botCapabilities(
           reasonLabel: t('电脑离线'),
           reason: machine.id
             ? t('运行电脑「{machine}」当前离线，上线后自动恢复', { machine: mName })
-            : t('该Bot尚未绑定运行电脑'),
+            : t('该 Bot 尚未绑定运行电脑'),
           action: 'none',
           missingSecrets: [],
         })
@@ -657,7 +657,7 @@ export async function botCapabilities(
           reasonLabel: t('电脑离线'),
           reason: machine.id
             ? t('运行电脑「{machine}」当前离线，上线后自动恢复', { machine: mName })
-            : t('该Bot尚未绑定运行电脑'),
+            : t('该 Bot 尚未绑定运行电脑'),
           action: 'none',
           missingSecrets: [],
         })

@@ -156,7 +156,11 @@ describe('webhook notifications in a bound Feishu group', () => {
             { tag: 'div', text: { tag: 'plain_text', content: title } },
             { tag: 'hr' },
             { tag: 'div', text: { tag: 'plain_text', content: log } },
-            { tag: 'button', behaviors: [{ type: 'open_url', default_url: url }] },
+            {
+              tag: 'button',
+              text: { tag: 'plain_text', content: '打开控制台' },
+              behaviors: [{ type: 'open_url', default_url: url }],
+            },
           ],
         },
       },
@@ -317,13 +321,19 @@ describe('webhooks inbound calls', () => {
     const first = await w.callHook(body.token, { text: 'fail #1', mention: true })
     expect(first.body.runId).toBeTruthy()
 
-    // While that run is still unfinished, second call posts message but skips @
-    const second = await w.callHook(body.token, { text: 'fail #2', mention: true })
-    expect(second.status).toBe(200)
-    expect(second.body).toMatchObject({ runId: null, skipped: 'busy' })
+    // While that run is still unfinished, second call posts message (always Chinese even if caller requests en) but skips @
+    const second = await t.app.inject({
+      method: 'POST',
+      url: `/api/hooks/${body.token}`,
+      headers: { 'accept-language': 'en' },
+      payload: { text: 'fail #2', mention: true },
+    })
+    expect(second.statusCode).toBe(200)
+    expect(second.json()).toMatchObject({ runId: null, skipped: 'busy' })
+    const secondBody = second.json<{ messageId: string }>()
     const allMsgs = await w.groupMessages()
-    const secondMsg = allMsgs.find((m) => m.id === second.body.messageId)
-    expect(secondMsg?.body).toContain('上次排查尚未结束')
+    const secondMsg = allMsgs.find((m) => m.id === secondBody.messageId)
+    expect(secondMsg?.body).toContain('上次排查尚未结束，本次不触发 Bot。')
 
     // Once finished, next call triggers again
     await t.db.update(runs).set({ status: 'completed' }).where(eq(runs.id, first.body.runId!))

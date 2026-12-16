@@ -6,17 +6,17 @@ use crate::repo::{self, Failure};
 pub(super) async fn verify_cache_structure(cache: &Path) -> Result<(), String> {
     let check_once = || async {
         if !cache.join("HEAD").is_file() {
-            return Err("missing HEAD".to_string());
+            return Err(t!("缺少 HEAD 文件").into());
         }
         if !cache.join("objects").is_dir() {
-            return Err("missing objects directory".to_string());
+            return Err(t!("缺少 objects 目录").into());
         }
         if !cache.join("config").is_file() {
-            return Err("missing config".to_string());
+            return Err(t!("缺少 config 配置文件").into());
         }
         let bare = git(cache, &["rev-parse", "--is-bare-repository"]).await?;
         if bare.trim() != "true" {
-            return Err("repository is not bare".to_string());
+            return Err(t!("缓存仓库不是裸仓库（bare）").into());
         }
         git(cache, &["config", "--list"]).await?;
         Ok(())

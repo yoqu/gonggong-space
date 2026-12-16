@@ -18,6 +18,7 @@ import {
 import { and, desc, eq, isNotNull, isNull, or } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import { groupDesignSystems, groupMembers, groups, plugins, pluginVersions, users } from '../../db/schema.js'
+import { t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { groupTitle, translateGroupTitle } from '../groups/title.js'
@@ -74,7 +75,7 @@ function titleOf(req: { title?: string; designMd?: string; url?: string; repo?: 
     .replace(/\/+$/, '')
     .split(/[/:]/)
     .pop()
-  return repo || '我的设计'
+  return repo || t('我的设计')
 }
 
 function descriptionOf(req: { description?: string; designMd?: string }) {

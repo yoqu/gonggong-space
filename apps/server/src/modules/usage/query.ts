@@ -218,9 +218,7 @@ export const runAtExpr = sql<Date>`coalesce(${runs.startedAt}, ${runs.queuedAt})
 export const totalTokensExpr = sql<number>`coalesce((${runs.usage}->>'totalTokens')::bigint, 0)`
 export const inputTokensExpr = sql<number>`coalesce((${runs.usage}->>'inputTokens')::bigint, 0)`
 export const outputTokensExpr = sql<number>`coalesce((${runs.usage}->>'outputTokens')::bigint, 0)`
-export const costUsdExpr = sql<number>`coalesce((${runs.usage}->>'costUsd')::double precision, 0)`
 export const hasTokensExpr = sql<boolean>`${runs.usage}->>'totalTokens' is not null`
-export const hasCostExpr = sql<boolean>`${runs.usage}->>'costUsd' is not null`
 export const providerExpr = sql<string | null>`${runs.settings}->>'provider'`
 
 export const durationMsExpr = sql<number | null>`case

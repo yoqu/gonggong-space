@@ -11,7 +11,9 @@ import {
   runs,
   users,
 } from '../../db/schema.js'
-import { type AttachmentRow, openStored } from '../attachments/service.js'
+import { translator } from '../../i18n/index.js'
+import type { AttachmentRow } from '../attachments/service.js'
+import { openStored } from '../attachments/service.js'
 import type { MessageMeta } from '../messages/service.js'
 import { groupProxyApp, mainApp } from './apps.js'
 import { webhookNotificationCard } from './cards.js'
@@ -28,6 +30,9 @@ import { appOfBot, boundChat, cardBody, enqueue } from './mirror.js'
 
 type Link = typeof feishuMessageLinks.$inferSelect
 type MessageRow = typeof messages.$inferSelect
+
+const zt = translator('zh')
+const withUrl = (text: string, url: string | null) => (url ? `${text} ${url}` : text)
 
 /** Feishu takes images up to 10 MB in these formats; anything else goes as a file of at most 30 MB. */
 const IMAGE_MAX_BYTES = 10 * 1024 * 1024
@@ -95,7 +100,13 @@ async function attachmentBody(ctx: Ctx, app: FeishuCreds, a: AttachmentRow, url:
   const image = IMAGE_MIMES.includes(a.mime) && a.size <= IMAGE_MAX_BYTES
   if (!image && a.size > FILE_MAX_BYTES)
     return textBody(
-      `${a.name}（${Math.ceil(a.size / 1024 / 1024)} MB，超过飞书上限，请在共工查看）${url ?? ''}`,
+      withUrl(
+        zt('{name}（{mb} MB，超过飞书上限，请在共工查看）', {
+          name: a.name,
+          mb: Math.ceil(a.size / 1024 / 1024),
+        }),
+        url,
+      ),
     )
   const data = Buffer.concat((await (await openStored(a)).toArray()) as Buffer[])
   if (image)
@@ -133,7 +144,12 @@ async function resolveAttachment(
     }
     return {
       sender: from,
-      body: textBody(`${file.name}（未开通飞书传文件权限，请在共工查看）${url ?? ''}`),
+      body: textBody(
+        withUrl(
+          zt('{name}（未开通飞书传文件权限，请在应用管理中点「更新权限」或在共工查看）', { name: file.name }),
+          url,
+        ),
+      ),
       allowAsUser: false,
     }
   }
@@ -259,11 +275,11 @@ async function threadRootFeishuId(
   const rootMeta = root.meta as MessageMeta
   const text =
     root.recalledAt !== null
-      ? (rootMeta.threadTitle ?? '（原消息已撤回）')
+      ? (rootMeta.threadTitle ?? zt('（原消息已撤回）'))
       : root.body.trim() ||
         rootMeta.threadTitle ||
         (rootMeta.attachments ?? []).map((a) => a.name).join('、') ||
-        '话题'
+        zt('话题')
   const mainCreds = credsOf(mainFrom)
 
   try {

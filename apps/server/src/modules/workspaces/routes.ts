@@ -43,7 +43,7 @@ import {
   PAUSING,
   repairWorkspace,
 } from './provision.js'
-import { listBotStates, publishBotState, RESET_SESSION, updateBotState } from './state.js'
+import { listBotStates, publishBotState, RESET_SESSION, translateKnown, updateBotState } from './state.js'
 
 const DIR_TIMEOUT_MS = 10_000
 /** repo.find walks the home dir: allow it longer than one directory listing. */
@@ -99,7 +99,7 @@ export function workspaceRoutes(ctx: Ctx) {
       const res =
         (await ctx.hub.request(machineId, ask, 'dir.create.result', DIR_TIMEOUT_MS)) ??
         fail('conflict', '{name} 未响应，请稍后重试', { name: m.name })
-      if (res.error) throw new HttpError('invalid', res.error)
+      if (res.error) throw new HttpError('invalid', translateKnown(res.error))
       return { path: res.path ?? fail('conflict', '新建文件夹失败') }
     })
 
@@ -110,7 +110,7 @@ export function workspaceRoutes(ctx: Ctx) {
       if (path !== null) {
         if (!ABSOLUTE.test(path)) fail('invalid', '需要本机绝对路径')
         const { unusable } = await listDirs(ctx, bot, path, '{name} 离线，无法设置默认工作区')
-        if (unusable) throw new HttpError('invalid', unusable)
+        if (unusable) throw new HttpError('invalid', translateKnown(unusable))
       }
       await ctx.db.update(bots).set({ defaultWorkspace: path }).where(eq(bots.id, bot.id))
       return publishBot(ctx, bot.id)
@@ -159,7 +159,7 @@ export function workspaceRoutes(ctx: Ctx) {
               )
               .limit(1)
             if (busyRun)
-              fail('conflict', '{bot} 当前有正在执行或收尾的任务，完成后再切换工作区', { bot: bot.name })
+              fail('conflict', '{bot} 当前正在运行或收尾，等运行结束后再切换工作区', { bot: bot.name })
             const [updated] = await tx
               .update(groupBots)
               .set({
@@ -262,7 +262,7 @@ export function workspaceRoutes(ctx: Ctx) {
         if (path !== null) {
           if (!ABSOLUTE.test(path)) fail('invalid', '需要本机绝对路径')
           const { git, unusable } = await listDirs(ctx, bot, path, '{name} 离线，无法浏览目录')
-          if (unusable) throw new HttpError('invalid', unusable)
+          if (unusable) throw new HttpError('invalid', translateKnown(unusable))
           if (!git) return fail('invalid', '该目录不是 git 仓库')
           if (!git.remotes.some((u) => repoKey(u) === repoKey(repo.url)))
             fail('invalid', '该目录的 remote 与附加仓库 {repo} 不一致', { repo: repoName(repo.url) })

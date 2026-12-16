@@ -13,7 +13,7 @@ import { activeBots, requireMember } from '../groups/service.js'
 import { LIVE } from '../runs/dto.js'
 import { groupRedactor, runRedactors } from '../secrets/resolve.js'
 import { currentRepo, extraRepos, onlineMachine } from './provision.js'
-import { resolveWorkspaceBinding } from './state.js'
+import { resolveWorkspaceBinding, translateKnown } from './state.js'
 
 /** Large repos take a while to write a tree and diff it. */
 const DIFF_TIMEOUT_MS = 10_000
@@ -86,7 +86,7 @@ export function workspaceDiffRoutes(ctx: Ctx) {
         const res =
           (await ctx.hub.request(machineId, ask, 'workspace.diff.result', DIFF_TIMEOUT_MS)) ??
           fail('conflict', OFFLINE)
-        if (res.error) throw new HttpError('conflict', res.error)
+        if (res.error) throw new HttpError('conflict', translateKnown(res.error))
         const redact =
           scope === 'turn' && runId
             ? (await runRedactors(ctx, runId)).redact

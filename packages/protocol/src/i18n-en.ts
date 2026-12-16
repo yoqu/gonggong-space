@@ -645,8 +645,8 @@ export const protocolEn = {
     'Client version on this computer is too old; upgrade to v{min} or later',
   '运行电脑「{machine}」当前离线，上线后自动恢复':
     'Computer "{machine}" is offline; it will recover automatically once online',
-  该Bot尚未绑定运行电脑: 'This Bot is not bound to a computer yet',
-  该插件暂不支持此Bot使用的引擎: "This plugin does not support this Bot's engine",
+  '该 Bot 尚未绑定运行电脑': 'This Bot is not bound to a computer yet',
+  '该插件暂不支持此 Bot 使用的引擎': "This plugin does not support this Bot's engine",
   '管理员尚未开启「插件运行本机程序」系统开关': 'An administrator has not enabled local plugin execution yet',
   '需要在你的电脑「{machine}」上连接{title}账号': 'Connect your {title} account on your computer "{machine}"',
   '需要 {owner} 在「{machine}」上连接{title}账号': 'Ask {owner} to connect {title} on "{machine}"',
@@ -677,8 +677,10 @@ export const protocolEn = {
   无效的修订: 'Invalid revision',
   '不能将共工托管目录或独立工作区目录作为 /cd 目录':
     'Cannot use a Gonggong managed or isolated directory as a /cd target',
-  '{bot} 当前有正在执行或收尾的任务，完成后再执行 /cd':
-    '{bot} has an active or finalizing run; wait for it to finish before running /cd',
+  '{bot} 当前正在运行或收尾，等运行结束后再执行 /cd':
+    '{bot} is running or finalizing; wait for it to finish before running /cd',
+  '上次排查尚未结束，本次不触发 Bot。':
+    'The previous run has not finished yet, so the Bot was not triggered this time.',
   '{bot} 当前独立工作区未就绪，本次未执行；请等待完成或切换回其他工作区':
     "{bot}'s active isolated workspace is not ready, so this turn did not run; wait for it to finish or switch workspaces",
 } satisfies Record<string, string>

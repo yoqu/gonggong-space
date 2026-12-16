@@ -199,11 +199,20 @@ describe('artifact visibility', () => {
     expect(events.map((m) => m.body)).toContain('李建国 把「活动报名」设为仅所有者可见')
   })
 
-  it('only the owner changes it', async () => {
+  it('only the owner or a doc admin changes it', async () => {
     const s = await setup()
     const res = await s.setVisibility('zhao', 'team')
     expect(res.statusCode).toBe(403)
-    expect(res.json().message).toContain('只有作品所有者能修改可见范围')
+    expect(res.json().message).toContain('只有作品所有者或文档管理员能修改可见范围')
+    const resEn = await s.req(
+      'zhao',
+      'PUT',
+      `/api/artifacts/${s.a.id}/visibility`,
+      { visibility: 'team' },
+      { 'accept-language': 'en' },
+    )
+    expect(resEn.statusCode).toBe(403)
+    expect(resEn.json().message).toContain('Only the work owner or a doc admin can change visibility')
     expect((await s.setVisibility('wang', 'team')).statusCode).toBe(403)
     expect((await s.setVisibility('li', 'team')).statusCode).toBe(200)
     expect((await s.setVisibility('li', 'nobody')).statusCode).toBe(400)
