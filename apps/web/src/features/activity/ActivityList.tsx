@@ -190,11 +190,25 @@ export function ActivityList({
   const inFeed = tab === 'all' || tab === 'mentions'
   const items = inFeed ? merge(notes ?? [], threads).filter((it) => shows(it, tab)) : []
   const unreadItems = items.filter(isItemUnread)
+  const prevTabRef = useRef(tab)
+  const prevScrollTabRef = useRef(tab)
+  const tabSwappedRef = useRef(false)
+  if (prevTabRef.current !== tab) {
+    prevTabRef.current = tab
+    tabSwappedRef.current = true
+  }
   const glide = useListGlide<HTMLDivElement>(
     items.map((x) => x.key).join(),
     '.notif__row[data-id]',
     '.activity__list',
+    tab,
   )
+  useEffect(() => {
+    if (prevScrollTabRef.current !== tab) {
+      prevScrollTabRef.current = tab
+      if (glide.current) glide.current.scrollTop = 0
+    }
+  }, [tab, glide])
   const anyUnread = !!notes?.some((n) => !n.readAt) || threads.some((x) => x.state.unread > 0)
   const anyCleared = !!notes?.some((n) => n.readAt && !awaitsAction(n))
 
@@ -491,52 +505,54 @@ export function ActivityList({
         </div>
       ) : null}
       <div className="sidebar__scroll activity__list" data-testid="notification-list" ref={glide}>
-        {tab === 'threads' ? (
-          <ActivityThreads onReadAllReady={handleThreadsReadAll} onUnreadStateChange={handleThreadBar} />
-        ) : tab === 'later' ? (
-          <ActivityLater />
-        ) : failed && !notes ? (
-          <div className="notif__empty">
-            <Alert variant="error" title={t('动态加载失败')} retrying={loading} onRetry={load} />
-          </div>
-        ) : !notes ? (
-          <div className="notif__empty">
-            <Spinner />
-          </div>
-        ) : !items.length ? (
-          <EmptyState compact illustration={<NoNotificationsArt />} title={t('暂无动态')} />
-        ) : (
-          items.map((it) =>
-            it.kind === 't' ? (
-              <ThreadRow
-                key={it.key}
-                item={it.thread}
-                mentioned={it.thread.state.mentioned || it.mentions.length > 0}
-                current={here === `/g/${it.thread.groupId}?thread=${it.thread.root.id}`}
-                onOpen={() => openThread(it.thread, it.mentions)}
-                onRead={() => void markReadThread(it.thread)}
-              />
-            ) : (
-              <NoteRow
-                key={it.key}
-                n={it.n}
-                leaving={leaving.has(it.n.id)}
-                arrived={arrived.current.has(it.n.id)}
-                outside={
-                  it.n.type === 'approval' &&
-                  !it.n.resolvedAt &&
-                  !!it.n.payload.options &&
-                  !groups.some((g) => g.id === it.n.payload.groupId) &&
-                  !isTaskNote(it.n)
-                }
-                onOpen={() => openNote(it.n)}
-                onRead={() => void markReadNote(it.n)}
-                onRemove={() => void remove(it.n)}
-                onSettled={() => markLocalRead(it.n)}
-              />
-            ),
-          )
-        )}
+        <div key={tab} className={tabSwappedRef.current ? 'activity__panel ui-fade-swap' : 'activity__panel'}>
+          {tab === 'threads' ? (
+            <ActivityThreads onReadAllReady={handleThreadsReadAll} onUnreadStateChange={handleThreadBar} />
+          ) : tab === 'later' ? (
+            <ActivityLater />
+          ) : failed && !notes ? (
+            <div className="notif__empty">
+              <Alert variant="error" title={t('动态加载失败')} retrying={loading} onRetry={load} />
+            </div>
+          ) : !notes ? (
+            <div className="notif__empty">
+              <Spinner />
+            </div>
+          ) : !items.length ? (
+            <EmptyState compact illustration={<NoNotificationsArt />} title={t('暂无动态')} />
+          ) : (
+            items.map((it) =>
+              it.kind === 't' ? (
+                <ThreadRow
+                  key={it.key}
+                  item={it.thread}
+                  mentioned={it.thread.state.mentioned || it.mentions.length > 0}
+                  current={here === `/g/${it.thread.groupId}?thread=${it.thread.root.id}`}
+                  onOpen={() => openThread(it.thread, it.mentions)}
+                  onRead={() => void markReadThread(it.thread)}
+                />
+              ) : (
+                <NoteRow
+                  key={it.key}
+                  n={it.n}
+                  leaving={leaving.has(it.n.id)}
+                  arrived={arrived.current.has(it.n.id)}
+                  outside={
+                    it.n.type === 'approval' &&
+                    !it.n.resolvedAt &&
+                    !!it.n.payload.options &&
+                    !groups.some((g) => g.id === it.n.payload.groupId) &&
+                    !isTaskNote(it.n)
+                  }
+                  onOpen={() => openNote(it.n)}
+                  onRead={() => void markReadNote(it.n)}
+                  onRemove={() => void remove(it.n)}
+                  onSettled={() => markLocalRead(it.n)}
+                />
+              ),
+            )
+          )}
+        </div>
       </div>
     </>
   )

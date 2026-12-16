@@ -1,7 +1,8 @@
 import type { PersonalProjectDto, PersonalTaskDto } from '@gonggong/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { t } from '../../i18n'
+import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { ago } from '../../lib/time'
 import {
@@ -14,10 +15,26 @@ import {
   Presence,
   Spinner,
   toast,
+  useLeaving,
 } from '../../ui'
+import { useListGlide } from '../../ui/glide'
 import { usePersonalStore } from './store'
 
 type DeletingTarget = { kind: 'task'; item: PersonalTaskDto } | { kind: 'project'; item: PersonalProjectDto }
+
+function mergeWithLeaving<T extends { id: string }>(
+  active: T[],
+  ghosts: Record<string, T>,
+  order: string[],
+): T[] {
+  const ghostList = Object.values(ghosts).filter((g) => !active.some((a) => a.id === g.id))
+  if (!ghostList.length) return active
+  const merged = [...active, ...ghostList]
+  const rank = new Map(order.map((id, i) => [id, i]))
+  return merged.sort(
+    (a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+  )
+}
 
 export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate()
@@ -29,6 +46,28 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
   const archivedError = usePersonalStore((s) => s.archivedError)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<DeletingTarget | null>(null)
+  const [ghosts, setGhosts] = useState<{
+    projects: Record<string, PersonalProjectDto>
+    tasks: Record<string, PersonalTaskDto>
+  }>({ projects: {}, tasks: {} })
+  const { leaving, leave } = useLeaving()
+  const projOrderRef = useRef<string[]>([])
+  const taskOrderRef = useRef<string[]>([])
+
+  const displayProjects = mergeWithLeaving(archivedProjects, ghosts.projects, projOrderRef.current)
+  const displayTasks = mergeWithLeaving(archivedTasks, ghosts.tasks, taskOrderRef.current)
+  projOrderRef.current = displayProjects.map((p) => p.id)
+  taskOrderRef.current = displayTasks.map((t) => t.id)
+
+  const glideOrder = [
+    ...displayProjects.map((p) => `project:${p.id}`),
+    ...displayTasks.map((x) => `task:${x.id}`),
+  ].join()
+  const glide = useListGlide<HTMLDivElement>(
+    glideOrder,
+    '.personal-archived__row[data-id]',
+    '.personal-archived__list',
+  )
 
   useEffect(() => {
     if (open) void usePersonalStore.getState().load({ includeArchived: true })
@@ -43,6 +82,13 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
     setBusyId(task.id)
     try {
       await usePersonalStore.getState().updateTask(task.id, { archived: false })
+      setGhosts((g) => ({ ...g, tasks: { ...g.tasks, [task.id]: task } }))
+      leave(`task:${task.id}`, () =>
+        setGhosts((g) => {
+          const { [task.id]: _, ...rest } = g.tasks
+          return { ...g, tasks: rest }
+        }),
+      )
       toast({ type: 'success', message: t('已恢复对话') })
     } catch (e) {
       toastError(e)
@@ -56,6 +102,13 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
     setBusyId(project.id)
     try {
       await usePersonalStore.getState().updateProject(project.id, { archived: false })
+      setGhosts((g) => ({ ...g, projects: { ...g.projects, [project.id]: project } }))
+      leave(`project:${project.id}`, () =>
+        setGhosts((g) => {
+          const { [project.id]: _, ...rest } = g.projects
+          return { ...g, projects: rest }
+        }),
+      )
       toast({ type: 'success', message: t('已恢复项目') })
     } catch (e) {
       toastError(e)
@@ -65,7 +118,7 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
   }
 
   const allProjects = [...projects, ...archivedProjects]
-  const hasAny = archivedTasks.length > 0 || archivedProjects.length > 0
+  const hasAny = displayTasks.length > 0 || displayProjects.length > 0
 
   return (
     <>
@@ -91,7 +144,7 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
         ) : !hasAny ? (
           <EmptyState compact title={t('没有已归档内容')} />
         ) : (
-          <div className="personal-archived__list">
+          <div className="personal-archived__list" ref={glide}>
             {archivedError ? (
               <Alert
                 variant="error"
@@ -101,7 +154,7 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
               />
             ) : null}
 
-            {archivedProjects.length > 0 ? (
+            {displayProjects.length > 0 ? (
               <section
                 aria-label={t('已归档项目')}
                 style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}
@@ -109,7 +162,9 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
                 <div className="personal-sidebar__sechead">
                   <span>{t('已归档项目')}</span>
                 </div>
-                {archivedProjects.map((project) => {
+                {displayProjects.map((project) => {
+                  const rowKey = `project:${project.id}`
+                  const isLeaving = leaving.has(rowKey)
                   const meta = [
                     project.workspaceConfig.kind === 'local' ? project.workspaceConfig.path : null,
                     ago(project.archivedAt ?? project.updatedAt),
@@ -117,7 +172,13 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
                     .filter(Boolean)
                     .join(' · ')
                   return (
-                    <div key={project.id} className="personal-archived__row">
+                    <div
+                      key={project.id}
+                      data-id={rowKey}
+                      aria-hidden={isLeaving || undefined}
+                      inert={isLeaving}
+                      className={cx('personal-archived__row', isLeaving && 'ui-leaving')}
+                    >
                       <Icon name="folder" size={14} className="personal-nav__icon" />
                       <div className="personal-archived__main" style={{ cursor: 'default' }}>
                         <span className="personal-archived__title">{project.name}</span>
@@ -126,7 +187,7 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
                       <Button
                         size="small"
                         loading={busyId === project.id}
-                        disabled={!!busyId}
+                        disabled={!!busyId || isLeaving}
                         onClick={() => void restoreProject(project)}
                       >
                         {t('恢复#personal')}
@@ -134,7 +195,7 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
                       <Button
                         size="small"
                         variant="destructive"
-                        disabled={!!busyId}
+                        disabled={!!busyId || isLeaving}
                         onClick={() => setDeleting({ kind: 'project', item: project })}
                       >
                         {t('删除项目')}
@@ -145,27 +206,35 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
               </section>
             ) : null}
 
-            {archivedTasks.length > 0 ? (
+            {displayTasks.length > 0 ? (
               <section
                 aria-label={t('已归档对话')}
                 style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}
               >
-                {archivedProjects.length > 0 ? (
+                {displayProjects.length > 0 ? (
                   <div className="personal-sidebar__sechead">
                     <span>{t('已归档对话')}</span>
                   </div>
                 ) : null}
-                {archivedTasks.map((task) => {
+                {displayTasks.map((task) => {
+                  const rowKey = `task:${task.id}`
+                  const isLeaving = leaving.has(rowKey)
                   const proj = task.projectId ? allProjects.find((p) => p.id === task.projectId) : null
                   const meta = [proj?.name, ago(task.updatedAt)].filter(Boolean).join(' · ')
                   return (
-                    <div key={task.id} className="personal-archived__row">
+                    <div
+                      key={task.id}
+                      data-id={rowKey}
+                      aria-hidden={isLeaving || undefined}
+                      inert={isLeaving}
+                      className={cx('personal-archived__row', isLeaving && 'ui-leaving')}
+                    >
                       <button
                         type="button"
                         className="personal-archived__main"
-                        disabled={!!busyId}
+                        disabled={!!busyId || isLeaving}
                         onClick={() => {
-                          if (busyId) return
+                          if (busyId || isLeaving) return
                           onClose()
                           navigate(`/tasks/${task.id}`)
                         }}
@@ -176,7 +245,7 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
                       <Button
                         size="small"
                         loading={busyId === task.id}
-                        disabled={!!busyId}
+                        disabled={!!busyId || isLeaving}
                         onClick={() => void restoreTask(task)}
                       >
                         {t('恢复#personal')}
@@ -184,7 +253,7 @@ export function ArchivedTasksModal({ open, onClose }: { open: boolean; onClose: 
                       <Button
                         size="small"
                         variant="destructive"
-                        disabled={!!busyId}
+                        disabled={!!busyId || isLeaving}
                         onClick={() => setDeleting({ kind: 'task', item: task })}
                       >
                         {t('永久删除')}

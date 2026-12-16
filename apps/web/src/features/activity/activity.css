@@ -51,7 +51,7 @@
   color: var(--label);
   font-weight: 600;
 }
-.activity__subtab--active::after {
+.activity__subtab::after {
   content: "";
   position: absolute;
   left: var(--space-6);
@@ -60,6 +60,21 @@
   height: 2px;
   border-radius: var(--radius-capsule);
   background: var(--accent);
+  opacity: 0;
+  scale: 0.6 1;
+  transition:
+    opacity var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.activity__subtab--active::after {
+  opacity: 1;
+  scale: 1 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity__subtab::after {
+    scale: 1 1;
+    transition: opacity var(--fade-fast);
+  }
 }
 .activity__subtab-dot {
   flex: none;
@@ -67,12 +82,21 @@
   height: 5px;
   border-radius: 50%;
   background: var(--system-orange);
+  --enter-scale: 0.6;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
 }
 .activity__list {
   display: flex;
   flex-direction: column;
   gap: 1px;
   padding: var(--space-4) 6px;
+}
+.activity__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 .activity__at {
   flex: none;
@@ -245,6 +269,7 @@
   flex: none;
   font-size: var(--text-subheadline-size);
   color: var(--label-secondary);
+  transition: opacity var(--fade-fast);
 }
 /* Takes the time stamp's place on hover so the text keeps its full width. */
 .notif__delete {
@@ -279,7 +304,7 @@
   opacity: 1;
 }
 .notif__row:hover .notif__time {
-  visibility: hidden;
+  opacity: 0;
 }
 @media (hover: none) {
   .notif__delete,
@@ -291,7 +316,7 @@
     padding-right: 30px;
   }
   .notif__row:hover .notif__time {
-    visibility: visible;
+    opacity: 1;
   }
 }
 .notif__text {

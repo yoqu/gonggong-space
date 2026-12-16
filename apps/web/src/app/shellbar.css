@@ -113,7 +113,13 @@
   cursor: pointer;
   transition:
     background-color var(--fade-fast),
-    color var(--fade-fast);
+    color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shellbar__unread:active:not(:disabled) {
+    scale: var(--press-button);
+  }
 }
 .shellbar__unread:hover:not(:disabled) {
   background: var(--control-stroke);
@@ -141,6 +147,10 @@
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+  --enter-scale: 0.6;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
 }
 .shellbar__modes {
   padding: var(--space-8) var(--space-12) 0;

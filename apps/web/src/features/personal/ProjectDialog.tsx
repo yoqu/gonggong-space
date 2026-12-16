@@ -96,6 +96,12 @@ function SingleDirBrowser({
   }, [pickedMachine, path, retrySeq])
 
   const up = dir ? parentOf(dir.path) : error && path ? parentOf(path) : null
+  const prevDirRef = useRef<string | null>(null)
+  const dirSwappedRef = useRef(false)
+  if (dir?.path && prevDirRef.current !== dir.path) {
+    if (prevDirRef.current !== null) dirSwappedRef.current = true
+    prevDirRef.current = dir.path
+  }
 
   return (
     <div className="personal-dir__panel">
@@ -157,19 +163,21 @@ function SingleDirBrowser({
               <Spinner />
             </div>
           ) : dir?.entries.length ? (
-            dir.entries.map((entry) => (
-              <button
-                key={entry.name}
-                type="button"
-                className="personal-dir__item"
-                disabled={disabled}
-                onClick={() => setPath(joinPath(dir.path, entry.name))}
-              >
-                <Icon name="folder" size={14} />
-                <span className="personal-nav__label">{entry.name}</span>
-                <Icon name="chevron-right" size={12} />
-              </button>
-            ))
+            <div key={dir.path} className={dirSwappedRef.current ? 'ui-fade-swap' : undefined}>
+              {dir.entries.map((entry) => (
+                <button
+                  key={entry.name}
+                  type="button"
+                  className="personal-dir__item"
+                  disabled={disabled}
+                  onClick={() => setPath(joinPath(dir.path, entry.name))}
+                >
+                  <Icon name="folder" size={14} />
+                  <span className="personal-nav__label">{entry.name}</span>
+                  <Icon name="chevron-right" size={12} />
+                </button>
+              ))}
+            </div>
           ) : !loading && dir && !dir.entries.length && !error ? (
             <div
               style={{ padding: 12, color: 'var(--label-secondary)', fontSize: 'var(--text-callout-size)' }}

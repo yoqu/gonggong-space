@@ -10,11 +10,24 @@ import { readLastProject, useShellMode } from './mode'
 import { usePersonalStore } from './store'
 
 export function TaskStatusDot({ task }: { task: PersonalTaskDto }) {
+  const active =
+    task.status === 'awaiting' ||
+    task.status === 'running' ||
+    task.status === 'failed' ||
+    task.unreadCompleted
+  const prevActive = useRef(active)
+  const freshRef = useRef(false)
+  if (active && !prevActive.current) freshRef.current = true
+  else if (!active) freshRef.current = false
+  prevActive.current = active
+  const fresh = freshRef.current || undefined
+
   if (task.status === 'awaiting') {
     return (
       <span
         className="personal-status-dot"
         data-status="awaiting"
+        data-fresh={fresh}
         role="img"
         aria-label={t('待处理')}
         title={t('待处理')}
@@ -26,6 +39,7 @@ export function TaskStatusDot({ task }: { task: PersonalTaskDto }) {
       <span
         className="personal-status-dot"
         data-status="running"
+        data-fresh={fresh}
         role="img"
         aria-label={t('运行中')}
         title={t('运行中')}
@@ -37,6 +51,7 @@ export function TaskStatusDot({ task }: { task: PersonalTaskDto }) {
       <span
         className="personal-status-dot"
         data-status="failed"
+        data-fresh={fresh}
         role="img"
         aria-label={t('执行失败')}
         title={t('执行失败')}
@@ -48,6 +63,7 @@ export function TaskStatusDot({ task }: { task: PersonalTaskDto }) {
       <span
         className="personal-status-dot"
         data-status="unread-completed"
+        data-fresh={fresh}
         role="img"
         aria-label={t('已完成')}
         title={t('已完成')}
@@ -60,10 +76,12 @@ export function TaskStatusDot({ task }: { task: PersonalTaskDto }) {
 export function TaskRow({
   task,
   projects,
+  reveal = false,
   onSelect,
 }: {
   task: PersonalTaskDto
   projects: PersonalProjectDto[]
+  reveal?: boolean
   onSelect?: () => void
 }) {
   const { taskId } = useParams()
@@ -71,6 +89,9 @@ export function TaskRow({
   const current = taskId === task.id
   const title = task.group.name || t('新对话')
   const [renaming, setRenaming] = useState(false)
+  const wasRenamingRef = useRef(false)
+  const swapBack = wasRenamingRef.current && !renaming
+  if (renaming) wasRenamingRef.current = true
   const [renamingBusy, setRenamingBusy] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [draft, setDraft] = useState(title)
@@ -166,6 +187,8 @@ export function TaskRow({
   return (
     <div
       className="personal-task__row"
+      data-id={`task:${task.id}`}
+      data-reveal={reveal || undefined}
       data-current={current || undefined}
       data-testid={`task-item-${task.id}`}
     >
@@ -188,7 +211,13 @@ export function TaskRow({
         />
       ) : (
         <>
-          <NavLink to={`/tasks/${task.id}`} className="personal-task__link" title={title} onClick={onSelect}>
+          <NavLink
+            to={`/tasks/${task.id}`}
+            className="personal-task__link"
+            data-swap={swapBack || undefined}
+            title={title}
+            onClick={onSelect}
+          >
             <TaskStatusDot task={task} />
             <span className="personal-task__title">{title}</span>
           </NavLink>
@@ -278,6 +307,16 @@ export function ProjectRow({
   const [archiving, setArchiving] = useState(false)
   const archivingRef = useRef(false)
   const visibleTasks = folded ? tasks.filter((x) => x.id === taskId) : tasks
+  const prevVisibleRef = useRef<Set<string> | null>(null)
+  const prevFoldedRef = useRef(folded)
+  const revealedRef = useRef<Set<string>>(new Set())
+  if (prevFoldedRef.current !== folded) {
+    prevFoldedRef.current = folded
+    revealedRef.current = !folded
+      ? new Set(visibleTasks.filter((x) => !prevVisibleRef.current?.has(x.id)).map((x) => x.id))
+      : new Set()
+  }
+  prevVisibleRef.current = new Set(visibleTasks.map((x) => x.id))
 
   const onMenu = (value: string) => {
     if (value === 'edit') onEdit()
@@ -365,7 +404,12 @@ export function ProjectRow({
       {visibleTasks.length ? (
         <div className="personal-project__tasks">
           {visibleTasks.map((task) => (
-            <TaskRow key={task.id} task={task} projects={projects} />
+            <TaskRow
+              key={task.id}
+              task={task}
+              projects={projects}
+              reveal={revealedRef.current.has(task.id)}
+            />
           ))}
         </div>
       ) : null}
