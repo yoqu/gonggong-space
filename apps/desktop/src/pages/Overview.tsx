@@ -35,6 +35,7 @@ export function OverviewPage(_: PageProps) {
   // Bot bindings and workspaces change elsewhere: refetch now and then while visible, and as soon as runs start / finish.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs.length is a refetch trigger
   useEffect(() => {
+    setRetrying(false)
     if (kind !== 'ok') {
       loadRef.current = null
       return

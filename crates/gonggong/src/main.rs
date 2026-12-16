@@ -80,14 +80,14 @@ enum Cmd {
     Doctor,
     /// List this computer's workspaces and local backups.
     Workspaces {
-        /// Delete the removed / unused managed workspaces (all deletable when omitted, or `<group>/<bot>`). /cd dirs are never deleted.
-        #[arg(long, value_name = "GROUP/BOT", num_args = 0..=1, default_missing_value = "")]
-        delete: Option<String>,
+        /// Delete removed / unused managed workspaces (all deletable when omitted, or `<group>/<bot>`, `<group> × <bot>`, or workspace path). /cd dirs are never deleted.
+        #[arg(long, value_name = "GROUP/BOT|PATH")]
+        delete: Option<Option<String>>,
         /// Skip confirmation when deleting workspaces.
         #[arg(short = 'y', long, requires = "delete")]
         yes: bool,
-        /// Point a /cd-bound <group>/<bot> back at its managed clone (same as `/cd @bot --reset`).
-        #[arg(long, value_name = "GROUP/BOT", conflicts_with = "delete")]
+        /// Point a /cd-bound `<group>/<bot>`, `<group> × <bot>`, or workspace path back at its managed clone (same as `/cd @bot --reset`).
+        #[arg(long, value_name = "GROUP/BOT|PATH", conflicts_with = "delete")]
         reset_cd: Option<String>,
     },
     /// Show recent client log lines, or export a redacted diagnostics bundle.
@@ -409,7 +409,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Workspaces { delete: Some(target), yes, .. } => {
             let entries = list_workspaces(&config()?).await;
-            let doomed = select_deletable_workspaces(&entries, &target)?;
+            let doomed = select_deletable_workspaces(&entries, target.as_deref())?;
             let mut items = Vec::with_capacity(doomed.len());
             for e in &doomed {
                 items.push((*e, gonggong::workspace::changes(e).await));
@@ -433,10 +433,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Workspaces { reset_cd: Some(target), .. } => {
             let config = config()?;
             let entries = list_workspaces(&config).await;
-            let e = entries
-                .iter()
-                .find(|e| e.matches(&target) && e.kind == EntryKind::Cd)
-                .with_context(|| t!("「{target}」不是 /cd 绑定的工作区", target = target))?;
+            let e = resolve_reset_cd_target(&entries, &target)?;
             gonggong::workspace::reset_cd(&config, &e.group_id, &e.bot_id).await?;
             println!("{}", t!("已请求 {bot} 恢复托管工作区，结果见群消息", bot = e.bot_label()));
         }
@@ -458,23 +455,57 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn select_deletable_workspaces<'a>(entries: &'a [Entry], target: &str) -> anyhow::Result<Vec<&'a Entry>> {
-    let trimmed = target.trim();
-    if trimmed.is_empty() {
+fn format_ambiguous_matches(entries: &[&Entry]) -> String {
+    entries.iter().map(|e| format!("{}/{}", e.group_id, e.bot_id)).collect::<Vec<_>>().join(", ")
+}
+
+fn select_deletable_workspaces<'a>(entries: &'a [Entry], target: Option<&str>) -> anyhow::Result<Vec<&'a Entry>> {
+    let Some(raw) = target else {
         let doomed: Vec<_> = entries.iter().filter(|e| e.deletable()).collect();
         if doomed.is_empty() {
             bail!(t!("没有可删除的工作区（只能删除已移出或未使用的托管工作区）"));
         }
         return Ok(doomed);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!(t!("工作区目标不能为空；如需删除全部可删工作区，请直接执行 gg workspaces --delete"));
     }
     if !trimmed.contains('/') && !trimmed.contains('×') && !entries.iter().any(|e| e.path == Path::new(trimmed)) {
-        bail!(t!("目标格式不正确，请使用 <群名/Bot名>、工作区路径，或直接执行 gg workspaces --delete"));
+        bail!(t!(
+            "目标格式不正确，请使用 <群名/Bot名>（支持 / 或 ×）、工作区路径，或直接执行 gg workspaces --delete"
+        ));
     }
     let doomed: Vec<_> = entries.iter().filter(|e| e.matches(trimmed) && e.deletable()).collect();
     if doomed.is_empty() {
         bail!(t!("「{target}」没有可删除的工作区（只能删除已移出或未使用的托管工作区）", target = trimmed));
     }
+    if doomed.len() > 1 {
+        let matches = format_ambiguous_matches(&doomed);
+        bail!(t!(
+            "「{target}」匹配到多个可删工作区（{matches}），请改用 <群ID/BotID> 指定，或直接执行 gg workspaces --delete",
+            target = trimmed,
+            matches = matches
+        ));
+    }
     Ok(doomed)
+}
+
+fn resolve_reset_cd_target<'a>(entries: &'a [Entry], target: &str) -> anyhow::Result<&'a Entry> {
+    let trimmed = target.trim();
+    let found: Vec<_> = entries.iter().filter(|e| e.matches(trimmed) && e.kind == EntryKind::Cd).collect();
+    match found.as_slice() {
+        [] => bail!(t!("「{target}」不是 /cd 绑定的工作区", target = target)),
+        [single] => Ok(single),
+        many => {
+            let matches = format_ambiguous_matches(many);
+            bail!(t!(
+                "「{target}」匹配到多个 /cd 工作区（{matches}），请改用 <群ID/BotID> 指定",
+                target = trimmed,
+                matches = matches
+            ));
+        }
+    }
 }
 
 fn format_deleted_workspace(e: &Entry) -> String {
@@ -580,26 +611,32 @@ mod tests {
     fn workspaces_delete_parses_without_value_and_with_yes() {
         use clap::Parser;
         let cli = Cli::try_parse_from(["gg", "workspaces", "--delete"]).unwrap();
-        assert!(matches!(cli.cmd, Cmd::Workspaces { delete: Some(ref d), yes: false, .. } if d.is_empty()));
+        assert!(matches!(cli.cmd, Cmd::Workspaces { delete: Some(None), yes: false, .. }));
 
         let cli_yes = Cli::try_parse_from(["gg", "workspaces", "--delete", "--yes"]).unwrap();
-        assert!(matches!(cli_yes.cmd, Cmd::Workspaces { delete: Some(ref d), yes: true, .. } if d.is_empty()));
+        assert!(matches!(cli_yes.cmd, Cmd::Workspaces { delete: Some(None), yes: true, .. }));
 
         let cli_yes_first = Cli::try_parse_from(["gg", "workspaces", "--yes", "--delete"]).unwrap();
         assert!(matches!(
             cli_yes_first.cmd,
-            Cmd::Workspaces { delete: Some(ref d), yes: true, .. } if d.is_empty()
+            Cmd::Workspaces { delete: Some(None), yes: true, .. }
+        ));
+
+        let cli_empty = Cli::try_parse_from(["gg", "workspaces", "--delete", "", "--yes"]).unwrap();
+        assert!(matches!(
+            cli_empty.cmd,
+            Cmd::Workspaces { delete: Some(Some(ref d)), yes: true, .. } if d.is_empty()
         ));
 
         let cli_target = Cli::try_parse_from(["gg", "workspaces", "--delete=支付/Claude", "--yes"]).unwrap();
         assert!(matches!(
             cli_target.cmd,
-            Cmd::Workspaces { delete: Some(ref d), yes: true, .. } if d == "支付/Claude"
+            Cmd::Workspaces { delete: Some(Some(ref d)), yes: true, .. } if d == "支付/Claude"
         ));
     }
 
     #[test]
-    fn select_deletable_handles_bare_and_rejects_malformed_target_and_formats_none_size() {
+    fn select_deletable_handles_bare_and_rejects_empty_and_ambiguous_target() {
         let removed = sample_entry();
         let active = Entry {
             group_id: "g2".into(),
@@ -613,13 +650,43 @@ mod tests {
         };
         let entries = vec![removed, active];
 
-        assert_eq!(select_deletable_workspaces(&entries, "").unwrap().len(), 1);
-        assert_eq!(select_deletable_workspaces(&entries, "支付 × Claude").unwrap().len(), 1);
-        assert_eq!(select_deletable_workspaces(&entries, "/tmp/ws/pay/claude").unwrap().len(), 1);
-        let bad = select_deletable_workspaces(&entries, "支付").unwrap_err().to_string();
-        assert!(bad.contains("gg workspaces --delete"), "{bad}");
+        assert_eq!(select_deletable_workspaces(&entries, None).unwrap().len(), 1);
+        assert_eq!(select_deletable_workspaces(&entries, Some("支付 × Claude")).unwrap().len(), 1);
+        assert_eq!(select_deletable_workspaces(&entries, Some("/tmp/ws/pay/claude")).unwrap().len(), 1);
+        assert!(select_deletable_workspaces(&entries, Some("")).is_err());
+        assert!(select_deletable_workspaces(&entries, Some("   ")).is_err());
+        let bad = select_deletable_workspaces(&entries, Some("支付")).unwrap_err().to_string();
+        assert!(bad.contains("gg workspaces --delete") && bad.contains("×"), "{bad}");
 
         let no_size = Entry { size: None, ..sample_entry() };
         assert_eq!(format_deleted_workspace(&no_size), "已删除 /tmp/ws/pay/claude");
+    }
+
+    #[test]
+    fn reset_cd_target_rejects_ambiguous_shared_path_and_accepts_unique_ids() {
+        let shared = PathBuf::from("/tmp/shared-cd");
+        let e1 = Entry {
+            group_id: "g1".into(),
+            group_name: Some("群A".into()),
+            bot_id: "b1".into(),
+            bot_name: Some("Claude".into()),
+            kind: EntryKind::Cd,
+            path: shared.clone(),
+            ..sample_entry()
+        };
+        let e2 = Entry {
+            group_id: "g2".into(),
+            group_name: Some("群B".into()),
+            bot_id: "b2".into(),
+            bot_name: Some("Codex".into()),
+            kind: EntryKind::Cd,
+            path: shared,
+            ..sample_entry()
+        };
+        let entries = vec![e1, e2];
+
+        let err = resolve_reset_cd_target(&entries, "/tmp/shared-cd").unwrap_err().to_string();
+        assert!(err.contains("g1/b1") && err.contains("g2/b2"), "{err}");
+        assert_eq!(resolve_reset_cd_target(&entries, "g2/b2").unwrap().group_id, "g2");
     }
 }

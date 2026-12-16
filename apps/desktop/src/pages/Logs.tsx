@@ -98,6 +98,7 @@ export function LogsPage(_: PageProps) {
     let busy = false
     if (levelRef.current !== level) {
       levelRef.current = level
+      setLines([])
       setLogsLoaded(false)
       setLogsError('')
     }

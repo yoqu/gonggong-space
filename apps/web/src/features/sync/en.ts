@@ -103,9 +103,9 @@ export default {
   读取冲突失败: "Couldn't load conflict",
   '选「交给 Bot 合并」的文件会写入冲突标记，由 {bot} 发起一轮合并，结束后自动提交':
     'Files set to "Let the Bot merge" get conflict markers; {bot} runs a merge turn and its result is submitted automatically',
-  '{bot} 这次的改动将全部放弃，工作区回到最新版本。':
-    "All of {bot}'s held changes are dropped and its workspace returns to the latest version.",
-  被放弃的文件会先备份到本机: 'Dropped files are backed up on the machine first',
+  '{bot} 这次的改动将全部丢弃，工作区回到最新版本。':
+    "All of {bot}'s changes will be discarded and its workspace returns to the latest version.",
+  被丢弃的文件会先备份到本机: 'Discarded files are backed up on the machine first',
   已丢弃冲突改动: 'Conflicting changes discarded',
   处理: 'Resolve',
   '提交为 v{v}（自动合并）': 'Submitted as v{v} (auto-merged)',

@@ -289,8 +289,8 @@ export function ConflictDialog({
           {discard && conflict ? (
             <ConfirmActionDialog
               title={t('要整版丢弃 {bot} 的改动吗？', { bot: botName })}
-              message={t('{bot} 这次的改动将全部放弃，工作区回到最新版本。', { bot: botName })}
-              consequences={[t('被放弃的文件会先备份到本机'), t('备份可在本机桌面端的「工作区」页找到')]}
+              message={t('{bot} 这次的改动将全部丢弃，工作区回到最新版本。', { bot: botName })}
+              consequences={[t('被丢弃的文件会先备份到本机'), t('备份可在本机桌面端的「工作区」页找到')]}
               label={t('整版丢弃')}
               done={t('已丢弃冲突改动')}
               run={() => syncApi.discard(groupId, conflict.id)}

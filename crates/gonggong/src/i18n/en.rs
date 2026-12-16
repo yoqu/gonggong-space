@@ -66,8 +66,20 @@ pub(super) const EN: &[(&str, &str)] = &[
     ("已删除 {path}（{size}）", "Deleted {path} ({size})"),
     ("没有可删除的工作区（只能删除已移出或未使用的托管工作区）", "No deletable workspaces found (only removed or unused managed workspaces can be deleted)"),
     (
-        "目标格式不正确，请使用 <群名/Bot名>、工作区路径，或直接执行 gg workspaces --delete",
-        "Invalid target; use <group/bot>, workspace path, or run gg workspaces --delete",
+        "目标格式不正确，请使用 <群名/Bot名>（支持 / 或 ×）、工作区路径，或直接执行 gg workspaces --delete",
+        "Invalid target; use <group/bot> (with / or ×), workspace path, or run gg workspaces --delete",
+    ),
+    (
+        "工作区目标不能为空；如需删除全部可删工作区，请直接执行 gg workspaces --delete",
+        "Workspace target cannot be empty; run gg workspaces --delete without a target to delete all deletable workspaces",
+    ),
+    (
+        "「{target}」匹配到多个可删工作区（{matches}），请改用 <群ID/BotID> 指定，或直接执行 gg workspaces --delete",
+        "\"{target}\" matches multiple deletable workspaces ({matches}); specify <groupId/botId> or run gg workspaces --delete",
+    ),
+    (
+        "「{target}」匹配到多个 /cd 工作区（{matches}），请改用 <群ID/BotID> 指定",
+        "\"{target}\" matches multiple /cd-bound workspaces ({matches}); specify <groupId/botId>",
     ),
     ("「{target}」不是 /cd 绑定的工作区", "\"{target}\" is not a /cd-bound workspace"),
     (

@@ -288,6 +288,16 @@ describe('sync panel actions', () => {
     )
   })
 
+  it('uses unified 丢弃 terminology in the full discard confirmation dialog', async () => {
+    mockApi({ 'GET /groups/g1/sync/conflicts': [conflict] })
+    render(<ConflictDialog groupId="g1" botId="b1" botName="Claude" onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: '整版丢弃' }))
+    const dlg = await screen.findByRole('alertdialog', { name: '要整版丢弃 Claude 的改动吗？' })
+    expect(dlg.textContent).toContain('Claude 这次的改动将全部丢弃，工作区回到最新版本。')
+    expect(dlg.textContent).toContain('被丢弃的文件会先备份到本机')
+    expect(dlg.textContent).not.toContain('放弃')
+  })
+
   it('a held replica: 处理冲突 opens the conflict dialog, for group admins too', async () => {
     mockApi({
       'GET /groups/g1/sync': status([

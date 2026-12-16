@@ -181,4 +181,23 @@ describe('诊断 while it runs', () => {
       resolveExport('/tmp/diag.zip')
     })
   })
+
+  it('clears stale lines when switching log level so old level logs are never shown under a new filter', async () => {
+    let rejectWarn: (e: Error) => void = () => {}
+    m.recentLogs
+      .mockResolvedValueOnce(LINES)
+      .mockImplementationOnce(() => new Promise((_, reject) => (rejectWarn = reject)))
+
+    render(<LogsPage go={() => {}} />)
+    const pane = screen.getByTestId('log-pane')
+    await waitFor(() => expect(pane.textContent).toContain('router  msg m_8812'))
+
+    fireEvent.click(screen.getByRole('radio', { name: 'warn' }))
+    expect(pane.textContent).not.toContain('router  msg m_8812')
+
+    await act(async () => rejectWarn(new Error('warn fetch failed')))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('warn fetch failed')
+    expect(pane.textContent).not.toContain('router  msg m_8812')
+  })
 })

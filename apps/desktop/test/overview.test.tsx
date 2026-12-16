@@ -411,4 +411,29 @@ describe('overview', () => {
     await act(async () => finish())
     expect(btn.getAttribute('aria-busy')).toBeNull()
   })
+
+  it('does not leave the retry button spinning when runs.length changes mid-retry', async () => {
+    m.bots.mockRejectedValueOnce(new Error('读取 Bot 失败'))
+    const rendered = show(status({ runs: [] }))
+
+    const alert = await screen.findByRole('alert')
+    let resolveSlow: (v: Awaited<ReturnType<typeof ipc.bots>>) => void = () => {}
+    m.bots.mockReturnValueOnce(new Promise((r) => (resolveSlow = r)))
+    const retry = within(alert).getByRole('button', { name: '重试' })
+    fireEvent.click(retry)
+    expect(retry.getAttribute('aria-busy')).toBe('true')
+
+    // Trigger runs.length change while the retry call is still pending, then fail again.
+    m.bots.mockRejectedValueOnce(new Error('still failing'))
+    useDaemon.setState({
+      info: INFO,
+      snapshot: { phase: 'running', status: status({ runs: [run({ runId: 'r1' })] }) },
+    })
+    rendered.rerender(<OverviewPage go={() => {}} />)
+    await act(async () => resolveSlow([]))
+
+    const nextRetry = within(await screen.findByRole('alert')).getByRole('button', { name: '重试' })
+    expect(nextRetry.getAttribute('aria-busy')).toBeNull()
+    expect((nextRetry as HTMLButtonElement).disabled).toBe(false)
+  })
 })
