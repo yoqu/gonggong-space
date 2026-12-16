@@ -22,8 +22,12 @@ export default {
   还没有版本记录: 'No version history yet',
   版本名称: 'Version name',
   '例如：评审前定稿': 'e.g. Ready for review',
+  '「{label}」': '"{label}"',
   '已保存版本「{name}」': 'Saved version "{name}"',
   '正在查看「{label}」（v{n} · 只读）': 'Viewing "{label}" (v{n}, read-only)',
+  还原前自动备份: 'Auto-backup before restore',
+  '还原自 {ref}': 'Restored from {ref}',
+  '检测中…': 'Checking…',
   '正在检测协作状态…': 'Checking active collaborators…',
   无法检测协作状态: 'Could not check active collaborators',
   '{n} 个项目成员正在协作中，是否继续还原？':
@@ -31,18 +35,15 @@ export default {
   'AI 助手正在协作中，是否继续还原？': 'An AI assistant is editing right now. Continue restoring?',
   '该版本之后有其他协作者的更新，是否继续还原？':
     'Other collaborators made updates after this version. Continue restoring?',
-  '即将还原到{name}': 'Restore to {name}',
   '继续还原，会造成协作成员当前工作区中的内容被覆盖，请与以下协作者沟通确认后操作。':
     'Continuing will replace the current workspace for active collaborators. Please confirm with them before proceeding.',
   '以下协作者在此版本之后提交了更新，还原前会自动备份当前版本以便找回。':
     'The following collaborators made updates after this version. The current version will be backed up automatically.',
-  '当前没有其他协作者在线或后续更新，还原前会自动备份当前版本。':
-    'No other collaborators are online or have newer updates. The current version will be backed up automatically.',
   '此版本之后其他协作者的更新（{n} 条）': 'Updates by other collaborators after this version ({n})',
   '另有 {n} 条更新': '{n} more {n:update|updates}',
   继续还原: 'Continue',
   上一步: 'Back',
-  '确认还原到{name}？': 'Confirm restore to {name}?',
+  '要还原到{name}吗？': 'Restore to {name}?',
   '还原前会自动备份当前版本，可在版本记录中随时找回':
     'The current version is backed up automatically before restoring and can be recovered anytime',
   '{n} 位正在协作的成员画布将同步更新':

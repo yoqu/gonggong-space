@@ -261,9 +261,11 @@ export function DesignSystemsView() {
         <ImportDesignDialog
           scope="team"
           onClose={() => setImporting(false)}
-          onImported={(ds) => {
+          onImported={(ds, meta) => {
             setImporting(false)
-            toast({ type: 'success', message: t('已导入团队设计系统「{name}」', { name: ds.title }) })
+            if (!meta?.overwritten) {
+              toast({ type: 'success', message: t('已导入团队设计系统「{name}」', { name: ds.title }) })
+            }
           }}
         />
       ) : null}
@@ -311,6 +313,7 @@ function DesignSystemDetailDialog({
   onSwitch: (next: DetailTarget) => void
   onClose: () => void
 }) {
+  const { catalog } = useTeamDesignSystems()
   const [tab, setTab] = useState<'preview' | 'md' | 'css'>('preview')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -323,6 +326,18 @@ function DesignSystemDetailDialog({
   const [tokensCss, setTokensCss] = useState(initial.tokensCss ?? '')
   const [url, setUrl] = useState(target.kind === 'preset' ? '' : (target.item.url ?? ''))
   const [repo, setRepo] = useState(target.kind === 'preset' ? '' : (target.item.repo ?? ''))
+
+  const trimmedTitle = title.trim()
+  const editDup =
+    target.kind === 'team' && canEdit && trimmedTitle
+      ? catalog.team.find(
+          (x) => x.id !== target.item.id && x.title.trim().toLowerCase() === trimmedTitle.toLowerCase(),
+        )
+      : undefined
+  const legacyDup =
+    target.kind === 'legacy'
+      ? catalog.team.find((x) => x.title.trim().toLowerCase() === target.item.title.trim().toLowerCase())
+      : undefined
 
   const compiledCss = useMemo(() => {
     const raw = tokensCss.trim()
@@ -490,6 +505,14 @@ function DesignSystemDetailDialog({
             ]}
           />
           {error ? <Alert variant="error" description={error} /> : null}
+          {legacyDup ? (
+            <Alert
+              variant="warning"
+              description={t('团队已有同名设计系统「{name}」，升级后请注意区分名称。', {
+                name: legacyDup.title,
+              })}
+            />
+          ) : null}
           {tab === 'preview' ? (
             <div className="ds-detail__scroll">
               {canEdit ? (
@@ -502,6 +525,14 @@ function DesignSystemDetailDialog({
                       setTitle(e.target.value)
                     }
                   />
+                  {editDup ? (
+                    <Alert
+                      variant="warning"
+                      description={t('团队已有同名设计系统「{name}」，建议换个名称以免混淆。', {
+                        name: editDup.title,
+                      })}
+                    />
+                  ) : null}
                   <TextField
                     label={t('描述')}
                     value={description}

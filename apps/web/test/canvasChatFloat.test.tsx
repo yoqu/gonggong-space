@@ -1,13 +1,18 @@
-import type { BotDto, MessageDto, RunDto, UserDto } from '@gonggong/protocol'
+import type { ArtifactDto, BotDto, MessageDto, RunDto, UserDto } from '@gonggong/protocol'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
+import { useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
+import { ArtifactTab } from '../src/features/artifacts/ArtifactTab'
 import { CanvasChat } from '../src/features/artifacts/CanvasChat'
 import { formatCanvasReply, formatCanvasUserMessage } from '../src/features/artifacts/canvasChatText'
 import { FloatingCanvasChat, useFloatingChat } from '../src/features/artifacts/FloatingCanvasChat'
 import { PageRail } from '../src/features/artifacts/PageRail'
+import { resetArtifacts } from '../src/features/artifacts/store'
+import { realtime } from '../src/lib/realtime'
+import { ORIGIN, versionAt } from './artifactFixtures'
 import { group } from './gitFixtures'
 import { mockApi } from './mockApi'
 
@@ -70,8 +75,16 @@ const chatRoutes = (replies: MessageDto[], runs: RunDto[] = []) => ({
   'GET /artifacts/a1/history': [],
 })
 
+class NoopSocket {
+  close() {}
+}
+
 beforeEach(() => {
   localStorage.clear()
+  resetArtifacts()
+  vi.stubGlobal('WebSocket', NoopSocket)
+  vi.spyOn(realtime, 'subscribe').mockImplementation(() => () => {})
+  useWorkbench.setState({ groupId: 'g1', open: false, mode: 'split', previous: 'split', benches: {} })
   useSession.setState({ user: me, status: 'ready' })
   useWorkspace.setState({
     groups: [group({ members: [{ userId: 'u1', name: '蒋庆', avatar: null, isAdmin: true }] })],
@@ -348,5 +361,95 @@ describe('detachable & resizable floating AI chat panel', () => {
     fireEvent.pointerMove(window, { clientX: 160, clientY: 400 })
     fireEvent.pointerUp(window)
     expect(await screen.findByTestId('art-chat-float')).toBeTruthy()
+  })
+})
+
+describe('A-01 floating chat dock & PageRail tab sync', () => {
+  const version = versionAt('2026-12-16T06:00:00Z')
+  const { files: _, ...head } = version(1)
+  const artifact: ArtifactDto = {
+    id: 'a1',
+    groupId: 'g1',
+    title: '首页原型',
+    dir: 'design/home-ab12',
+    pluginId: 'p1',
+    pluginVersionId: 'pv1',
+    designSystemId: null,
+    headVersionId: 'v1',
+    head,
+    manifest: {
+      title: '首页原型',
+      device: 'mobile',
+      entry: 'home',
+      screens: [{ id: 'home', title: '首页', file: 'screens/home.html' }],
+    },
+    createdAt: '2026-12-16T06:00:00Z',
+    updatedAt: '2026-12-16T06:00:00Z',
+    archivedAt: null,
+    running: false,
+    queued: false,
+    queuedRunCount: 0,
+    favorites: [],
+    botId: null,
+    undoVersionId: null,
+    redoVersionId: null,
+    visibility: 'group',
+    createdBy: 'u1',
+    access: 'edit',
+    kind: 'prototype',
+  }
+
+  it('re-expands a collapsed left PageRail when docking back from FloatingCanvasChat', async () => {
+    localStorage.setItem('gg.art.rail', '0')
+    localStorage.setItem(
+      'gg.art.chatFloat',
+      JSON.stringify({ open: true, x: 24, y: 24, width: 320, height: 480 }),
+    )
+    mockApi({
+      ...chatRoutes([]),
+      'GET /artifacts/a1': artifact,
+      'GET /artifacts/a1/versions': [version(1)],
+      'POST /artifacts/a1/preview': { previewId: 'pw1', origin: ORIGIN, url: '/api/previews/pw1/open' },
+      'PUT /artifacts/a1/presence': { ok: true },
+    })
+
+    render(
+      <MemoryRouter>
+        <ArtifactTab
+          tab={{ kind: 'artifact', artifactId: 'a1', title: '首页原型' }}
+          tabKey="artifact:a1"
+          active
+        />
+      </MemoryRouter>,
+    )
+
+    const floatPanel = await screen.findByTestId('art-chat-float')
+    expect(screen.queryByTestId('art-rail')).toBeNull()
+
+    fireEvent.click(within(floatPanel).getByRole('button', { name: '收回左侧栏' }))
+
+    await waitFor(() => expect(screen.queryByTestId('art-chat-float')).toBeNull())
+    const rail = await screen.findByTestId('art-rail')
+    expect(localStorage.getItem('gg.art.rail')).toBe('1')
+    expect(within(rail).getByRole('button', { name: '拖出到画布独立显示' })).toBeTruthy()
+  })
+
+  it('syncs PageRail log tab from localStorage when docking back while PageRail stayed open', async () => {
+    mockApi(chatRoutes([]))
+    render(<FloatHarness />)
+    mockLayoutBounds()
+
+    const rail = screen.getByTestId('art-rail')
+    expect(within(rail).getByRole('tab', { name: 'AI 对话' }).getAttribute('aria-selected')).toBe('true')
+
+    fireEvent.click(within(rail).getByRole('button', { name: '拖出到画布独立显示' }))
+    const floatPanel = await screen.findByTestId('art-chat-float')
+    fireEvent.click(within(floatPanel).getByRole('tab', { name: '命令记录' }))
+    expect(localStorage.getItem('gg.art.railLog')).toBe('log')
+
+    fireEvent.click(within(floatPanel).getByRole('button', { name: '收回左侧栏' }))
+
+    await waitFor(() => expect(screen.queryByTestId('art-chat-float')).toBeNull())
+    expect(within(rail).getByRole('tab', { name: '命令记录' }).getAttribute('aria-selected')).toBe('true')
   })
 })

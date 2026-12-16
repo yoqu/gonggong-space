@@ -5,7 +5,7 @@ import { errorText } from '../../lib/api'
 import { ago } from '../../lib/time'
 import { Alert, Avatar, Dialog, Spinner, toast } from '../../ui'
 import { checkRestoreVersion, restoreVersion } from './store'
-import { versionTargetRef } from './versionTimeline'
+import { localizeVersionText, versionTargetRef } from './versionTimeline'
 
 const MAX_SHOWN_CHANGES = 6
 
@@ -69,7 +69,15 @@ export function RestoreVersionDialog({
     }
   }
 
-  if (step === 2) {
+  const collabs = check?.activeCollaborators ?? []
+  const bot = check?.activeBot ?? null
+  const otherChanges = check?.otherChanges ?? []
+  const hasActivePeople = collabs.length > 0
+  const hasOtherUpdates = otherChanges.length > 0
+  const hasConflict = hasActivePeople || Boolean(bot) || hasOtherUpdates
+  const directConfirm = !loading && !loadError && Boolean(check) && !hasConflict
+
+  if (directConfirm || step === 2) {
     const activeCount = check?.activeCollaborators.length ?? 0
     return (
       <Dialog
@@ -77,10 +85,12 @@ export function RestoreVersionDialog({
         role="alertdialog"
         width={440}
         closeOnBackdrop={false}
-        title={t('确认还原到{name}？', { name: refName })}
+        title={t('要还原到{name}吗？', { name: refName })}
         onClose={close}
         actions={[
-          { label: t('上一步'), disabled: busy, onClick: () => setStep(1) },
+          directConfirm
+            ? { label: t('取消'), disabled: busy, onClick: close }
+            : { label: t('上一步'), disabled: busy, onClick: () => setStep(1) },
           {
             label: t('确认还原'),
             variant: 'primary',
@@ -102,12 +112,6 @@ export function RestoreVersionDialog({
     )
   }
 
-  const collabs = check?.activeCollaborators ?? []
-  const bot = check?.activeBot ?? null
-  const otherChanges = check?.otherChanges ?? []
-  const hasActivePeople = collabs.length > 0
-  const hasOtherUpdates = otherChanges.length > 0
-
   const step1Title = loading
     ? t('正在检测协作状态…')
     : loadError
@@ -116,18 +120,14 @@ export function RestoreVersionDialog({
         ? t('{n} 个项目成员正在协作中，是否继续还原？', { n: collabs.length })
         : bot
           ? t('AI 助手正在协作中，是否继续还原？')
-          : hasOtherUpdates
-            ? t('该版本之后有其他协作者的更新，是否继续还原？')
-            : t('即将还原到{name}', { name: refName })
+          : t('该版本之后有其他协作者的更新，是否继续还原？')
 
   const step1Message =
     loading || loadError
       ? undefined
       : hasActivePeople || bot
         ? t('继续还原，会造成协作成员当前工作区中的内容被覆盖，请与以下协作者沟通确认后操作。')
-        : hasOtherUpdates
-          ? t('以下协作者在此版本之后提交了更新，还原前会自动备份当前版本以便找回。')
-          : t('当前没有其他协作者在线或后续更新，还原前会自动备份当前版本。')
+        : t('以下协作者在此版本之后提交了更新，还原前会自动备份当前版本以便找回。')
 
   const shownChanges = otherChanges.slice(0, MAX_SHOWN_CHANGES)
   const hiddenCount = Math.max(0, otherChanges.length - shownChanges.length)
@@ -147,15 +147,19 @@ export function RestoreVersionDialog({
               { label: t('取消'), onClick: close },
               { label: t('重试'), variant: 'primary', onClick: () => void loadCheck() },
             ]
-          : [
-              { label: t('取消'), onClick: close },
-              {
-                label: t('继续还原'),
-                variant: 'primary',
-                disabled: loading,
-                onClick: () => setStep(2),
-              },
-            ]
+          : loading
+            ? [
+                { label: t('取消'), onClick: close },
+                { label: t('检测中…'), variant: 'primary', disabled: true, loading: true },
+              ]
+            : [
+                { label: t('取消'), onClick: close },
+                {
+                  label: t('继续还原'),
+                  variant: 'primary',
+                  onClick: () => setStep(2),
+                },
+              ]
       }
     >
       {loading ? (
@@ -198,7 +202,11 @@ export function RestoreVersionDialog({
                     <span className="art-restore__change-text">
                       <strong>{ch.authorName ?? 'AI'}</strong>
                       {' · '}
-                      {ch.label || ch.summary || `v${ch.n}`}
+                      {ch.label
+                        ? localizeVersionText(ch.label)
+                        : ch.summary
+                          ? localizeVersionText(ch.summary)
+                          : `v${ch.n}`}
                     </span>
                     <span className="art-restore__change-time">{ago(ch.createdAt)}</span>
                   </li>

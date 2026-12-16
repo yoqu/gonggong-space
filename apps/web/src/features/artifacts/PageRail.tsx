@@ -230,6 +230,12 @@ export function PageRail({
 
   const showDockedChat = canEdit && !chatDetached
 
+  useEffect(() => {
+    if (showDockedChat) {
+      setLog(localStorage.getItem(LOG_KEY) === 'log' ? 'log' : 'chat')
+    }
+  }, [showDockedChat])
+
   return (
     <aside
       className="art-rail"
@@ -776,7 +782,7 @@ function Pages({
       <Presence>
         {deleting ? (
           <ConfirmActionDialog
-            title={t('删除页面「{title}」？', { title: deleting.title })}
+            title={t('要删除页面「{title}」吗？', { title: deleting.title })}
             message={t('从产物里移除这个页面')}
             consequences={[
               ...(subpages(m, deleting.id).length

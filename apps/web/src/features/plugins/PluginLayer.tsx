@@ -148,7 +148,7 @@ function DeletePlugin({ base, p, onDone }: { base: string; p: PluginDto; onDone:
       <Presence>
         {open ? (
           <ConfirmActionDialog
-            title={t('删除插件 {name}？', { name: p.manifest.title })}
+            title={t('要删除插件 {name} 吗？', { name: p.manifest.title })}
             message={t('删除后历史版本一并移除，无法恢复。')}
             consequences={[t('用到它的群下一轮起不再加载这个插件')]}
             label={t('删除')}

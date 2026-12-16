@@ -19,6 +19,7 @@ import { acceptBridge } from '../src/features/artifacts/bridge'
 import { artifactContextOf, clearContext, useCanvasContext } from '../src/features/artifacts/context'
 import { layoutNodes, REF_SIZE } from '../src/features/artifacts/geometry'
 import { setArtifactPage } from '../src/features/artifacts/page'
+import { removal } from '../src/features/artifacts/removal'
 import { resetArtifacts } from '../src/features/artifacts/store'
 import { realtime } from '../src/lib/realtime'
 import { useToasts } from '../src/ui'
@@ -267,7 +268,7 @@ describe('files on the canvas (G04)', () => {
     )
     fireEvent.click(node('@ref:r2'))
     key('Delete')
-    const dialog = await screen.findByRole('alertdialog', { name: '删除 1 个参考文件？' })
+    const dialog = await screen.findByRole('alertdialog', { name: '要删除 1 个参考文件吗？' })
     fireEvent.click(within(dialog).getByRole('button', { name: '删除' }))
     await waitFor(() =>
       expect(bodies(calls, 'POST', '/artifacts/a1/edits')[1]).toEqual({
@@ -547,5 +548,33 @@ describe('thumbnails', () => {
       key('c', { metaKey: true, shiftKey: true })
       expect(write).toHaveBeenCalled()
     })
+  })
+
+  it('unifies confirmation titles in removal() and Canvas element deletion to 要……吗？', async () => {
+    expect(removal(['home', 'detail']).title).toBe('要删除 2 个页面吗？')
+    expect(removal(['home', '@link:api']).title).toBe('要删除所选的 2 项吗？')
+    expect(removal(['@ref:r1', '@ref:r2']).title).toBe('要删除 2 个参考文件吗？')
+    expect(removal(['@link:api']).title).toBe('要删除 1 个链接吗？')
+
+    mockApi(routes())
+    await renderTab()
+    key('e')
+    fromFrame(screen.getByTitle('首页') as HTMLIFrameElement, 'screens/home.html', {
+      type: 'select',
+      ggId: '120',
+      selector: 'body > h1',
+      rect: { x: 10, y: 20, w: 100, h: 30 },
+      tag: 'h1',
+      text: '本周共读',
+      textOnly: true,
+      computed: { color: 'rgb(0, 0, 0)', 'font-size': '16px' },
+      inlineStyle: '',
+      src: null,
+      href: null,
+      link: null,
+    })
+    const pop = await screen.findByRole('region', { name: '模块操作' })
+    fireEvent.click(within(pop).getByRole('button', { name: '删除' }))
+    expect(await screen.findByRole('alertdialog', { name: '要删除这个元素吗？' })).toBeTruthy()
   })
 })

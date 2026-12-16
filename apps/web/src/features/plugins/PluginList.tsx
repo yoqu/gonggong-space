@@ -302,8 +302,8 @@ function List({
           <ConfirmActionDialog
             title={
               open.action === 'delete'
-                ? t('删除 {name}？', { name: open.item.title })
-                : t('移除 {name}？', { name: open.item.title })
+                ? t('要删除 {name} 吗？', { name: open.item.title })
+                : t('要移除 {name} 吗？', { name: open.item.title })
             }
             message={
               open.action === 'delete' ? t('删除后历史版本一并移除，无法恢复。') : t('之后可以再从市场添加。')

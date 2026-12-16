@@ -56,6 +56,7 @@ import {
 } from './store'
 import { useEditSession } from './useEditSession'
 import { VersionHistoryPanel } from './VersionHistoryPanel'
+import { localizeVersionText } from './versionTimeline'
 import './artifacts.css'
 import './art-bar-narrow.css'
 import './prototype.css'
@@ -567,9 +568,12 @@ function PrototypeArtifactTab({
           <Icon name="clock" size={14} />
           <span>
             {current.label
-              ? t('正在查看「{label}」（v{n} · 只读）', { label: current.label, n: current.n })
+              ? t('正在查看「{label}」（v{n} · 只读）', {
+                  label: localizeVersionText(current.label),
+                  n: current.n,
+                })
               : t('正在查看 v{n}（只读）', { n: current.n })}
-            {current.kind === 'action' && current.summary ? ` · ${current.summary}` : ''}
+            {current.kind === 'action' && current.summary ? ` · ${localizeVersionText(current.summary)}` : ''}
           </span>
           <Button size="small" variant="plain" icon="chevron-left" onClick={() => setViewing(null)}>
             {isSite ? t('回到当前版本') : t('返回编辑')}
@@ -720,7 +724,13 @@ function PrototypeArtifactTab({
               artifactId={a.id}
               groupId={a.groupId}
               refreshKey={`${head ?? ''}|${a.running ? 1 : 0}`}
-              state={floatingChat}
+              state={{
+                ...floatingChat,
+                dock: () => {
+                  floatingChat.dock()
+                  if (!rail.open) rail.setOpen(true)
+                },
+              }}
             />
           ) : null}
           {historyOpen ? (

@@ -5,7 +5,12 @@ import { cx } from '../../lib/cx'
 import { attempt } from '../../lib/errors'
 import { ago } from '../../lib/time'
 import { Avatar, Button, CloseButton, EmptyState, Icon, Tag } from '../../ui'
-import { groupVersionTimeline, type VersionTimelineItem, versionDisplayTitle } from './versionTimeline'
+import {
+  groupVersionTimeline,
+  localizeVersionText,
+  type VersionTimelineItem,
+  versionDisplayTitle,
+} from './versionTimeline'
 import './version-history.css'
 
 type Filter = 'all' | 'manual'
@@ -214,6 +219,7 @@ function TimelineRow({
 }) {
   const v = item.version
   const title = versionDisplayTitle(v)
+  const summary = v.summary ? localizeVersionText(v.summary) : ''
   const isManual = item.kind === 'manual'
   const isSelected = shownId === v.id
   const hasSteps = item.actions.length > 0
@@ -269,9 +275,9 @@ function TimelineRow({
                 {v.thumbnailStale ? <Tag>{t('缩略图为旧版本')}</Tag> : null}
               </div>
             </div>
-            {!isManual && v.summary && v.summary !== title ? (
-              <div className="art-vh__summary" title={v.summary}>
-                {v.summary}
+            {!isManual && summary && summary !== title ? (
+              <div className="art-vh__summary" title={summary}>
+                {summary}
               </div>
             ) : null}
             <div className="art-vh__meta">
@@ -331,7 +337,7 @@ function TimelineRow({
             {item.actions.map((step) => {
               const stepSelected = shownId === step.id
               const stepIsHead = step.id === headId
-              const stepTitle = step.summary || t('编辑画布')
+              const stepTitle = step.summary ? localizeVersionText(step.summary) : t('编辑画布')
               return (
                 <li key={step.id} className={cx('art-vh__step', stepSelected && 'art-vh__step--selected')}>
                   <button type="button" className="art-vh__step-main" onClick={() => onSelect(step.id)}>

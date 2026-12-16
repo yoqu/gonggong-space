@@ -2210,7 +2210,7 @@ export function Canvas({
           <Presence>
             {deleting?.ggId ? (
               <ConfirmActionDialog
-                title={t('删除这个元素？')}
+                title={t('要删除这个元素吗？')}
                 message={`${deleting.screenTitle} › ${elementLabel(deleting)}`}
                 consequences={[t('元素从源码中删除，生成一个新版本'), t('可以用撤销恢复')]}
                 label={t('删除')}

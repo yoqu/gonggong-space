@@ -1,13 +1,16 @@
-import type { ArtifactDto } from '@gonggong/protocol'
+import type { ArtifactDto, DesignSystemDto, UserDto } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSession } from '../src/app/session'
 import { useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
 import { ArtifactTab } from '../src/features/artifacts/ArtifactTab'
 import { focusArtifact, resetArtifacts } from '../src/features/artifacts/store'
+import { deriveDesignTitle, ImportDesignDialog } from '../src/features/plugins/ImportDesignDialog'
 import { resetTeamDesignSystems } from '../src/features/plugins/store'
 import { realtime } from '../src/lib/realtime'
+import { Toaster } from '../src/ui'
 import { useToasts } from '../src/ui/toast'
 import { versionAt } from './artifactFixtures'
 import { apiError, type Call, mockApi } from './mockApi'
@@ -711,5 +714,136 @@ describe('design-system panel', () => {
     const toolBtns = await screen.findAllByRole('button', { name: '设计系统' })
     fireEvent.click(toolBtns.at(-1)!)
     expect(screen.queryByText('套用预设或导入设计系统后，可直接在此微调色板、字体与圆角。')).toBeNull()
+  })
+})
+
+describe('A-03 ImportDesignDialog deriveDesignTitle & duplicate detection', () => {
+  const existingTeamDs = (o: Partial<DesignSystemDto> = {}): DesignSystemDto => ({
+    id: 'tds1',
+    teamId: 't1',
+    groupId: null,
+    title: '麓湖水岸',
+    description: '团队品牌规范',
+    swatches: ['#155332'],
+    designMd: null,
+    tokensCss: null,
+    url: null,
+    repo: null,
+    createdBy: 'u1',
+    createdAt: at,
+    updatedAt: at,
+    ...o,
+  })
+
+  it('derives title matching server designSystems.ts precedence', () => {
+    expect(
+      deriveDesignTitle({
+        title: `  ${'A'.repeat(70)}  `,
+        designMd: '---\nname: MD Name\n---\n',
+        url: 'https://example.com',
+        repo: 'owner/repo',
+      }),
+    ).toBe('A'.repeat(60))
+    expect(
+      deriveDesignTitle({
+        designMd: '---\nname: "暖色书房"\n---\n# Fallback',
+        url: 'https://example.com',
+        repo: 'owner/repo',
+      }),
+    ).toBe('暖色书房')
+    expect(deriveDesignTitle({ designMd: '# 极简品牌\n正文', url: 'https://example.com' })).toBe('极简品牌')
+    expect(deriveDesignTitle({ url: 'brand.example.com/path' })).toBe('brand.example.com')
+    expect(deriveDesignTitle({ repo: 'https://github.com/org/ui-kit.git/' })).toBe('ui-kit')
+    expect(deriveDesignTitle({})).toBe('')
+  })
+
+  it('shows overwrite action when creator/admin hits duplicate team title and executes PATCH only on overwrite click', async () => {
+    useSession.setState({
+      user: { id: 'u1', name: '姜维川', role: 'member' } as UserDto,
+      tenancy: null,
+      status: 'ready',
+    })
+    const updated = existingTeamDs({ title: '麓湖水岸', url: 'https://new.example.com' })
+    const calls = mockApi({
+      'GET /design-systems': { presets: [], team: [], legacyGroups: [] },
+      'PATCH /design-systems/tds1': updated,
+      'POST /design-systems': existingTeamDs({ id: 'tds-new' }),
+    })
+    const onImported = vi.fn()
+    render(
+      <>
+        <Toaster />
+        <ImportDesignDialog
+          scope="team"
+          existingTeam={[existingTeamDs({ createdBy: 'u1' })]}
+          onClose={() => {}}
+          onImported={onImported}
+        />
+      </>,
+    )
+
+    const dlg = screen.getByRole('dialog', { name: '导入我的设计' })
+    fireEvent.change(within(dlg).getByLabelText('设计系统名称'), { target: { value: '  麓湖水岸  ' } })
+    fireEvent.change(within(dlg).getByLabelText('参考网站'), { target: { value: 'new.example.com' } })
+
+    expect(
+      await within(dlg).findByText('团队已有同名设计系统「麓湖水岸」，可直接覆盖或改名新建。'),
+    ).toBeTruthy()
+    const overwriteBtn = within(dlg).getByRole('button', { name: '覆盖同名设计系统' })
+    fireEvent.click(overwriteBtn)
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: '/design-systems/tds1',
+        body: { title: '麓湖水岸', designMd: null, url: 'https://new.example.com', repo: null },
+      }),
+    )
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    expect(onImported).toHaveBeenCalledWith(updated, { overwritten: true })
+    expect(useToasts.getState().items.map((x) => x.message)).toContain('已覆盖团队设计系统「麓湖水岸」')
+  })
+
+  it('shows non-blocking warning without overwrite button when member lacks edit permission, and keeps POST create working', async () => {
+    useSession.setState({
+      user: { id: 'u2', name: '李四', role: 'member' } as UserDto,
+      tenancy: null,
+      status: 'ready',
+    })
+    const created = existingTeamDs({ id: 'tds-dup', createdBy: 'u2' })
+    const calls = mockApi({
+      'GET /design-systems': { presets: [], team: [], legacyGroups: [] },
+      'POST /design-systems': created,
+    })
+    const onImported = vi.fn()
+    render(
+      <ImportDesignDialog
+        scope="team"
+        existingTeam={[existingTeamDs({ createdBy: 'u1', title: 'Brand.Example.Com' })]}
+        onClose={() => {}}
+        onImported={onImported}
+      />,
+    )
+
+    const dlg = screen.getByRole('dialog', { name: '导入我的设计' })
+    fireEvent.change(within(dlg).getByLabelText('参考网站'), {
+      target: { value: 'https://brand.example.com' },
+    })
+
+    expect(
+      await within(dlg).findByText('团队已有同名设计系统「Brand.Example.Com」，建议换个名称以免混淆。'),
+    ).toBeTruthy()
+    expect(within(dlg).queryByRole('button', { name: '覆盖同名设计系统' })).toBeNull()
+
+    fireEvent.click(within(dlg).getByRole('button', { name: '导入' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/design-systems',
+        body: { url: 'https://brand.example.com' },
+      }),
+    )
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
+    expect(onImported).toHaveBeenCalledWith(created)
   })
 })
