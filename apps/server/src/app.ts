@@ -61,6 +61,7 @@ import { mcpRoutes } from './modules/mcp/routes.js'
 import { migrateMcpSecrets } from './modules/mcp/secrets.js'
 import { messageRoutes } from './modules/messages/routes.js'
 import { notificationRoutes } from './modules/notifications/routes.js'
+import { personalRoutes } from './modules/personal/routes.js'
 import { pinRoutes } from './modules/pins/routes.js'
 import { pluginRoutes } from './modules/plugins/routes.js'
 import { startPreviewEngine } from './modules/previews/engine.js'
@@ -139,6 +140,7 @@ export async function buildApp(ctx: Ctx, opts: { https?: TlsOptions | null; logS
   })
   app.get('/api/health', async () => ({ ok: true, protocol: PROTOCOL_VERSION }))
   await app.register(groupRoutes(ctx))
+  await app.register(personalRoutes(ctx))
   await app.register(extraRepoRoutes(ctx))
   await app.register(groupSettingsRoutes(ctx))
   await app.register(sidebarRoutes(ctx))

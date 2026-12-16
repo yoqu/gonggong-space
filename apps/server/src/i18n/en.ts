@@ -1306,4 +1306,18 @@ export const en = {
   当前正在使用的独立工作区不能从列表移除: 'Cannot remove the active isolated workspace from the list',
   '正在准备中的工作区不能移除，请先取消': 'Cannot remove a workspace while it is preparing; cancel it first',
   '当前独立工作区未就绪，无法打开终端': 'Current isolated workspace is not ready to open a terminal',
+  // Personal mode
+  个人任务: 'Personal task',
+  个人任务不支持此操作: 'Not available in personal tasks',
+  对话回复摘要: 'Reply summary',
+  新对话: 'New chat',
+  项目不存在: 'Project not found',
+  任务不存在: 'Task not found',
+  项目排序列表不能包含重复项: 'Project order list cannot contain duplicate items',
+  '只能使用你自己的或共享给你的 Bot': 'You can only use your own Bots or Bots shared with you',
+  只能分享到群聊或私聊: 'Can only share to a group or direct chat',
+  只能分享到本团队的群聊或私聊: 'Can only share to groups or direct chats in this team',
+  '只能分享 Bot 的回复': 'Only Bot replies can be shared',
+  '没有可用的 Bot': 'No available Bot',
+  只有任务所有者可以操作: 'Only the task owner can do this',
 } satisfies Record<string, string>

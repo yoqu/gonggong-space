@@ -9,10 +9,20 @@ import {
   type TimelineDto,
   TimelineQuery,
 } from '@gonggong/protocol'
-import { and, asc, eq, gt, inArray, lt, ne, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { Ctx } from '../../context.js'
-import { groupMembers, groups, messages } from '../../db/schema.js'
+import {
+  botShares,
+  bots as botsTable,
+  groupBots,
+  groupMembers,
+  groups,
+  messages,
+  personalProjects,
+  personalTasks,
+} from '../../db/schema.js'
+import { t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { artifactGuestBot } from '../artifacts/chat.js'
 import { artifactContextNote } from '../artifacts/commands.js'
@@ -24,6 +34,8 @@ import { agentCommand, commands, parseCommand, runCommand } from '../commands/in
 import { mirrorEdit, mirrorUserMessage } from '../feishu/outbound.js'
 import { activeBots, findMember, groupDtos, requireMember, requireReader } from '../groups/service.js'
 import { pushToAll } from '../notifications/message-push.js'
+import { requireUsableBot, syncPersonalTask } from '../personal/service.js'
+import { deriveStage1Title } from '../personal/title.js'
 import { listRuns } from '../runs/dto.js'
 import { triggerRuns } from '../runs/trigger.js'
 import { currentTeam } from '../teams/service.js'
@@ -35,6 +47,7 @@ import {
   publishThread,
   threadRoot,
 } from '../threads/service.js'
+import { joinWorkspace } from '../workspaces/provision.js'
 import { answerActions } from './actions.js'
 import { appendTarget, sendAppend } from './append.js'
 import { branchMessage } from './branch.js'
@@ -120,6 +133,14 @@ export function messageRoutes(ctx: Ctx) {
       const me = await requireUser(ctx, req)
       const input = SendMessageReq.parse(req.body)
       const { group, member } = await requireSender(ctx, req.params.id, me.id, input.threadRootId)
+      const taskRow =
+        group.kind === 'task'
+          ? ((await ctx.db.select().from(personalTasks).where(eq(personalTasks.groupId, group.id)))[0] ??
+            null)
+          : null
+      if (group.kind === 'task' && (!taskRow || taskRow.ownerId !== me.id)) {
+        return fail('not_found', '任务不存在')
+      }
       const {
         body,
         clientId,
@@ -135,14 +156,101 @@ export function messageRoutes(ctx: Ctx) {
         replyInThread,
       } = input
       if (!body.trim() && !attachmentIds.length) return fail('invalid', '消息不能为空')
-      const bots = activeBots(ctx, group.id).execute()
+      let taskTargetBot: { id: string; name: string; ownerId: string; machineId: string | null } | undefined
+      let accessibleTaskBots: { id: string; name: string; ownerId: string; machineId: string | null }[] = []
+      if (taskRow) {
+        accessibleTaskBots = await ctx.db
+          .select({
+            id: botsTable.id,
+            name: botsTable.name,
+            ownerId: botsTable.ownerId,
+            machineId: botsTable.machineId,
+          })
+          .from(botsTable)
+          .where(
+            and(
+              eq(botsTable.teamId, group.teamId),
+              isNull(botsTable.deletedAt),
+              or(
+                eq(botsTable.ownerId, me.id),
+                sql`exists (select 1 from ${botShares} where ${botShares.botId} = ${botsTable.id} and ${botShares.userId} = ${me.id})`,
+              ),
+            ),
+          )
+        if (picked) {
+          const pickedBot = await requireUsableBot(ctx, me.id, group.teamId, picked)
+          taskTargetBot = {
+            id: pickedBot.id,
+            name: pickedBot.name,
+            ownerId: pickedBot.ownerId,
+            machineId: pickedBot.machineId,
+          }
+        } else if (taskRow.primaryBotId) {
+          taskTargetBot = accessibleTaskBots.find((b) => b.id === taskRow.primaryBotId)
+        }
+      }
+      let inGroupInitial = await activeBots(ctx, group.id).execute()
+      if (taskRow) {
+        if (!taskTargetBot) {
+          taskTargetBot = inGroupInitial.find((b) => accessibleTaskBots.some((ab) => ab.id === b.id))
+        }
+        const explicitTaskMentions = parseMentions(body, accessibleTaskBots)
+        const toAttach = [
+          ...(taskTargetBot ? [taskTargetBot] : []),
+          ...accessibleTaskBots.filter((b) => explicitTaskMentions.includes(b.id)),
+        ]
+        const seenAttach = new Set<string>()
+        const missingBots = toAttach.filter((b) => {
+          if (seenAttach.has(b.id)) return false
+          seenAttach.add(b.id)
+          return !inGroupInitial.some((ig) => ig.id === b.id)
+        })
+        if (missingBots.length) {
+          let projectLocal: { machineId: string; path: string } | null = null
+          if (taskRow.projectId) {
+            const [proj] = await ctx.db
+              .select({ workspaceConfig: personalProjects.workspaceConfig })
+              .from(personalProjects)
+              .where(eq(personalProjects.id, taskRow.projectId))
+            if (proj?.workspaceConfig.kind === 'local') {
+              projectLocal = proj.workspaceConfig
+            }
+          }
+          for (const b of missingBots) {
+            await ctx.db
+              .insert(groupBots)
+              .values({ groupId: group.id, botId: b.id })
+              .onConflictDoUpdate({
+                target: [groupBots.groupId, groupBots.botId],
+                set: { removedAt: null, guest: false, addedAt: ctx.now() },
+              })
+            const chosen =
+              projectLocal && b.ownerId === me.id && (!b.machineId || b.machineId === projectLocal.machineId)
+                ? projectLocal.path
+                : null
+            await joinWorkspace(ctx, group.id, b, { joined: true, ...(chosen && { chosen }) })
+          }
+          inGroupInitial = await activeBots(ctx, group.id).execute()
+        }
+        if (picked && taskTargetBot && picked !== taskRow.primaryBotId) {
+          await ctx.db
+            .update(personalTasks)
+            .set({ primaryBotId: taskTargetBot.id, updatedAt: ctx.now() })
+            .where(eq(personalTasks.groupId, group.id))
+        }
+      }
+      const bots = Promise.resolve(inGroupInitial)
       const target = appendTo ? await appendTarget(ctx, group.id, me.id, appendTo) : null
       // An append joins the run where it runs: its thread, or the main timeline.
       if (target && asked && asked !== target.threadRootId)
         return fail('invalid', '只能在该运行所在的会话里打断并追加')
       const threadRootId = target ? target.threadRootId : asked
-      // @所有人: group owner or admins, in the main timeline only.
-      const everyone = !threadRootId && (group.createdBy === me.id || !!member?.isAdmin) && mentionsAll(body)
+      // @所有人: group owner or admins, in the main timeline only (never in personal tasks).
+      const everyone =
+        group.kind !== 'task' &&
+        !threadRootId &&
+        (group.createdBy === me.id || !!member?.isAdmin) &&
+        mentionsAll(body)
       const root = threadRootId ? await threadRoot(ctx, group.id, threadRootId) : null
       const chat = root && isArtifactChat(root) ? (root.meta as MessageMeta).artifactChat : undefined
       // In an artifact's 画布 AI 对话 every message is about the artifact and goes to its bot.
@@ -154,10 +262,13 @@ export function messageRoutes(ctx: Ctx) {
         everyone ? everyoneBut(ctx, group.id, me.id) : memberMentions(ctx, group.id, body, { bots }),
       ])
       const explicit = parseMentions(body, inGroup)
-      // A dm with a single bot needs no @: plain messages and commands are addressed to it.
+      // A dm with a single bot (or a personal task's primary/selected bot) needs no @: plain messages and commands address it.
       const soleDmBot = group.kind === 'dm' && inGroup.length === 1 && !target ? inGroup[0] : undefined
+      const directTaskBot = group.kind === 'task' && !target ? taskTargetBot : undefined
       const parsed = parseCommand(body, inGroup)
-      const addressed = parsed && (!parsed.mentions.length && soleDmBot ? [soleDmBot.id] : parsed.mentions)
+      const fallbackCommandBot = soleDmBot ?? directTaskBot
+      const addressed =
+        parsed && (!parsed.mentions.length && fallbackCommandBot ? [fallbackCommandBot.id] : parsed.mentions)
       const command =
         parsed && addressed && commands.get(parsed.name) ? { ...parsed, mentions: addressed } : null
       const agent =
@@ -173,8 +284,14 @@ export function messageRoutes(ctx: Ctx) {
             (chat && picked ? await artifactGuestBot(ctx, group, picked) : null) ??
             inGroup.find((b) => b.id === canvas.botId))
           : undefined
-      const fallback = soleDmBot ?? canvasBot
-      const mentions = agent?.botIds ?? (!explicit.length && fallback ? [fallback.id] : explicit)
+      const fallback = soleDmBot ?? canvasBot ?? directTaskBot
+      const mentions =
+        agent?.botIds ??
+        (group.kind === 'task' && !target && !command && explicit.length > 0 && picked && directTaskBot
+          ? [...new Set([...explicit, directTaskBot.id])]
+          : !explicit.length && fallback
+            ? [fallback.id]
+            : explicit)
       const picks = await checkPicks(ctx, me, group.id, runOptions, target || command ? [] : mentions)
       const foreground =
         foregroundArtifactId && !canvas && explicit.length && !command && !target
@@ -246,6 +363,15 @@ export function messageRoutes(ctx: Ctx) {
           if (!chat) await mirrorUserMessage(ctx, row, me)
           await triggerRuns(ctx, row)
         } else if (!chat && userMentions.some((id) => id !== me.id)) await mirrorUserMessage(ctx, row, me)
+        if (taskRow) {
+          if (!taskRow.titleLocked && group.name === t('新对话') && body.trim()) {
+            const derived = deriveStage1Title(body)
+            if (derived && derived !== group.name) {
+              await ctx.db.update(groups).set({ name: derived }).where(eq(groups.id, group.id))
+            }
+          }
+          await syncPersonalTask(ctx, group.id, { alwaysPublish: true })
+        }
       }
       return dto
     })
