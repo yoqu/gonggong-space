@@ -369,7 +369,7 @@ export function MyListings({
           />
         ) : unlisting ? (
           <ConfirmActionDialog
-            title={t('下架「{name}」？', { name: unlisting.title })}
+            title={t('要下架「{name}」吗？', { name: unlisting.title })}
             message={t('下架后市场里不再显示这个条目，也不能新引入；可随时重新上架。')}
             consequences={[t('已引入的地方会保留当前版本并继续使用'), t('不会再收到后续新版本更新')]}
             label={t('下架')}

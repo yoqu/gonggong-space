@@ -249,7 +249,46 @@ describe('team settings', () => {
       expect((screen.getByRole('button', { name: '退出' }) as HTMLButtonElement).disabled).toBe(false),
     )
     fireEvent.click(screen.getByRole('button', { name: '退出' }))
-    expect(await screen.findByText('退出团队「支付组」？')).toBeTruthy()
+    expect(await screen.findByText('要退出团队「支付组」吗？')).toBeTruthy()
+  })
+
+  it('uses unified 要……吗？ titles for archive/remove/transfer and primary variant for ownership transfer', async () => {
+    const adminMe = { ...members[0]!, role: 'owner' as const }
+    const memberOther = { ...members[1]!, role: 'admin' as const }
+    mockApi({ 'GET /teams/t1/members': [adminMe, memberOther] })
+    signIn(null)
+    render(<TeamManage team={team({ role: 'owner' })} onClose={() => {}} />)
+
+    // Archive team (destructive)
+    fireEvent.click(screen.getByRole('button', { name: '归档' }))
+    const archiveDlg = await screen.findByRole('alertdialog', { name: '要归档团队「支付组」吗？' })
+    expect(within(archiveDlg).getByRole('button', { name: '归档团队' }).className).toContain(
+      'ui-btn--destructive',
+    )
+    fireEvent.click(within(archiveDlg).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    // Switch to 成员 tab
+    fireEvent.click(screen.getByRole('button', { name: '成员' }))
+    await screen.findByTestId('team-member-u2')
+
+    // Transfer ownership (primary!)
+    fireEvent.click(screen.getByRole('button', { name: '管理' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '转让所有权' }))
+    const transferDlg = await screen.findByRole('alertdialog', { name: '要将团队所有权转让给 李建国 吗？' })
+    const transferConfirm = within(transferDlg).getByRole('button', { name: '转让所有权' })
+    expect(transferConfirm.className).toContain('ui-btn--primary')
+    expect(transferConfirm.className).not.toContain('ui-btn--destructive')
+    fireEvent.click(within(transferDlg).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    // Remove member (destructive)
+    fireEvent.click(screen.getByRole('button', { name: '管理' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '移出团队' }))
+    const removeDlg = await screen.findByRole('alertdialog', { name: '要将 李建国 移出团队吗？' })
+    expect(within(removeDlg).getByRole('button', { name: '移出团队' }).className).toContain(
+      'ui-btn--destructive',
+    )
   })
 
   it('lets admins rename and create an invite link', async () => {
@@ -600,8 +639,13 @@ describe('team management tabs', () => {
     expect(screen.getByTestId('where').textContent).toBe('/g/g1')
 
     fireEvent.click(screen.getByRole('button', { name: '进群并成为管理员' }))
-    const confirm = await screen.findByRole('alertdialog')
-    fireEvent.click(within(confirm).getByRole('button', { name: '进群并成为管理员' }))
+    const confirm = await screen.findByRole('alertdialog', {
+      name: '要进群并成为「支付服务重构」的群管理员吗？',
+    })
+    const takeoverConfirm = within(confirm).getByRole('button', { name: '进群并成为管理员' })
+    expect(takeoverConfirm.className).toContain('ui-btn--primary')
+    expect(takeoverConfirm.className).not.toContain('ui-btn--destructive')
+    fireEvent.click(takeoverConfirm)
     await waitFor(() => expect(calls.some((c) => c.path === '/teams/t1/groups/g1/takeover')).toBe(true))
     expect(onClose).not.toHaveBeenCalled()
     expect(useWorkspace.getState().groups.map((g) => g.id)).toEqual(['g1'])
@@ -802,9 +846,13 @@ describe('viewing a group as team admin (plan D19)', () => {
     expect(calls.some((c) => c.method === 'POST' && c.path === '/groups/g1/read')).toBe(false)
 
     fireEvent.click(within(banner).getByRole('button', { name: '进群并成为管理员' }))
-    fireEvent.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', { name: '进群并成为管理员' }),
+    const takeoverDlg = await screen.findByRole('alertdialog', {
+      name: '要进群并成为「支付服务重构」的群管理员吗？',
+    })
+    expect(within(takeoverDlg).getByRole('button', { name: '进群并成为管理员' }).className).toContain(
+      'ui-btn--primary',
     )
+    fireEvent.click(within(takeoverDlg).getByRole('button', { name: '进群并成为管理员' }))
     expect(await screen.findByPlaceholderText(/触发 Bot/)).toBeTruthy()
     expect(screen.queryByTestId('readonly-banner')).toBeNull()
   })

@@ -197,7 +197,7 @@ export function SecretLayerList({
         ) : action?.kind === 'clear' ? (
           <ConfirmActionDialog
             key="clear"
-            title={t('清除 {name} 的统一值？', { name: action.secret.name })}
+            title={t('要清除 {name} 的统一值吗？', { name: action.secret.name })}
             message={t('清除后需要重新填写才能使用统一值。')}
             consequences={[t('依赖统一值的 Bot 下一轮起拿不到这个密钥')]}
             label={t('清除')}
@@ -209,7 +209,7 @@ export function SecretLayerList({
         ) : action?.kind === 'delete' ? (
           <ConfirmActionDialog
             key="delete"
-            title={t('删除密钥 {name}？', { name: action.secret.name })}
+            title={t('要删除密钥 {name} 吗？', { name: action.secret.name })}
             message={t('定义、统一值和成员填写的个人值一并删除，不可恢复。')}
             consequences={[t('Bot 下一轮起不再注入这个环境变量'), t('引用它的 MCP 将缺少这个值')]}
             label={t('删除')}

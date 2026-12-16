@@ -575,7 +575,7 @@ function OverviewTab({
       <Presence>
         {confirm === 'leave' && me ? (
           <ConfirmActionDialog
-            title={t('退出团队「{name}」？', { name: team.name })}
+            title={t('要退出团队「{name}」吗？', { name: team.name })}
             message={t('退出后无法再看到该团队的群和 Bot，需重新受邀才能加入。')}
             consequences={[t('你在该团队的 Bot 将被删除并移出所有群'), t('你将退出该团队的所有群')]}
             label={t('退出团队')}
@@ -586,7 +586,7 @@ function OverviewTab({
           />
         ) : confirm === 'archive' ? (
           <ConfirmActionDialog
-            title={t('归档团队「{name}」？', { name: team.name })}
+            title={t('要归档团队「{name}」吗？', { name: team.name })}
             message={t('归档后所有成员都无法再进入该团队。')}
             consequences={[t('该团队的群转为只读，运行中的轮次将停止'), t('成员的团队列表中不再显示该团队')]}
             label={t('归档团队')}
@@ -714,7 +714,7 @@ function MembersTab({ team }: { team: TeamDto }) {
       <Presence>
         {removing ? (
           <ConfirmActionDialog
-            title={t('将 {name} 移出团队？', { name: removing.name })}
+            title={t('要将 {name} 移出团队吗？', { name: removing.name })}
             message={t('移出后对方无法再看到该团队的群和 Bot。')}
             consequences={[t('其在本团队的 Bot 将被删除并移出所有群'), t('其将退出本团队的所有群')]}
             label={t('移出团队')}
@@ -724,7 +724,8 @@ function MembersTab({ team }: { team: TeamDto }) {
           />
         ) : transferring ? (
           <ConfirmActionDialog
-            title={t('将团队所有权转让给 {name}？', { name: transferring.name })}
+            variant="primary"
+            title={t('要将团队所有权转让给 {name} 吗？', { name: transferring.name })}
             message={t('转让后你将成为管理员。')}
             consequences={[t('对方成为所有者，可归档团队、转让所有权')]}
             label={t('转让所有权')}

@@ -119,7 +119,7 @@ export default {
   取消连接: 'Cancel',
   '重新检测 {machine}': 'Check {machine} again',
   '退出 {machine} 登录': 'Sign out on {machine}',
-  '退出 {machine} 上的「{name}」登录？': 'Sign out of "{name}" on {machine}?',
+  '要退出 {machine} 上的「{name}」登录吗？': 'Sign out of "{name}" on {machine}?',
   '{machine} 上的 Bot 将不能再用你的账号访问「{name}」，之后可以随时重新连接。':
     'Bots on {machine} will no longer reach "{name}" with your account. You can reconnect any time.',
   '{bots} 所在电脑尚未连接{name}，需其电脑主人连接后可用':

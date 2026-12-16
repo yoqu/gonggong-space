@@ -79,9 +79,9 @@ function Where() {
   return <div data-testid="where">{l.pathname + l.search}</div>
 }
 
-const renderShell = () =>
+const renderShell = (initial = '/') =>
   render(
-    <MemoryRouter initialEntries={['/']}>
+    <MemoryRouter initialEntries={[initial]}>
       <Routes>
         <Route element={<AppShell />}>
           <Route
@@ -844,6 +844,110 @@ describe('动态 list and badges', () => {
       ),
     )
     expect(rows[0]?.querySelector('.notif__item')?.className).toContain('notif__item--read')
+  })
+
+  it('定位未读 skips the currently open item (including /tasks/:id) and cycles to the next unread item', async () => {
+    const taskNote = note({
+      id: 'n-task',
+      type: 'approval',
+      createdAt: at(10),
+      payload: {
+        groupId: 'task-1',
+        groupKind: 'task',
+        groupName: '个人任务',
+        runId: 'r1',
+        botName: 'B',
+        title: 'run1',
+      },
+    })
+    const groupNote = note({
+      id: 'n-group',
+      type: 'approval',
+      createdAt: at(9),
+      payload: {
+        groupId: 'g1',
+        groupName: '支付群',
+        runId: 'r2',
+        botName: 'B',
+        title: 'run2',
+      },
+    })
+    mockApi({
+      'GET /notifications': [taskNote, groupNote],
+      'GET /threads?unread=true&limit=50': { threads: [] },
+      'POST /notifications/n-group/read': undefined,
+    })
+    useActivityMode.setState({ on: true, tab: 'all' })
+    renderShell('/tasks/task-1?run=r1')
+    const list = await screen.findByTestId('notification-list')
+    await within(list).findByText(/run1/)
+    // Already at /tasks/task-1?run=r1, so 定位未读 must advance to the next unread item instead of staying on n-task.
+    fireEvent.click(screen.getByRole('button', { name: '定位未读' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1?run=r2'))
+  })
+
+  it('mounts sticky unreadbar outside .sidebar__scroll on 动态 → 话题, skips current thread on locate, and shares bulk lock', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    const t1: ThreadInboxItemDto = {
+      groupId: 'g1',
+      groupName: '退款 v2 迁移',
+      root: message({ id: 'm1', seq: 1, body: '未读话题一' }),
+      latest: [message({ id: 'm1-r', seq: 2, body: '新回复一', createdAt: at(5) })],
+      state: { rootId: 'm1', groupId: 'g1', following: true, lastReadSeq: 1, unread: 2, mentioned: false },
+    }
+    const t2: ThreadInboxItemDto = {
+      groupId: 'g1',
+      groupName: '发版同步',
+      root: message({ id: 'm2', seq: 3, body: '未读话题二' }),
+      latest: [message({ id: 'm2-r', seq: 4, body: '新回复二', createdAt: at(4) })],
+      state: { rootId: 'm2', groupId: 'g1', following: true, lastReadSeq: 3, unread: 1, mentioned: false },
+    }
+    let releaseRead1!: () => void
+    const calls = mockApi({
+      'GET /notifications': [note({ id: 'n-unread', createdAt: at(6) })],
+      'GET /threads?unread=true&limit=50': { threads: [t1, t2] },
+      'GET /threads': { threads: [t1, t2] },
+      'PUT /messages/m1/thread/read': () =>
+        new Promise<void>((r) => {
+          releaseRead1 = r
+        }),
+      'PUT /messages/m2/thread/read': {},
+    })
+    const { container } = renderShell()
+    fireEvent.click(screen.getByRole('tab', { name: /^动态/ }))
+    fireEvent.click(screen.getByRole('tab', { name: '话题' }))
+    const list = await screen.findByTestId('notification-list')
+    await within(list).findByText('李建国：新回复一')
+
+    // Exactly one .sidebar__unreadbar, sticky outside .sidebar__scroll.
+    const bars = container.querySelectorAll('.sidebar__unreadbar')
+    expect(bars).toHaveLength(1)
+    expect(list.querySelector('.sidebar__unreadbar')).toBeNull()
+    expect(bars[0]?.textContent).toContain('未读 · 2')
+
+    fireEvent.click(within(bars[0] as HTMLElement).getByRole('button', { name: '定位未读' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m1'))
+    fireEvent.click(within(bars[0] as HTMLElement).getByRole('button', { name: '定位未读' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=m2'))
+
+    // Read all in 话题 uses ActivityList's bulk lock (shared with ShellBar / 全部 tab).
+    fireEvent.click(within(bars[0] as HTMLElement).getByRole('button', { name: '全部已读' }))
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/thread/read'))).toHaveLength(2),
+    )
+    // While PUT is still in flight, switching to 全部 shows bulk-locked buttons disabled.
+    fireEvent.click(screen.getByRole('tab', { name: '全部' }))
+    const feedBar = container.querySelector('.sidebar__unreadbar') as HTMLElement
+    expect(within(feedBar).getByRole('button', { name: '全部已读' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '全部标为已读' }).hasAttribute('disabled')).toBe(true)
+    await act(async () => releaseRead1())
+    await waitFor(() =>
+      expect(
+        within(container.querySelector('.sidebar__unreadbar') as HTMLElement)
+          .getByRole('button', { name: '全部已读' })
+          .hasAttribute('disabled'),
+      ).toBe(false),
+    )
   })
 })
 

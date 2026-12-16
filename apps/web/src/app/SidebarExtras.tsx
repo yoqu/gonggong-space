@@ -4,7 +4,7 @@ import { useThreadUnread } from '../features/chat/threadUnread'
 import { escFree } from '../features/chat/unreadMark'
 import { t } from '../i18n'
 import { api } from '../lib/api'
-import { AlertDialog, Icon, Presence, toast } from '../ui'
+import { ConfirmActionDialog, Icon, Presence } from '../ui'
 import { refreshNotifCount } from './workspace'
 
 export function SetupGuide({
@@ -71,47 +71,43 @@ export function SetupGuide({
 /** Shift+Esc and the 未读 filter bar's 全部已读 action share one confirmation dialog. */
 export function ReadAllDialog({
   open,
+  disabled = false,
   onOpen,
   onClose,
 }: {
   open: boolean
+  disabled?: boolean
   onOpen: () => void
   onClose: () => void
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !e.shiftKey || e.defaultPrevented || !escFree()) return
+      if (disabled || e.key !== 'Escape' || !e.shiftKey || e.defaultPrevented || !escFree()) return
       e.preventDefault()
       onOpen()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onOpen])
-  const confirm = async () => {
-    onClose()
-    try {
-      await api.post('/groups/read-all', {})
-      void refreshNotifCount().catch(() => {})
-      void api
-        .get<ThreadUnreadDto>('/threads/unread')
-        .then((d) => useThreadUnread.setState(d))
-        .catch(() => {})
-    } catch {
-      toast({ type: 'error', message: t('操作失败，请重试') })
-    }
-  }
+  }, [disabled, onOpen])
   return (
     <Presence>
       {open ? (
-        <AlertDialog
-          open
-          title={t('全部标为已读？')}
+        <ConfirmActionDialog
+          variant="primary"
+          title={t('要全部标为已读吗？')}
           message={t('当前团队所有群的未读消息都会标为已读。')}
+          consequences={[]}
+          label={t('全部标为已读')}
+          done={t('已全部标为已读')}
+          run={async () => {
+            await api.post('/groups/read-all', {})
+            void refreshNotifCount().catch(() => {})
+            void api
+              .get<ThreadUnreadDto>('/threads/unread')
+              .then((d) => useThreadUnread.setState(d))
+              .catch(() => {})
+          }}
           onClose={onClose}
-          actions={[
-            { label: t('取消'), onClick: onClose },
-            { label: t('全部标为已读'), variant: 'primary', onClick: () => void confirm() },
-          ]}
         />
       ) : null}
     </Presence>

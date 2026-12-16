@@ -23,11 +23,19 @@ import { messageSnippet } from '../chat/snippet'
 
 const threadAt = (x: ThreadInboxItemDto) => x.latest.at(-1)?.createdAt ?? x.root.createdAt
 
+export interface ThreadUnreadState {
+  unreadCount: number
+  locate: () => void
+  readAll: () => Promise<void>
+}
+
 /** All followed threads inside 动态 → 话题: latest reply first, with pagination and inline read / unfollow. */
 export function ActivityThreads({
   onReadAllReady,
+  onUnreadStateChange,
 }: {
   onReadAllReady?: (fn: (() => Promise<void>) | null) => void
+  onUnreadStateChange?: (state: ThreadUnreadState | null) => void
 }) {
   const navigate = useNavigate()
   const { pathname, search } = useLocation()
@@ -114,12 +122,44 @@ export function ActivityThreads({
     [load, setItemBusy],
   )
 
-  const unreadIds = list?.filter((x) => x.state.unread > 0).map((x) => x.root.id) ?? []
+  const [readingAll, setReadingAll] = useState(false)
+  const readingAllRef = useRef(false)
+  const here = `${pathname}${search}`
+  const unreadThreads = list?.filter((x) => x.state.unread > 0) ?? []
+  const unreadIds = unreadThreads.map((x) => x.root.id)
   const unreadKey = unreadIds.join(',')
+
+  const locateRef = useRef<() => void>(() => {})
+  locateRef.current = () => {
+    const target =
+      unreadThreads.find((x) => `/g/${x.groupId}?thread=${x.root.id}` !== here) ?? unreadThreads[0]
+    if (target) navigate(`/g/${target.groupId}?thread=${target.root.id}`)
+  }
+  const locate = useCallback(() => locateRef.current(), [])
+
+  const readAllRef = useRef<() => Promise<void>>(async () => {})
+  readAllRef.current = async () => {
+    if (!unreadIds.length || readingAllRef.current) return
+    readingAllRef.current = true
+    setReadingAll(true)
+    try {
+      await markRead(unreadIds)
+    } finally {
+      readingAllRef.current = false
+      setReadingAll(false)
+    }
+  }
+  const readAll = useCallback(() => readAllRef.current(), [])
+
   useEffect(() => {
+    const count = unreadKey ? unreadKey.split(',').length : 0
     onReadAllReady?.(unreadKey ? () => markRead(unreadKey.split(',')) : null)
-    return () => onReadAllReady?.(null)
-  }, [unreadKey, markRead, onReadAllReady])
+    onUnreadStateChange?.(count > 0 ? { unreadCount: count, locate, readAll } : null)
+    return () => {
+      onReadAllReady?.(null)
+      onUnreadStateChange?.(null)
+    }
+  }, [unreadKey, markRead, onReadAllReady, onUnreadStateChange, locate, readAll])
 
   const older = async () => {
     const tail = list?.at(-1)
@@ -162,8 +202,6 @@ export function ActivityThreads({
     }
   }
 
-  const here = `${pathname}${search}`
-
   if (failed && !list)
     return (
       <div className="notif__empty">
@@ -188,6 +226,24 @@ export function ActivityThreads({
 
   return (
     <>
+      {!onUnreadStateChange && unreadThreads.length > 0 ? (
+        <div className="sidebar__unreadbar">
+          <span>{t('未读 · {n}', { n: unreadThreads.length })}</span>
+          <span className="sidebar__unread-actions">
+            <button type="button" className="sidebar__readall" onClick={locate}>
+              {t('定位未读')}
+            </button>
+            <button
+              type="button"
+              className="sidebar__readall"
+              disabled={readingAll}
+              onClick={() => void readAll()}
+            >
+              {t('全部已读#action')}
+            </button>
+          </span>
+        </div>
+      ) : null}
       {list.map((item) => {
         const last = item.latest.at(-1)
         const unread = item.state.unread > 0

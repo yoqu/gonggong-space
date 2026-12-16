@@ -1,6 +1,6 @@
 import type { GroupDto, GroupThreadsDto, MessageDto, ThreadInboxDto, WebEvent } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkspace } from '../src/app/workspace'
 import { ActivityThreads } from '../src/features/activity/ActivityThreads'
@@ -411,5 +411,54 @@ describe('ThreadInbox & GroupThreads UX', () => {
     fireEvent.click(screen.getByRole('button', { name: '全部已读' }))
     await waitFor(() => expect(putSpy).toHaveBeenCalledWith('/messages/m-unread/thread/read', {}))
     await waitFor(() => expect(screen.queryByText('1 个未读')).toBeNull())
+  })
+
+  it('renders standalone unreadbar in ActivityThreads when onUnreadStateChange is omitted, locates next unread, and marks all read', async () => {
+    const t1 = {
+      groupId: 'g1',
+      groupName: '开发群',
+      root: msg('t1', '话题一', 10),
+      latest: [msg('t1-r', '新回复一', 11)],
+      state: { rootId: 't1', groupId: 'g1', following: true, lastReadSeq: 10, unread: 2, mentioned: false },
+    }
+    const t2 = {
+      groupId: 'g1',
+      groupName: '开发群',
+      root: msg('t2', '话题二', 8),
+      latest: [msg('t2-r', '新回复二', 9)],
+      state: { rootId: 't2', groupId: 'g1', following: true, lastReadSeq: 8, unread: 1, mentioned: false },
+    }
+    vi.spyOn(api, 'get').mockResolvedValue({ threads: [t1, t2] } satisfies ThreadInboxDto)
+    const putSpy = vi.spyOn(api, 'put').mockResolvedValue({})
+    function Where() {
+      const l = useLocation()
+      return <div data-testid="where">{l.pathname + l.search}</div>
+    }
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <ActivityThreads />
+        <Where />
+      </MemoryRouter>,
+    )
+
+    const bar = await waitFor(() => {
+      const el = container.querySelector('.sidebar__unreadbar')
+      expect(el).toBeTruthy()
+      return el as HTMLElement
+    })
+    expect(bar.textContent).toContain('未读 · 2')
+
+    fireEvent.click(screen.getByRole('button', { name: '定位未读' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=t1'))
+    fireEvent.click(screen.getByRole('button', { name: '定位未读' }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/g/g1?thread=t2'))
+
+    fireEvent.click(screen.getByRole('button', { name: '全部已读' }))
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith('/messages/t1/thread/read', {})
+      expect(putSpy).toHaveBeenCalledWith('/messages/t2/thread/read', {})
+    })
+    await waitFor(() => expect(container.querySelector('.sidebar__unreadbar')).toBeNull())
   })
 })

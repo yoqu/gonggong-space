@@ -21,6 +21,7 @@ import {
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { botCostume } from '../features/bots/avatars'
 import { draftKey } from '../features/chat/MessageComposer'
+import { useThreadUnread } from '../features/chat/threadUnread'
 import { groupsApi } from '../features/groups/api'
 import { channelKind } from '../features/groups/channel'
 import { GroupAvatar } from '../features/groups/GroupAvatar'
@@ -339,7 +340,7 @@ const GroupRow = memo(function GroupRow({
       <Presence>
         {leaving ? (
           <ConfirmActionDialog
-            title={t('离开「{name}」？', { name: g.name })}
+            title={t('要离开「{name}」吗？', { name: g.name })}
             message={
               g.visibility === 'public'
                 ? t('你的 Bot 会一并移出；这是公开频道，之后可在「浏览频道」重新加入。')
@@ -582,6 +583,9 @@ export function Sidebar({
   const [dialog, setDialog] = useState<SidebarDialog | null>(null)
   const [dropAt, setDropAt] = useState('')
   const newSection = useCallback(() => setDialog({ team: false }), [])
+  const notifCount = useWorkspace((s) => s.notifCount)
+  const threadUnread = useThreadUnread((s) => s.unread)
+  const hasAnyUnread = groups.some((g) => g.unread > 0) || notifCount > 0 || threadUnread > 0
   const unreadNow = (g: GroupDto) => g.unread > 0 && g.notifyLevel !== 'off'
   const unreadGroups = groups.filter(unreadNow)
   const anyUnread = unreadGroups.length > 0
@@ -836,16 +840,16 @@ export function Sidebar({
       {onlyUnread ? (
         <div className="sidebar__unreadbar">
           <span>{t('只看未读 · {n}', { n: unreadGroups.length })}</span>
-          <span className="sidebar__unread-actions">
-            {unreadGroups.length ? (
+          {unreadGroups.length > 0 ? (
+            <span className="sidebar__unread-actions">
               <button type="button" className="sidebar__readall" onClick={locateNextUnread}>
                 {t('定位未读')}
               </button>
-            ) : null}
-            <button type="button" className="sidebar__readall" onClick={() => setAskingReadAll(true)}>
-              {t('全部已读#action')}
-            </button>
-          </span>
+              <button type="button" className="sidebar__readall" onClick={() => setAskingReadAll(true)}>
+                {t('全部已读#action')}
+              </button>
+            </span>
+          ) : null}
         </div>
       ) : null}
       <div
@@ -945,7 +949,12 @@ export function Sidebar({
       </div>
       <Footer bots={bots} machines={machines} />
       <SidebarDialogHost dialog={dialog} onClose={() => setDialog(null)} />
-      <ReadAllDialog open={askingReadAll} onOpen={openReadAll} onClose={() => setAskingReadAll(false)} />
+      <ReadAllDialog
+        open={askingReadAll}
+        disabled={!hasAnyUnread}
+        onOpen={openReadAll}
+        onClose={() => setAskingReadAll(false)}
+      />
     </>
   )
   return embedded ? body : <div className="sidebar">{body}</div>

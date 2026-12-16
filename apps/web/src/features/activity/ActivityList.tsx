@@ -34,7 +34,7 @@ import { useThreadUnread } from '../chat/threadUnread'
 import { useSaved } from '../saved/store'
 import { otherTeam } from '../teams/store'
 import { ActivityLater } from './ActivityLater'
-import { ActivityThreads } from './ActivityThreads'
+import { ActivityThreads, type ThreadUnreadState } from './ActivityThreads'
 import { ApprovalActions, DECIDED_HERE, DecideActions, ICON, ReminderActions } from './NotificationActions'
 import './activity.css'
 
@@ -79,6 +79,16 @@ export function ActivityList({
   const [threadsReadAll, setThreadsReadAll] = useState<{ run: () => Promise<void> } | null>(null)
   const handleThreadsReadAll = useCallback((fn: (() => Promise<void>) | null) => {
     setThreadsReadAll(fn ? { run: fn } : null)
+  }, [])
+  const [threadBar, setThreadBar] = useState<{
+    unreadCount: number
+    onLocate: () => void
+    onReadAll: () => Promise<void>
+  } | null>(null)
+  const handleThreadBar = useCallback((next: ThreadUnreadState | null) => {
+    setThreadBar(
+      next ? { unreadCount: next.unreadCount, onLocate: next.locate, onReadAll: next.readAll } : null,
+    )
   }, [])
   const { leaving, leave } = useLeaving()
   // Pushed while the list is open: these drop in on top, the loaded ones stay still.
@@ -255,16 +265,23 @@ export function ActivityList({
     return !!gid && (n.payload.groupKind === 'task' || taskIds.has(gid))
   }
 
+  const noteHref = (n: NotificationDto) => {
+    const href = notificationView(n, t.text).href
+    const gid = typeof n.payload.groupId === 'string' ? n.payload.groupId : null
+    if (gid && (n.payload.groupKind === 'task' || taskIds.has(gid)) && href.startsWith(`/g/${gid}`))
+      return `/tasks/${gid}${href.slice(`/g/${gid}`.length)}`
+    return href
+  }
+
+  const itemHref = (it: Item) =>
+    it.kind === 't' ? `/g/${it.thread.groupId}?thread=${it.thread.root.id}` : noteHref(it.n)
+
   const openNote = (n: NotificationDto) => {
     if (!n.readAt) {
       markLocalRead(n)
       void api.post(`/notifications/${n.id}/read`).catch(() => {})
     }
-    let href = notificationView(n, t.text).href
-    const gid = typeof n.payload.groupId === 'string' ? n.payload.groupId : null
-    if (gid && (n.payload.groupKind === 'task' || taskIds.has(gid)) && href.startsWith(`/g/${gid}`))
-      href = `/tasks/${gid}${href.slice(`/g/${gid}`.length)}`
-    navigate(href)
+    navigate(noteHref(n))
   }
 
   const openThread = (x: ThreadInboxItemDto, mentions?: NotificationDto[]) => {
@@ -354,6 +371,24 @@ export function ActivityList({
     { value: 'later', label: t('稍后'), dot: savedDue > 0 },
   ]
 
+  const unreadBar =
+    inFeed && unreadItems.length > 0
+      ? {
+          count: unreadItems.length,
+          onLocate: () => {
+            const next = unreadItems.find((it) => itemHref(it) !== here) ?? unreadItems[0]
+            if (next) locateItem(next)
+          },
+          onReadAll: () => void readAll(),
+        }
+      : tab === 'threads' && threadBar && threadBar.unreadCount > 0
+        ? {
+            count: threadBar.unreadCount,
+            onLocate: threadBar.onLocate,
+            onReadAll: () => void runBulk('read', threadBar.onReadAll, t('标记已读失败')),
+          }
+        : null
+
   const body = (
     <>
       {!embedded ? header : null}
@@ -379,25 +414,18 @@ export function ActivityList({
           )
         })}
       </div>
-      {inFeed && unreadItems.length > 0 ? (
+      {unreadBar ? (
         <div className="sidebar__unreadbar">
-          <span>{t('未读 · {n}', { n: unreadItems.length })}</span>
+          <span>{t('未读 · {n}', { n: unreadBar.count })}</span>
           <span className="sidebar__unread-actions">
-            <button
-              type="button"
-              className="sidebar__readall"
-              onClick={() => {
-                const first = unreadItems[0]
-                if (first) locateItem(first)
-              }}
-            >
+            <button type="button" className="sidebar__readall" onClick={unreadBar.onLocate}>
               {t('定位未读')}
             </button>
             <button
               type="button"
               className="sidebar__readall"
               disabled={!!bulk}
-              onClick={() => void readAll()}
+              onClick={unreadBar.onReadAll}
             >
               {t('全部已读#action')}
             </button>
@@ -406,7 +434,7 @@ export function ActivityList({
       ) : null}
       <div className="sidebar__scroll activity__list" data-testid="notification-list" ref={glide}>
         {tab === 'threads' ? (
-          <ActivityThreads onReadAllReady={handleThreadsReadAll} />
+          <ActivityThreads onReadAllReady={handleThreadsReadAll} onUnreadStateChange={handleThreadBar} />
         ) : tab === 'later' ? (
           <ActivityLater />
         ) : failed && !notes ? (

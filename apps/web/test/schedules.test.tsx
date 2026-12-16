@@ -165,7 +165,7 @@ describe('schedules panel', () => {
       }),
     ).toBeNull()
     fireEvent.click(within(row).getByRole('button', { name: '删除' }))
-    expect(await screen.findByText('删除定时任务「日报」？')).toBeTruthy()
+    expect(await screen.findByText('要删除定时任务「日报」吗？')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
     await waitFor(() => expect(screen.queryByText('日报')).toBeNull())
     expect(calls.some((c) => c.method === 'DELETE' && c.path === '/schedules/s1')).toBe(true)

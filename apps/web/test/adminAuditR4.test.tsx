@@ -7,6 +7,11 @@ import type {
   AdminTeamDto,
   AdminUserDto,
   BotDto,
+  GroupDto,
+  MyListingDto,
+  MySecretDto,
+  SecretDto,
+  SkillDto,
   UserDto,
 } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -14,6 +19,11 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { useSession } from '../src/app/session'
+import { SkillLayerList } from '../src/features/config/SkillLayer'
+import { MyListings } from '../src/features/market/MyListings'
+import { MySecrets } from '../src/features/secrets/MySecrets'
+import { SecretLayerList } from '../src/features/secrets/SecretLayer'
+import { SyncModeTab } from '../src/features/sync/SyncModeTab'
 import { ConfirmActionDialog, Table, TableCardsOnNarrow, TabView } from '../src/ui'
 import { apiError, mockApi } from './mockApi'
 
@@ -345,7 +355,7 @@ describe('Round 4 UX Audit — TeamsPage, SchedulesPage, BotsAdminPage, UsersPag
     expect(delBtn.className).toContain('sc-admin-del')
     fireEvent.click(delBtn)
     const alertDialog = screen.getByRole('alertdialog')
-    expect(within(alertDialog).getByText('删除定时任务「每日构建巡检任务」？')).toBeTruthy()
+    expect(within(alertDialog).getByText('要删除定时任务「每日构建巡检任务」吗？')).toBeTruthy()
     fireEvent.click(within(alertDialog).getByRole('button', { name: '确认删除' }))
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'DELETE' && c.path === '/admin/schedules/s1')).toBe(true),
@@ -492,5 +502,163 @@ describe('Round 4 UX Audit — TeamsPage, SchedulesPage, BotsAdminPage, UsersPag
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }))
 
     await screen.findByText(/TempPass99!/)
+  })
+})
+
+describe('N-02 ConfirmActionDialog primary variant and unified 要……吗？ titles', () => {
+  it('SyncModeTab uses primary variant and title 要切回分区模式吗？', async () => {
+    const group = {
+      id: 'g1',
+      teamId: 't1',
+      name: '支付群',
+      kind: 'group',
+      mode: 'force',
+      adminOnlyInvite: false,
+      protectBase: false,
+      notice: '',
+      noticeHidden: false,
+      avatar: null,
+      repo: { url: 'https://github.com/acme/repo', branch: 'main' },
+      members: [{ userId: 'u0', name: '陈晨', avatar: null, isAdmin: true }],
+      botIds: [],
+      unread: 0,
+      lastSeq: 1,
+      last: '',
+      pinned: false,
+      notifyLevel: 'mentions',
+      foldRuns: false,
+      liveRunIds: [],
+      liveRuns: [],
+    } as GroupDto
+    mockApi({
+      'GET /groups/g1/sync': {
+        groupId: 'g1',
+        headVersion: 3,
+        consistent: 2,
+        total: 2,
+        switching: false,
+        bots: [],
+      },
+    })
+    render(<SyncModeTab group={group} />)
+    fireEvent.click(screen.getByRole('button', { name: '切回分区模式' }))
+    const dlg = await screen.findByRole('alertdialog', { name: '要切回分区模式吗？' })
+    const btn = within(dlg).getByRole('button', { name: '切回分区模式' })
+    expect(btn.className).toContain('ui-btn--primary')
+    expect(btn.className).not.toContain('ui-btn--destructive')
+  })
+
+  it('SkillLayerList, MyListings, MySecrets, and SecretLayerList use unified 要……吗？ confirm titles', async () => {
+    const skill: SkillDto = {
+      id: 'sk1',
+      name: 'deploy',
+      description: '部署助手',
+      enabled: true,
+      versionId: 'v1',
+      version: 1,
+      size: 128,
+      updatedBy: '陈晨',
+      updatedAt: '2026-11-20T00:00:00Z',
+    }
+    const listing: MyListingDto = {
+      id: 'l1',
+      type: 'skill',
+      name: 'review-pr',
+      title: '代码评审助手',
+      description: '审查 diff',
+      status: 'listed',
+      visibility: 'team',
+      teamId: 't1',
+      teamName: '产品研发团队',
+      source: 'team',
+      author: '陈晨',
+      agents: ['claude'],
+      installs: 1,
+      teamGroupsCount: 1,
+      scene: 'dev',
+      capabilities: ['do'],
+      readiness: 'ready',
+      versionId: 'v1',
+      revision: 1,
+      listedVersionId: 'v1',
+      listedRevision: 1,
+      updatedAt: '2026-11-20T00:00:00Z',
+      latest: {
+        id: 'v1',
+        revision: 1,
+        reviewStatus: 'approved',
+        reviewNote: '',
+        changelog: '',
+        createdAt: '2026-11-20T00:00:00Z',
+      },
+      ghSource: null,
+      banReason: null,
+    } as unknown as MyListingDto
+    const secret: SecretDto = {
+      id: 'sec1',
+      scope: 'team',
+      teamId: 't1',
+      groupId: null,
+      name: 'API_TOKEN',
+      description: '接口密钥',
+      mode: 'shared',
+      botIds: null,
+      enabled: true,
+      expiresAt: null,
+      value: { last4: '9999', updatedBy: '陈晨', updatedAt: '2026-11-20T00:00:00Z' },
+      personalFilled: [],
+      updatedAt: '2026-11-20T00:00:00Z',
+    }
+    const mySecret: MySecretDto = {
+      where: '产品研发团队',
+      secret: {
+        id: 'sec2',
+        scope: 'team',
+        teamId: 't1',
+        groupId: null,
+        name: 'OPENAI_KEY',
+        description: '接口密钥',
+        mode: 'personal',
+        expiresAt: null,
+      },
+      mine: {
+        last4: '1234',
+        updatedAt: '2026-11-20T00:00:00Z',
+        allowForeignMachines: false,
+      } as unknown as MySecretDto['mine'],
+    }
+    mockApi({
+      'GET /admin/skills': [skill],
+      'GET /market/mine': [listing],
+      'GET /me/secrets': [mySecret],
+      'GET /teams/t1/secrets': [secret],
+    })
+
+    const v1 = render(<SkillLayerList base="/admin/skills" tag="平台" />)
+    fireEvent.click(await screen.findByRole('button', { name: '删除 deploy' }))
+    expect(await screen.findByRole('alertdialog', { name: '要删除 Skill deploy 吗？' })).toBeTruthy()
+    v1.unmount()
+
+    const v2 = render(<MyListings />)
+    fireEvent.click(await screen.findByRole('button', { name: '下架' }))
+    expect(await screen.findByRole('alertdialog', { name: '要下架「代码评审助手」吗？' })).toBeTruthy()
+    v2.unmount()
+
+    const v3 = render(<MySecrets />)
+    fireEvent.click(await screen.findByRole('button', { name: '清除' }))
+    expect(await screen.findByRole('alertdialog', { name: '要清除我的 OPENAI_KEY 吗？' })).toBeTruthy()
+    v3.unmount()
+
+    const v4 = render(<SecretLayerList base="/teams/t1/secrets" scope="team" bots={[]} />)
+    fireEvent.click(await screen.findByRole('button', { name: '管理 API_TOKEN' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '清除统一值' }))
+    expect(await screen.findByRole('alertdialog', { name: '要清除 API_TOKEN 的统一值吗？' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: '管理 API_TOKEN' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除' }))
+    expect(await screen.findByRole('alertdialog', { name: '要删除密钥 API_TOKEN 吗？' })).toBeTruthy()
+    v4.unmount()
   })
 })
