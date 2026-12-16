@@ -4,8 +4,9 @@ import { LiveRun } from '../live-run.js'
 import { NotifyLevel } from './errors-auth.js'
 
 // ── Groups ──────────────────────────────────────────────────────────────────
-/** `works`: someone's hidden 作品空间, where 作品 新建 creates with an AI that is a guest there; it has no members. */
-export const GroupKind = z.enum(['group', 'dm', 'works'])
+/** `works`: someone's hidden 作品空间, where 作品 新建 creates with an AI that is a guest there; it has no members. `task`: personal-mode task thread backed by a hidden group. */
+export const GroupKind = z.enum(['group', 'dm', 'works', 'task'])
+export type GroupKind = z.infer<typeof GroupKind>
 /** 技术 or 业务 (conclusion first, plain words, evidence last); stored in `groups.params`, absent = tech. */
 export const ReplyStyle = z.enum(['tech', 'business'])
 export type ReplyStyle = z.infer<typeof ReplyStyle>
