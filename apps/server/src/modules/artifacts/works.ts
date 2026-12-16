@@ -497,9 +497,11 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
     return {
       id: r.a.id,
       groupId: r.a.groupId,
-      // Mask standalone works spaces and other members' DM names so internal/private titles never leak.
+      // Mask standalone works spaces and other members' DM/personal-task titles so internal/private titles never leak.
       groupTitle:
-        groupKind === 'works' || (groupKind === 'dm' && !r.member) ? '' : translateGroupTitle(r.groupTitle),
+        groupKind === 'works' || ((groupKind === 'dm' || groupKind === 'task') && !r.member)
+          ? ''
+          : translateGroupTitle(r.groupTitle),
       groupKind,
       groupVisibility,
       title: r.a.title,
@@ -576,7 +578,9 @@ export async function listTrashWorks(ctx: Ctx, userId: string, teamId: string): 
         id: r.a.id,
         groupId: r.a.groupId,
         groupTitle:
-          groupKind === 'works' || (groupKind === 'dm' && !r.member) ? '' : translateGroupTitle(r.groupTitle),
+          groupKind === 'works' || ((groupKind === 'dm' || groupKind === 'task') && !r.member)
+            ? ''
+            : translateGroupTitle(r.groupTitle),
         groupKind,
         groupVisibility,
         title: r.a.title,
@@ -610,7 +614,7 @@ export async function workGroups(ctx: Ctx, userId: string, teamId: string): Prom
     .innerJoin(teams, and(eq(teams.id, groups.teamId), isNull(teams.archivedAt)))
     .innerJoin(teamMembers, and(eq(teamMembers.teamId, groups.teamId), eq(teamMembers.userId, userId)))
     .innerJoin(groupMembers, and(eq(groupMembers.groupId, groups.id), eq(groupMembers.userId, userId)))
-    .where(and(eq(groups.teamId, teamId), isNull(groups.archivedAt)))
+    .where(and(eq(groups.teamId, teamId), inArray(groups.kind, ['group', 'dm']), isNull(groups.archivedAt)))
   const lists = await groupPluginLists(
     ctx.db,
     mine.map((g) => g.id),

@@ -69,7 +69,7 @@ const dimLabel = (by: UsageBreakdownBy, key: string, rawName: string | null) => 
     return t('默认模型 · {agent}', { agent: AGENT_LABELS[kind] ?? kind })
   }
   if (by === 'agentKind') return AGENT_LABELS[key as AgentKind] ?? key
-  if (by === 'groupKind') return key === 'dm' ? t('私聊') : t('群聊')
+  if (by === 'groupKind') return key === 'dm' ? t('私聊') : key === 'task' ? t('个人任务') : t('群聊')
   return rawName || key
 }
 

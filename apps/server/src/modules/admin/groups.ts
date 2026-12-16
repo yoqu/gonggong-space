@@ -4,14 +4,14 @@ import type { Ctx } from '../../context.js'
 import { groupBots, groupMembers, groupRepos, groups, teams, users } from '../../db/schema.js'
 import { groupTitle, translateGroupTitle } from '../groups/title.js'
 
-/** Rows of 管理后台 · 群 and 团队设置 · 群 matching `where`, archived ones included, newest first. */
+/** Rows of 管理后台 · 群 and 团队设置 · 群 matching `where`, archived ones included, newest first (excludes private tasks and works spaces). */
 export async function adminGroupDtos(ctx: Ctx, where?: SQL): Promise<AdminGroupDto[]> {
   const rows = await ctx.db
     .select({ g: groups, title: groupTitle, owner: users.name, teamName: teams.name })
     .from(groups)
     .innerJoin(teams, eq(teams.id, groups.teamId))
     .leftJoin(users, eq(users.id, groups.createdBy))
-    .where(where)
+    .where(and(inArray(groups.kind, ['group', 'dm']), where))
     .orderBy(desc(groups.createdAt))
   if (!rows.length) return []
   const ids = rows.map((r) => r.g.id)

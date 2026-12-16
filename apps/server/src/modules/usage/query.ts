@@ -245,7 +245,7 @@ export const triggerSourceExpr = sql<UsageTriggerSource>`case
     select 1 from ${feishuMessageLinks} fml
     where fml.message_id = ${runs.triggerMessageId} and fml.direction = 'in'
   ) then 'feishu'
-  when ${groups.kind} = 'dm' then 'web_dm'
+  when ${groups.kind} in ('dm', 'task') then 'web_dm'
   else 'web_group'
 end`
 

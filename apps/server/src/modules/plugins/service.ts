@@ -334,11 +334,12 @@ export async function groupPluginLists(db: Read, groupIds: string[]) {
           .map((r) => ({ ...r, scope: r.plugin.scope, name: r.plugin.name })),
       ).map((r) => {
         const install = top.get(r.plugin.id)
-        // Connectors are on in every group unless its admin turned one off, and creation plugins in a private chat
-        // or 作品空间 (作品 新建 creates there, no group needed); other plugins wait to be turned on.
+        // Connectors are on in every group unless its admin turned one off, and creation plugins in a private chat,
+        // personal task, or 作品空间 (作品 新建 creates there, no group needed); other plugins wait to be turned on.
         const byDefault =
           r.version.manifest.category === 'connector' ||
-          ((g.kind === 'dm' || g.kind === 'works') && createsArtifacts(r.version.manifest))
+          ((g.kind === 'dm' || g.kind === 'works' || g.kind === 'task') &&
+            createsArtifacts(r.version.manifest))
         return {
           ...r,
           version: install?.version ?? r.version,

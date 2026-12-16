@@ -116,8 +116,8 @@ export async function currentRepo(ctx: Ctx, groupId: string, botId?: string) {
 
 /**
  * D1 Option C predicate: whether a managed workspace may use a shared bare cache + linked worktree.
- * Requires the daemon's `worktree` feature and excludes DMs where the bot's owner is not a group member
- * (checked via `group_members` + `bots.ownerId`, never `bot_shares`, because a share may be revoked while the DM lives).
+ * Requires the daemon's `worktree` feature and excludes DMs/personal tasks where the bot's owner is not a member
+ * (checked via `group_members` + `bots.ownerId`, never `bot_shares`, because a share may be revoked while it lives).
  */
 export async function allowWorktreeFor(
   db: Pick<Ctx['db'], 'select'>,
@@ -127,7 +127,7 @@ export async function allowWorktreeFor(
   botOwnerId: string,
 ): Promise<boolean> {
   if (!features.includes('worktree')) return false
-  if (groupKind !== 'dm') return true
+  if (groupKind !== 'dm' && groupKind !== 'task') return true
   const [member] = await db
     .select({ userId: groupMembers.userId })
     .from(groupMembers)

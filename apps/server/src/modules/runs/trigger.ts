@@ -71,8 +71,8 @@ async function createRuns(ctx: Ctx, t: Trigger) {
       workspaceState: groupBots.workspaceState,
       workspaceReason: groupBots.workspaceReason,
       activeWorkspaceId: groupBots.activeWorkspaceId,
-      // A DM someone opened with a bot shared with them: the share itself allows it.
-      sharedDm: sql<boolean>`${groups.kind} = 'dm' and ${groups.createdBy} <> ${bots.ownerId}`,
+      // A DM or personal task someone opened with a bot shared with them: the share itself allows it.
+      sharedDm: sql<boolean>`${groups.kind} in ('dm', 'task') and ${groups.createdBy} <> ${bots.ownerId}`,
     })
     .from(groupBots)
     .innerJoin(bots, eq(bots.id, groupBots.botId))

@@ -100,7 +100,7 @@ export function assertPick(catalog: AgentCatalog | null, pick: RunConfigPick, cu
     fail('invalid', '该模型不支持推理强度：{effort}', { effort: pick.effort })
 }
 
-/** Plan M1: the bot owner or a group admin; in a DM, its member. */
+/** Plan M1: the bot owner or a group admin; in a DM or personal task, its member. */
 export async function assertCanConfigure(
   ctx: Ctx,
   user: Pick<SessionUser, 'id'>,
@@ -113,7 +113,8 @@ export async function assertCanConfigure(
     .from(groupMembers)
     .innerJoin(groups, eq(groups.id, groupMembers.groupId))
     .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, user.id)))
-  if (!row || (row.kind !== 'dm' && !row.isAdmin)) fail('forbidden', '只有 Bot 主人或群管理员可以切换模型')
+  if (!row || (row.kind !== 'dm' && row.kind !== 'task' && !row.isAdmin))
+    fail('forbidden', '只有 Bot 主人或群管理员可以切换模型')
 }
 
 /** Message pick → group default → bot default; the effort always one the model offers. */

@@ -68,8 +68,8 @@ export async function inTeamOfGroup(ctx: Ctx, groupId: string, userId: string): 
 }
 
 /**
- * Read access (plan D19): members, plus admins of the group's live team viewing one of its groups (never a DM).
- * `member` is null for the latter; every write endpoint keeps requireMember / requireAdmin.
+ * Read access (plan D19): members, plus admins of the group's live team viewing one of its groups (never a DM,
+ * works space, or personal task). `member` is null for the latter; every write endpoint keeps requireMember / requireAdmin.
  */
 export async function requireReader(ctx: Ctx, groupId: string, userId: string) {
   if (!isUuid(groupId)) return fail('not_found', '群不存在或你已不在群内')
@@ -82,6 +82,13 @@ export async function requireReader(ctx: Ctx, groupId: string, userId: string) {
     .where(and(eq(groups.id, groupId), isNull(groups.archivedAt), isNull(teams.archivedAt)))
   if (row && (row.member || (row.group.kind === 'group' && row.role !== 'member'))) return row
   return fail('not_found', '群不存在或你已不在群内')
+}
+
+/** Rejects collaboration-only group mutations when `kind !== 'group'`. */
+export function assertGroupKind(kind: string, dmMessage: MessageKey): void {
+  if (kind === 'group') return
+  if (kind === 'dm') fail('invalid', dmMessage)
+  fail('conflict', '个人任务不支持此操作')
 }
 
 export async function requireAdmin(ctx: Ctx, groupId: string, userId: string) {
@@ -497,9 +504,10 @@ export async function removeMember(ctx: Ctx, groupId: string, userId: string, by
   ctx.bus.publish([userId], { t: 'group.removed', groupId })
 }
 
-/** Pushes each member their own view of the group. */
+/** Pushes each member their own view of the group; skips default-section filing for non-group spaces. */
 export async function publishGroup(ctx: Ctx, groupId: string) {
-  await fileDefaultSection(ctx, groupId)
+  const [row] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, groupId))
+  if (row?.kind === 'group') await fileDefaultSection(ctx, groupId)
   for (const { userId, group } of await groupViews(
     ctx,
     await memberIds(ctx, groupId),

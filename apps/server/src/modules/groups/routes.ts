@@ -35,6 +35,7 @@ import { activeUsers, assertBindable, createGroup, liveBots, uniq } from './crea
 import { findWorkBranchConflicts, normalizeWorkBranch } from './repo.js'
 import {
   activeBots,
+  assertGroupKind,
   groupDto,
   groupDtos,
   publishGroup,
@@ -67,7 +68,11 @@ export function groupRoutes(ctx: Ctx) {
   return async (app: FastifyInstance) => {
     app.get('/api/groups', async (req) => {
       const me = await requireUser(ctx, req)
-      return groupDtos(ctx, me.id, eq(groups.teamId, await currentTeam(ctx, req, me.id)))
+      return groupDtos(
+        ctx,
+        me.id,
+        and(eq(groups.teamId, await currentTeam(ctx, req, me.id)), inArray(groups.kind, ['group', 'dm'])),
+      )
     })
 
     app.post('/api/groups', async (req) => {
@@ -141,7 +146,14 @@ export function groupRoutes(ctx: Ctx) {
         })
         .from(groupMembers)
         .innerJoin(groups, eq(groups.id, groupMembers.groupId))
-        .where(and(eq(groupMembers.userId, me.id), eq(groups.teamId, teamId), isNull(groups.archivedAt)))
+        .where(
+          and(
+            eq(groupMembers.userId, me.id),
+            eq(groups.teamId, teamId),
+            inArray(groups.kind, ['group', 'dm']),
+            isNull(groups.archivedAt),
+          ),
+        )
       const behind = rows.filter((r) => r.lastSeq && r.lastSeq > r.lastReadSeq)
       for (const r of behind) {
         const seq = r.lastSeq as number
@@ -167,7 +179,7 @@ export function groupRoutes(ctx: Ctx) {
     app.post<{ Params: { id: string } }>('/api/groups/:id/members', async (req) => {
       const me = await requireUser(ctx, req)
       const { group, member: mine } = await requireMember(ctx, req.params.id, me.id)
-      if (group.kind === 'dm') return fail('invalid', '私聊不能添加成员')
+      assertGroupKind(group.kind, '私聊不能添加成员')
       if (group.adminOnlyInvite && !mine.isAdmin) return fail('forbidden', '本群仅群管理员可拉人')
       const { userIds } = GroupMemberReq.parse(req.body)
       const wanted = await activeUsers(ctx, group.teamId, uniq(userIds))
@@ -264,6 +276,7 @@ export function groupRoutes(ctx: Ctx) {
     app.delete<{ Params: { id: string; userId: string } }>('/api/groups/:id/members/:userId', async (req) => {
       const me = await requireUser(ctx, req)
       const { group } = await requireAdmin(ctx, req.params.id, me.id)
+      assertGroupKind(group.kind, '私聊不能添加成员')
       await assertNotDemo(ctx, me)
       const { userId } = req.params
       const members = await ctx.db.select().from(groupMembers).where(eq(groupMembers.groupId, group.id))
@@ -283,6 +296,7 @@ export function groupRoutes(ctx: Ctx) {
     app.post<{ Params: { id: string } }>('/api/groups/:id/bots', async (req) => {
       const me = await requireUser(ctx, req)
       const { group, member: mine } = await requireMember(ctx, req.params.id, me.id)
+      if (group.kind !== 'group' && group.kind !== 'dm') return fail('conflict', '个人任务不支持此操作')
       const { botId } = GroupBotReq.parse(req.body)
       const bot = await oneBot(ctx, group.teamId, botId)
       if (!mine.isAdmin && bot.ownerId !== me.id) return fail('forbidden', '只能拉入你自己的 Bot')
@@ -322,6 +336,7 @@ export function groupRoutes(ctx: Ctx) {
     app.patch<{ Params: { id: string } }>('/api/groups/:id/repo', async (req) => {
       const me = await requireUser(ctx, req)
       const { group } = await requireAdmin(ctx, req.params.id, me.id)
+      if (group.kind !== 'group' && group.kind !== 'dm') return fail('conflict', '个人任务不支持此操作')
       const body = RepoReq.parse(req.body)
       const url = body.url.trim()
       const branch = body.branch.trim()
@@ -467,6 +482,7 @@ export function groupRoutes(ctx: Ctx) {
     app.delete<{ Params: { id: string; botId: string } }>('/api/groups/:id/bots/:botId', async (req) => {
       const me = await requireUser(ctx, req)
       const { group } = await requireAdmin(ctx, req.params.id, me.id)
+      if (group.kind !== 'group' && group.kind !== 'dm') return fail('conflict', '个人任务不支持此操作')
       const bot = (await activeBots(ctx, group.id)).find((b) => b.id === req.params.botId)
       if (!bot) return fail('not_found', '该 Bot 不在群内')
       await ctx.db
