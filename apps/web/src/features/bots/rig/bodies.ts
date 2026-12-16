@@ -11,6 +11,7 @@ import {
   honey,
   ink,
   line,
+  oval,
   type Pen,
   path,
   ramp,
@@ -50,6 +51,47 @@ const arch =
   'M-45 28 C-33 7 -27 -44 0 -44 C25 -44 33 -1 46 26 C54 45 31 50 24 32 C16 12 11 3 0 3 C-10 3 -17 16 -24 33 C-32 50 -55 44 -45 28Z'
 const cat =
   'M-37 -14 Q-41 -48 -31 -45 Q-23 -44 -12 -34 Q0 -37 12 -34 Q23 -45 31 -45 Q41 -46 37 -14 C52 28 21 36 0 36 C-22 36 -52 26 -37 -14Z'
+const FOOTED: readonly RigKind[] = ['gong', 'steps', 'claude', 'codebuddy', 'qwen', 'opencode', 'goose']
+
+export const hasFeet = (kind: RigKind) => FOOTED.includes(kind)
+
+/** Closed body silhouette in the 120-unit rig frame for unlit ghost placeholders on the stage. */
+export function ghostOutline(kind: RigKind): Path2D {
+  switch (kind) {
+    case 'claude':
+      return box(-39, -33, 77, 65, 21)
+    case 'codex':
+      return path(cloud)
+    case 'gemini':
+      return path(gem)
+    case 'antigravity':
+      return path(arch)
+    case 'codebuddy':
+      return path(cat)
+    case 'deepseek':
+      return path('M-36 -4 C-33 -42 17 -45 32 -11 C38 3 47 11 43 18 C30 44 -43 41 -36 -4Z')
+    case 'qwen':
+      return box(-35, -40, 70, 77, 23)
+    case 'copilot':
+      return oval(0, 3, 43, 35)
+    case 'opencode':
+      return box(-35, -42, 70, 79, 15)
+    case 'kimi':
+      return box(-37, -37, 72, 77, 14)
+    case 'pi':
+      return path(
+        'M-39 28 V-30 Q-39 -39 -29 -39 H29 Q39 -39 39 -30 V-4 H14 V-9 H-12 V27 Q-12 37 -22 37 H-29 Q-39 37 -39 28Z',
+      )
+    case 'hammock':
+      return path(
+        'M-37 4 C-37 -21 -18 -24 -5 -36 Q2 -44 10 -43 Q9 -32 22 -24 C44 -9 44 20 24 30 Q-1 44 -26 29 Q-39 21 -37 4Z',
+      )
+    case 'steps':
+      return path('M-36 7 C-35 -19 -19 -27 0 -27 C24 -27 35 -12 37 9 Q40 36 0 37 Q-39 37 -36 7Z')
+    default:
+      return box(-36, -34, 72, 68, 24)
+  }
+}
 
 export function hind(c: Pen, kind: RigKind, f: Frame) {
   const m = coats[kind]
@@ -91,7 +133,7 @@ export function hind(c: Pen, kind: RigKind, f: Frame) {
     sculpt(c, path('M0 0 Q-15 -16 -26 -16 Q-30 3 -7 7Z'), m, -13, -7, 15)
     c.restore()
   }
-  if (['gong', 'steps', 'claude', 'codebuddy', 'qwen', 'opencode', 'goose'].includes(kind)) {
+  if (hasFeet(kind)) {
     for (const side of sides) {
       const x = side * (kind === 'opencode' ? 20 : 16)
       const y = (kind === 'claude' ? 33 : 39) - Math.max(0, side * f.stride) * 6

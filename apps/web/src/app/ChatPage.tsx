@@ -11,6 +11,7 @@ import { ChatView } from '../features/chat/ChatView'
 import { useThreadLayout } from '../features/chat/threadLayout'
 import { useThreadUnreadSync } from '../features/chat/threadUnread'
 import { JoinPreview } from '../features/groups/JoinPreview'
+import { BrowseChannelsDialog } from '../features/groups/SidebarDialogs'
 import { loadSections, loadTeamSections, useTeamSections } from '../features/groups/sections'
 import { HomePage } from '../features/home/HomePage'
 import { AdminMachinePage, BindMachineDialog, MachinePage, MachinesOverview } from '../features/machines/lazy'
@@ -275,6 +276,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   )
   const [groupsState, retryGroups, spacesState, retrySpaces] = useChatData()
   const [creating, setCreating] = useState(false)
+  const [browsing, setBrowsing] = useState(false)
   const [fromFeishu, setFromFeishu] = useLinkedFeishuChat()
   const [binding, setBinding] = useState(false)
   /** The new bot dialog, on `machineId` when opened right after binding it. */
@@ -289,7 +291,6 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const openMachine = machines.find((m) => m.id === machineId)
   const group = groups.find((g) => g.id === groupId)
   const preview = useTeamSections((s) => s.directory.find((g) => g.id === groupId))
-  const joinable = useTeamSections((s) => s.directory[0]?.id)
   const inspector = useInspector((s) => s.view)
   const threadLayout = useThreadLayout()
   // biome-ignore lint/correctness/useExhaustiveDependencies: switching groups or tasks closes the rail
@@ -635,7 +636,8 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           <HomePage
             onBindMachine={() => setBinding(true)}
             onNewBot={(machineId) => setNewBot({ machineId })}
-            onBrowse={joinable ? () => navigate(`/g/${joinable}`) : undefined}
+            onNewGroup={() => setCreating(true)}
+            onBrowse={() => setBrowsing(true)}
           />
         ) : home ? (
           <div className="chat__placeholder">
@@ -699,6 +701,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           </Suspense>
         ) : null}
       </Presence>
+      <Presence>{browsing ? <BrowseChannelsDialog onClose={() => setBrowsing(false)} /> : null}</Presence>
     </>
   )
 }

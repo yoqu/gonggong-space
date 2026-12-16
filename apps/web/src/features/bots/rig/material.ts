@@ -18,12 +18,13 @@ export function path(d: string) {
 }
 export function oval(x: number, y: number, rx: number, ry: number, angle = 0) {
   const p = new Path2D()
-  p.ellipse(x, y, Math.max(0.001, rx), Math.max(0.001, ry), angle, 0, Math.PI * 2)
+  if (typeof p.ellipse === 'function')
+    p.ellipse(x, y, Math.max(0.001, rx), Math.max(0.001, ry), angle, 0, Math.PI * 2)
   return p
 }
 export function box(x: number, y: number, w: number, h: number, r: number) {
   const p = new Path2D()
-  p.roundRect(x, y, w, h, r)
+  if (typeof p.roundRect === 'function') p.roundRect(x, y, w, h, r)
   return p
 }
 export function line(c: Pen, p: Path2D, color: string | CanvasGradient, width: number) {

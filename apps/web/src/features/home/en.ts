@@ -33,4 +33,9 @@ export default {
   '启用 Bot': 'Turn on bot',
   复制接入指令: 'Copy setup instruction',
   加入团队频道: 'Join a team channel',
+  '还没有加入 {team} 的群聊': 'Not in any {team} groups yet',
+  '在 {team} 还没有会话': 'No conversations in {team} yet',
+  加入会话: 'Join a conversation',
+  新建群聊: 'New group',
+  绑定其他电脑: 'Bind another computer',
 } as const

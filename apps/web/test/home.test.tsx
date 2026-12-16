@@ -1,5 +1,5 @@
-import type { BotDto, GroupDto, MessageDto, ThreadDto, UserDto } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { BotDto, GroupDto, MachineDto, MessageDto, ThreadDto, UserDto } from '@gonggong/protocol'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
@@ -108,7 +108,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   vi.stubGlobal('WebSocket', FakeSocket)
   Element.prototype.scrollIntoView = vi.fn()
-  useSession.setState({ user: me, status: 'ready' })
+  useSession.setState({ user: me, status: 'ready', tenancy: null })
   useWorkspace.setState({ groups: [], bots: [], machines: [], activeGroupId: null, loaded: false })
   localStorage.clear()
   sessionStorage.clear()
@@ -367,5 +367,115 @@ describe('主页', () => {
         .getByRole('button', { name: /群主线/ })
         .querySelector('.ui-fade-swap'),
     ).toBeTruthy()
+  })
+
+  it('shows current step status without spinner and compact step-2 GuideCard for first-run setup', async () => {
+    mockApi(
+      routes([], [], {
+        'POST /bind-codes': () => ({
+          code: 'K7QM-4X2P',
+          expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          link: 'gonggong://bind?server=x&code=K7QM-4X2P',
+          agentPrompt: '请帮我接入共工：curl … | sh',
+        }),
+      }),
+    )
+    renderAt('/')
+    const main = screen.getByRole('main')
+    const guide = await within(main).findByRole('region', { name: '接入 Agent' })
+    const step1 = within(guide).getByText('绑定电脑').closest('li')
+    const step2 = within(guide).getByText('启用 Bot').closest('li')
+    expect(step1?.getAttribute('data-status')).toBe('current')
+    expect(step2?.getAttribute('data-status')).toBe('pending')
+
+    act(() => {
+      useWorkspace.setState({
+        machines: [{ id: 'mc1', ownerId: 'u1', name: 'wanglei-mbp', online: true } as MachineDto],
+      })
+    })
+    expect(await within(main).findByRole('heading', { name: '在 wanglei-mbp 上启用第一个 Bot' })).toBeTruthy()
+    expect(within(guide).getByText('绑定电脑').closest('li')?.getAttribute('data-status')).toBe('completed')
+    expect(within(guide).getByText('启用 Bot').closest('li')?.getAttribute('data-status')).toBe('current')
+    expect(guide.classList.contains('home-guide--compact')).toBe(true)
+    expect(within(guide).getByRole('button', { name: '新建 Bot' })).toBeTruthy()
+    expect(within(guide).getByRole('button', { name: '绑定其他电脑' })).toBeTruthy()
+    expect(within(guide).getByRole('button', { name: '加入团队频道' })).toBeTruthy()
+  })
+
+  it('shows switched-team empty state and public channel browser instead of bot wizard when multi-team user has no groups in current team', async () => {
+    useSession.setState({
+      user: me,
+      status: 'ready',
+      tenancy: {
+        teams: [
+          {
+            id: 't1',
+            name: '研发团队',
+            role: 'member',
+            avatar: null,
+            archivedAt: null,
+            createdAt: '',
+            unread: 2,
+          },
+          {
+            id: 't2',
+            name: '商管会员团队',
+            role: 'member',
+            avatar: null,
+            archivedAt: null,
+            createdAt: '',
+            unread: 0,
+          },
+        ],
+        singleTeamMode: false,
+        canCreateTeam: true,
+        demoMode: false,
+        pluginsEnabled: false,
+      },
+    })
+    localStorage.setItem('gg.team', 't2')
+    const calls = mockApi(
+      routes([], [], {
+        'GET /machines': () => [
+          { id: 'mc1', ownerId: 'u1', name: 'qinmiaozhudebijibendiannao', online: true } as MachineDto,
+        ],
+        'GET /channels': () => [
+          {
+            id: 'g9',
+            name: '商管公告',
+            avatar: null,
+            notice: '',
+            memberCount: 8,
+            joined: false,
+            visibility: 'public',
+            createdByName: '管理员',
+            lastActivityAt: null,
+          },
+        ],
+      }),
+    )
+    renderAt('/')
+    const main = screen.getByRole('main')
+    expect(await within(main).findByRole('heading', { name: '还没有加入 商管会员团队 的群聊' })).toBeTruthy()
+    expect(within(main).queryByRole('heading', { name: /启用第一个 Bot/ })).toBeNull()
+    expect(within(main).queryByRole('region', { name: '接入 Agent' })).toBeNull()
+
+    const card = within(main).getByRole('region', { name: '加入会话' })
+    expect(within(card).getByRole('button', { name: '加入团队频道' })).toBeTruthy()
+    expect(within(card).getByRole('button', { name: '新建群聊' })).toBeTruthy()
+    expect(within(card).getByRole('button', { name: '新建 Bot' })).toBeTruthy()
+    expect(calls.some((c) => c.path === '/bind-codes')).toBe(false)
+
+    fireEvent.click(within(card).getByRole('button', { name: '加入团队频道' }))
+    const dialog = await screen.findByRole('dialog', { name: '浏览频道' })
+    expect(await within(dialog).findByText('商管公告')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }))
+
+    act(() => {
+      useSession
+        .getState()
+        .setTeams((teams) => teams.map((t) => (t.id === 't2' ? { ...t, role: 'owner' } : t)))
+    })
+    expect(await within(main).findByRole('heading', { name: '在 商管会员团队 还没有会话' })).toBeTruthy()
   })
 })

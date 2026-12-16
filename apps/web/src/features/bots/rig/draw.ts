@@ -1,5 +1,19 @@
-import { body, coats, hind } from './bodies'
-import { bead, type Clay, cream, fill, haze, line, type Pen, path, ramp, sky, star, white } from './material'
+import { body, coats, ghostOutline, hasFeet, hind } from './bodies'
+import {
+  bead,
+  type Clay,
+  cream,
+  fill,
+  haze,
+  line,
+  oval,
+  type Pen,
+  path,
+  ramp,
+  sky,
+  star,
+  white,
+} from './material'
 import type { RigKind } from './motion'
 import { type Frame, mix, type Side, sides, skeleton } from './motion'
 import { workbench } from './workbench'
@@ -178,5 +192,78 @@ export function drawAgent(c: Pen, kind: RigKind, f: Frame, size: number) {
     }
     c.restore()
   }
+  c.restore()
+}
+
+/** Dashed silhouette of the rig character in the same 120-unit frame so unlit and lit ghosts match cleanly. */
+export function drawGhostAgent(c: Pen, kind: RigKind, f: Frame, size: number, stroke: string) {
+  const scale = size / 120
+  const u = 120 / Math.max(1, size)
+  c.save()
+  c.lineJoin = 'round'
+  c.lineCap = 'round'
+  c.scale(scale, scale)
+  c.translate(0, f.bodyY)
+  c.rotate(f.turn)
+  c.scale(1 / Math.sqrt(f.stretch), f.stretch)
+  const outline = ghostOutline(kind)
+  const clipOutside = () => {
+    if (typeof Path2D === 'undefined') return
+    const mask = new Path2D()
+    if (typeof mask.rect !== 'function' || typeof mask.addPath !== 'function') return
+    mask.rect(-95, -95, 190, 190)
+    mask.addPath(outline)
+    c.clip(mask, 'evenodd')
+  }
+  if (hasFeet(kind)) {
+    c.save()
+    clipOutside()
+    c.strokeStyle = stroke
+    c.lineWidth = 1.3 * u
+    c.setLineDash?.([3 * u, 3 * u])
+    for (const side of sides) {
+      const x = side * (kind === 'opencode' ? 20 : 16)
+      const y = kind === 'claude' ? 33 : 39
+      c.save()
+      c.translate(x, y)
+      c.rotate(side * 0.23 - f.turn)
+      c.stroke(oval(0, 0, kind === 'goose' ? 11 : 8, kind === 'goose' ? 5 : 9))
+      c.restore()
+    }
+    c.restore()
+  }
+  c.save()
+  if (f.sleep > 0.5) clipOutside()
+  c.strokeStyle = stroke
+  c.lineWidth = 1.3 * u
+  c.setLineDash?.([3 * u, 3 * u])
+  for (const side of sides) {
+    const { hand } = side < 0 ? f.left : f.right
+    const px = mix(side * (skeleton[kind].shoulder + 15), hand.x, 1 - f.sleep)
+    const py = mix(skeleton[kind].height + 6, hand.y, 1 - f.sleep)
+    c.save()
+    c.translate(px, py)
+    c.stroke(oval(0, 0, 8.4, 6.8))
+    c.restore()
+  }
+  c.restore()
+  c.save()
+  c.translate(f.lookX * 1.25, f.pitch * 0.45)
+  c.rotate(f.turn * 0.3)
+  c.strokeStyle = stroke
+  c.lineWidth = 1.35 * u
+  c.setLineDash?.([3.2 * u, 3.2 * u])
+  c.stroke(outline)
+  c.setLineDash?.([])
+  c.lineWidth = 1.45 * u
+  const ox = kind === 'kimi' ? -20 : kind === 'deepseek' ? -6 : kind === 'claude' ? 4 : 0
+  const { eyeY, span } = skeleton[kind]
+  for (const side of sides) {
+    c.beginPath()
+    c.moveTo(ox + side * span - 4.8, eyeY + 1)
+    c.quadraticCurveTo(ox + side * span, eyeY + 5.5, ox + side * span + 4.8, eyeY + 1)
+    c.stroke()
+  }
+  c.restore()
   c.restore()
 }
