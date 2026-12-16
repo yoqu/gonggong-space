@@ -56,7 +56,7 @@ export async function shareTask(
     const heading = isFirstBotReply && task.titleLocked ? sanitizeForShare(group.name) : t('对话回复摘要')
     const cleanBody = sanitizeForShare(msg.body.trim())
     const postedBody = [
-      `**${heading}**`,
+      `「${heading}」`,
       ...(cleanNote ? [cleanNote] : []),
       ...(cleanBody ? [cleanBody] : []),
     ].join('\n\n')

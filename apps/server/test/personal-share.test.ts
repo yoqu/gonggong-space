@@ -154,7 +154,8 @@ describe('POST /api/tasks/:id/share', () => {
       .select()
       .from(messages)
       .where(eq(messages.id, sharedFirstUnlocked.body.messageId))
-    expect(postedFirst?.body).toContain('对话回复摘要')
+    expect(postedFirst?.body).toContain('「对话回复摘要」')
+    expect(postedFirst?.body).not.toContain('**')
     expect(postedFirst?.body).not.toContain('机密初始问题')
     expect(postedFirst?.body).not.toContain('/Users/alice')
 
@@ -191,7 +192,8 @@ describe('POST /api/tasks/:id/share', () => {
 
     const [posted] = await t.db.select().from(messages).where(eq(messages.id, shared.body.messageId))
     expect(posted?.groupId).toBe(collabGroup.id)
-    expect(posted?.body).toContain('对话回复摘要')
+    expect(posted?.body).toContain('「对话回复摘要」')
+    expect(posted?.body).not.toContain('**')
     expect(posted?.body).not.toContain('机密初始问题')
     expect(posted?.body).not.toContain('老板薪资表')
     expect(posted?.body).not.toContain('/Users/alice')
