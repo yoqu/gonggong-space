@@ -13,7 +13,20 @@
         Abort
       ${EndIf}
     ${EndIf}
+    retry_cleanup:
     nsExec::Exec '"$INSTDIR\gg.exe" desktop-uninstall-cleanup --force'
     Pop $0
+    ${If} $0 != 0
+      ${If} ${Silent}
+        DetailPrint "gonggong desktop-uninstall-cleanup --force failed with exit code $0"
+      ${Else}
+        ${If} $LANGUAGE == 2052
+          MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "未能完全停止或清理共工桌面后台进程（退出码 $0）。请确认没有残余 gg 进程占用后重试，或取消卸载。" IDRETRY retry_cleanup
+        ${Else}
+          MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "Could not stop or clean up the Gonggong desktop background daemon (exit code $0). Ensure no gg process is locking files and retry, or cancel uninstall." IDRETRY retry_cleanup
+        ${EndIf}
+        Abort
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 !macroend

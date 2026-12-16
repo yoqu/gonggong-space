@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,16 @@ pub fn file_lock(home: &Path, name: &str) -> Result<std::fs::File> {
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(home.join(name))?;
     file.lock()?;
     Ok(file)
+}
+
+/// Transaction lock serializing bind/login/unbind/sweep transitions before `daemon.lock`.
+pub fn bind_lock(home: &Path) -> Result<std::fs::File> {
+    file_lock(home, "bind.lock")
+}
+
+/// Stable lowercase SHA-256 digest of a machine token for matching unbind intents against active bindings.
+pub fn token_hash(token: &str) -> String {
+    Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Root of all local state (`~/.gonggong`); `GONGGONG_HOME` overrides it so several daemons can share a machine in tests.
@@ -121,7 +132,11 @@ impl Config {
     }
 
     pub fn remove() -> Result<()> {
-        match std::fs::remove_file(Self::path()) {
+        Self::remove_from(&home())
+    }
+
+    pub fn remove_from(home_dir: &Path) -> Result<()> {
+        match std::fs::remove_file(home_dir.join("config.json")) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }

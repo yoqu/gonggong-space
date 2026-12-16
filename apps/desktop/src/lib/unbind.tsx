@@ -1,8 +1,9 @@
 import { Alert, AlertDialog } from '@web/ui'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import logo from '../assets/logo.svg'
 import { t } from '../i18n'
 import { ipc, type UnbindPreview } from '../ipc'
+import { workloadSummaryText, workloadTotal } from './workload'
 
 /**
  * 解除绑定 behind a confirmation: it clears the team key and the managed workspaces. `rebind` words it as the first
@@ -10,13 +11,17 @@ import { ipc, type UnbindPreview } from '../ipc'
  */
 export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
   const [confirming, setConfirming] = useState(false)
+  const [previewLoading, setPreviewLoading] = useState(false)
   const [unbinding, setUnbinding] = useState(false)
   const [error, setError] = useState('')
   const [preview, setPreview] = useState<UnbindPreview | null>(null)
+  const reqSeq = useRef(0)
 
   const close = () => {
     if (!unbinding) {
+      reqSeq.current += 1
       setConfirming(false)
+      setPreviewLoading(false)
       setError('')
       setPreview(null)
     }
@@ -26,9 +31,10 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
     preview?.runningOrigin === 'cliRun' ||
     preview?.runningOrigin === 'cliService' ||
     Boolean(preview?.externalServiceInstalled)
+  const activeWorkload = preview?.workload && workloadTotal(preview.workload) > 0 ? preview.workload : null
 
   const confirm = async () => {
-    if (unbinding) return
+    if (unbinding || previewLoading) return
     setUnbinding(true)
     setError('')
     try {
@@ -44,13 +50,31 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
 
   const detail = error ? (
     <Alert variant="error" description={error} />
-  ) : externalDaemon ? (
-    <Alert
-      variant="warning"
-      description={t(
-        '检测到由命令行或系统服务启动的外部 gg 实例仍在运行，确认解除绑定将一并停止该后台进程。',
-      )}
-    />
+  ) : preview ? (
+    <>
+      {preview.managedWorkspacesCount > 0 ? (
+        <Alert
+          variant="info"
+          description={t('将一并清理 {n} 个托管工作区。', { n: preview.managedWorkspacesCount })}
+        />
+      ) : null}
+      {activeWorkload ? (
+        <Alert
+          variant="warning"
+          description={t('当前仍有 {summary} 正在运行，确认解除绑定将一并停止后台服务。', {
+            summary: workloadSummaryText(activeWorkload),
+          })}
+        />
+      ) : null}
+      {externalDaemon ? (
+        <Alert
+          variant="warning"
+          description={t(
+            '检测到由命令行或系统服务启动的外部 gg 实例仍在运行，确认解除绑定将一并停止该后台进程。',
+          )}
+        />
+      ) : null}
+    </>
   ) : null
 
   const dialog = (
@@ -70,8 +94,8 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
         {
           label: purpose === 'rebind' ? t('清除并重新绑定') : t('解除绑定'),
           variant: 'destructive',
-          disabled: unbinding,
-          loading: unbinding,
+          disabled: unbinding || previewLoading,
+          loading: unbinding || previewLoading,
           onClick: () => void confirm(),
         },
       ]}
@@ -79,12 +103,23 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
   )
   return {
     request: () => {
+      const seq = ++reqSeq.current
       setError('')
       setPreview(null)
+      setPreviewLoading(true)
       setConfirming(true)
       void ipc.unbindPreview().then(
-        (info) => setPreview(info),
-        () => {},
+        (info) => {
+          if (reqSeq.current === seq) {
+            setPreview(info)
+            setPreviewLoading(false)
+          }
+        },
+        () => {
+          if (reqSeq.current === seq) {
+            setPreviewLoading(false)
+          }
+        },
       )
     },
     dialog,

@@ -168,10 +168,28 @@ impl Daemon {
         let (task_lock, task_nap) = (lock.clone(), nap.clone());
         let (task_switch, task_version_switch) = (switch.clone(), Arc::clone(&version_switch));
         let task = tokio::spawn(async move {
-            // Complete startup turn-pin sweep and git version probe BEFORE connecting so live turns cannot race.
-            crate::janitor::sweep_all_turn_pins(&home).await;
-            let _ = crate::git::supports_worktree().await;
-            let exit = service.run_with_desktop_controls(shutdown_rx, task_intake, task_report, task_switch).await;
+            // Complete startup turn-pin sweep and git version probe BEFORE connecting so live turns cannot race,
+            // while remaining responsive to immediate shutdown requests (e.g. companion grace or uninstall).
+            let mut boot_shutdown = shutdown_rx.clone();
+            let cancelled_at_boot = tokio::select! {
+                biased;
+                _ = async {
+                    while !*boot_shutdown.borrow_and_update() {
+                        if boot_shutdown.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                } => true,
+                _ = async {
+                    crate::janitor::sweep_all_turn_pins(&home).await;
+                    let _ = crate::git::supports_worktree().await;
+                } => false,
+            };
+            let exit = if cancelled_at_boot {
+                ServiceExit::Shutdown
+            } else {
+                service.run_with_desktop_controls(shutdown_rx, task_intake, task_report, task_switch).await
+            };
             background.iter().for_each(JoinHandle::abort);
             // Stop active runs, PTYs, previews and hosted services before any revocation wipe or exit.
             bg_engine.shutdown().await;
@@ -240,10 +258,13 @@ impl Daemon {
         self.intake.clone()
     }
 
+    pub fn engine_workload_summary(&self) -> WorkloadSummary {
+        self.engine.workload_summary()
+    }
+
     pub fn workload_summary(&self) -> WorkloadSummary {
         let mut w = self.engine.workload_summary();
-        w.runs += self.intake.pending_runs();
-        w.services += self.intake.pending_services();
+        self.intake.add_pending_counts(&mut w);
         w
     }
 

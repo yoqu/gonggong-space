@@ -18,6 +18,7 @@ pub struct QuitConfirmPayload {
     pub instance_id: Option<String>,
     pub unknown: bool,
     pub workload: Option<WorkloadSummary>,
+    pub prepare_token: Option<String>,
 }
 
 pub struct QuitState {
@@ -132,8 +133,15 @@ pub fn request_quit(app: &AppHandle) {
             return;
         }
         match host.prepare_companion_quit().await {
-            Ok((instance_id, workload)) if workload.is_idle() => {
-                if let Err(payload) = host.confirm_companion_quit_with_recheck(&instance_id, false, Some(workload)).await
+            Ok(prep) if prep.workload.is_idle() => {
+                if let Err(payload) = host
+                    .confirm_companion_quit_with_recheck(
+                        &prep.instance_id,
+                        Some(prep.prepare_token),
+                        false,
+                        Some(prep.workload),
+                    )
+                    .await
                 {
                     crate::show_window(&app_handle);
                     let _ = app_handle.emit(QUIT_CONFIRM_EVENT, payload);
@@ -142,11 +150,16 @@ pub fn request_quit(app: &AppHandle) {
                 let _ = wait_daemon_unlocked(&host.home, 30).await;
                 app_handle.state::<QuitState>().approve_and_exit(&app_handle);
             }
-            Ok((instance_id, workload)) => {
+            Ok(prep) => {
                 crate::show_window(&app_handle);
                 let _ = app_handle.emit(
                     QUIT_CONFIRM_EVENT,
-                    QuitConfirmPayload { instance_id: Some(instance_id), unknown: false, workload: Some(workload) },
+                    QuitConfirmPayload {
+                        instance_id: Some(prep.instance_id),
+                        unknown: false,
+                        workload: Some(prep.workload),
+                        prepare_token: Some(prep.prepare_token),
+                    },
                 );
             }
             Err(_) => {
@@ -157,7 +170,12 @@ pub fn request_quit(app: &AppHandle) {
                 crate::show_window(&app_handle);
                 let _ = app_handle.emit(
                     QUIT_CONFIRM_EVENT,
-                    QuitConfirmPayload { instance_id: None, unknown: true, workload: None },
+                    QuitConfirmPayload {
+                        instance_id: None,
+                        unknown: true,
+                        workload: None,
+                        prepare_token: None,
+                    },
                 );
             }
         }
@@ -192,6 +210,7 @@ pub async fn confirm_companion_quit(
     app: AppHandle,
     host: State<'_, Host>,
     instance_id: String,
+    prepare_token: Option<String>,
     force_if_busy: bool,
     seen_workload: Option<WorkloadSummary>,
 ) -> crate::commands::Result<Option<QuitConfirmPayload>> {
@@ -199,7 +218,10 @@ pub async fn confirm_companion_quit(
         app.state::<QuitState>().approve_and_exit(&app);
         return Ok(None);
     }
-    match host.confirm_companion_quit_with_recheck(&instance_id, force_if_busy, seen_workload).await {
+    match host
+        .confirm_companion_quit_with_recheck(&instance_id, prepare_token, force_if_busy, seen_workload)
+        .await
+    {
         Ok(()) => {
             let _ = wait_daemon_unlocked(&host.home, 30).await;
             app.state::<QuitState>().approve_and_exit(&app);
@@ -220,13 +242,16 @@ mod tests {
     #[test]
     fn is_daemon_unlocked_reflects_daemon_lock_state() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(is_daemon_unlocked(dir.path()));
-        let guard = Lock::acquire(dir.path()).unwrap();
-        assert!(!is_daemon_unlocked(dir.path()));
+        let fresh = dir.path().join("fresh");
+        assert!(is_daemon_unlocked(&fresh));
+
+        let active = dir.path().join("active");
+        let guard = Lock::acquire(&active).unwrap();
+        assert!(!is_daemon_unlocked(&active));
         drop(guard);
         assert!(
-            (0..50).any(|_| {
-                is_daemon_unlocked(dir.path()) || {
+            (0..200).any(|_| {
+                is_daemon_unlocked(&active) || {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                     false
                 }

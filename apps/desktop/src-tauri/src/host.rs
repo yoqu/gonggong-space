@@ -36,6 +36,7 @@ pub enum Snapshot {
         daemon_version: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         instance_id: Option<String>,
+        workload: WorkloadSummary,
     },
 }
 
@@ -43,6 +44,8 @@ pub type NotifyCb = Arc<dyn Fn(Snapshot) + Send + Sync>;
 
 pub struct HostInner {
     pub home: PathBuf,
+    pub controller_id: String,
+    pub mode_lock: tokio::sync::Mutex<()>,
     pub workspaces: gonggong::workspace::ListingCache,
     snapshot: Mutex<Snapshot>,
     notify: NotifyCb,
@@ -70,6 +73,8 @@ impl Host {
         }
         Host(Arc::new(HostInner {
             home,
+            controller_id: gonggong::agent_login::new_op_id(),
+            mode_lock: tokio::sync::Mutex::new(()),
             workspaces: gonggong::workspace::ListingCache::default(),
             snapshot: Mutex::new(Snapshot::Unbound),
             notify,
@@ -105,7 +110,8 @@ impl Host {
 
     /// Ensures the daemon is attached/started for the saved binding.
     pub fn start(&self) -> Result<(), String> {
-        Config::load().map_err(|e| e.to_string())?.ok_or_else(|| tr!("尚未绑定").to_string())?;
+        Config::load_from(&self.home).map_err(|e| e.to_string())?.ok_or_else(|| tr!("尚未绑定").to_string())?;
+        gonggong::supervisor::SupervisorPaused::clear(&self.home);
         self.ensure_started();
         Ok(())
     }
@@ -205,12 +211,15 @@ impl Host {
         }
     }
 
-    pub async fn acquire_upgrade_lease(&self, ttl_ms: u64) -> Result<(), String> {
+    pub async fn acquire_upgrade_lease(&self, ttl_ms: u64, require_idle: bool) -> Result<(), String> {
         let install_id = self.install_id();
         match ControlClient::connect(&self.home).await {
             Ok(mut client) => {
                 if client.server_meta().origin == DaemonOrigin::DesktopManaged {
-                    client.acquire_upgrade_lease(install_id, ttl_ms).await.map_err(|e| e.to_string())?;
+                    client
+                        .acquire_upgrade_lease(install_id, ttl_ms, Some(self.controller_id.clone()), require_idle)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 }
                 Ok(())
             }
@@ -229,7 +238,7 @@ impl Host {
         Ok(())
     }
 
-    pub async fn prepare_companion_quit(&self) -> Result<(String, WorkloadSummary), String> {
+    pub async fn prepare_companion_quit(&self) -> Result<gonggong::control::client::PreparedQuit, String> {
         let install_id = self.install_id();
         let mut client = ControlClient::connect(&self.home).await.map_err(|e| e.to_string())?;
         client.prepare_companion_quit(install_id).await.map_err(|e| e.to_string())
@@ -245,15 +254,27 @@ impl Host {
     pub async fn confirm_companion_quit_with_recheck(
         &self,
         instance_id: &str,
+        prepare_token: Option<String>,
         force_if_busy: bool,
         seen_workload: Option<WorkloadSummary>,
     ) -> Result<(), crate::quit::QuitConfirmPayload> {
         let install_id = self.install_id();
         let Ok(mut client) = ControlClient::connect(&self.home).await else {
-            return Err(crate::quit::QuitConfirmPayload { instance_id: None, unknown: true, workload: None });
+            return Err(crate::quit::QuitConfirmPayload {
+                instance_id: None,
+                unknown: true,
+                workload: None,
+                prepare_token: None,
+            });
         };
         match client
-            .confirm_companion_quit(install_id, instance_id.to_string(), force_if_busy, seen_workload)
+            .confirm_companion_quit(
+                install_id,
+                instance_id.to_string(),
+                prepare_token.clone(),
+                force_if_busy,
+                seen_workload,
+            )
             .await
         {
             Ok(()) => Ok(()),
@@ -263,9 +284,15 @@ impl Host {
                     instance_id: Some(instance_id.to_string()),
                     unknown: workload.is_none(),
                     workload,
+                    prepare_token,
                 })
             }
-            Err(_) => Err(crate::quit::QuitConfirmPayload { instance_id: None, unknown: true, workload: None }),
+            Err(_) => Err(crate::quit::QuitConfirmPayload {
+                instance_id: None,
+                unknown: true,
+                workload: None,
+                prepare_token: None,
+            }),
         }
     }
 
@@ -362,54 +389,97 @@ impl Host {
     }
 
     pub async fn stop_matching_desktop(&self, install_id: &str, force: bool) -> Result<(), String> {
-        if let Ok(mut client) = ControlClient::connect(&self.home).await {
-            let meta = client.server_meta().clone();
-            if meta.origin == DaemonOrigin::DesktopManaged && meta.install_id.as_deref() == Some(install_id) {
-                if !force
-                    && let Ok(st) = client.get_state().await
-                    && !st.workload.is_idle()
-                {
-                    return Err(tr!("后台仍有任务或终端运行中，请确认后再清理").to_string());
-                }
-                client
-                    .shutdown_for_unbind(false, Some(install_id.to_string()))
-                    .await
-                    .map_err(|e| e.to_string())?;
-                for _ in 0..30 {
-                    if Lock::acquire(&self.home).is_ok() {
-                        break;
+        if install_id.is_empty() {
+            return Err(tr!("缺少安装标识，无法安全识别桌面端后台进程").to_string());
+        }
+        match ControlClient::connect(&self.home).await {
+            Ok(mut client) => {
+                let meta = client.server_meta().clone();
+                if meta.origin == DaemonOrigin::DesktopManaged {
+                    if meta.install_id.as_deref() != Some(install_id) {
+                        return Err(tr!("运行中的后台进程不属于当前安装包，已保留").to_string());
                     }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    if !force {
+                        match client.get_state().await {
+                            Ok(st) if st.workload.is_idle() => {}
+                            Ok(_) | Err(_) => {
+                                return Err(tr!("后台仍有任务或终端运行中，请确认后再清理").to_string());
+                            }
+                        }
+                    }
+                    client
+                        .shutdown_for_unbind(false, Some(install_id.to_string()))
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    for _ in 0..30 {
+                        if Lock::acquire(&self.home).is_ok() {
+                            return Ok(());
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    return Err(tr!("后台进程尚未释放文件锁，请稍后重试清理").to_string());
                 }
             }
+            Err(ConnectError::NotRunning) => {}
+            Err(_) if Lock::acquire(&self.home).is_err() => {
+                return Err(tr!("后台进程正在运行且暂不可达，无法安全清理").to_string());
+            }
+            Err(_) => {}
         }
         Ok(())
     }
 
-    /// Unbinds safely: shuts down the running daemon and acquires `daemon.lock` before wiping workspaces & credentials.
-    pub async fn unbind(&self, allow_external: bool) -> Result<(), String> {
-        let install_id = self.install_id();
-        gonggong::supervisor::UnbindIntent::write(&self.home, allow_external).map_err(|e| e.to_string())?;
-        if let Ok(mut client) = ControlClient::connect(&self.home).await
-            && let Err(e) = client.shutdown_for_unbind(allow_external, Some(install_id)).await
+    pub fn prepare_unbind(&self, allow_external: bool) -> Result<Option<String>, String> {
+        let _bind = gonggong::config::bind_lock(&self.home).map_err(|e| e.to_string())?;
+        let target_hash = gonggong::config::Config::load_from(&self.home)
+            .ok()
+            .flatten()
+            .map(|c| gonggong::config::token_hash(&c.token));
+        gonggong::supervisor::UnbindIntent::write_for_token(&self.home, allow_external, target_hash.clone())
+            .map_err(|e| e.to_string())?;
+        Ok(target_hash)
+    }
+
+    pub fn abort_unbind(&self, target_hash: &Option<String>) {
+        if let Ok(_bind) = gonggong::config::bind_lock(&self.home)
+            && let Ok(Some(intent)) = gonggong::supervisor::UnbindIntent::load(&self.home)
+            && intent.target_token_hash == *target_hash
         {
             gonggong::supervisor::UnbindIntent::clear(&self.home);
-            return Err(e.to_string());
         }
-        let mut acquired = None;
+    }
+
+    pub async fn finalize_unbind(&self, _allow_external: bool, target_hash: Option<String>) -> Result<(), String> {
         for _ in 0..50 {
-            if let Ok(lock) = Lock::acquire(&self.home) {
-                acquired = Some(lock);
+            if Lock::acquire(&self.home).is_ok() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let _lock = acquired.ok_or_else(|| {
-            let _ = Config::remove();
-            tr!("后台进程尚未退出，已删除凭据，请先停止后台 gg 后重试清理工作区").to_string()
-        })?;
+        let _bind = gonggong::config::bind_lock(&self.home).map_err(|e| e.to_string())?;
+        let intent = gonggong::supervisor::UnbindIntent::load(&self.home).map_err(|e| e.to_string())?;
+        let Some(intent) = intent else {
+            return Err(tr!("已检测到新的绑定状态，已取消旧解绑清理").into());
+        };
+        if intent.target_token_hash != target_hash {
+            return Err(tr!("已检测到新的绑定状态，已取消旧解绑清理").into());
+        }
+        let matching_cfg = match Config::load_from(&self.home) {
+            Ok(Some(cfg)) => gonggong::config::token_hash(&cfg.token) == target_hash.as_deref().unwrap_or(""),
+            Ok(None) => true,
+            Err(e) => return Err(format!("{e:#}")),
+        };
+        if !matching_cfg {
+            gonggong::supervisor::UnbindIntent::clear(&self.home);
+            return Err(tr!("已检测到新的绑定状态，已取消旧解绑清理").into());
+        }
+        let Ok(_lock) = Lock::acquire(&self.home) else {
+            let _ = Config::remove_from(&self.home);
+            return Err(tr!("后台进程尚未退出，已删除凭据，请先停止后台 gg 后重试清理工作区").to_string());
+        };
         gonggong::revoke::wipe(&self.home);
         let _ = LastFatal::clear(&self.home);
+        gonggong::supervisor::SupervisorPaused::clear(&self.home);
         gonggong::supervisor::UnbindIntent::clear(&self.home);
         self.0.publish(Snapshot::Unbound);
         self.wake.notify_one();
@@ -449,12 +519,13 @@ async fn driver_loop(host: Arc<HostInner>) {
                 origin: None,
                 daemon_version: Some(fatal.version.clone()),
                 instance_id: None,
+                workload: WorkloadSummary::default(),
             });
             host.wake.notified().await;
             continue;
         }
 
-        let bound = Config::load().ok().flatten().is_some();
+        let bound = Config::load_from(&host.home).ok().flatten().is_some();
         if !bound {
             blocked_since = None;
             backoff_ms = 100;
@@ -499,26 +570,32 @@ async fn driver_loop(host: Arc<HostInner>) {
                         let _ = client.request_version_switch(install_id.clone(), cur).await;
                     }
                 }
-                match client.subscribe_status(Some(install_id.clone()), claim).await {
+                match client
+                    .subscribe_status(Some(install_id.clone()), claim, Some(host.controller_id.clone()))
+                    .await
+                {
                     Ok(mut sub) => {
                         let (_, initial) = sub.initial();
+                        let initial_workload = sub.initial_workload();
                         let status = initial.unwrap_or_default();
                         host.publish(Snapshot::Running {
                             status,
                             origin: Some(state.origin),
                             daemon_version: Some(state.version.clone()),
                             instance_id: Some(state.instance_id.clone()),
+                            workload: initial_workload,
                         });
                         loop {
                             tokio::select! {
                                 _ = host.wake.notified() => break,
-                                ev = sub.next() => match ev {
-                                    Some(Ok((_seq, next_status))) => {
+                                ev = sub.next_with_workload() => match ev {
+                                    Some(Ok((_seq, next_status, next_workload))) => {
                                         host.publish(Snapshot::Running {
                                             status: next_status,
                                             origin: Some(state.origin),
                                             daemon_version: Some(state.version.clone()),
                                             instance_id: Some(state.instance_id.clone()),
+                                            workload: next_workload,
                                         });
                                     }
                                     Some(Err(e)) => {
@@ -537,6 +614,28 @@ async fn driver_loop(host: Arc<HostInner>) {
                 }
             }
             Err(ConnectError::NotRunning) => {
+                if let Ok((_, true)) = stage_bundled_sidecar(&host.home)
+                    && let Some(paused) = gonggong::supervisor::SupervisorPaused::active(&host.home)
+                    && paused.version.as_deref() != Some(gonggong::upgrade::CURRENT)
+                {
+                    let _ = gonggong::desktop_bin::write_handoff(
+                        &host.home,
+                        &gonggong::desktop_bin::HandoffTarget {
+                            target_version: gonggong::upgrade::CURRENT.into(),
+                            protocol_reject: false,
+                            rejected_version: None,
+                        },
+                    );
+                    gonggong::supervisor::SupervisorPaused::clear(&host.home);
+                }
+                if let Some(msg) = paused_circuit_breaker_message(&host.home) {
+                    host.publish(Snapshot::Blocked { message: msg });
+                    tokio::select! {
+                        _ = host.wake.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                    }
+                    continue;
+                }
                 if let Err(e) = spawn_detached_gg(&host.home, &install_id) {
                     host.publish(Snapshot::Blocked { message: e });
                     tokio::select! {
@@ -676,9 +775,7 @@ pub fn spawn_detached_gg_with_mode(home: &Path, install_id: &str, _mode: Runtime
         cmd.arg("--desktop-exe").arg(exe);
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if let Some(gh) = std::env::var_os("GONGGONG_HOME") {
-        cmd.env("GONGGONG_HOME", gh);
-    }
+    cmd.env("GONGGONG_HOME", home);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -702,4 +799,91 @@ fn spawn_detached_gg(home: &Path, install_id: &str) -> Result<(), String> {
         RuntimeMode::KeepAlive
     };
     spawn_detached_gg_with_mode(home, install_id, mode)
+}
+
+fn paused_circuit_breaker_message(home: &Path) -> Option<String> {
+    let paused = gonggong::supervisor::SupervisorPaused::active(home)?;
+    Some(tr!(
+        "后台客户端连续异常退出 {failures} 次（退出码 {code}），已暂停自动重启，请排查后点击重试",
+        failures = paused.failures,
+        code = paused.last_exit_code
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gonggong::desktop_bin::{BinState, SwitchStage, bin_path, save_state};
+    use gonggong::supervisor::{SuperviseConfig, run_supervisor};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn host_blocks_respawn_while_supervisor_circuit_breaker_paused() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let cfg = Config {
+            server: "http://127.0.0.1:1".into(),
+            token: "mt_1".into(),
+            machine_id: "m1".into(),
+            owner_name: "Tester".into(),
+            tls_trust: None,
+        };
+        std::fs::write(home.path().join("config.json"), serde_json::to_vec(&cfg).unwrap()).unwrap();
+
+        let count_file = home.path().join("spawns");
+        let cur = gonggong::upgrade::CURRENT;
+        let worker = bin_path(home.path(), cur);
+        std::fs::create_dir_all(worker.parent().unwrap()).unwrap();
+        std::fs::write(&worker, format!("#!/bin/sh\necho x >> '{}'\nexit 2\n", count_file.display())).unwrap();
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        save_state(
+            home.path(),
+            &BinState {
+                current_version: Some(cur.into()),
+                stage: Some(SwitchStage::Committed),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let mut scfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
+        scfg.backoffs = vec![Duration::from_millis(2)];
+        scfg.circuit_window = Duration::from_secs(60);
+        scfg.max_failures = 5;
+        assert_eq!(run_supervisor(scfg).await.unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(&count_file).unwrap().lines().count(), 5);
+
+        let snaps = Arc::new(Mutex::new(Vec::new()));
+        let snaps_cb = Arc::clone(&snaps);
+        let host = Host::new(
+            home.path().to_path_buf(),
+            Arc::new(move |s| snaps_cb.lock().unwrap().push(s)),
+        );
+        let loop_handle = tokio::spawn(driver_loop(Arc::clone(&host.0)));
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if matches!(host.snapshot(), Snapshot::Blocked { .. }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("host must publish Snapshot::Blocked when supervisor pause is active");
+
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(
+            std::fs::read_to_string(&count_file).unwrap().lines().count(),
+            5,
+            "host driver_loop must NOT spawn gg while circuit breaker is paused"
+        );
+        host.start().unwrap();
+        assert!(
+            !gonggong::supervisor::paused_path(home.path()).exists(),
+            "manual Host::start retry must clear persistent circuit breaker pause"
+        );
+        loop_handle.abort();
+    }
 }

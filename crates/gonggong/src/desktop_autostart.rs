@@ -191,7 +191,7 @@ pub fn desktop_unit(spec: &DesktopSpec) -> String {
     let env_lines: String = env.iter().map(|e| format!("Environment={}\n", systemd_quote(e))).collect();
     format!(
         "[Unit]\nDescription=Gonggong headless background startup\nAfter=network-online.target\n\n\
-         [Service]\nType=oneshot\nExecStart={} --autostart\nRestart=no\n{env_lines}\n[Install]\nWantedBy=default.target\n",
+         [Service]\nType=oneshot\nRemainAfterExit=yes\nKillMode=process\nExecStart={} --autostart\nRestart=no\n{env_lines}\n[Install]\nWantedBy=default.target\n",
         systemd_quote(&spec.desktop_exe.to_string_lossy())
     )
 }
@@ -629,27 +629,43 @@ pub fn apply_after_first_bind(
     }
 }
 
-pub fn set_keep_alive_and_autostart(
+#[derive(Debug, Clone)]
+pub struct PreparedModeSwitch {
+    pub tx: ModeTx,
+    pub install_id: String,
+    pub registration_error: Option<String>,
+    pub external_service_detected: bool,
+    pub settings: Settings,
+}
+
+pub fn prepare_mode_switch(
     spec: &DesktopSpec,
     keep_alive: bool,
     auto_connect: Option<bool>,
     run: &dyn Runner,
-) -> Result<MigrationOutcome> {
+) -> Result<PreparedModeSwitch> {
     let _lock = file_lock(&spec.home, "settings.lock")?;
-    let mut settings = Settings::load(&spec.home)?;
-    let ext = external_service_installed(spec);
-    if ext {
-        return Ok(MigrationOutcome { settings, registration_error: None, external_service_detected: true });
+    let settings = Settings::load(&spec.home)?;
+    if external_service_installed(spec) {
+        return Ok(PreparedModeSwitch {
+            tx: ModeTx {
+                prev_keep_alive: settings.keep_alive_on_quit,
+                prev_auto_connect: settings.auto_connect_at_login,
+                target_keep_alive: keep_alive,
+                target_auto_connect: auto_connect.or(settings.auto_connect_at_login),
+                stage: TxStage::Pending,
+            },
+            install_id: install_id_for(spec, &settings),
+            registration_error: None,
+            external_service_detected: true,
+            settings,
+        });
     }
     let id = install_id_for(spec, &settings);
-    if settings.install_id.is_none() {
-        settings.install_id = Some(id.clone());
-    }
-
     let prev_keep = settings.keep_alive_on_quit;
     let prev_auto = settings.auto_connect_at_login;
     let next_auto = auto_connect.or(prev_auto);
-    let tx = ModeTx {
+    let mut tx = ModeTx {
         prev_keep_alive: prev_keep,
         prev_auto_connect: prev_auto,
         target_keep_alive: keep_alive,
@@ -660,37 +676,75 @@ pub fn set_keep_alive_and_autostart(
 
     let desired_os = keep_alive && next_auto.unwrap_or(false);
     let prev_os = prev_keep && prev_auto.unwrap_or(false);
-    if let Err(e) = apply_headless_autostart(spec, desired_os, run) {
-        let _ = apply_headless_autostart(spec, prev_os, run);
-        clear_mode_tx(&spec.home);
-        // Keep keep_alive_on_quit synced on disk even if OS login-item registration was rejected.
-        settings.keep_alive_on_quit = keep_alive;
-        settings.save(&spec.home)?;
+    let registration_error = match apply_headless_autostart(spec, desired_os, run) {
+        Ok(()) => {
+            tx.stage = TxStage::OsApplied;
+            write_mode_tx(&spec.home, &tx)?;
+            None
+        }
+        Err(e) => {
+            let _ = apply_headless_autostart(spec, prev_os, run);
+            Some(format!("{e:#}"))
+        }
+    };
+    Ok(PreparedModeSwitch {
+        tx,
+        install_id: id,
+        registration_error,
+        external_service_detected: false,
+        settings,
+    })
+}
+
+pub fn commit_mode_switch(spec: &DesktopSpec, prep: &PreparedModeSwitch) -> Result<MigrationOutcome> {
+    if prep.external_service_detected {
         return Ok(MigrationOutcome {
-            settings,
-            registration_error: Some(format!("{e:#}")),
-            external_service_detected: false,
+            settings: prep.settings.clone(),
+            registration_error: None,
+            external_service_detected: true,
         });
     }
-    if desired_os {
-        let _ = write_registration_record(spec, &id);
+    let _lock = file_lock(&spec.home, "settings.lock")?;
+    let mut settings = Settings::load(&spec.home)?;
+    if settings.install_id.is_none() {
+        settings.install_id = Some(prep.install_id.clone());
     }
-
-    let mut tx_applied = tx;
-    tx_applied.stage = TxStage::OsApplied;
-    write_mode_tx(&spec.home, &tx_applied)?;
-
-    settings.keep_alive_on_quit = keep_alive;
-    settings.auto_connect_at_login = next_auto;
+    settings.keep_alive_on_quit = prep.tx.target_keep_alive;
+    settings.auto_connect_at_login = prep.tx.target_auto_connect;
     settings.autostart_pending_verify = false;
     settings.autostart_migration_version = settings.autostart_migration_version.max(1);
-    if let Err(e) = settings.save(&spec.home) {
-        let _ = apply_headless_autostart(spec, prev_os, run);
-        clear_mode_tx(&spec.home);
-        return Err(e);
+    settings.save(&spec.home)?;
+    if prep.tx.target_keep_alive && prep.tx.target_auto_connect.unwrap_or(false) && prep.registration_error.is_none() {
+        let _ = write_registration_record(spec, &prep.install_id);
     }
     clear_mode_tx(&spec.home);
-    Ok(MigrationOutcome { settings, registration_error: None, external_service_detected: false })
+    Ok(MigrationOutcome {
+        settings,
+        registration_error: prep.registration_error.clone(),
+        external_service_detected: false,
+    })
+}
+
+pub fn rollback_mode_switch(spec: &DesktopSpec, tx: &ModeTx, run: &dyn Runner) -> Result<Settings> {
+    let _lock = file_lock(&spec.home, "settings.lock")?;
+    let prev_os = tx.prev_keep_alive && tx.prev_auto_connect.unwrap_or(false);
+    apply_headless_autostart(spec, prev_os, run)?;
+    let mut settings = Settings::load(&spec.home)?;
+    settings.keep_alive_on_quit = tx.prev_keep_alive;
+    settings.auto_connect_at_login = tx.prev_auto_connect;
+    settings.save(&spec.home)?;
+    clear_mode_tx(&spec.home);
+    Ok(settings)
+}
+
+pub fn set_keep_alive_and_autostart(
+    spec: &DesktopSpec,
+    keep_alive: bool,
+    auto_connect: Option<bool>,
+    run: &dyn Runner,
+) -> Result<MigrationOutcome> {
+    let prep = prepare_mode_switch(spec, keep_alive, auto_connect, run)?;
+    commit_mode_switch(spec, &prep)
 }
 
 pub fn rollback_mode_change(
@@ -699,40 +753,90 @@ pub fn rollback_mode_change(
     prev_auto_connect: Option<bool>,
     run: &dyn Runner,
 ) -> Result<Settings> {
-    let _lock = file_lock(&spec.home, "settings.lock")?;
-    let mut settings = Settings::load(&spec.home)?;
-    let prev_os = prev_keep_alive && prev_auto_connect.unwrap_or(false);
-    apply_headless_autostart(spec, prev_os, run)?;
-    settings.keep_alive_on_quit = prev_keep_alive;
-    settings.auto_connect_at_login = prev_auto_connect;
-    settings.save(&spec.home)?;
-    clear_mode_tx(&spec.home);
-    Ok(settings)
+    rollback_mode_switch(
+        spec,
+        &ModeTx {
+            prev_keep_alive,
+            prev_auto_connect,
+            target_keep_alive: prev_keep_alive,
+            target_auto_connect: prev_auto_connect,
+            stage: TxStage::OsApplied,
+        },
+        run,
+    )
+}
+
+fn external_service_file(spec: &DesktopSpec) -> Option<PathBuf> {
+    match spec.platform {
+        Platform::Macos => Some(spec.external_plist_path()),
+        Platform::Linux => Some(spec.external_unit_path()),
+        _ => None,
+    }
+}
+
+fn external_service_backup_path(spec: &DesktopSpec, src: &Path) -> Result<PathBuf> {
+    let backup_dir = spec.home.join("backups/external-service");
+    std::fs::create_dir_all(&backup_dir)?;
+    let name = src.file_name().context("external service path has no file name")?;
+    Ok(backup_dir.join(name))
+}
+
+fn restore_external_os_service(spec: &DesktopSpec, backup: Option<&(PathBuf, PathBuf)>, run: &dyn Runner) -> Result<()> {
+    if let Some((src, dst)) = backup {
+        if let Some(parent) = src.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(dst, src).with_context(|| format!("restore {} from {}", src.display(), dst.display()))?;
+    }
+    match spec.platform {
+        Platform::Macos => {
+            if let Some((plist_path, _)) = backup {
+                let target = format!("gui/{}", spec.uid);
+                let path = plist_path.to_string_lossy().into_owned();
+                let out = run.run("launchctl", &["bootstrap", &target, &path]).context("launchctl bootstrap")?;
+                if !out.ok {
+                    bail!("launchctl bootstrap failed during external service rollback: {}", out.stderr.trim());
+                }
+            }
+        }
+        Platform::Linux => {
+            if backup.is_some() {
+                let reload = run.run("systemctl", &["--user", "daemon-reload"]).context("systemctl daemon-reload")?;
+                if !reload.ok {
+                    bail!("systemctl daemon-reload failed: {}", reload.stderr.trim());
+                }
+                let en = run
+                    .run("systemctl", &["--user", "enable", "--now", crate::autostart::UNIT])
+                    .context("systemctl enable")?;
+                if !en.ok {
+                    bail!("systemctl enable failed: {}", en.stderr.trim());
+                }
+            }
+        }
+        Platform::Windows | Platform::Other => {}
+    }
+    Ok(())
 }
 
 /// Explicitly adopts an external CLI `gg service` registration after user confirmation:
-/// backs up external unit/plist before uninstalling and registering desktop headless autostart.
+/// backs up external unit/plist (failing closed on backup error) before uninstalling and registering desktop autostart.
 pub fn adopt_external_service(spec: &DesktopSpec, run: &dyn Runner) -> Result<MigrationOutcome> {
     let _lock = file_lock(&spec.home, "settings.lock")?;
     let mut settings = Settings::load(&spec.home)?;
     let id = install_id_for(spec, &settings);
-    settings.install_id = Some(id.clone());
+    if settings.install_id.is_none() {
+        settings.install_id = Some(id.clone());
+    }
 
-    let backup_dir = spec.home.join("backups/external-service");
-    std::fs::create_dir_all(&backup_dir)?;
-    let ext_file = match spec.platform {
-        Platform::Macos => Some(spec.external_plist_path()),
-        Platform::Linux => Some(spec.external_unit_path()),
+    let backup_file = match external_service_file(spec) {
+        Some(src) if src.exists() => {
+            let dst = external_service_backup_path(spec, &src)?;
+            std::fs::copy(&src, &dst)
+                .with_context(|| format!("back up external service {} to {}", src.display(), dst.display()))?;
+            Some((src, dst))
+        }
         _ => None,
     };
-    let backup_file = ext_file.as_ref().and_then(|src| {
-        if !src.exists() {
-            return None;
-        }
-        let dst = backup_dir.join(src.file_name()?);
-        std::fs::copy(src, &dst).ok()?;
-        Some((src.clone(), dst))
-    });
 
     let cli_spec = crate::autostart::Spec {
         os: match spec.platform {
@@ -748,16 +852,13 @@ pub fn adopt_external_service(spec: &DesktopSpec, run: &dyn Runner) -> Result<Mi
         uid: spec.uid,
     };
     if let Err(e) = crate::autostart::uninstall(&cli_spec, run) {
-        if let Some((src, dst)) = &backup_file {
-            let _ = std::fs::copy(dst, src);
-        }
+        let _ = restore_external_os_service(spec, backup_file.as_ref(), run);
         return Err(e);
     }
 
     if let Err(e) = apply_headless_autostart(spec, true, run) {
-        if let Some((src, dst)) = &backup_file {
-            let _ = std::fs::copy(dst, src);
-        }
+        let _ = apply_headless_autostart(spec, false, run);
+        let _ = restore_external_os_service(spec, backup_file.as_ref(), run);
         return Err(e);
     }
 
@@ -766,8 +867,32 @@ pub fn adopt_external_service(spec: &DesktopSpec, run: &dyn Runner) -> Result<Mi
     settings.auto_connect_at_login = Some(true);
     settings.autostart_pending_verify = false;
     settings.autostart_migration_version = settings.autostart_migration_version.max(1);
-    settings.save(&spec.home)?;
+    if let Err(e) = settings.save(&spec.home) {
+        let _ = apply_headless_autostart(spec, false, run);
+        let _ = restore_external_os_service(spec, backup_file.as_ref(), run);
+        return Err(e);
+    }
     Ok(MigrationOutcome { settings, registration_error: None, external_service_detected: false })
+}
+
+pub fn rollback_external_service_adoption(
+    spec: &DesktopSpec,
+    prev_keep_alive: bool,
+    prev_auto_connect: Option<bool>,
+    run: &dyn Runner,
+) -> Result<()> {
+    let _lock = file_lock(&spec.home, "settings.lock")?;
+    let _ = apply_headless_autostart(spec, false, run);
+    let backup = external_service_file(spec).and_then(|src| {
+        let dst = external_service_backup_path(spec, &src).ok()?;
+        dst.exists().then_some((src, dst))
+    });
+    restore_external_os_service(spec, backup.as_ref(), run)?;
+    let mut settings = Settings::load(&spec.home)?;
+    settings.keep_alive_on_quit = prev_keep_alive;
+    settings.auto_connect_at_login = prev_auto_connect;
+    settings.save(&spec.home)?;
+    Ok(())
 }
 
 fn is_registered(spec: &DesktopSpec) -> bool {

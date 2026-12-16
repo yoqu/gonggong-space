@@ -55,7 +55,7 @@ impl DesktopSwitch {
         let Some(ref home) = self.home else {
             return Err("version switching is only available in desktop-managed mode".into());
         };
-        let path = desktop_bin::bin_path(home, &target_version);
+        let path = desktop_bin::checked_bin_path(home, &target_version).map_err(|e| format!("{e:#}"))?;
         if !path.is_file() || desktop_bin::is_stub_binary(&path) {
             return Err(format!("target desktop binary {target_version} is missing or stub at {}", path.display()));
         }
@@ -86,7 +86,7 @@ impl DesktopSwitch {
         } else if let Some(u) = upgrader {
             u.take_desktop_staged();
         }
-        let handoff = HandoffTarget { target_version, protocol_reject };
+        let handoff = HandoffTarget { target_version, protocol_reject, rejected_version: None };
         if let Some(ref home) = self.home
             && let Err(e) = desktop_bin::write_handoff(home, &handoff)
         {
@@ -118,7 +118,11 @@ impl DesktopSwitch {
         }
         match up.stage_desktop_protocol_upgrade(info).await {
             Ok(version) => {
-                let handoff = HandoffTarget { target_version: version, protocol_reject: true };
+                let handoff = HandoffTarget {
+                    target_version: version,
+                    protocol_reject: true,
+                    rejected_version: Some(CURRENT.to_string()),
+                };
                 if let Err(e) = desktop_bin::write_handoff(home, &handoff) {
                     tracing::error!("cannot write protocol handoff.json: {e:#}");
                     return None;
@@ -142,7 +146,9 @@ pub async fn close_drain<H: Handler>(
     intake: &IntakeGate,
     timeout: Duration,
 ) -> DrainResult {
-    let _ = tokio::time::timeout(timeout, ws.send(Message::Close(None))).await;
+    if !matches!(tokio::time::timeout(timeout, ws.send(Message::Close(None))).await, Ok(Ok(()))) {
+        return DrainResult::AbortAndReconnect;
+    }
     let deadline = tokio::time::Instant::now() + timeout;
     let mut saw_work = false;
     loop {
@@ -154,17 +160,22 @@ pub async fn close_drain<H: Handler>(
             Ok(Some(Ok(Message::Text(t)))) => {
                 if let Ok(msg) = serde_json::from_str::<ServerToDaemon>(&t) {
                     saw_work = true;
-                    handler.handle(msg, outbox);
+                    intake.dispatch_or_defer(msg, |m| handler.handle(m, outbox));
                 }
             }
-            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
-                if saw_work || intake.has_pending() || !handler.is_completely_idle() {
+            Ok(Some(Ok(Message::Close(_)))) => {
+                if saw_work
+                    || intake.has_pending()
+                    || intake.is_paused()
+                    || intake.is_shutting_down()
+                    || !handler.is_completely_idle()
+                {
                     return DrainResult::AbortAndReconnect;
                 }
                 return DrainResult::ReadyToSwitch;
             }
             Ok(Some(Ok(_))) => {}
-            Ok(Some(Err(_))) | Err(_) => return DrainResult::AbortAndReconnect,
+            Ok(Some(Err(_))) | Ok(None) | Err(_) => return DrainResult::AbortAndReconnect,
         }
     }
 }

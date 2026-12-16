@@ -251,6 +251,7 @@ impl Upgrader {
     }
 
     pub async fn stage_desktop_protocol_upgrade(&self, info: &UpgradeInfo) -> Result<String, StageError> {
+        crate::desktop_bin::validate_version(&info.version).map_err(StageError::Other)?;
         if !is_newer(&info.version, CURRENT) {
             return Err(StageError::Other(anyhow::anyhow!("version {} is not newer than {CURRENT}", info.version)));
         }
@@ -264,6 +265,10 @@ impl Upgrader {
     /// Starts downloading `info` in the background unless it is not newer than this build, already staged, in
     /// flight or refused. Returns whether a download started.
     pub fn offer(&self, info: UpgradeInfo) -> bool {
+        if self.target == UpgradeTarget::DesktopBin && crate::desktop_bin::validate_version(&info.version).is_err() {
+            tracing::warn!(version = info.version, "ignoring desktop-bin update with invalid version");
+            return false;
+        }
         if !is_newer(&info.version, CURRENT) {
             return false;
         }
@@ -305,6 +310,9 @@ impl Upgrader {
 
     /// An upgrade asked for from the web: like `offer`, but says where it stands.
     pub fn start(&self, info: UpgradeInfo) -> UpgradeState {
+        if self.target == UpgradeTarget::DesktopBin && crate::desktop_bin::validate_version(&info.version).is_err() {
+            return UpgradeState::Refused;
+        }
         if !is_newer(&info.version, CURRENT) {
             return UpgradeState::Current;
         }

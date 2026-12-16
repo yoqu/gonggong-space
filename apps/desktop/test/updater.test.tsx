@@ -108,7 +108,7 @@ it('acquires companion upgrade lease, installs without stopDaemon, and relaunche
   startUpdater()()
   fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: '立即重启' }))
   await waitFor(() => expect(calls).toEqual(['download 0.2.0', 'lease', 'install 0.2.0', 'relaunch']))
-  expect(m.acquireUpgradeLease).toHaveBeenCalledWith(60_000)
+  expect(m.acquireUpgradeLease).toHaveBeenCalledWith(60_000, true)
   expect(m.stopDaemon).not.toHaveBeenCalled()
 })
 
@@ -273,4 +273,68 @@ it('auto-restarts GUI in keepAlive mode even while background runs are active', 
   } finally {
     focusSpy.mockRestore()
   }
+})
+
+it('defers auto-restart when settings fetch fails or companion has active services/terminals/previews', async () => {
+  const focusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+  try {
+    render(<UpdateBanner />)
+    startUpdater()()
+    await screen.findByRole('alert')
+
+    // Case 1: settings() fails while phase is ready -> must NOT assume KeepAlive or skip lease.
+    m.settings.mockRejectedValueOnce(new Error('ipc down')).mockRejectedValueOnce(new Error('ipc down'))
+    await autoRestart(0)
+    await autoRestart(120_000)
+    expect(m.acquireUpgradeLease).not.toHaveBeenCalled()
+    expect(m.relaunch).not.toHaveBeenCalled()
+
+    // Case 2: companion mode with 0 runs but active hosted service -> must defer.
+    useDaemon.setState({
+      snapshot: {
+        phase: 'running',
+        status: status(),
+        workload: { runs: 0, terminals: 0, services: 1, previews: 0 },
+      },
+    })
+    await autoRestart(130_000)
+    await autoRestart(260_000)
+    expect(m.relaunch).not.toHaveBeenCalled()
+
+    // Case 3: workload looks idle locally, but daemon rejects lease due to concurrent workload.
+    useDaemon.setState({
+      snapshot: {
+        phase: 'running',
+        status: status(),
+        workload: { runs: 0, terminals: 0, services: 0, previews: 0 },
+      },
+    })
+    m.acquireUpgradeLease.mockRejectedValueOnce(new Error('workload changed'))
+    await autoRestart(270_000)
+    await autoRestart(340_000)
+    expect(m.acquireUpgradeLease).toHaveBeenCalledWith(60_000, true)
+    expect(m.relaunch).not.toHaveBeenCalled()
+    expect(useUpdate.getState().state.phase).toBe('ready')
+  } finally {
+    focusSpy.mockRestore()
+  }
+})
+
+it('warns in companion mode when terminals/services/previews are active with 0 runs', async () => {
+  useDaemon.setState({
+    snapshot: {
+      phase: 'running',
+      status: status(),
+      workload: { runs: 0, terminals: 1, services: 0, previews: 2 },
+    },
+  })
+  render(<UpdateBanner />)
+  startUpdater()()
+  fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: '立即重启' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog.textContent).toContain('1 个网页终端')
+  expect(dialog.textContent).toContain('2 个预览')
+  fireEvent.click(within(dialog).getByRole('button', { name: '仍然重启' }))
+  await waitFor(() => expect(calls).toEqual(['download 0.2.0', 'lease', 'install 0.2.0', 'relaunch']))
+  expect(m.acquireUpgradeLease).toHaveBeenCalledWith(60_000, false)
 })

@@ -24,6 +24,7 @@ pub struct ControlServerConfig {
     pub origin: DaemonOrigin,
     pub install_id: Option<String>,
     pub companion_grace: Duration,
+    pub prepare_timeout: Duration,
     pub initial_mode: RuntimeMode,
 }
 
@@ -33,6 +34,7 @@ impl Default for ControlServerConfig {
             origin: DaemonOrigin::Unknown,
             install_id: None,
             companion_grace: DEFAULT_COMPANION_GRACE,
+            prepare_timeout: Duration::from_secs(60),
             initial_mode: RuntimeMode::KeepAlive,
         }
     }
@@ -42,10 +44,12 @@ pub type SwitchHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>
 
 struct RuntimeControl {
     mode: RuntimeMode,
-    active_controllers: usize,
+    active_controller: Option<(u64, String)>,
     next_gen: u64,
     grace_task: Option<AbortHandle>,
+    shutdown_pending: bool,
     upgrade_lease_until: Option<Instant>,
+    lease_owner_id: Option<String>,
     lease_task: Option<AbortHandle>,
     quit_prepare_task: Option<AbortHandle>,
 }
@@ -56,6 +60,7 @@ struct ServerState {
     secret: [u8; 32],
     config: ControlServerConfig,
     daemon: watch::Sender<Option<Arc<Daemon>>>,
+    claim_watch: watch::Sender<u64>,
     logs: Mutex<Option<Logs>>,
     switch_handler: Mutex<Option<SwitchHandler>>,
     runtime: Mutex<RuntimeControl>,
@@ -130,11 +135,13 @@ impl ServerState {
         if let Some(h) = rt.quit_prepare_task.take() {
             h.abort();
         }
+        rt.shutdown_pending = false;
         rt.upgrade_lease_until = None;
+        rt.lease_owner_id = None;
     }
 
     fn schedule_grace_locked(self: &Arc<Self>, rt: &mut RuntimeControl) {
-        if rt.mode != RuntimeMode::Companion || rt.active_controllers > 0 {
+        if rt.mode != RuntimeMode::Companion || rt.active_controller.is_some() {
             return;
         }
         let now = Instant::now();
@@ -153,11 +160,21 @@ impl ServerState {
         let handle = tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             let should_shutdown = {
-                let rt = state.runtime.lock().unwrap();
-                rt.next_gen == my_gen
+                let mut rt = state.runtime.lock().unwrap();
+                let expired = rt.next_gen == my_gen
                     && rt.mode == RuntimeMode::Companion
-                    && rt.active_controllers == 0
-                    && rt.upgrade_lease_until.is_none_or(|u| Instant::now() >= u)
+                    && rt.active_controller.is_none()
+                    && rt.upgrade_lease_until.is_none_or(|u| Instant::now() >= u);
+                if expired {
+                    if state.daemon().is_some() {
+                        true
+                    } else {
+                        rt.shutdown_pending = true;
+                        false
+                    }
+                } else {
+                    false
+                }
             };
             if should_shutdown && let Some(daemon) = state.daemon() {
                 tracing::info!("companion mode controller grace expired; shutting down worker");
@@ -194,6 +211,7 @@ impl ControlServer {
         write_discovery(home, &disc)?;
 
         let (daemon_tx, _rx) = watch::channel(None);
+        let (claim_watch, _claim_rx) = watch::channel(0u64);
         let initial_mode = config.initial_mode;
         let state = Arc::new(ServerState {
             home: home.to_path_buf(),
@@ -201,18 +219,25 @@ impl ControlServer {
             secret,
             config,
             daemon: daemon_tx,
+            claim_watch,
             logs: Mutex::new(None),
             switch_handler: Mutex::new(None),
             runtime: Mutex::new(RuntimeControl {
                 mode: initial_mode,
-                active_controllers: 0,
+                active_controller: None,
                 next_gen: 0,
                 grace_task: None,
+                shutdown_pending: false,
                 upgrade_lease_until: None,
+                lease_owner_id: None,
                 lease_task: None,
                 quit_prepare_task: None,
             }),
         });
+        if initial_mode == RuntimeMode::Companion {
+            let mut rt = state.runtime.lock().unwrap();
+            state.schedule_grace_locked(&mut rt);
+        }
 
         let task_state = Arc::clone(&state);
         let accept_task = tokio::spawn(async move {
@@ -252,7 +277,20 @@ impl ControlServer {
 
     pub fn attach_daemon(&self, daemon: Arc<Daemon>) {
         let mut exited = daemon.subscribe_exit();
-        self.state.daemon.send_replace(Some(daemon));
+        self.state.daemon.send_replace(Some(Arc::clone(&daemon)));
+        let pending_shutdown = {
+            let mut rt = self.state.runtime.lock().unwrap();
+            let pending = rt.shutdown_pending
+                && rt.mode == RuntimeMode::Companion
+                && rt.active_controller.is_none()
+                && rt.upgrade_lease_until.is_none_or(|u| Instant::now() >= u);
+            rt.shutdown_pending = false;
+            pending
+        };
+        if pending_shutdown {
+            tracing::info!("companion mode controller grace elapsed before daemon attached; shutting down worker");
+            daemon.shutdown_handle().request();
+        }
         let state = Arc::clone(&self.state);
         tokio::spawn(async move {
             let _ = exited.wait_for(|done| *done).await;
@@ -273,13 +311,16 @@ impl Drop for ControlServer {
 
 struct ControllerClaim {
     state: Arc<ServerState>,
+    claim_gen: u64,
 }
 
 impl Drop for ControllerClaim {
     fn drop(&mut self) {
         let mut rt = self.state.runtime.lock().unwrap();
-        rt.active_controllers = rt.active_controllers.saturating_sub(1);
-        self.state.schedule_grace_locked(&mut rt);
+        if rt.active_controller.as_ref().map(|(g, _)| *g) == Some(self.claim_gen) {
+            rt.active_controller = None;
+            self.state.schedule_grace_locked(&mut rt);
+        }
     }
 }
 
@@ -302,8 +343,8 @@ async fn handle_connection(state: Arc<ServerState>, mut stream: TcpStream) -> an
             }
             Err(e) => return Err(e.into()),
         };
-        if let ControlRequest::SubscribeStatus { install_id, claim_controller } = req {
-            return handle_subscription(state, stream, keys, install_id, claim_controller).await;
+        if let ControlRequest::SubscribeStatus { install_id, claim_controller, controller_id } = req {
+            return handle_subscription(state, stream, keys, install_id, claim_controller, controller_id).await;
         }
         let resp = dispatch(&state, req).await;
         write_json(&mut stream, &mut keys, &resp).await?;
@@ -316,9 +357,10 @@ async fn handle_subscription(
     mut keys: auth::SessionKeys,
     install_id: Option<String>,
     claim_controller: bool,
+    controller_id: Option<String>,
 ) -> anyhow::Result<()> {
     let (mut rd, mut wr) = stream.into_split();
-    let _claim = if claim_controller {
+    let (_claim, my_claim_gen) = if claim_controller {
         let Some(ref id) = install_id else {
             let err = ControlResponse::Error {
                 code: ControlErrorCode::UnauthorizedOrigin,
@@ -331,29 +373,46 @@ async fn handle_subscription(
             let _ = write_json(&mut wr, &mut keys, &ControlResponse::Error { code, message }).await;
             return Ok(());
         }
-        let mut rt = state.runtime.lock().unwrap();
-        rt.active_controllers += 1;
-        rt.next_gen += 1;
-        if let Some(h) = rt.grace_task.take() {
-            h.abort();
-        }
-        rt.upgrade_lease_until = None;
-        if let Some(h) = rt.lease_task.take() {
-            h.abort();
-        }
-        Some(ControllerClaim { state: Arc::clone(&state) })
+        let claim_gen = {
+            let mut rt = state.runtime.lock().unwrap();
+            rt.next_gen += 1;
+            let claim_gen = rt.next_gen;
+            let owner = controller_id.unwrap_or_else(|| format!("anon-{claim_gen}"));
+            rt.shutdown_pending = false;
+            if let Some(h) = rt.grace_task.take() {
+                h.abort();
+            }
+            if rt.lease_owner_id.as_deref() != Some(owner.as_str()) {
+                rt.upgrade_lease_until = None;
+                rt.lease_owner_id = None;
+                if let Some(h) = rt.lease_task.take() {
+                    h.abort();
+                }
+            }
+            rt.active_controller = Some((claim_gen, owner));
+            claim_gen
+        };
+        state.claim_watch.send_replace(claim_gen);
+        (Some(ControllerClaim { state: Arc::clone(&state), claim_gen }), Some(claim_gen))
     } else {
-        None
+        (None, None)
     };
+    let mut claim_rx = state.claim_watch.subscribe();
+    let _ = claim_rx.borrow_and_update();
 
     let mut seq = 1u64;
     let mut daemon_rx = state.daemon.subscribe();
     let initial_daemon = daemon_rx.borrow_and_update().clone();
-    let (initial_status, mut status_rx) = match initial_daemon {
-        Some(d) => (Some(d.status()), Some(d.subscribe())),
-        None => (None, None),
+    let (initial_status, initial_workload, mut status_rx) = match initial_daemon {
+        Some(d) => (Some(d.status()), d.workload_summary(), Some(d.subscribe())),
+        None => (None, WorkloadSummary::default(), None),
     };
-    write_json(&mut wr, &mut keys, &ControlResponse::Subscribed { seq, status: initial_status }).await?;
+    write_json(
+        &mut wr,
+        &mut keys,
+        &ControlResponse::Subscribed { seq, status: initial_status, workload: initial_workload },
+    )
+    .await?;
 
     let mut eof_buf = [0u8; 16];
     loop {
@@ -363,14 +422,21 @@ async fn handle_subscription(
                     Ok(0) | Err(_) => return Ok(()),
                     Ok(_) => return Ok(()),
                 },
+                changed = claim_rx.changed(), if my_claim_gen.is_some() => {
+                    if changed.is_err() || my_claim_gen.is_some_and(|g| *claim_rx.borrow_and_update() != g) {
+                        let _ = write_json(&mut wr, &mut keys, &err(ControlErrorCode::InvalidState, "controller superseded")).await;
+                        return Ok(());
+                    }
+                }
                 changed = rx.changed() => {
                     if changed.is_err() {
                         status_rx = None;
                         continue;
                     }
                     let next: Status = rx.borrow_and_update().clone();
+                    let workload = state.daemon().map(|d| d.workload_summary()).unwrap_or_default();
                     seq += 1;
-                    write_json(&mut wr, &mut keys, &ControlResponse::StatusEvent { seq, status: next }).await?;
+                    write_json(&mut wr, &mut keys, &ControlResponse::StatusEvent { seq, status: next, workload }).await?;
                 }
                 changed = daemon_rx.changed() => {
                     if changed.is_err() {
@@ -380,9 +446,10 @@ async fn handle_subscription(
                     match maybe {
                         Some(d) => {
                             let snap = d.status();
+                            let workload = d.workload_summary();
                             status_rx = Some(d.subscribe());
                             seq += 1;
-                            write_json(&mut wr, &mut keys, &ControlResponse::StatusEvent { seq, status: snap }).await?;
+                            write_json(&mut wr, &mut keys, &ControlResponse::StatusEvent { seq, status: snap, workload }).await?;
                         }
                         None => {
                             status_rx = None;
@@ -396,6 +463,12 @@ async fn handle_subscription(
                     Ok(0) | Err(_) => return Ok(()),
                     Ok(_) => return Ok(()),
                 },
+                changed = claim_rx.changed(), if my_claim_gen.is_some() => {
+                    if changed.is_err() || my_claim_gen.is_some_and(|g| *claim_rx.borrow_and_update() != g) {
+                        let _ = write_json(&mut wr, &mut keys, &err(ControlErrorCode::InvalidState, "controller superseded")).await;
+                        return Ok(());
+                    }
+                }
                 changed = daemon_rx.changed() => {
                     if changed.is_err() {
                         return Ok(());
@@ -403,9 +476,10 @@ async fn handle_subscription(
                     let maybe = daemon_rx.borrow_and_update().clone();
                     if let Some(d) = maybe {
                         let snap = d.status();
+                        let workload = d.workload_summary();
                         status_rx = Some(d.subscribe());
                         seq += 1;
-                        write_json(&mut wr, &mut keys, &ControlResponse::StatusEvent { seq, status: snap }).await?;
+                        write_json(&mut wr, &mut keys, &ControlResponse::StatusEvent { seq, status: snap, workload }).await?;
                     }
                 }
             }
@@ -558,14 +632,27 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
             }
             ControlResponse::Ok
         }
-        ControlRequest::AcquireUpgradeLease { install_id, ttl_ms } => {
+        ControlRequest::AcquireUpgradeLease { install_id, ttl_ms, controller_id, require_idle } => {
             if let Err((code, msg)) = state.authorize_desktop(&install_id) {
                 return err(code, msg);
+            }
+            if require_idle {
+                let Some(d) = state.daemon() else {
+                    return err(ControlErrorCode::InvalidState, "daemon is still starting");
+                };
+                let workload = d.workload_summary();
+                if !workload.is_idle() {
+                    return err(
+                        ControlErrorCode::WorkloadChanged,
+                        serde_json::to_string(&workload).unwrap_or_default(),
+                    );
+                }
             }
             let bounded = ttl_ms.min(MAX_UPGRADE_LEASE_MS);
             let mut rt = state.runtime.lock().unwrap();
             rt.next_gen += 1;
             let my_gen = rt.next_gen;
+            rt.shutdown_pending = false;
             if let Some(h) = rt.grace_task.take() {
                 h.abort();
             }
@@ -574,14 +661,25 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
             }
             let dur = Duration::from_millis(bounded);
             rt.upgrade_lease_until = Some(Instant::now() + dur);
+            rt.lease_owner_id = controller_id;
             let lease_state = Arc::clone(state);
             let handle = tokio::spawn(async move {
                 tokio::time::sleep(dur).await;
                 let should_shutdown = {
-                    let rt = lease_state.runtime.lock().unwrap();
-                    rt.next_gen == my_gen
+                    let mut rt = lease_state.runtime.lock().unwrap();
+                    let expired = rt.next_gen == my_gen
                         && rt.mode == RuntimeMode::Companion
-                        && rt.active_controllers == 0
+                        && rt.active_controller.is_none();
+                    if expired {
+                        if lease_state.daemon().is_some() {
+                            true
+                        } else {
+                            rt.shutdown_pending = true;
+                            false
+                        }
+                    } else {
+                        false
+                    }
                 };
                 if should_shutdown && let Some(d) = lease_state.daemon() {
                     tracing::info!("companion upgrade lease expired without controller reattach; shutting down");
@@ -597,6 +695,7 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
             }
             let mut rt = state.runtime.lock().unwrap();
             rt.upgrade_lease_until = None;
+            rt.lease_owner_id = None;
             if let Some(h) = rt.lease_task.take() {
                 h.abort();
             }
@@ -610,25 +709,29 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
             let Some(d) = state.daemon() else {
                 return err(ControlErrorCode::InvalidState, "daemon is still starting");
             };
-            d.intake_gate().pause();
+            let (prepare_token, workload) = d.intake_gate().prepare_quit(&state.instance_id, || d.engine_workload_summary());
             {
                 let mut rt = state.runtime.lock().unwrap();
                 if let Some(h) = rt.quit_prepare_task.take() {
                     h.abort();
                 }
                 let timeout_state = Arc::clone(state);
+                let timeout = state.config.prepare_timeout;
+                let token_for_timer = prepare_token.clone();
                 let handle = tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    if let Some(daemon) = timeout_state.daemon() {
+                    tokio::time::sleep(timeout).await;
+                    if let Some(daemon) = timeout_state.daemon()
+                        && daemon.intake_gate().resume_if_token(&token_for_timer)
+                    {
                         tracing::info!("companion prepare-quit timed out; resuming run intake");
-                        daemon.intake_gate().resume();
                     }
                 });
                 rt.quit_prepare_task = Some(handle.abort_handle());
             }
             ControlResponse::PreparedQuit {
                 instance_id: state.instance_id.clone(),
-                workload: d.workload_summary(),
+                workload,
+                prepare_token,
             }
         }
         ControlRequest::CancelCompanionQuit { install_id } => {
@@ -646,7 +749,13 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
             }
             ControlResponse::Ok
         }
-        ControlRequest::ConfirmCompanionQuit { install_id, instance_id, force_if_busy, seen_workload } => {
+        ControlRequest::ConfirmCompanionQuit {
+            install_id,
+            instance_id,
+            prepare_token,
+            force_if_busy,
+            seen_workload,
+        } => {
             if let Err((code, msg)) = state.authorize_desktop(&install_id) {
                 return err(code, msg);
             }
@@ -656,25 +765,28 @@ async fn dispatch(state: &Arc<ServerState>, req: ControlRequest) -> ControlRespo
             let Some(d) = state.daemon() else {
                 return err(ControlErrorCode::InvalidState, "daemon already exited");
             };
-            let w = d.workload_summary();
-            if !force_if_busy && !w.is_idle() {
-                d.intake_gate().resume();
-                return err(ControlErrorCode::WorkloadChanged, serde_json::to_string(&w).unwrap_or_default());
+            let shutdown = d.shutdown_handle();
+            match d.intake_gate().confirm_quit(
+                prepare_token.as_deref(),
+                force_if_busy,
+                seen_workload.as_ref(),
+                || d.engine_workload_summary(),
+                || shutdown.request(),
+            ) {
+                Ok(()) => {
+                    let mut rt = state.runtime.lock().unwrap();
+                    ServerState::cancel_timers(&mut rt);
+                    ControlResponse::Ok
+                }
+                Err((code, workload, msg)) => {
+                    let message = if msg.is_empty() {
+                        serde_json::to_string(&workload).unwrap_or_default()
+                    } else {
+                        msg.into()
+                    };
+                    err(code, message)
+                }
             }
-            if let Some(seen) = seen_workload
-                && (w.runs > seen.runs
-                    || w.terminals > seen.terminals
-                    || w.services > seen.services
-                    || w.previews > seen.previews)
-            {
-                return err(ControlErrorCode::WorkloadChanged, serde_json::to_string(&w).unwrap_or_default());
-            }
-            {
-                let mut rt = state.runtime.lock().unwrap();
-                ServerState::cancel_timers(&mut rt);
-            }
-            d.shutdown_handle().request();
-            ControlResponse::Ok
         }
         ControlRequest::RequestVersionSwitch { install_id, target_version } => {
             if let Err((code, msg)) = state.authorize_desktop(&install_id) {

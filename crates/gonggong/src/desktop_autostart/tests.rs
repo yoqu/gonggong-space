@@ -6,6 +6,7 @@ use std::cell::RefCell;
 struct FakeRunner {
     calls: RefCell<Vec<String>>,
     fail_prefix: RefCell<Option<(String, String)>>,
+    fail_contains: RefCell<Option<(String, String)>>,
 }
 
 impl Runner for FakeRunner {
@@ -14,6 +15,11 @@ impl Runner for FakeRunner {
         self.calls.borrow_mut().push(line.clone());
         if let Some((ref prefix, ref err)) = *self.fail_prefix.borrow()
             && line.starts_with(prefix)
+        {
+            return Ok(Output { ok: false, stdout: String::new(), stderr: err.clone() });
+        }
+        if let Some((ref needle, ref err)) = *self.fail_contains.borrow()
+            && line.contains(needle)
         {
             return Ok(Output { ok: false, stdout: String::new(), stderr: err.clone() });
         }
@@ -239,4 +245,90 @@ fn failed_autostart_when_enabling_keep_alive_persists_keep_alive_setting() {
         Settings::load(&s.home).unwrap().keep_alive_on_quit,
         "keep_alive_on_quit change must persist on disk even when OS login-item registration fails"
     );
+}
+
+#[test]
+fn linux_desktop_unit_preserves_forked_supervisor_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Linux, dir.path());
+    let u = desktop_unit(&s);
+    assert!(u.contains("RemainAfterExit=yes"), "unit must keep active state across helper exit:\n{u}");
+    assert!(u.contains("KillMode=process"), "unit must not kill spawned supervisor cgroup:\n{u}");
+}
+
+#[test]
+fn adopt_external_service_aborts_on_backup_failure_and_restores_os_service_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let ext_plist = s.external_plist_path();
+    std::fs::create_dir_all(ext_plist.parent().unwrap()).unwrap();
+    std::fs::write(&ext_plist, "<plist>external</plist>").unwrap();
+
+    // Case A: external backup target fails (unwritable backup destination) -> must abort BEFORE uninstalling external service.
+    let backup_dest = s.home.join("backups/external-service").join(ext_plist.file_name().unwrap());
+    std::fs::create_dir_all(&backup_dest).unwrap(); // directory at file destination makes fs::copy fail
+    let r = FakeRunner::default();
+    assert!(
+        adopt_external_service(&s, &r).is_err(),
+        "adoption must fail closed when backing up external service definition fails"
+    );
+    assert!(ext_plist.is_file(), "external plist must remain untouched when backup fails");
+    assert!(r.calls.borrow().is_empty(), "must not run launchctl bootout when backup fails");
+
+    // Case B: OS registration of desktop autostart fails AFTER uninstall -> restore file AND re-register external service!
+    std::fs::remove_dir_all(s.home.join("backups/external-service")).unwrap();
+    *r.fail_contains.borrow_mut() = Some((DESKTOP_LABEL.into(), "Bootstrap failed: denied".into()));
+    assert!(adopt_external_service(&s, &r).is_err());
+    assert_eq!(std::fs::read_to_string(&ext_plist).unwrap(), "<plist>external</plist>");
+    assert!(
+        r.calls
+            .borrow()
+            .iter()
+            .any(|c| c.contains("launchctl bootstrap") && c.contains("com.gonggong.daemon.plist")),
+        "rollback must re-register external OS service via launchctl bootstrap, calls: {:?}",
+        *r.calls.borrow()
+    );
+}
+
+#[test]
+fn two_phase_mode_switch_keeps_tx_until_committed_and_preserves_concurrent_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let r = FakeRunner::default();
+    let init = set_keep_alive_and_autostart(&s, true, Some(true), &r).unwrap();
+    assert!(init.settings.keep_alive_on_quit);
+    assert!(s.desktop_plist_path().is_file());
+
+    // Prepare switching to Companion (keep_alive = false) -> tx persisted, OS removed, settings.json STILL keep_alive=true!
+    let prep = prepare_mode_switch(&s, false, None, &r).unwrap();
+    assert!(mode_tx_path(&s.home).is_file(), "mode-tx.json must remain pending until IPC commit");
+    assert!(Settings::load(&s.home).unwrap().keep_alive_on_quit, "settings.json must NOT be saved before commit");
+    assert!(!s.desktop_plist_path().exists());
+
+    // Simulate concurrent user edit (env) while IPC is in flight.
+    Settings::update(&s.home, |st| {
+        st.env.insert("CONCURRENT_KEY".into(), "kept".into());
+        Ok(())
+    })
+    .unwrap();
+
+    // Commit preserves concurrent env edit and removes mode-tx.json.
+    let committed = commit_mode_switch(&s, &prep).unwrap();
+    assert!(!committed.settings.keep_alive_on_quit);
+    assert_eq!(committed.settings.env.get("CONCURRENT_KEY").map(String::as_str), Some("kept"));
+    assert!(!mode_tx_path(&s.home).exists());
+
+    // Rollback after another concurrent edit preserves concurrent edit too!
+    let prep2 = prepare_mode_switch(&s, true, None, &r).unwrap();
+    assert!(s.desktop_plist_path().is_file());
+    Settings::update(&s.home, |st| {
+        st.env.insert("SECOND_EDIT".into(), "preserved".into());
+        Ok(())
+    })
+    .unwrap();
+    let rolled_back = rollback_mode_switch(&s, &prep2.tx, &r).unwrap();
+    assert!(!rolled_back.keep_alive_on_quit);
+    assert_eq!(rolled_back.env.get("SECOND_EDIT").map(String::as_str), Some("preserved"));
+    assert!(!s.desktop_plist_path().exists());
+    assert!(!mode_tx_path(&s.home).exists());
 }

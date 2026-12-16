@@ -9,6 +9,7 @@ use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, BufWriter};
@@ -54,6 +55,7 @@ pub struct Services(Arc<Inner>);
 struct Inner {
     pids: PathBuf,
     job: Option<win_job::Job>,
+    closed: AtomicBool,
     list: Mutex<Vec<Hosted>>,
     /// Ended ones (stopped or exited), until their (group, bot, name) starts again: the server may still restart them.
     ended: Mutex<VecDeque<Hosted>>,
@@ -112,7 +114,7 @@ impl Services {
                 None
             }
         };
-        let inner = Inner { pids, job, list: Mutex::default(), ended: Mutex::default() };
+        let inner = Inner { pids, job, closed: AtomicBool::new(false), list: Mutex::default(), ended: Mutex::default() };
         Services(Arc::new(inner))
     }
 
@@ -154,8 +156,15 @@ impl Services {
         let _ = std::fs::remove_file(&self.0.pids);
     }
 
+    pub fn close(&self) {
+        self.0.closed.store(true, Ordering::Release);
+    }
+
     /// A name taken by this (group, bot) is restarted: the old one is ended first; then the per-bot limit applies.
     async fn make_room(&self, scope: &Scope, name: &str) -> Result<(), String> {
+        if self.0.closed.load(Ordering::Acquire) {
+            return Err("服务正在关闭".into());
+        }
         if !valid_name(name) {
             return Err("name 只能用小写字母、数字、连字符，最长 32".into());
         }
@@ -199,7 +208,14 @@ impl Services {
         let logs = Arc::new(Mutex::new(VecDeque::new()));
         let origin = Arc::new(Origin { run_id: scope.run_id, root: scope.root, how: How::Static(dir.into()) });
         let hosted = Hosted { info: info.clone(), origin, stop, logs, started: Instant::now(), exited };
-        self.0.list.lock().unwrap().push(hosted);
+        {
+            let mut list = self.0.list.lock().unwrap();
+            if self.0.closed.load(Ordering::Acquire) {
+                task.abort();
+                return Err("服务正在关闭".into());
+            }
+            list.push(hosted);
+        }
         let (out, inner) = (scope.out, self.0.clone());
         tokio::spawn(async move {
             let _ = task.await;
@@ -229,14 +245,16 @@ impl Services {
         let log_path = log_dir.join(format!("{}.log", args.name));
         let log_file = tokio::fs::File::create(&log_path).await.map_err(|e| format!("无法写入日志：{e}"))?;
 
-        let mut cmd = shell(&args.command);
+        let mut cmd = shell(&args.command, self.0.job.is_some());
         cmd.current_dir(&dir).envs(&args.env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let spawned = cmd.spawn().map_err(|e| format!("启动失败：{e}"));
         let (mut child, pid) = spawned.and_then(|c| c.id().map(|pid| (c, pid)).ok_or("启动失败：进程已退出".into()))?;
         if let Some(job) = &self.0.job
-            && let Err(e) = job.assign(&child)
+            && let Err(e) = job.assign_and_resume(&child)
         {
-            tracing::warn!(name = %args.name, pid, "cannot assign hosted service to job object: {e:#}");
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Err(format!("无法将托管服务绑定到作业对象：{e:#}"));
         }
         let info = ServiceInfo {
             id: uuid::Uuid::new_v4().to_string(),
@@ -269,7 +287,16 @@ impl Services {
         let started = Instant::now();
         let hosted = Hosted { info: info.clone(), origin, stop, logs, started, exited: exited.clone() };
         // Listed before its exit is watched: the watcher retires it from the list.
-        self.0.list.lock().unwrap().push(hosted.clone());
+        {
+            let mut list = self.0.list.lock().unwrap();
+            if self.0.closed.load(Ordering::Acquire) {
+                let _ = child.start_kill();
+                drop(list);
+                let _ = child.wait().await;
+                return Err("服务正在关闭".into());
+            }
+            list.push(hosted.clone());
+        }
         self.0.save_pids();
         {
             let (info, out, inner) = (info.clone(), scope.out.clone(), self.0.clone());
@@ -402,6 +429,7 @@ impl Services {
 
     /// Daemon shutdown: services never outlive it.
     pub async fn stop_all(&self) {
+        self.close();
         let all: Vec<Hosted> = self.0.list.lock().unwrap().clone();
         futures_util::future::join_all(all.into_iter().map(|h| self.end(h))).await;
     }
@@ -673,17 +701,22 @@ async fn wait_ready(port: u16, mut exited: watch::Receiver<bool>) -> Ready {
 }
 
 #[cfg(unix)]
-fn shell(command: &str) -> Command {
+fn shell(command: &str, _suspended: bool) -> Command {
     let mut cmd = crate::proc::async_command("sh");
     cmd.arg("-c").arg(command).process_group(0);
     cmd
 }
 
 #[cfg(windows)]
-fn shell(command: &str) -> Command {
+fn shell(command: &str, suspended: bool) -> Command {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    let mut flags = CREATE_NEW_PROCESS_GROUP | crate::proc::CREATE_NO_WINDOW;
+    if suspended {
+        flags |= CREATE_SUSPENDED;
+    }
     let mut cmd = Command::new("cmd");
-    cmd.arg("/C").arg(command).creation_flags(CREATE_NEW_PROCESS_GROUP | crate::proc::CREATE_NO_WINDOW);
+    cmd.arg("/C").arg(command).creation_flags(flags);
     cmd
 }
 

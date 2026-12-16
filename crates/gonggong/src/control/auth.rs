@@ -105,15 +105,30 @@ pub fn encode_hex(bytes: &[u8]) -> String {
     out
 }
 
-pub fn decode_hex_32(hex: &str) -> Result<[u8; 32], AuthError> {
-    if hex.len() != 64 {
-        return Err(AuthError::InvalidSecret);
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_hex_fixed_32(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 || !hex.is_ascii() {
+        return None;
     }
     let mut out = [0u8; 32];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).map_err(|_| AuthError::InvalidSecret)?;
+    for (slot, pair) in out.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        *slot = (hi << 4) | lo;
     }
-    Ok(out)
+    Some(out)
+}
+
+pub fn decode_hex_32(hex: &str) -> Result<[u8; 32], AuthError> {
+    decode_hex_fixed_32(hex).ok_or(AuthError::InvalidSecret)
 }
 
 fn serialized_parts(parts: &[&[u8]]) -> Vec<u8> {
@@ -132,23 +147,62 @@ fn sign_parts_hex(key: &hmac::Key, parts: &[&[u8]]) -> String {
 }
 
 fn verify_parts_hex(key: &hmac::Key, parts: &[&[u8]], got_hex: &str) -> Result<(), AuthError> {
-    if got_hex.len() % 2 != 0 {
-        return Err(AuthError::BadMac);
-    }
-    let mut got = Vec::with_capacity(got_hex.len() / 2);
-    for i in (0..got_hex.len()).step_by(2) {
-        let b = u8::from_str_radix(&got_hex[i..i + 2], 16).map_err(|_| AuthError::BadMac)?;
-        got.push(b);
-    }
+    let got = decode_hex_fixed_32(got_hex).ok_or(AuthError::BadMac)?;
     hmac::verify(key, &serialized_parts(parts), &got).map_err(|_| AuthError::BadMac)
 }
 
-fn derive_dir_key(secret: &[u8; 32], label: &[u8], client_nonce: &str, server_nonce: &str, instance_id: &str) -> hmac::Key {
+fn origin_tag(origin: DaemonOrigin) -> u8 {
+    match origin {
+        DaemonOrigin::Unknown => 0,
+        DaemonOrigin::DesktopManaged => 1,
+        DaemonOrigin::CliRun => 2,
+        DaemonOrigin::CliService => 3,
+    }
+}
+
+fn handshake_transcript(label: &[u8], nonce_a: &str, nonce_b: &str, meta: &ServerHelloMeta) -> Vec<u8> {
+    let proto_bytes = meta.protocol.to_be_bytes();
+    let origin = [origin_tag(meta.origin)];
+    let has_install = [meta.install_id.is_some() as u8];
+    let install_bytes = meta.install_id.as_deref().unwrap_or("").as_bytes();
+    serialized_parts(&[
+        label,
+        nonce_a.as_bytes(),
+        nonce_b.as_bytes(),
+        meta.instance_id.as_bytes(),
+        &proto_bytes,
+        meta.version.as_bytes(),
+        &origin,
+        &has_install,
+        install_bytes,
+    ])
+}
+
+fn sign_transcript_hex(key: &hmac::Key, label: &[u8], nonce_a: &str, nonce_b: &str, meta: &ServerHelloMeta) -> String {
+    encode_hex(hmac::sign(key, &handshake_transcript(label, nonce_a, nonce_b, meta)).as_ref())
+}
+
+fn verify_transcript_hex(
+    key: &hmac::Key,
+    label: &[u8],
+    nonce_a: &str,
+    nonce_b: &str,
+    meta: &ServerHelloMeta,
+    got_hex: &str,
+) -> Result<(), AuthError> {
+    let got = decode_hex_fixed_32(got_hex).ok_or(AuthError::BadMac)?;
+    hmac::verify(key, &handshake_transcript(label, nonce_a, nonce_b, meta), &got).map_err(|_| AuthError::BadMac)
+}
+
+fn derive_dir_key(
+    secret: &[u8; 32],
+    label: &[u8],
+    client_nonce: &str,
+    server_nonce: &str,
+    meta: &ServerHelloMeta,
+) -> hmac::Key {
     let master = hmac::Key::new(hmac::HMAC_SHA256, secret);
-    let derived = hmac::sign(
-        &master,
-        &serialized_parts(&[label, client_nonce.as_bytes(), server_nonce.as_bytes(), instance_id.as_bytes()]),
-    );
+    let derived = hmac::sign(&master, &handshake_transcript(label, client_nonce, server_nonce, meta));
     hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref())
 }
 
@@ -200,17 +254,7 @@ where
     }
     let server_nonce = encode_hex(&random_bytes_32()?);
     let master = hmac::Key::new(hmac::HMAC_SHA256, secret);
-    let proto_bytes = meta.protocol.to_be_bytes();
-    let server_mac = sign_parts_hex(
-        &master,
-        &[
-            b"s-hello",
-            client_hello.client_nonce.as_bytes(),
-            server_nonce.as_bytes(),
-            meta.instance_id.as_bytes(),
-            &proto_bytes,
-        ],
-    );
+    let server_mac = sign_transcript_hex(&master, b"s-hello", &client_hello.client_nonce, &server_nonce, meta);
     let hello = ServerHello {
         ok: true,
         protocol: meta.protocol,
@@ -225,20 +269,10 @@ where
 
     let raw_auth = read_raw(stream).await?;
     let client_auth: ClientAuth = serde_json::from_slice(&raw_auth)?;
-    verify_parts_hex(
-        &master,
-        &[
-            b"c-auth",
-            server_nonce.as_bytes(),
-            client_hello.client_nonce.as_bytes(),
-            meta.instance_id.as_bytes(),
-            &proto_bytes,
-        ],
-        &client_auth.client_mac,
-    )?;
+    verify_transcript_hex(&master, b"c-auth", &server_nonce, &client_hello.client_nonce, meta, &client_auth.client_mac)?;
 
-    let recv_key = derive_dir_key(secret, b"c2s", &client_hello.client_nonce, &server_nonce, &meta.instance_id);
-    let send_key = derive_dir_key(secret, b"s2c", &client_hello.client_nonce, &server_nonce, &meta.instance_id);
+    let recv_key = derive_dir_key(secret, b"c2s", &client_hello.client_nonce, &server_nonce, meta);
+    let send_key = derive_dir_key(secret, b"s2c", &client_hello.client_nonce, &server_nonce, meta);
     Ok(SessionKeys { send_key, recv_key, send_seq: 1, recv_seq: 1 })
 }
 
@@ -269,46 +303,6 @@ where
         });
     }
 
-    let master = hmac::Key::new(hmac::HMAC_SHA256, secret);
-    let proto_bytes = server_hello.protocol.to_be_bytes();
-    verify_parts_hex(
-        &master,
-        &[
-            b"s-hello",
-            client_nonce.as_bytes(),
-            server_hello.server_nonce.as_bytes(),
-            server_hello.instance_id.as_bytes(),
-            &proto_bytes,
-        ],
-        &server_hello.server_mac,
-    )?;
-
-    let client_mac = sign_parts_hex(
-        &master,
-        &[
-            b"c-auth",
-            server_hello.server_nonce.as_bytes(),
-            client_nonce.as_bytes(),
-            server_hello.instance_id.as_bytes(),
-            &proto_bytes,
-        ],
-    );
-    write_raw(stream, &serde_json::to_vec(&ClientAuth { client_mac })?).await?;
-
-    let send_key = derive_dir_key(
-        secret,
-        b"c2s",
-        &client_nonce,
-        &server_hello.server_nonce,
-        &server_hello.instance_id,
-    );
-    let recv_key = derive_dir_key(
-        secret,
-        b"s2c",
-        &client_nonce,
-        &server_hello.server_nonce,
-        &server_hello.instance_id,
-    );
     let meta = ServerHelloMeta {
         protocol: server_hello.protocol,
         version: server_hello.version,
@@ -316,6 +310,13 @@ where
         origin: server_hello.origin,
         install_id: server_hello.install_id,
     };
+    let master = hmac::Key::new(hmac::HMAC_SHA256, secret);
+    verify_transcript_hex(&master, b"s-hello", &client_nonce, &server_hello.server_nonce, &meta, &server_hello.server_mac)?;
+
+    let client_mac = sign_transcript_hex(&master, b"c-auth", &server_hello.server_nonce, &client_nonce, &meta);
+    write_raw(stream, &serde_json::to_vec(&ClientAuth { client_mac })?).await?;
+    let send_key = derive_dir_key(secret, b"c2s", &client_nonce, &server_hello.server_nonce, &meta);
+    let recv_key = derive_dir_key(secret, b"s2c", &client_nonce, &server_hello.server_nonce, &meta);
     Ok((SessionKeys { send_key, recv_key, send_seq: 1, recv_seq: 1 }, meta))
 }
 
@@ -489,5 +490,69 @@ mod tests {
         client.swap_send_key_for_test();
         write_frame(&mut c_stream, &mut client, b"swapped").await.unwrap();
         assert!(matches!(read_frame(&mut s_stream, &mut server).await, Err(AuthError::BadMac)));
+    }
+
+    #[test]
+    fn verify_mac_and_decode_hex_reject_multibyte_utf8_and_plus_without_panicking() {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &[7u8; 32]);
+        let three_byte_64 = format!("{}a", "€".repeat(21));
+        assert_eq!(three_byte_64.len(), 64);
+        assert!(matches!(verify_parts_hex(&key, &[b"p"], &three_byte_64), Err(AuthError::BadMac)));
+        assert!(matches!(decode_hex_32(&three_byte_64), Err(AuthError::InvalidSecret)));
+
+        let two_byte_64 = "é".repeat(32);
+        assert_eq!(two_byte_64.len(), 64);
+        assert!(matches!(verify_parts_hex(&key, &[b"p"], &two_byte_64), Err(AuthError::BadMac)));
+        assert!(matches!(decode_hex_32(&two_byte_64), Err(AuthError::InvalidSecret)));
+
+        let plus_hex_64 = "+a".repeat(32);
+        assert!(matches!(verify_parts_hex(&key, &[b"p"], &plus_hex_64), Err(AuthError::BadMac)));
+        assert!(matches!(decode_hex_32(&plus_hex_64), Err(AuthError::InvalidSecret)));
+    }
+
+    async fn run_tampered_server_hello(mutate: impl FnOnce(&mut ServerHello) + Send) -> Result<(), AuthError> {
+        let (mut c_stream, mut c_proxy) = duplex(8192);
+        let (mut s_proxy, mut s_stream) = duplex(8192);
+        let secret = [8u8; 32];
+        let server_meta = meta();
+
+        let proxy = async {
+            let client_hello = read_raw(&mut c_proxy).await.unwrap();
+            write_raw(&mut s_proxy, &client_hello).await.unwrap();
+            let raw_server_hello = read_raw(&mut s_proxy).await.unwrap();
+            let mut sh: ServerHello = serde_json::from_slice(&raw_server_hello).unwrap();
+            mutate(&mut sh);
+            write_raw(&mut c_proxy, &serde_json::to_vec(&sh).unwrap()).await.unwrap();
+            drop(c_proxy);
+            drop(s_proxy);
+        };
+
+        let (c_res, s_res, _) = tokio::join!(
+            client_handshake(&mut c_stream, &secret, Some("inst-1"), CONTROL_PROTOCOL_VERSION),
+            server_handshake(&mut s_stream, &secret, &server_meta),
+            proxy,
+        );
+        drop(s_res);
+        c_res.map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn handshake_binds_version_origin_and_install_id() {
+        assert!(matches!(
+            run_tampered_server_hello(|sh| sh.version = "9.9.9".into()).await,
+            Err(AuthError::BadMac)
+        ));
+        assert!(matches!(
+            run_tampered_server_hello(|sh| sh.origin = DaemonOrigin::CliRun).await,
+            Err(AuthError::BadMac)
+        ));
+        assert!(matches!(
+            run_tampered_server_hello(|sh| sh.install_id = Some("evil-install".into())).await,
+            Err(AuthError::BadMac)
+        ));
+        assert!(matches!(
+            run_tampered_server_hello(|sh| sh.install_id = None).await,
+            Err(AuthError::BadMac)
+        ));
     }
 }

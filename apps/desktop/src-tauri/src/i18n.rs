@@ -34,6 +34,15 @@ const EN: &[(&str, &str)] = &[
     ("退出客户端（外部服务保持运行）", "Quit client (external service keeps running)"),
     ("后台仍有任务或终端运行中，请空闲后再接管外部服务", "Tasks or terminals are still running; wait until idle before adopting the external service"),
     ("后台仍有任务或终端运行中，请确认后再清理", "Tasks or terminals are still running; confirm before cleaning up"),
+    ("已检测到新的绑定状态，已取消旧解绑清理", "A new binding was detected; cancelled cleanup for the previous unbind"),
+    (
+        "后台客户端连续异常退出 {failures} 次（退出码 {code}），已暂停自动重启，请排查后点击重试",
+        "Background client crashed {failures} times in a row (exit code {code}); auto-restart is paused. Troubleshoot and click Retry",
+    ),
+    ("缺少安装标识，无法安全识别桌面端后台进程", "Missing install ID; cannot safely identify desktop background daemon"),
+    ("运行中的后台进程不属于当前安装包，已保留", "Running background daemon belongs to another installation; left untouched"),
+    ("后台进程尚未释放文件锁，请稍后重试清理", "Background daemon has not released file lock yet; retry cleanup shortly"),
+    ("后台进程正在运行且暂不可达，无法安全清理", "Background daemon is running and unreachable; cannot safely clean up"),
 ];
 
 pub fn text(zh: &'static str) -> &'static str {

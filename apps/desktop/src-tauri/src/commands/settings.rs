@@ -7,7 +7,8 @@ use gonggong::config::{Mirror, Settings};
 use gonggong::control::RuntimeMode;
 use gonggong::desktop_autostart::{
     DesktopSpec, LegacyAutostart, LegacyProbe, adopt_external_service as adopt_ext_service, autostart_available,
-    external_service_installed, migrate_or_apply_on_startup, rollback_mode_change, set_keep_alive_and_autostart,
+    commit_mode_switch, external_service_installed, migrate_or_apply_on_startup, prepare_mode_switch,
+    rollback_external_service_adoption, rollback_mode_switch,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -106,9 +107,12 @@ pub fn set_auto_upgrade(on: bool, host: State<'_, Host>) -> Result<()> {
 }
 
 pub fn save_hide_dock_on_close(home: &Path, on: bool) -> Result<()> {
-    let mut settings = Settings::load(home).map_err(|e| e.to_string())?;
-    settings.hide_dock_on_close = on;
-    settings.save(home).map_err(|e| e.to_string())
+    Settings::update(home, |s| {
+        s.hide_dock_on_close = on;
+        Ok(())
+    })
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -129,9 +133,12 @@ fn save_mirror(home: &Path, mirror: Mirror) -> Result<()> {
         Mirror::Custom { registry, node } => Mirror::Custom { registry: http_url(&registry)?, node: http_url(&node)? },
         other => other,
     };
-    let mut settings = Settings::load(home).map_err(|e| e.to_string())?;
-    settings.mirror = mirror;
-    settings.save(home).map_err(|e| e.to_string())
+    Settings::update(home, |s| {
+        s.mirror = mirror.clone();
+        Ok(())
+    })
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// 镜像源: where Node.js and the agent CLIs are installed from.
@@ -144,9 +151,12 @@ fn save_env(home: &Path, env: BTreeMap<String, String>) -> Result<()> {
     if let Some(k) = env.keys().find(|k| !gonggong::providers::env_name(k)) {
         return Err(tr!("环境变量名不合法：{name}", name = k));
     }
-    let mut settings = Settings::load(home).map_err(|e| e.to_string())?;
-    settings.env = env;
-    settings.save(home).map_err(|e| e.to_string())
+    Settings::update(home, |s| {
+        s.env = env.clone();
+        Ok(())
+    })
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// 环境变量 of the agent processes, from their next start.
@@ -162,30 +172,37 @@ pub async fn set_launch_at_login(on: bool, app: AppHandle, host: State<'_, Host>
 
 #[tauri::command]
 pub async fn set_keep_alive_on_quit(on: bool, app: AppHandle, host: State<'_, Host>) -> Result<()> {
-    let prev = Settings::load(&host.home).map_err(|e| e.to_string())?;
+    let _mode_guard = host.mode_lock.lock().await;
     let spec = desktop_spec()?;
-    let outcome = set_keep_alive_and_autostart(&spec, on, None, &System).map_err(|e| e.to_string())?;
-    set_last_reg_error(outcome.registration_error.clone());
-    let mode = if outcome.settings.keep_alive_on_quit { RuntimeMode::KeepAlive } else { RuntimeMode::Companion };
-    if let Err(e) = host.set_runtime_mode(mode).await {
-        let _ = rollback_mode_change(&spec, prev.keep_alive_on_quit, prev.auto_connect_at_login, &System);
-        return Err(e);
+    let prep = prepare_mode_switch(&spec, on, None, &System).map_err(|e| e.to_string())?;
+    if !prep.external_service_detected {
+        let mode = if on { RuntimeMode::KeepAlive } else { RuntimeMode::Companion };
+        if let Err(e) = host.set_runtime_mode(mode).await {
+            let _ = rollback_mode_switch(&spec, &prep.tx, &System);
+            return Err(e);
+        }
     }
+    let outcome = commit_mode_switch(&spec, &prep).map_err(|e| e.to_string())?;
+    set_last_reg_error(outcome.registration_error.clone());
     refresh_tray_quit(&app);
     Ok(())
 }
 
 #[tauri::command]
 pub async fn set_auto_connect_at_login(on: bool, app: AppHandle, host: State<'_, Host>) -> Result<()> {
+    let _mode_guard = host.mode_lock.lock().await;
     let spec = desktop_spec()?;
     let current = Settings::load(&host.home).map_err(|e| e.to_string())?;
-    let outcome =
-        set_keep_alive_and_autostart(&spec, current.keep_alive_on_quit, Some(on), &System).map_err(|e| e.to_string())?;
-    set_last_reg_error(outcome.registration_error.clone());
-    refresh_tray_quit(&app);
-    if let Some(err) = outcome.registration_error {
+    let prep = prepare_mode_switch(&spec, current.keep_alive_on_quit, Some(on), &System).map_err(|e| e.to_string())?;
+    if let Some(err) = prep.registration_error {
+        let _ = rollback_mode_switch(&spec, &prep.tx, &System);
+        set_last_reg_error(Some(err.clone()));
+        refresh_tray_quit(&app);
         return Err(err);
     }
+    let outcome = commit_mode_switch(&spec, &prep).map_err(|e| e.to_string())?;
+    set_last_reg_error(outcome.registration_error.clone());
+    refresh_tray_quit(&app);
     Ok(())
 }
 
@@ -205,16 +222,20 @@ pub async fn retry_autostart_registration(app: AppHandle) -> Result<()> {
 
 #[tauri::command]
 pub async fn adopt_external_service(app: AppHandle, host: State<'_, Host>) -> Result<()> {
+    let _mode_guard = host.mode_lock.lock().await;
     if let Some(st) = host.daemon_state().await
         && !st.workload.is_idle()
     {
         return Err(tr!("后台仍有任务或终端运行中，请空闲后再接管外部服务").to_string());
     }
+    let prev = Settings::load(&host.home).map_err(|e| e.to_string())?;
     let spec = desktop_spec()?;
     let outcome = adopt_ext_service(&spec, &System).map_err(|e| e.to_string())?;
+    if let Err(e) = host.unbind_stop_only(true).await {
+        let _ = rollback_external_service_adoption(&spec, prev.keep_alive_on_quit, prev.auto_connect_at_login, &System);
+        return Err(e);
+    }
     set_last_reg_error(outcome.registration_error);
-    // Stop external service cleanly once adopted so desktop-managed worker can take over on next start.
-    let _ = host.unbind_stop_only(true).await;
     host.ensure_started();
     refresh_tray_quit(&app);
     Ok(())
@@ -255,8 +276,8 @@ pub async fn stop_daemon(host: State<'_, Host>) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn acquire_upgrade_lease(host: State<'_, Host>, ttl_ms: u64) -> Result<()> {
-    host.acquire_upgrade_lease(ttl_ms).await
+pub async fn acquire_upgrade_lease(host: State<'_, Host>, ttl_ms: u64, require_idle: Option<bool>) -> Result<()> {
+    host.acquire_upgrade_lease(ttl_ms, require_idle.unwrap_or(true)).await
 }
 
 #[tauri::command]
@@ -270,7 +291,10 @@ pub async fn uninstall_cleanup(app: AppHandle, host: State<'_, Host>, force: boo
     let spec = desktop_spec()?;
     host.stop_matching_desktop(&install_id, force).await?;
     let _ = gonggong::desktop_autostart::apply_headless_autostart(&spec, false, &System);
-    let _ = std::fs::remove_dir_all(host.home.join("desktop-bin"));
+    let bin_root = host.home.join("desktop-bin");
+    if bin_root.exists() {
+        std::fs::remove_dir_all(&bin_root).map_err(|e| e.to_string())?;
+    }
     refresh_tray_quit(&app);
     Ok(())
 }
@@ -279,6 +303,11 @@ pub async fn uninstall_cleanup(app: AppHandle, host: State<'_, Host>, force: boo
 #[tauri::command]
 pub async fn unbind(app: AppHandle, host: State<'_, Host>, allow_external: Option<bool>) -> Result<()> {
     let allow_ext = allow_external.unwrap_or(false);
+    let target_hash = host.prepare_unbind(allow_ext)?;
+    if let Err(e) = host.unbind_stop_only(allow_ext).await {
+        host.abort_unbind(&target_hash);
+        return Err(e);
+    }
     let spec = desktop_spec().ok();
     if let Some(ref s) = spec {
         let _ = gonggong::desktop_autostart::apply_headless_autostart(s, false, &System);
@@ -299,12 +328,13 @@ pub async fn unbind(app: AppHandle, host: State<'_, Host>, allow_external: Optio
             let _ = gonggong::autostart::uninstall(&cli_spec, &System);
         }
     }
-    if let Ok(Some(config)) = gonggong::config::Config::load()
+    if let Ok(Some(config)) = gonggong::config::Config::load_from(&host.home)
+        && gonggong::config::token_hash(&config.token) == target_hash.as_deref().unwrap_or("")
         && let Err(e) = gonggong::bind::logout(&config).await
     {
         tracing::warn!("logout not reported to the server: {e:#}");
     }
-    let res = host.unbind(allow_ext).await;
+    let res = host.finalize_unbind(allow_ext, target_hash).await;
     refresh_tray_quit(&app);
     res
 }

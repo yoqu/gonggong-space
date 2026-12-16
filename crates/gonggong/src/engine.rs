@@ -33,9 +33,11 @@ use anyhow::{Context, bail};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 /// Pinned ACP adapters of the code agents (plan D19), installed under `<home>/adapters/`. Both declare
 /// `bin: dist/index.js`. The manifest agents name theirs (`acp.kind: adapter`), if any.
@@ -87,7 +89,7 @@ pub struct Engine(Arc<Inner>);
 pub(crate) struct Inner {
     pub(crate) config: EngineConfig,
     pub(crate) workspaces: Workspaces,
-    actors: Mutex<HashMap<ConversationKey, Actor>>,
+    pub(crate) actors: Mutex<HashMap<ConversationKey, Actor>>,
     install: tokio::sync::Mutex<()>,
     /// Node last verified for manifest agents and probes, keyed by the managed runtime it was resolved against.
     runtime_node: Mutex<Option<(Option<PathBuf>, tools::Node)>>,
@@ -96,11 +98,15 @@ pub(crate) struct Inner {
     /// Started with the first run.
     ask: tokio::sync::OnceCell<AskServer>,
     /// Runs received but still preparing (workspace, attachments): already active for hello reconciliation.
-    preparing: Mutex<HashSet<String>>,
+    pub(crate) preparing: Mutex<HashSet<String>>,
+    pub(crate) cancelled_preparing: Mutex<HashSet<String>>,
+    pub(crate) preparing_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
+    pub(crate) shutting_down: AtomicBool,
+    pub(crate) starting_services: AtomicUsize,
     pub(crate) services: Services,
-    previews: tunnel::Allow,
+    pub(crate) previews: tunnel::Allow,
     /// The server offered the preview tunnel (welcome).
-    tunnel: tokio::sync::watch::Sender<bool>,
+    pub(crate) tunnel: tokio::sync::watch::Sender<bool>,
     /// Every viewer of a live turn refetches its diff as the run moves, and each diff stages the whole work tree.
     diffs: Coalesce<String, DiffResult>,
     /// The @ file popover queries on every keystroke.
@@ -111,10 +117,10 @@ pub(crate) struct Inner {
     manage: Manage,
     /// CLI connectors: probed, connected and shimmed into the agents' PATH.
     connectors: crate::connectors::Connectors,
-    agent_login: crate::agent_login::AgentLoginManager,
+    pub(crate) agent_login: crate::agent_login::AgentLoginManager,
     replicas: Arc<Replicas>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    terminals: crate::terminal::TerminalManager,
+    pub(crate) terminals: crate::terminal::TerminalManager,
 }
 
 type DiffResult = Result<git::Diff, String>;
@@ -128,12 +134,15 @@ struct Preparing<'a>(&'a Inner, String);
 impl Drop for Preparing<'_> {
     fn drop(&mut self) {
         self.0.preparing.lock().unwrap().remove(&self.1);
+        self.0.cancelled_preparing.lock().unwrap().remove(&self.1);
+        self.0.preparing_tasks.lock().unwrap().remove(&self.1);
     }
 }
 
-struct Actor {
-    tx: mpsc::UnboundedSender<TurnReq>,
-    shared: Arc<Shared>,
+pub(crate) struct Actor {
+    pub(crate) tx: mpsc::UnboundedSender<TurnReq>,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) handle: JoinHandle<()>,
 }
 
 impl Engine {
@@ -156,6 +165,10 @@ impl Engine {
             adapter_node: Mutex::default(),
             ask: tokio::sync::OnceCell::new(),
             preparing: Mutex::default(),
+            cancelled_preparing: Mutex::default(),
+            preparing_tasks: Mutex::default(),
+            shutting_down: AtomicBool::new(false),
+            starting_services: AtomicUsize::new(0),
             services,
             previews: tunnel::Allow::default(),
             tunnel: tokio::sync::watch::Sender::new(false),
@@ -246,6 +259,9 @@ fn repo_in(dir: &Path, workspace: &WorkspaceSpec, repo: Option<&str>) -> Result<
 
 impl Handler for Engine {
     fn handle(&self, mut msg: ServerToDaemon, out: &Outbox) {
+        if self.0.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
         self.0.workspaces.expand(&mut msg);
         match msg {
             ServerToDaemon::RunStart(start) => {
@@ -254,12 +270,19 @@ impl Handler for Engine {
                     tracing::warn!("run.start for {} ignored: it is already running here", start.run_id);
                     return;
                 }
-                self.0.preparing.lock().unwrap().insert(start.run_id.clone());
-                tokio::spawn(self.0.clone().start(*start, out.clone()));
+                let run_id = start.run_id.clone();
+                self.0.preparing.lock().unwrap().insert(run_id.clone());
+                let handle = tokio::spawn(self.0.clone().start(*start, out.clone()));
+                self.0.preparing_tasks.lock().unwrap().insert(run_id, handle);
             }
             ServerToDaemon::RunCancel { run_id } => {
-                for actor in self.0.actors.lock().unwrap().values() {
+                // Keep lock order `actors -> preparing -> cancelled_preparing` in sync with `Inner::start`.
+                let actors = self.0.actors.lock().unwrap();
+                for actor in actors.values() {
                     actor.shared.cancel(&run_id);
+                }
+                if self.0.preparing.lock().unwrap().contains(&run_id) {
+                    self.0.cancelled_preparing.lock().unwrap().insert(run_id);
                 }
             }
             ServerToDaemon::RunContinued { request_id, run_id } => {
@@ -768,8 +791,10 @@ impl Handler for Engine {
                 tokio::spawn(async move { services.stop_id(&service_id).await });
             }
             ServerToDaemon::ServiceRestart { request_id, service_id } => {
+                let guard = self.starting_service_guard();
                 let (services, out) = (self.0.services.clone(), out.clone());
                 tokio::spawn(async move {
+                    let _guard = guard;
                     let error = services.restart_id(&service_id, &out).await.err();
                     out.send(DaemonToServer::ServiceRestartResult { request_id, error });
                 });
@@ -780,7 +805,9 @@ impl Handler for Engine {
                 }
             }
             ServerToDaemon::PreviewsSync { previews } => {
-                tunnel::set_allowed(&self.0.previews, previews.into_iter().map(|p| (p.id, p.port)).collect());
+                if !self.0.shutting_down.load(Ordering::Acquire) {
+                    tunnel::set_allowed(&self.0.previews, previews.into_iter().map(|p| (p.id, p.port)).collect());
+                }
             }
             ServerToDaemon::SiteHost(r) => crate::artifacts::site_host(&self.0.config, &self.0.services, r, out),
             ServerToDaemon::ArtifactSnapshot { artifact_id, version_id, plugin } => {
@@ -905,14 +932,29 @@ impl Inner {
             }
         }
         // Enqueued and sent under the lock: `reap` relies on it.
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
         let mut actors = self.actors.lock().unwrap();
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        if self.cancelled_preparing.lock().unwrap().remove(&start.run_id) {
+            drop(actors);
+            out.send(DaemonToServer::RunDone(RunDone {
+                outcome: RunOutcome::Interrupted,
+                error: None,
+                ..failed_done(&start.run_id, String::new())
+            }));
+            return;
+        }
         let key = (start.group_id.clone(), start.bot.id.clone(), start.thread_root_id.clone());
         let actor = actors.entry(key.clone()).or_insert_with(|| {
             let (tx, rx) = mpsc::unbounded_channel();
             let shared = Arc::new(Shared::new(self.config.continuation));
             let entry = ask.register(Arc::downgrade(&shared) as Weak<dyn Asker>);
-            tokio::spawn(session::run(self.clone(), key, shared.clone(), entry, rx));
-            Actor { tx, shared }
+            let handle = tokio::spawn(session::run(self.clone(), key, shared.clone(), entry, rx));
+            Actor { tx, shared, handle }
         });
         actor.shared.enqueue(&start.run_id);
         let behind = sync.as_ref().and_then(|s| s.behind());

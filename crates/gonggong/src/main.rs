@@ -277,21 +277,10 @@ async fn main() -> anyhow::Result<()> {
     if let Some(lang) = &cli.lang {
         gonggong::i18n::set_locale(gonggong::i18n::resolve(lang));
     }
-    // The daemon logs to <home>/logs as well; one-shot commands only to stderr.
-    let (daemon_logs, _log_guard) = match cli.cmd {
-        Cmd::Run { .. } => {
-            let (logs, guard) = gonggong::logs::init(&config::home())?;
-            (Some(logs), Some(guard))
-        }
-        Cmd::Supervise { .. } => {
-            let (_logs, guard) = gonggong::logs::init_with_prefix(&config::home(), "supervisor")?;
-            (None, Some(guard))
-        }
-        _ => {
-            tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_env("GONGGONG_LOG")).init();
-            (None, None)
-        }
-    };
+    // File logs are initialized only after daemon.lock / supervisor.lock succeeds, keeping early lock exits side-effect free.
+    if !matches!(cli.cmd, Cmd::Run { .. } | Cmd::Supervise { .. }) {
+        tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_env("GONGGONG_LOG")).init();
+    }
     if let Err(e) = nofile {
         tracing::warn!("failed to raise open-file limit: {e}");
     }
@@ -315,9 +304,13 @@ async fn main() -> anyhow::Result<()> {
             let machine = machine_info();
             let home = config::home();
             let opts = gonggong::bind::Connect { home: &home, code_only, open_browser: true };
-            let gonggong::bind::Login { config, restored, bot } =
-                gonggong::bind::connect(&server, code.as_deref(), machine.clone(), trust, create_bot, opts).await?;
-            config.save()?;
+            let config = gonggong::bind::connect(&server, code.as_deref(), machine.clone(), trust, create_bot, opts).await?;
+            let gonggong::bind::Login { config, restored, bot } = config;
+            {
+                let _bind_lock = gonggong::config::bind_lock(&home)?;
+                config.save()?;
+                gonggong::supervisor::UnbindIntent::clear(&home);
+            }
             if restored {
                 println!(
                     "{}",
@@ -391,27 +384,36 @@ async fn main() -> anyhow::Result<()> {
                 Some("companion") => gonggong::control::RuntimeMode::Companion,
                 _ => gonggong::control::RuntimeMode::KeepAlive,
             };
-            if candidate_verify {
-                tracing::info!("running candidate verification before promoting desktop-bin version");
-            }
             let lock = match Lock::acquire(&home) {
                 Ok(lock) => lock,
-                Err(gonggong::lock::LockError::Held { pid })
+                Err(gonggong::lock::LockError::Held { .. })
                     if daemon_origin == DaemonOrigin::DesktopManaged =>
                 {
-                    tracing::info!(?pid, "daemon.lock held; desktop-managed worker exiting");
                     std::process::exit(gonggong::supervisor::EXIT_LOCK_HELD);
                 }
                 Err(e) => return Err(e.into()),
             };
+            let (daemon_logs, _log_guard) = gonggong::logs::init(&home)?;
+            if candidate_verify {
+                tracing::info!("running candidate verification before promoting desktop-bin version");
+            }
+            let companion_grace = std::env::var("GONGGONG_COMPANION_GRACE_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(std::time::Duration::from_millis)
+                .unwrap_or(gonggong::control::DEFAULT_COMPANION_GRACE);
             let control = ControlServer::bind(
                 &home,
-                ControlServerConfig { origin: daemon_origin, install_id, initial_mode, ..Default::default() },
+                ControlServerConfig {
+                    origin: daemon_origin,
+                    install_id,
+                    companion_grace,
+                    initial_mode,
+                    ..Default::default()
+                },
             )
             .await?;
-            if let Some(logs) = daemon_logs {
-                control.set_logs(logs);
-            }
+            control.set_logs(daemon_logs);
             let options = Options {
                 home,
                 config: cfg,
@@ -471,12 +473,17 @@ async fn main() -> anyhow::Result<()> {
             std::process::exit(code);
         }
         Cmd::Supervise { install_id, desktop_exe, adapter_cmd } => {
-            let mut cfg = gonggong::supervisor::SuperviseConfig::for_home(config::home(), install_id);
+            let home = config::home();
+            let Some(sup_lock) = gonggong::supervisor::acquire_supervisor_lock(&home)? else {
+                std::process::exit(0);
+            };
+            let (_logs, _log_guard) = gonggong::logs::init_with_prefix(&home, "supervisor")?;
+            let mut cfg = gonggong::supervisor::SuperviseConfig::for_home(home, install_id);
             cfg.desktop_exe = desktop_exe;
             if adapter_cmd.is_some() {
                 cfg.adapter_cmd = adapter_cmd;
             }
-            let code = gonggong::supervisor::run_supervisor(cfg).await?;
+            let code = gonggong::supervisor::run_supervisor_with_lock(cfg, sup_lock).await?;
             std::process::exit(code);
         }
         Cmd::DesktopUninstallCleanup { check_busy, force, desktop_exe } => {

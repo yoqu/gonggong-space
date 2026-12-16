@@ -9,7 +9,7 @@ use gonggong::protocol::{
     ServerToDaemon, Tier, UpgradeInfo, WorkspaceSpec,
 };
 use gonggong::status::{Conn, WorkloadSummary};
-use gonggong::supervisor::{EXIT_VERSION_SWITCH, UNINSTALL_BUSY_EXIT, UnbindIntent};
+use gonggong::supervisor::{EXIT_LOCK_HELD, EXIT_VERSION_SWITCH, UNINSTALL_BUSY_EXIT, UnbindIntent};
 use gonggong::tunnel::{Frame, FrameType};
 use gonggong::protocol::{TunnelOpen, TunnelTarget};
 use http_body_util::Full;
@@ -182,6 +182,7 @@ struct MockWsState {
     tunnel_in: Arc<Mutex<Vec<Frame>>>,
     tunnel_notify: Arc<Notify>,
     inject_on_close: Arc<Mutex<Option<ServerToDaemon>>>,
+    drop_raw_on_close: Arc<AtomicBool>,
     reject_first_protocol: Arc<Mutex<Option<UpgradeInfo>>>,
     download_bytes: Arc<Mutex<Vec<u8>>>,
 }
@@ -385,7 +386,13 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                                 }
                             }
                             Some(Ok(Message::Close(_))) => {
-                                let _ = sink.send(Message::Close(None)).await;
+                                if st.drop_raw_on_close.swap(false, Ordering::SeqCst) {
+                                    drop(sink);
+                                    drop(rx);
+                                    return;
+                                }
+                                let _ = sink.flush().await;
+                                let _ = sink.close().await;
                                 break;
                             }
                             Some(Ok(Message::Ping(p))) => {
@@ -502,7 +509,7 @@ async fn keep_alive_quit_preserves_ws_active_run_and_hosted_preview() {
     );
 
     let mut client = connect_control(home.path()).await;
-    let mut sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true).await.unwrap();
+    let mut sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true, None).await.unwrap();
     while !matches!(sub.initial().1.as_ref().map(|s| &s.conn), Some(Conn::Online { .. })) {
         let Ok((_, st)) = sub.next().await.unwrap() else { break };
         if matches!(st.conn, Conn::Online { .. }) {
@@ -552,12 +559,17 @@ async fn companion_quit_handshake_rechecks_workload_and_respects_upgrade_lease()
     write_config(home.path(), &format!("http://127.0.0.1:{port}"));
 
     let agent_cmd = mock_agent_cmd();
-    let child = spawn_gg(
-        home.path(),
-        &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd],
-    );
+    let mut cmd = Command::new(gg_bin());
+    cmd.args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd])
+        .env("GONGGONG_HOME", home.path())
+        .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_COMPANION_GRACE_MS", "150")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let child = cmd.spawn().unwrap();
     let mut client = connect_control(home.path()).await;
-    let sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true).await.unwrap();
+    let sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true, Some("gui-1".into())).await.unwrap();
 
     send_ws(&ws_state, &ServerToDaemon::RunStart(Box::new(sample_run("r-comp", "mock:delay 700 mock:say hi")))).await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -568,27 +580,42 @@ async fn companion_quit_handshake_rechecks_workload_and_respects_upgrade_lease()
     .await
     .unwrap();
 
-    let (inst, workload) = client.prepare_companion_quit("app-1".into()).await.unwrap();
-    assert_eq!(workload.runs, 1);
+    let prep = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    assert_eq!(prep.workload.runs, 1);
 
-    // Non-force confirm while busy must fail with WorkloadChanged.
+    // Non-force confirm while busy must fail with WorkloadChanged (while keeping token & paused state).
     let err = client
-        .confirm_companion_quit("app-1".into(), inst.clone(), false, Some(WorkloadSummary::default()))
+        .confirm_companion_quit(
+            "app-1".into(),
+            prep.instance_id.clone(),
+            Some(prep.prepare_token.clone()),
+            false,
+            Some(WorkloadSummary::default()),
+        )
         .await
         .unwrap_err();
     assert_eq!(err.code(), Some(ControlErrorCode::WorkloadChanged));
     client.cancel_companion_quit("app-1".into()).await.unwrap();
+    let post_cancel = client
+        .confirm_companion_quit("app-1".into(), prep.instance_id.clone(), Some(prep.prepare_token), true, None)
+        .await
+        .unwrap_err();
+    assert_eq!(post_cancel.code(), Some(ControlErrorCode::InvalidState));
 
-    // Acquire 60s upgrade lease and drop controller -> daemon stays alive.
-    client.acquire_upgrade_lease("app-1".into(), 60_000).await.unwrap();
+    // Acquire 60s upgrade lease and drop controller -> daemon stays alive well beyond 150ms grace.
+    client.acquire_upgrade_lease("app-1".into(), 60_000, Some("gui-1".into()), false).await.unwrap();
     drop(sub);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(ControlClient::connect(home.path()).await.is_ok());
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    assert!(ControlClient::connect(home.path()).await.is_ok(), "upgrade lease must block 150ms companion grace");
 
-    // Cancel lease and force quit -> daemon exits cleanly (0).
+    // Cancel lease, prepare fresh quit token, and force quit -> daemon exits cleanly (0).
     let mut client = connect_control(home.path()).await;
     client.cancel_upgrade_lease("app-1".into()).await.unwrap();
-    client.confirm_companion_quit("app-1".into(), inst, true, None).await.unwrap();
+    let prep2 = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    client
+        .confirm_companion_quit("app-1".into(), prep2.instance_id, Some(prep2.prepare_token), true, None)
+        .await
+        .unwrap();
     assert_eq!(wait_exit(child).await, 0);
 }
 
@@ -616,7 +643,7 @@ async fn lossless_version_switch_aborts_on_incoming_run_and_switches_when_idle()
     );
     let mut client = connect_control(home.path()).await;
     // Wait until WS online.
-    let mut sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true).await.unwrap();
+    let mut sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true, None).await.unwrap();
     while !matches!(sub.initial().1.as_ref().map(|s| &s.conn), Some(Conn::Online { .. })) {
         let Ok((_, st)) = sub.next().await.unwrap() else { break };
         if matches!(st.conn, Conn::Online { .. }) {
@@ -737,6 +764,7 @@ async fn unbind_intent_defers_wipe_until_lock_free_and_uninstall_cli_handles_bus
     let port = start_mock_server(ws_state.clone()).await;
     let preview_port = start_preview_http_server().await;
     write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+    std::fs::write(home.path().join("install-id"), "app-1").unwrap();
     std::fs::create_dir_all(home.path().join("workspaces/g1/b1")).unwrap();
 
     let child = spawn_gg(home.path(), &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "persistent"]);
@@ -780,4 +808,115 @@ async fn unbind_intent_defers_wipe_until_lock_free_and_uninstall_cli_handles_bus
     UnbindIntent::sweep_if_unbound(home.path());
     assert!(!home.path().join("workspaces/g1").exists());
     assert!(!UnbindIntent::exists(home.path()));
+}
+
+#[tokio::test]
+async fn second_desktop_worker_exits_lock_held_without_creating_logs_dir() {
+    let home = tempfile::tempdir().unwrap();
+    write_config(home.path(), "http://127.0.0.1:1");
+    let _lock = Lock::acquire(home.path()).unwrap();
+    assert!(!home.path().join("logs").exists());
+
+    let child = spawn_gg(home.path(), &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "persistent"]);
+    assert_eq!(wait_exit(child).await, EXIT_LOCK_HELD);
+    assert!(!home.path().join("logs").exists(), "logs dir must not be created before daemon.lock is acquired");
+}
+
+#[tokio::test]
+async fn cancel_companion_quit_immediately_resumes_deferred_run_and_preserves_cancel_order() {
+    let home = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+    let agent_cmd = mock_agent_cmd();
+    let child = spawn_gg(
+        home.path(),
+        &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd],
+    );
+    let mut client = connect_control(home.path()).await;
+    let _sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true, None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws_state.ws_connects.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Case 1: RunStart sent while paused MUST execute immediately upon cancel_companion_quit without any further IPC/WS messages.
+    let _ = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    send_ws(&ws_state, &ServerToDaemon::RunStart(Box::new(sample_run("r-paused", "mock:say resumed")))).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(ws_state.run_done.lock().unwrap().get("r-paused").is_none());
+
+    client.cancel_companion_quit("app-1".into()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if ws_state.run_done.lock().unwrap().contains_key("r-paused") {
+                break;
+            }
+            ws_state.run_notify.notified().await;
+        }
+    })
+    .await
+    .expect("deferred run must execute promptly after cancel_companion_quit");
+
+    // Case 2: RunStart followed by RunCancel while still paused MUST preserve FIFO ordering (Interrupted).
+    let _ = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    send_ws(&ws_state, &ServerToDaemon::RunStart(Box::new(sample_run("r-cancel-fifo", "mock:delay 1500 mock:say oops")))).await;
+    send_ws(&ws_state, &ServerToDaemon::RunCancel { run_id: "r-cancel-fifo".into() }).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    client.cancel_companion_quit("app-1".into()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if ws_state.run_done.lock().unwrap().contains_key("r-cancel-fifo") {
+                break;
+            }
+            ws_state.run_notify.notified().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ws_state.run_done.lock().unwrap().get("r-cancel-fifo").map(String::as_str), Some("Interrupted"));
+
+    client.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+    assert_eq!(wait_exit(child).await, 0);
+}
+
+#[tokio::test]
+async fn drop_raw_on_close_aborts_version_switch_until_welcome_reconciles() {
+    let home = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    ws_state.drop_raw_on_close.store(true, Ordering::SeqCst);
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+    let target_bin = desktop_bin::bin_path(home.path(), "9.9.9");
+    std::fs::create_dir_all(target_bin.parent().unwrap()).unwrap();
+    std::fs::copy(gg_bin(), &target_bin).unwrap();
+    save_state(
+        home.path(),
+        &BinState { current_version: Some(gonggong::upgrade::CURRENT.into()), stage: Some(SwitchStage::Committed), ..Default::default() },
+    )
+    .unwrap();
+
+    let child = spawn_gg(home.path(), &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "persistent"]);
+    let mut client = connect_control(home.path()).await;
+    let mut sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true, None).await.unwrap();
+    while !matches!(sub.initial().1.as_ref().map(|s| &s.conn), Some(Conn::Online { .. })) {
+        let Ok((_, st)) = sub.next().await.unwrap() else { break };
+        if matches!(st.conn, Conn::Online { .. }) {
+            break;
+        }
+    }
+    drop(sub);
+
+    client.request_version_switch("app-1".into(), "9.9.9".into()).await.unwrap();
+    assert_eq!(wait_exit(child).await, EXIT_VERSION_SWITCH);
+    assert!(
+        ws_state.ws_connects.load(Ordering::SeqCst) >= 2,
+        "raw TCP EOF without WebSocket Close echo must abort switch and reconnect with Welcome reconciliation before switching (connects={})",
+        ws_state.ws_connects.load(Ordering::SeqCst)
+    );
 }

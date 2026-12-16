@@ -5,10 +5,12 @@ use crate::control::client::ControlClient;
 use crate::control::{DaemonOrigin, ServerPhase};
 use crate::desktop_autostart::{DesktopSpec, apply_headless_autostart};
 use crate::desktop_bin::{
-    self, SwitchStage, active_binary, bin_path, load_state, mark_verifying, quarantine_and_rollback, take_handoff,
+    self, HandoffTarget, SwitchStage, active_binary, bin_path, is_protocol_rejected, is_version_committed,
+    load_state, mark_verifying, quarantine_and_rollback, take_handoff,
 };
 use crate::lock::Lock;
-use crate::revoke;
+use crate::protocol::RejectReason;
+use crate::{revoke, t};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -28,6 +30,8 @@ pub const UNINSTALL_BUSY_EXIT: i32 = 2;
 pub struct UnbindIntent {
     pub requested_at_ms: u64,
     pub allow_external: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_token_hash: Option<String>,
 }
 
 impl UnbindIntent {
@@ -39,7 +43,19 @@ impl UnbindIntent {
         Self::path(home).exists()
     }
 
+    pub fn load(home: &Path) -> Result<Option<Self>> {
+        match std::fs::read_to_string(Self::path(home)) {
+            Ok(s) => Ok(Some(serde_json::from_str(&s)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     pub fn write(home: &Path, allow_external: bool) -> Result<()> {
+        Self::write_for_token(home, allow_external, None)
+    }
+
+    pub fn write_for_token(home: &Path, allow_external: bool, target_token_hash: Option<String>) -> Result<()> {
         std::fs::create_dir_all(home)?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -47,7 +63,10 @@ impl UnbindIntent {
             .as_millis() as u64;
         let p = Self::path(home);
         let tmp = home.join(format!("unbind-intent.{}.tmp", std::process::id()));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&Self { requested_at_ms: now, allow_external })?)?;
+        std::fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(&Self { requested_at_ms: now, allow_external, target_token_hash })?,
+        )?;
         std::fs::rename(&tmp, &p)?;
         Ok(())
     }
@@ -56,26 +75,77 @@ impl UnbindIntent {
         let _ = std::fs::remove_file(Self::path(home));
     }
 
-    /// If a prior `unbind` left `unbind-intent.json` behind while an unreachable daemon held `daemon.lock`,
-    /// complete the wipe safely now that we can acquire `daemon.lock` while unbound.
+    /// Completes a deferred wipe only after acquiring `bind.lock` -> `daemon.lock`, confirming `unbind-intent.json`
+    /// is present and the binding is either genuinely absent (`Ok(None)`) or matches `target_token_hash`.
     pub fn sweep_if_unbound(home: &Path) {
-        if Self::exists(home)
-            && Config::load_from(home).ok().flatten().is_none()
-            && let Ok(_lock) = Lock::acquire(home)
-        {
-            revoke::wipe(home);
-            let _ = LastFatal::clear(home);
-            Self::clear(home);
+        if !Self::exists(home) {
+            return;
+        }
+        let Ok(_bind) = crate::config::bind_lock(home) else {
+            return;
+        };
+        let Ok(_lock) = Lock::acquire(home) else {
+            return;
+        };
+        let Ok(Some(intent)) = Self::load(home) else {
+            return;
+        };
+        match Config::load_from(home) {
+            Ok(None) => {
+                revoke::wipe(home);
+                let _ = LastFatal::clear(home);
+                Self::clear(home);
+            }
+            Ok(Some(cfg)) => {
+                let current_hash = crate::config::token_hash(&cfg.token);
+                if intent.target_token_hash.as_deref() == Some(current_hash.as_str()) {
+                    let _ = Config::remove_from(home);
+                    revoke::wipe(home);
+                    let _ = LastFatal::clear(home);
+                } else {
+                    tracing::info!("preserving bound home: ignoring stale unbind-intent for another binding");
+                }
+                Self::clear(home);
+            }
+            Err(e) => {
+                tracing::warn!("preserving home despite unbind-intent because config.json could not be read: {e:#}");
+            }
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupervisorPaused {
     pub failures: usize,
     pub last_exit_code: i32,
     pub paused_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl SupervisorPaused {
+    pub fn load(home: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(paused_path(home)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    pub fn clear(home: &Path) {
+        let _ = std::fs::remove_file(paused_path(home));
+    }
+
+    pub fn is_active_for(&self, active_version: Option<&str>) -> bool {
+        match (&self.version, active_version) {
+            (Some(paused_v), Some(cur_v)) => paused_v == cur_v,
+            _ => true,
+        }
+    }
+
+    pub fn active(home: &Path) -> Option<Self> {
+        let paused = Self::load(home)?;
+        let active_ver = active_binary(home).map(|(v, _)| v).unwrap_or_else(|| crate::upgrade::CURRENT.into());
+        paused.is_active_for(Some(&active_ver)).then_some(paused)
+    }
 }
 
 pub fn paused_path(home: &Path) -> PathBuf {
@@ -93,6 +163,7 @@ pub struct SuperviseConfig {
     pub circuit_window: Duration,
     pub max_failures: usize,
     pub candidate_timeout: Duration,
+    pub lock_release_timeout: Duration,
 }
 
 impl SuperviseConfig {
@@ -107,24 +178,34 @@ impl SuperviseConfig {
             circuit_window: Duration::from_secs(300),
             max_failures: 5,
             candidate_timeout: Duration::from_secs(5),
+            lock_release_timeout: Duration::from_secs(6),
         }
     }
 }
 
-pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
-    std::fs::create_dir_all(&cfg.home)?;
+pub fn acquire_supervisor_lock(home: &Path) -> Result<Option<std::fs::File>> {
+    std::fs::create_dir_all(home)?;
     let lock_file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(cfg.home.join("supervisor.lock"))?;
+        .open(home.join("supervisor.lock"))?;
     if lock_file.try_lock().is_err() {
+        return Ok(None);
+    }
+    Ok(Some(lock_file))
+}
+
+pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
+    let Some(lock_file) = acquire_supervisor_lock(&cfg.home)? else {
         // Another supervisor is already managing this home.
         return Ok(0);
-    }
-    let _ = std::fs::remove_file(paused_path(&cfg.home));
+    };
+    run_supervisor_with_lock(cfg, lock_file).await
+}
 
+pub async fn run_supervisor_with_lock(cfg: SuperviseConfig, _lock_file: std::fs::File) -> Result<i32> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     {
@@ -142,7 +223,23 @@ pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
     }
 
     let mut failure_times: Vec<Instant> = Vec::new();
-    let mut pending_candidate: Option<String> = take_handoff(&cfg.home).map(|h| h.target_version);
+    let mut pending_handoff: Option<HandoffTarget> = take_handoff(&cfg.home);
+    if let Some(paused) = SupervisorPaused::load(&cfg.home) {
+        let target_ver = pending_handoff
+            .as_ref()
+            .map(|h| h.target_version.clone())
+            .or_else(|| resolve_worker_bin(&cfg).map(|(v, _)| v));
+        if paused.is_active_for(target_ver.as_deref()) {
+            tracing::warn!(
+                failures = paused.failures,
+                last_exit_code = paused.last_exit_code,
+                version = ?paused.version,
+                "supervisor circuit breaker active; refusing auto-restart"
+            );
+            return Ok(paused.last_exit_code);
+        }
+        SupervisorPaused::clear(&cfg.home);
+    }
 
     loop {
         if stop_flag.load(Ordering::Acquire)
@@ -162,25 +259,23 @@ pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
             return Ok(0);
         }
 
-        let (version, bin) = if let Some(ref target) = pending_candidate {
-            let p = bin_path(&cfg.home, target);
+        let (version, bin, is_candidate, candidate_protocol_reject) = if let Some(ref handoff) = pending_handoff {
+            let p = bin_path(&cfg.home, &handoff.target_version);
             if p.is_file() {
-                let _ = mark_verifying(&cfg.home, target);
-                (target.clone(), p)
+                let _ = mark_verifying(&cfg.home, &handoff.target_version);
+                (handoff.target_version.clone(), p, true, handoff.protocol_reject)
             } else {
                 let Some((v, p)) = resolve_worker_bin(&cfg) else {
-                    return Ok(1);
+                    return Ok(finish_no_worker_bin(&cfg, handoff.protocol_reject, &handoff.target_version));
                 };
-                (v, p)
+                (v, p, false, handoff.protocol_reject)
             }
         } else {
             let Some((v, p)) = resolve_worker_bin(&cfg) else {
-                return Ok(1);
+                return Ok(finish_no_worker_bin(&cfg, false, crate::upgrade::CURRENT));
             };
-            (v, p)
+            (v, p, false, false)
         };
-
-        let is_candidate = pending_candidate.as_deref() == Some(version.as_str());
         let mode = if Settings::load(&cfg.home).is_ok_and(|s| !s.keep_alive_on_quit) {
             "companion"
         } else {
@@ -211,8 +306,11 @@ pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
             Err(e) => {
                 tracing::error!("failed to spawn worker {}: {e}", bin.display());
                 if is_candidate {
-                    let _ = quarantine_and_rollback(&cfg.home, &version);
-                    pending_candidate = None;
+                    let fallback = quarantine_and_rollback(&cfg.home, &version)?;
+                    pending_handoff = None;
+                    if fallback.is_none() && (candidate_protocol_reject || has_protocol_rejects(&cfg.home)) {
+                        return Ok(write_protocol_reject_fatal(&cfg, &version));
+                    }
                     continue;
                 }
                 return Ok(1);
@@ -220,15 +318,35 @@ pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
         };
 
         let early_exit = if is_candidate {
-            match wait_candidate_ipc(&cfg.home, &mut child, cfg.candidate_timeout).await {
-                CandidateWait::IpcReady => None,
+            match wait_candidate_ipc(&cfg.home, &cfg.install_id, &version, &mut child, cfg.candidate_timeout).await {
+                CandidateWait::Verified => None,
                 CandidateWait::Exited(code) => Some(code),
+                CandidateWait::Mismatch(reason) => {
+                    tracing::warn!("candidate verification rejected identity for {version}: {reason}");
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                    if let Ok(Some(status)) = child.try_wait() {
+                        Some(status.code().unwrap_or(1))
+                    } else {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        wait_lock_release(&cfg.home, cfg.lock_release_timeout).await;
+                        let fallback = quarantine_and_rollback(&cfg.home, &version)?;
+                        pending_handoff = None;
+                        if fallback.is_none() && (candidate_protocol_reject || has_protocol_rejects(&cfg.home)) {
+                            return Ok(write_protocol_reject_fatal(&cfg, &version));
+                        }
+                        continue;
+                    }
+                }
                 CandidateWait::TimedOut => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    wait_lock_release(&cfg.home).await;
-                    let _ = quarantine_and_rollback(&cfg.home, &version);
-                    pending_candidate = None;
+                    wait_lock_release(&cfg.home, cfg.lock_release_timeout).await;
+                    let fallback = quarantine_and_rollback(&cfg.home, &version)?;
+                    pending_handoff = None;
+                    if fallback.is_none() && (candidate_protocol_reject || has_protocol_rejects(&cfg.home)) {
+                        return Ok(write_protocol_reject_fatal(&cfg, &version));
+                    }
                     continue;
                 }
             }
@@ -244,28 +362,34 @@ pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
         if let Some(handoff) = take_handoff(&cfg.home)
             && code == EXIT_VERSION_SWITCH
         {
-            wait_lock_release(&cfg.home).await;
-            pending_candidate = Some(handoff.target_version);
+            wait_lock_release(&cfg.home, cfg.lock_release_timeout).await;
+            pending_handoff = Some(handoff);
             continue;
         }
-        if is_candidate && !matches!(code, 0 | EXIT_LOCK_HELD | EXIT_AUTH_REJECTED) {
-            wait_lock_release(&cfg.home).await;
-            let _ = quarantine_and_rollback(&cfg.home, &version);
-            pending_candidate = None;
+        if is_candidate && !is_version_committed(&cfg.home, &version) && !matches!(code, 0 | EXIT_LOCK_HELD | EXIT_AUTH_REJECTED) {
+            wait_lock_release(&cfg.home, cfg.lock_release_timeout).await;
+            let fallback = quarantine_and_rollback(&cfg.home, &version)?;
+            pending_handoff = None;
+            if fallback.is_none() && (candidate_protocol_reject || has_protocol_rejects(&cfg.home)) {
+                return Ok(write_protocol_reject_fatal(&cfg, &version));
+            }
             continue;
         }
-        pending_candidate = None;
+        pending_handoff = None;
 
         if matches!(code, 0 | EXIT_LOCK_HELD | EXIT_PROTOCOL_REJECTED | EXIT_AUTH_REJECTED) {
             return Ok(code);
         }
 
-        // Non-zero crash: check circuit breaker.
+        // Non-zero crash before commit verification completed: roll back unverified candidate.
         if let Ok(state) = load_state(&cfg.home)
             && state.stage == Some(SwitchStage::Verifying)
             && let Some(cand) = state.candidate_version
         {
-            let _ = quarantine_and_rollback(&cfg.home, &cand);
+            let fallback = quarantine_and_rollback(&cfg.home, &cand)?;
+            if fallback.is_none() && has_protocol_rejects(&cfg.home) {
+                return Ok(write_protocol_reject_fatal(&cfg, &cand));
+            }
             continue;
         }
 
@@ -283,6 +407,7 @@ pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
                     failures: failure_times.len(),
                     last_exit_code: code,
                     paused_at_ms: now_ms,
+                    version: Some(version),
                 })?,
             );
             return Ok(code);
@@ -294,32 +419,71 @@ pub async fn run_supervisor(cfg: SuperviseConfig) -> Result<i32> {
     }
 }
 
+fn has_protocol_rejects(home: &Path) -> bool {
+    load_state(home).is_ok_and(|s| !s.protocol_rejected_versions.is_empty())
+}
+
+fn write_protocol_reject_fatal(cfg: &SuperviseConfig, version: &str) -> i32 {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let server = Config::load_from(&cfg.home).ok().flatten().map(|c| c.server).unwrap_or_default();
+    let _ = LastFatal {
+        reason: RejectReason::Protocol,
+        message: t!("协议不兼容，升级后的后台客户端启动失败且无可用兼容版本").to_string(),
+        server,
+        version: version.to_string(),
+        at_ms: now_ms,
+        wiped: vec![],
+    }
+    .save(&cfg.home);
+    EXIT_PROTOCOL_REJECTED
+}
+
+fn finish_no_worker_bin(cfg: &SuperviseConfig, protocol_reject: bool, version: &str) -> i32 {
+    if protocol_reject || has_protocol_rejects(&cfg.home) {
+        return write_protocol_reject_fatal(cfg, version);
+    }
+    1
+}
+
 fn resolve_worker_bin(cfg: &SuperviseConfig) -> Option<(String, PathBuf)> {
     if let Some(pair) = active_binary(&cfg.home) {
         return Some(pair);
     }
     if let Some(pair) = &cfg.worker_bin_override {
-        return Some(pair.clone());
+        return (!is_protocol_rejected(&cfg.home, &pair.0)).then(|| pair.clone());
     }
     if let Some(p) = std::env::var_os("GONGGONG_GG_BIN").map(PathBuf::from)
         && p.is_file()
         && !desktop_bin::is_stub_binary(&p)
+        && !is_protocol_rejected(&cfg.home, crate::upgrade::CURRENT)
     {
         return Some((crate::upgrade::CURRENT.into(), p));
     }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = std::env::current_exe()
+        && !is_protocol_rejected(&cfg.home, crate::upgrade::CURRENT)
+    {
         return Some((crate::upgrade::CURRENT.into(), exe));
     }
     None
 }
 
 enum CandidateWait {
-    IpcReady,
+    Verified,
     Exited(i32),
+    Mismatch(String),
     TimedOut,
 }
 
-async fn wait_candidate_ipc(home: &Path, child: &mut std::process::Child, timeout: Duration) -> CandidateWait {
+async fn wait_candidate_ipc(
+    home: &Path,
+    expected_install_id: &str,
+    expected_version: &str,
+    child: &mut std::process::Child,
+    timeout: Duration,
+) -> CandidateWait {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if let Ok(Some(status)) = child.try_wait() {
@@ -327,18 +491,32 @@ async fn wait_candidate_ipc(home: &Path, child: &mut std::process::Child, timeou
         }
         if let Ok(mut client) = ControlClient::connect(home).await
             && let Ok(state) = client.get_state().await
-            && matches!(state.phase, ServerPhase::Ready | ServerPhase::Starting)
         {
-            return CandidateWait::IpcReady;
+            if state.origin != DaemonOrigin::DesktopManaged
+                || state.install_id.as_deref() != Some(expected_install_id)
+                || state.version != expected_version
+            {
+                return CandidateWait::Mismatch(format!(
+                    "origin={:?}, install_id={:?}, version={}",
+                    state.origin, state.install_id, state.version
+                ));
+            }
+            if state.phase == ServerPhase::Ready {
+                return CandidateWait::Verified;
+            }
         }
         tokio::time::sleep(Duration::from_millis(80)).await;
     }
     CandidateWait::TimedOut
 }
 
-async fn wait_lock_release(home: &Path) {
-    for _ in 0..50 {
+async fn wait_lock_release(home: &Path, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
         if Lock::acquire(home).is_ok() {
+            return;
+        }
+        if Instant::now() >= deadline {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -361,25 +539,55 @@ pub async fn uninstall_cleanup_with_runner(
         .ok()
         .and_then(|s| s.install_id)
         .or_else(|| std::fs::read_to_string(home.join("install-id")).ok().map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
         .unwrap_or_default();
 
-    if let Ok(mut client) = ControlClient::connect(home).await {
-        let meta = client.server_meta().clone();
-        if meta.origin == DaemonOrigin::DesktopManaged
-            && (install_id.is_empty() || meta.install_id.as_deref() == Some(install_id.as_str()))
-        {
-            if check_busy
-                && let Ok(st) = client.get_state().await
-                && !st.workload.is_idle()
-            {
-                return Ok(UNINSTALL_BUSY_EXIT);
+    let mut client = None;
+    for attempt in 0..5 {
+        match ControlClient::connect(home).await {
+            Ok(c) => {
+                client = Some(c);
+                break;
             }
-            if force {
-                let _ = client.shutdown_for_unbind(false, meta.install_id).await;
-                wait_lock_release(home).await;
+            Err(_) if attempt < 4 && Lock::acquire(home).is_err() => {
+                tokio::time::sleep(Duration::from_millis(60)).await;
             }
+            Err(_) => break,
         }
     }
+
+    if let Some(mut client) = client {
+        let meta = client.server_meta().clone();
+        if meta.origin == DaemonOrigin::DesktopManaged {
+            if install_id.is_empty() || meta.install_id.as_deref() != Some(install_id.as_str()) {
+                tracing::warn!(
+                    expected = %install_id,
+                    actual = ?meta.install_id,
+                    "refusing to control desktop daemon with missing or mismatched install_id"
+                );
+                return Ok(if check_busy && !force { 0 } else { 1 });
+            }
+            if check_busy {
+                match client.get_state().await {
+                    Ok(st) if st.workload.is_idle() => {}
+                    Ok(_) | Err(_) => return Ok(UNINSTALL_BUSY_EXIT),
+                }
+            }
+            if force {
+                if client.shutdown_for_unbind(false, meta.install_id).await.is_err() {
+                    return Ok(1);
+                }
+                wait_lock_release(home, Duration::from_secs(6)).await;
+                if Lock::acquire(home).is_err() {
+                    tracing::warn!("desktop daemon failed to release daemon.lock before uninstall cleanup");
+                    return Ok(1);
+                }
+            }
+        }
+    } else if Lock::acquire(home).is_err() {
+        return Ok(if check_busy && !force { UNINSTALL_BUSY_EXIT } else { 1 });
+    }
+
     if check_busy && !force {
         return Ok(0);
     }
@@ -387,301 +595,16 @@ pub async fn uninstall_cleanup_with_runner(
     if !std::env::var_os("GONGGONG_NO_OS_AUTOSTART").is_some_and(|v| v == "1") {
         let _ = apply_headless_autostart(&spec, false, runner);
     }
-    let _ = std::fs::remove_dir_all(desktop_bin::root(home));
+    let bin_root = desktop_bin::root(home);
+    if bin_root.exists()
+        && let Err(e) = std::fs::remove_dir_all(&bin_root)
+    {
+        tracing::error!("failed to remove desktop-bin {}: {e}", bin_root.display());
+        return Ok(1);
+    }
     Ok(0)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::autostart::{Output, Runner};
-    use crate::control::server::{ControlServer, ControlServerConfig};
-    use crate::daemon::{Daemon, Options};
-    use crate::desktop_bin::{BinState, bin_path, save_state};
-    use crate::protocol::RejectReason;
-
-    struct NoopRunner;
-    impl Runner for NoopRunner {
-        fn run(&self, _program: &str, _args: &[&str]) -> std::io::Result<Output> {
-            Ok(Output { ok: true, stdout: String::new(), stderr: String::new() })
-        }
-    }
-
-    fn write_config(home: &Path, server: &str) {
-        let cfg = Config {
-            server: server.into(),
-            token: "mt_1".into(),
-            machine_id: "m1".into(),
-            owner_name: "Tester".into(),
-            tls_trust: None,
-        };
-        std::fs::write(home.join("config.json"), serde_json::to_vec(&cfg).unwrap()).unwrap();
-    }
-
-    #[tokio::test]
-    async fn supervisor_lock_deduplicates_concurrent_supervisors() {
-        let home = tempfile::tempdir().unwrap();
-        let lock_file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(home.path().join("supervisor.lock"))
-            .unwrap();
-        lock_file.try_lock().unwrap();
-        let code = run_supervisor(SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into())).await.unwrap();
-        assert_eq!(code, 0);
-    }
-
-    #[tokio::test]
-    async fn stops_cleanly_on_unbind_unbound_last_fatal_or_missing_desktop_exe() {
-        let home = tempfile::tempdir().unwrap();
-        let base = || SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
-
-        // Unbound
-        assert_eq!(run_supervisor(base()).await.unwrap(), 0);
-
-        // Bound + UnbindIntent
-        write_config(home.path(), "http://127.0.0.1:1");
-        UnbindIntent::write(home.path(), false).unwrap();
-        assert_eq!(run_supervisor(base()).await.unwrap(), 0);
-        UnbindIntent::clear(home.path());
-
-        // Bound + missing desktop_exe
-        let mut missing = base();
-        missing.desktop_exe = Some(home.path().join("gone-app"));
-        assert_eq!(run_supervisor(missing).await.unwrap(), 0);
-
-        // Bound + LastFatal
-        LastFatal {
-            reason: RejectReason::Revoked,
-            message: "revoked".into(),
-            server: "http://127.0.0.1:1".into(),
-            version: "0.4.39".into(),
-            at_ms: 1,
-            wiped: vec![],
-        }
-        .save(home.path())
-        .unwrap();
-        assert_eq!(run_supervisor(base()).await.unwrap(), 0);
-    }
-
-    #[cfg(unix)]
-    fn write_script(path: &Path, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn circuit_breaker_pauses_after_five_crashes() {
-        let home = tempfile::tempdir().unwrap();
-        write_config(home.path(), "http://127.0.0.1:1");
-        let count_file = home.path().join("spawn-count");
-        let worker = home.path().join("fake-gg.sh");
-        write_script(&worker, &format!("echo x >> '{}'\nexit 2", count_file.display()));
-
-        let mut cfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
-        cfg.worker_bin_override = Some(("0.4.39".into(), worker));
-        cfg.backoffs = vec![Duration::from_millis(5)];
-        cfg.circuit_window = Duration::from_secs(60);
-        cfg.max_failures = 5;
-
-        let code = run_supervisor(cfg).await.unwrap();
-        assert_eq!(code, 2);
-        let spawns = std::fs::read_to_string(&count_file).unwrap().lines().count();
-        assert_eq!(spawns, 5);
-        let paused: SupervisorPaused = serde_json::from_str(&std::fs::read_to_string(paused_path(home.path())).unwrap()).unwrap();
-        assert_eq!(paused.failures, 5);
-        assert_eq!(paused.last_exit_code, 2);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn version_switch_rolls_back_and_quarantines_corrupt_candidate_without_ipc() {
-        let home = tempfile::tempdir().unwrap();
-        write_config(home.path(), "http://127.0.0.1:1");
-        let trace = home.path().join("trace.log");
-        let good = bin_path(home.path(), "0.4.39");
-        let bad = bin_path(home.path(), "0.4.40");
-
-        // Good v0.4.39 runs once, switches (exit 75) on first launch, and exits 0 cleanly on fallback launch.
-        let marker = home.path().join("switched-once");
-        write_script(
-            &good,
-            &format!(
-                "echo good:$1 >> '{}'\nif [ ! -f '{}' ]; then\n  touch '{}'\n  exit {}\nfi\nexit 0",
-                trace.display(),
-                marker.display(),
-                marker.display(),
-                EXIT_VERSION_SWITCH
-            ),
-        );
-        // Bad v0.4.40 sleeps without binding IPC so candidate verification times out and triggers rollback.
-        write_script(&bad, &format!("echo bad >> '{}'\nsleep 10", trace.display()));
-
-        save_state(
-            home.path(),
-            &BinState {
-                current_version: Some("0.4.39".into()),
-                stage: Some(SwitchStage::Committed),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        let mut cfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
-        cfg.candidate_timeout = Duration::from_millis(800);
-        cfg.backoffs = vec![Duration::from_millis(5)];
-        write_script(
-            &good,
-            &format!(
-                "echo good >> '{}'\nif [ ! -f '{}' ]; then\n  touch '{}'\n  cat > '{}' <<'EOF'\n{{\"targetVersion\":\"0.4.40\",\"protocolReject\":false}}\nEOF\n  exit {}\nfi\nexit 0",
-                trace.display(),
-                marker.display(),
-                marker.display(),
-                desktop_bin::handoff_path(home.path()).display(),
-                EXIT_VERSION_SWITCH
-            ),
-        );
-
-        let code = run_supervisor(cfg).await.unwrap();
-        assert_eq!(code, 0);
-        let st = load_state(home.path()).unwrap();
-        assert_eq!(st.current_version.as_deref(), Some("0.4.39"));
-        assert!(st.refused_versions.contains(&"0.4.40".to_string()), "got {st:?}");
-        assert!(!bad.exists());
-        let events = std::fs::read_to_string(&trace).unwrap();
-        assert_eq!(events.lines().collect::<Vec<_>>(), ["good", "bad", "good"]);
-    }
-
-    #[tokio::test]
-    async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact() {
-        // Case 1: DesktopManaged busy -> --check-busy returns UNINSTALL_BUSY_EXIT (2); --force stops & deletes desktop-bin.
-        let home = tempfile::tempdir().unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        write_config(home.path(), &format!("http://127.0.0.1:{port}"));
-        std::fs::create_dir_all(home.path().join("workspaces/g1/b1")).unwrap();
-        std::fs::create_dir_all(bin_path(home.path(), "0.4.39").parent().unwrap()).unwrap();
-        std::fs::write(bin_path(home.path(), "0.4.39"), b"bin").unwrap();
-        Settings::update(home.path(), |s| {
-            s.install_id = Some("app-1".into());
-            Ok(())
-        })
-        .unwrap();
-
-        let lock = Lock::acquire(home.path()).unwrap();
-        let srv = ControlServer::bind(
-            home.path(),
-            ControlServerConfig {
-                origin: DaemonOrigin::DesktopManaged,
-                install_id: Some("app-1".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        let daemon = Arc::new(
-            Daemon::start_with_lock(
-                lock,
-                Options {
-                    home: home.path().to_path_buf(),
-                    config: Config::load_from(home.path()).unwrap().unwrap(),
-                    adapter_cmd: None,
-                    self_upgrade: false,
-                },
-            )
-            .unwrap(),
-        );
-        srv.attach_daemon(daemon.clone());
-        // Simulate an active preview on the engine so workload is non-idle.
-        crate::tunnel::set_allowed(&daemon.engine().previews(), std::collections::HashMap::from([("p1".into(), 9000)]));
-
-        let runner = NoopRunner;
-        let busy = uninstall_cleanup_with_runner(home.path(), home.path().join("App"), true, false, &runner).await.unwrap();
-        assert_eq!(busy, UNINSTALL_BUSY_EXIT);
-
-        let forced = uninstall_cleanup_with_runner(home.path(), home.path().join("App"), false, true, &runner).await.unwrap();
-        assert_eq!(forced, 0);
-        assert!(Lock::acquire(home.path()).is_ok(), "desktop daemon should have released lock");
-        assert!(!desktop_bin::root(home.path()).exists(), "desktop-bin should be removed");
-        assert!(home.path().join("config.json").exists(), "config.json must stay");
-        assert!(home.path().join("workspaces/g1/b1").is_dir(), "workspaces must stay");
-        drop(srv);
-
-        // Case 2: CliRun external instance -> uninstall_cleanup must NOT stop it.
-        let home_cli = tempfile::tempdir().unwrap();
-        write_config(home_cli.path(), &format!("http://127.0.0.1:{port}"));
-        let lock_cli = Lock::acquire(home_cli.path()).unwrap();
-        let srv_cli = ControlServer::bind(
-            home_cli.path(),
-            ControlServerConfig { origin: DaemonOrigin::CliRun, ..Default::default() },
-        )
-        .await
-        .unwrap();
-        let cli_daemon = Arc::new(
-            Daemon::start_with_lock(
-                lock_cli,
-                Options {
-                    home: home_cli.path().to_path_buf(),
-                    config: Config::load_from(home_cli.path()).unwrap().unwrap(),
-                    adapter_cmd: None,
-                    self_upgrade: false,
-                },
-            )
-            .unwrap(),
-        );
-        srv_cli.attach_daemon(cli_daemon.clone());
-        crate::tunnel::set_allowed(&cli_daemon.engine().previews(), std::collections::HashMap::from([("p1".into(), 9001)]));
-
-        assert_eq!(uninstall_cleanup_with_runner(home_cli.path(), home_cli.path().join("App"), true, false, &runner).await.unwrap(), 0);
-        assert_eq!(uninstall_cleanup_with_runner(home_cli.path(), home_cli.path().join("App"), false, true, &runner).await.unwrap(), 0);
-        assert!(Lock::acquire(home_cli.path()).is_err(), "external CLI daemon must remain untouched");
-        cli_daemon.shutdown_handle().request();
-        drop(srv_cli);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn candidate_auth_rejection_exits_without_quarantine_or_rollback() {
-        let home = tempfile::tempdir().unwrap();
-        write_config(home.path(), "http://127.0.0.1:1");
-        let good = bin_path(home.path(), "0.4.39");
-        let cand = bin_path(home.path(), "0.4.40");
-
-        let marker = home.path().join("switched-once");
-        write_script(
-            &good,
-            &format!(
-                "if [ ! -f '{}' ]; then\n  touch '{}'\n  cat > '{}' <<'EOF'\n{{\"targetVersion\":\"0.4.40\",\"protocolReject\":false}}\nEOF\n  exit {}\nfi\nexit 0",
-                marker.display(),
-                marker.display(),
-                desktop_bin::handoff_path(home.path()).display(),
-                EXIT_VERSION_SWITCH
-            ),
-        );
-        write_script(&cand, &format!("exit {EXIT_AUTH_REJECTED}"));
-        save_state(
-            home.path(),
-            &BinState {
-                current_version: Some("0.4.39".into()),
-                stage: Some(SwitchStage::Committed),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        let mut cfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
-        cfg.candidate_timeout = Duration::from_millis(800);
-        cfg.backoffs = vec![Duration::from_millis(5)];
-
-        let code = run_supervisor(cfg).await.unwrap();
-        assert_eq!(code, EXIT_AUTH_REJECTED);
-        assert!(cand.is_file(), "candidate binary must not be quarantined on auth rejection");
-        let st = load_state(home.path()).unwrap();
-        assert!(st.refused_versions.is_empty(), "auth rejection must not refuse version: {st:?}");
-    }
-}
+#[path = "supervisor/tests.rs"]
+mod tests;

@@ -217,6 +217,8 @@ export function SettingsPage(_: PageProps) {
   const [glass, setGlassState] = useState<GlassPreference>(() => getGlass())
   const [diagOpen, setDiagOpen] = useState(false)
   const [retryingReg, setRetryingReg] = useState(false)
+  const [adoptOpen, setAdoptOpen] = useState(false)
+  const [adoptError, setAdoptError] = useState('')
   const [adopting, setAdopting] = useState(false)
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [cleaningUp, setCleaningUp] = useState(false)
@@ -273,6 +275,7 @@ export function SettingsPage(_: PageProps) {
   const adoptExternal = async () => {
     if (adopting) return
     setAdopting(true)
+    setAdoptError('')
     try {
       await ipc.adoptExternalService()
       setPatch((p) => ({
@@ -282,9 +285,10 @@ export function SettingsPage(_: PageProps) {
         autoConnectAtLogin: true,
         registrationError: null,
       }))
+      setAdoptOpen(false)
       await settingsQ.reload()
     } catch (e) {
-      fail(e)
+      setAdoptError(e instanceof Error ? e.message : String(e))
     } finally {
       setAdopting(false)
     }
@@ -434,7 +438,14 @@ export function SettingsPage(_: PageProps) {
             }
             retrying={adopting}
             retryLabel={t('切换为客户端管理')}
-            onRetry={settings?.externalServiceDetected ? () => void adoptExternal() : undefined}
+            onRetry={
+              settings?.externalServiceDetected
+                ? () => {
+                    setAdoptError('')
+                    setAdoptOpen(true)
+                  }
+                : undefined
+            }
           />
         ) : null}
         {info?.machine.os === 'macos' ? (
@@ -504,6 +515,24 @@ export function SettingsPage(_: PageProps) {
       </GroupBox>
       <p className="dk-footnote">{t('解除绑定后清除团队密钥与托管工作区，本机备份保留。')}</p>
       <ConnectionDiagnosticsDialog open={diagOpen} onClose={() => setDiagOpen(false)} />
+      <AlertDialog
+        open={adoptOpen}
+        onClose={() => !adopting && setAdoptOpen(false)}
+        icon={<img src={logo} alt="" width={48} height={48} />}
+        title={t('要改为由客户端管理后台服务吗？')}
+        message={t('将卸载外部终端服务，改由共工桌面端统一管理后台连接与开机自启。')}
+        detail={adoptError ? <Alert variant="error" description={adoptError} /> : null}
+        actions={[
+          { label: t('取消'), disabled: adopting, onClick: () => setAdoptOpen(false) },
+          {
+            label: t('确认接管'),
+            variant: 'primary',
+            disabled: adopting,
+            loading: adopting,
+            onClick: () => void adoptExternal(),
+          },
+        ]}
+      />
       <AlertDialog
         open={cleanupOpen}
         onClose={() => !cleaningUp && setCleanupOpen(false)}

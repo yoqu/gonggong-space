@@ -6,6 +6,7 @@ use crate::upgrade::is_newer;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +17,7 @@ pub struct BinState {
     pub candidate_version: Option<String>,
     pub stage: Option<SwitchStage>,
     pub refused_versions: Vec<String>,
+    pub protocol_rejected_versions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +32,8 @@ pub enum SwitchStage {
 pub struct HandoffTarget {
     pub target_version: String,
     pub protocol_reject: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected_version: Option<String>,
 }
 
 pub fn root(home: &Path) -> PathBuf {
@@ -42,6 +46,82 @@ pub fn state_path(home: &Path) -> PathBuf {
 
 pub fn handoff_path(home: &Path) -> PathBuf {
     root(home).join("handoff.json")
+}
+
+/// Validates a single-component semver-like desktop-bin version (e.g. `0.4.39` or `0.4.40-rc.1`).
+/// Rejects path separators, traversal segments, `v` prefixes, non-ASCII, and incomplete numeric cores.
+pub fn validate_version(version: &str) -> Result<&str> {
+    if version.is_empty() || version.len() > 64 || !version.is_ascii() {
+        bail!("invalid desktop-bin version: {version:?}");
+    }
+    if !version.bytes().next().is_some_and(|b| b.is_ascii_digit())
+        || version.contains("..")
+        || version.ends_with(['.', '-', '+'])
+        || !version.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'.' | b'-' | b'+'))
+    {
+        bail!("invalid desktop-bin version: {version:?}");
+    }
+    let core = version.split(['-', '+']).next().unwrap_or("");
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() < 3 || parts.iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+        bail!("invalid desktop-bin version core: {version:?}");
+    }
+    Ok(version)
+}
+
+fn ensure_safe_root(home: &Path) -> Result<PathBuf> {
+    let r = root(home);
+    match std::fs::symlink_metadata(&r) {
+        Ok(meta) if meta.file_type().is_symlink() => bail!("desktop-bin root must not be a symlink: {}", r.display()),
+        Ok(meta) if !meta.file_type().is_dir() => bail!("desktop-bin root must be a directory: {}", r.display()),
+        Ok(_) => Ok(r),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(r),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn checked_version_dir(home: &Path, version: &str) -> Result<PathBuf> {
+    validate_version(version)?;
+    let r = ensure_safe_root(home)?;
+    let dir = r.join(version);
+    if dir.parent() != Some(r.as_path()) || dir.file_name() != Some(OsStr::new(version)) {
+        bail!("desktop-bin version escapes root: {version:?}");
+    }
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_symlink() => bail!("desktop-bin version dir is a symlink: {}", dir.display()),
+        Ok(meta) if !meta.file_type().is_dir() => bail!("desktop-bin version path is not a directory: {}", dir.display()),
+        Ok(_) => Ok(dir),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(dir),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn checked_bin_path(home: &Path, version: &str) -> Result<PathBuf> {
+    let dir = checked_version_dir(home, version)?;
+    let bin = dir.join(format!("gg{}", std::env::consts::EXE_SUFFIX));
+    if let Ok(meta) = std::fs::symlink_metadata(&bin)
+        && meta.file_type().is_symlink()
+    {
+        bail!("desktop-bin binary must not be a symlink: {}", bin.display());
+    }
+    Ok(bin)
+}
+
+fn remove_version_dir_safe(home: &Path, version: &str) -> Result<()> {
+    validate_version(version)?;
+    let r = ensure_safe_root(home)?;
+    let dir = r.join(version);
+    if dir.parent() != Some(r.as_path()) || dir.file_name() != Some(OsStr::new(version)) {
+        bail!("desktop-bin version escapes root: {version:?}");
+    }
+    match std::fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_dir() => {
+            std::fs::remove_file(&dir).map_err(Into::into)
+        }
+        Ok(_) => std::fs::remove_dir_all(&dir).map_err(Into::into),
+    }
 }
 
 pub fn bin_path(home: &Path, version: &str) -> PathBuf {
@@ -70,7 +150,8 @@ pub fn save_state(home: &Path, state: &BinState) -> Result<()> {
 }
 
 pub fn write_handoff(home: &Path, target: &HandoffTarget) -> Result<()> {
-    let dir = root(home);
+    validate_version(&target.target_version)?;
+    let dir = ensure_safe_root(home)?;
     std::fs::create_dir_all(&dir)?;
     let p = handoff_path(home);
     let tmp = dir.join(format!("handoff.{}.tmp", std::process::id()));
@@ -85,7 +166,31 @@ pub fn take_handoff(home: &Path) -> Option<HandoffTarget> {
     let p = handoff_path(home);
     let text = std::fs::read_to_string(&p).ok()?;
     let _ = std::fs::remove_file(&p);
-    serde_json::from_str(&text).ok()
+    let target: HandoffTarget = serde_json::from_str(&text).ok()?;
+    validate_version(&target.target_version).ok()?;
+    if target.protocol_reject
+        && let Ok(_lock) = file_lock(home, "desktop-bin.lock")
+        && let Ok(mut state) = load_state(home)
+        && let Some(rej) = target.rejected_version.clone().or_else(|| state.current_version.clone())
+        && validate_version(&rej).is_ok()
+        && !state.protocol_rejected_versions.iter().any(|v| v == &rej)
+    {
+        state.protocol_rejected_versions.push(rej);
+        let _ = save_state(home, &state);
+    }
+    Some(target)
+}
+
+pub fn is_version_committed(home: &Path, version: &str) -> bool {
+    load_state(home).is_ok_and(|s| {
+        s.stage == Some(SwitchStage::Committed)
+            && s.current_version.as_deref() == Some(version)
+            && s.candidate_version.is_none()
+    })
+}
+
+pub fn is_protocol_rejected(home: &Path, version: &str) -> bool {
+    load_state(home).is_ok_and(|s| s.protocol_rejected_versions.iter().any(|v| v == version))
 }
 
 pub fn is_stub_binary(path: &Path) -> bool {
@@ -98,27 +203,28 @@ pub fn is_stub_binary(path: &Path) -> bool {
 /// Stages a bundled sidecar binary if newer than `current_version` (never downgrading a newer daemon-only binary).
 /// Returns the staged binary path and whether a live upgrade switch to `bundled_version` is needed.
 pub fn stage_bundled(home: &Path, bundled_sidecar: &Path, bundled_version: &str) -> Result<(PathBuf, bool)> {
+    validate_version(bundled_version)?;
     let _lock = file_lock(home, "desktop-bin.lock")?;
+    let _ = ensure_safe_root(home)?;
     if !bundled_sidecar.is_file() || is_stub_binary(bundled_sidecar) {
         bail!("bundled gg sidecar missing or stub: {}", bundled_sidecar.display());
     }
     let mut state = load_state(home)?;
     if state.refused_versions.iter().any(|v| v == bundled_version) {
-        if let Some(cur) = &state.current_version {
-            let p = bin_path(home, cur);
-            if p.is_file() {
-                return Ok((p, false));
-            }
+        if let Some(cur) = &state.current_version
+            && let Ok(p) = checked_bin_path(home, cur)
+            && p.is_file()
+        {
+            return Ok((p, false));
         }
         bail!("bundled gg version {bundled_version} is quarantined in refused_versions");
     }
     if let Some(cur) = &state.current_version
         && !is_newer(bundled_version, cur)
+        && let Ok(p) = checked_bin_path(home, cur)
+        && p.is_file()
     {
-        let p = bin_path(home, cur);
-        if p.is_file() {
-            return Ok((p, false));
-        }
+        return Ok((p, false));
     }
     let dest = stage_file_locked(home, bundled_version, &std::fs::read(bundled_sidecar)?)?;
     if state.current_version.is_none() {
@@ -132,7 +238,9 @@ pub fn stage_bundled(home: &Path, bundled_sidecar: &Path, bundled_version: &str)
 
 /// Stages verified bytes downloaded by `Upgrader` into `<home>/desktop-bin/<version>/gg[.exe]`.
 pub fn stage_verified_bytes(home: &Path, version: &str, bytes: &[u8], expected_sha256: Option<&str>) -> Result<PathBuf> {
+    validate_version(version)?;
     let _lock = file_lock(home, "desktop-bin.lock")?;
+    let _ = ensure_safe_root(home)?;
     if let Some(expected) = expected_sha256 {
         let actual: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
         if !actual.eq_ignore_ascii_case(expected) {
@@ -143,7 +251,7 @@ pub fn stage_verified_bytes(home: &Path, version: &str, bytes: &[u8], expected_s
 }
 
 fn stage_file_locked(home: &Path, version: &str, bytes: &[u8]) -> Result<PathBuf> {
-    let dest = bin_path(home, version);
+    let dest = checked_bin_path(home, version)?;
     std::fs::create_dir_all(dest.parent().expect("has parent"))?;
     let tmp = dest.with_extension(format!("part.{}", std::process::id()));
     std::fs::write(&tmp, bytes).with_context(|| format!("write {}", tmp.display()))?;
@@ -159,6 +267,8 @@ fn stage_file_locked(home: &Path, version: &str, bytes: &[u8]) -> Result<PathBuf
 }
 
 pub fn mark_verifying(home: &Path, candidate: &str) -> Result<()> {
+    validate_version(candidate)?;
+    let _ = checked_version_dir(home, candidate)?;
     let _lock = file_lock(home, "desktop-bin.lock")?;
     let mut state = load_state(home)?;
     state.candidate_version = Some(candidate.to_string());
@@ -168,6 +278,7 @@ pub fn mark_verifying(home: &Path, candidate: &str) -> Result<()> {
 
 /// Atomically commits `running_version` as `current_version` once verified & welcomed, then prunes old dirs.
 pub fn commit_verified(home: &Path, running_version: &str) -> Result<()> {
+    validate_version(running_version)?;
     let _lock = file_lock(home, "desktop-bin.lock")?;
     let mut state = load_state(home)?;
     if state.current_version.as_deref() == Some(running_version)
@@ -185,12 +296,19 @@ pub fn commit_verified(home: &Path, running_version: &str) -> Result<()> {
     }
     state.candidate_version = None;
     state.stage = Some(SwitchStage::Committed);
+    state.protocol_rejected_versions.retain(|v| v != running_version);
     save_state(home, &state)?;
     gc_locked(home, &state);
     Ok(())
 }
 
+fn version_disallowed(state: &BinState, version: &str) -> bool {
+    state.refused_versions.iter().any(|v| v == version)
+        || state.protocol_rejected_versions.iter().any(|v| v == version)
+}
+
 pub fn quarantine_and_rollback(home: &Path, bad_version: &str) -> Result<Option<String>> {
+    validate_version(bad_version)?;
     let _lock = file_lock(home, "desktop-bin.lock")?;
     let mut state = load_state(home)?;
     if !state.refused_versions.iter().any(|v| v == bad_version) {
@@ -198,12 +316,17 @@ pub fn quarantine_and_rollback(home: &Path, bad_version: &str) -> Result<Option<
     }
     state.candidate_version = None;
     state.stage = Some(SwitchStage::Committed);
-    if state.current_version.as_deref() == Some(bad_version) {
-        state.current_version = state.previous_version.take();
+    if state.current_version.as_deref().is_some_and(|v| v == bad_version || version_disallowed(&state, v)) {
+        state.current_version = state.previous_version.take().filter(|v| !version_disallowed(&state, v));
+    }
+    if state.previous_version.as_deref().is_some_and(|v| version_disallowed(&state, v)) {
+        state.previous_version = None;
     }
     save_state(home, &state)?;
-    let _ = std::fs::remove_dir_all(root(home).join(bad_version));
-    Ok(state.current_version)
+    let _ = remove_version_dir_safe(home, bad_version);
+    Ok(state.current_version.filter(|ver| {
+        checked_bin_path(home, ver).is_ok_and(|p| p.is_file() && !is_stub_binary(&p))
+    }))
 }
 
 pub fn gc(home: &Path) -> Result<()> {
@@ -214,17 +337,31 @@ pub fn gc(home: &Path) -> Result<()> {
 }
 
 fn gc_locked(home: &Path, state: &BinState) {
-    let Ok(entries) = std::fs::read_dir(root(home)) else {
+    let Ok(root_dir) = ensure_safe_root(home) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&root_dir) else {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if !path.is_dir() {
+        if ft.is_symlink() {
+            // Never recurse into symlinks placed inside desktop-bin; unlink the symlink itself.
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        if !ft.is_dir() {
             continue;
         }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
+        if validate_version(name).is_err() {
+            continue;
+        }
         if state.current_version.as_deref() == Some(name)
             || state.previous_version.as_deref() == Some(name)
             || state.candidate_version.as_deref() == Some(name)
@@ -239,72 +376,14 @@ fn gc_locked(home: &Path, state: &BinState) {
 
 pub fn active_binary(home: &Path) -> Option<(String, PathBuf)> {
     let state = load_state(home).ok()?;
-    let ver = state.current_version?;
-    let path = bin_path(home, &ver);
-    (path.is_file() && !is_stub_binary(&path)).then_some((ver, path))
+    let ver = state.current_version.as_ref()?;
+    if version_disallowed(&state, ver) {
+        return None;
+    }
+    let path = checked_bin_path(home, ver).ok()?;
+    (path.is_file() && !is_stub_binary(&path)).then(|| (ver.clone(), path))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bundled_staging_refuses_downgrade_and_keeps_at_most_two_versions_on_gc() {
-        let home = tempfile::tempdir().unwrap();
-        let src = home.path().join("src-gg");
-        std::fs::write(&src, b"bin-v1").unwrap();
-        let (p1, switch1) = stage_bundled(home.path(), &src, "0.4.39").unwrap();
-        assert!(!switch1);
-        assert!(p1.is_file());
-        commit_verified(home.path(), "0.4.39").unwrap();
-
-        // Simulate daemon-only upgrade to 0.4.41 committed.
-        let p41 = stage_verified_bytes(home.path(), "0.4.41", b"bin-v41", None).unwrap();
-        assert!(p41.is_file());
-        commit_verified(home.path(), "0.4.41").unwrap();
-
-        // Older bundled GUI (0.4.40) must NOT downgrade 0.4.41!
-        let old_gui = home.path().join("old-gui-gg");
-        std::fs::write(&old_gui, b"bin-v40").unwrap();
-        let (chosen, switch_old) = stage_bundled(home.path(), &old_gui, "0.4.40").unwrap();
-        assert!(!switch_old);
-        assert_eq!(chosen, p41);
-
-        // Upgrade to 0.4.42 -> GC keeps only 0.4.42 (current) and 0.4.41 (previous), removing 0.4.39.
-        stage_verified_bytes(home.path(), "0.4.42", b"bin-v42", None).unwrap();
-        commit_verified(home.path(), "0.4.42").unwrap();
-        assert!(bin_path(home.path(), "0.4.42").is_file());
-        assert!(bin_path(home.path(), "0.4.41").is_file());
-        assert!(!root(home.path()).join("0.4.39").exists(), "older version beyond 2 must be garbage collected");
-    }
-
-    #[test]
-    fn sha256_mismatch_fails_staging_and_quarantine_rolls_back_to_previous() {
-        let home = tempfile::tempdir().unwrap();
-        stage_verified_bytes(home.path(), "0.4.39", b"good-v39", None).unwrap();
-        commit_verified(home.path(), "0.4.39").unwrap();
-
-        let err = stage_verified_bytes(home.path(), "0.4.40", b"corrupt", Some("0000"));
-        assert!(err.is_err());
-
-        stage_verified_bytes(home.path(), "0.4.40", b"bad-bin", None).unwrap();
-        mark_verifying(home.path(), "0.4.40").unwrap();
-        let rolled = quarantine_and_rollback(home.path(), "0.4.40").unwrap();
-        assert_eq!(rolled.as_deref(), Some("0.4.39"));
-        let state = load_state(home.path()).unwrap();
-        assert!(state.refused_versions.contains(&"0.4.40".to_string()));
-        assert!(!root(home.path()).join("0.4.40").exists());
-    }
-
-    #[test]
-    fn commit_verified_and_gc_preserve_pre_staged_newer_version() {
-        let home = tempfile::tempdir().unwrap();
-        stage_verified_bytes(home.path(), "0.4.39", b"v39", None).unwrap();
-        commit_verified(home.path(), "0.4.39").unwrap();
-        // A newer sidecar update (0.4.40) staged before candidate_version is marked must survive Welcome/GC.
-        let newer = stage_verified_bytes(home.path(), "0.4.40", b"v40", None).unwrap();
-        commit_verified(home.path(), "0.4.39").unwrap();
-        gc(home.path()).unwrap();
-        assert!(newer.is_file(), "pre-staged newer version must survive GC");
-    }
-}
+#[path = "desktop_bin/tests.rs"]
+mod tests;

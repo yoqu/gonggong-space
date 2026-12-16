@@ -57,6 +57,11 @@ mod imp {
         fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
     }
 
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtResumeProcess(process_handle: *mut c_void) -> i32;
+    }
+
     pub struct Job(OwnedHandle);
 
     // SAFETY: `OwnedHandle` owns a Win32 kernel handle which is safe to pass across threads.
@@ -89,7 +94,7 @@ mod imp {
             Ok(Self(handle))
         }
 
-        pub fn assign(&self, child: &tokio::process::Child) -> anyhow::Result<()> {
+        fn assign(&self, child: &tokio::process::Child) -> anyhow::Result<()> {
             let Some(raw) = child.raw_handle() else {
                 anyhow::bail!("hosted child process already exited before job assignment");
             };
@@ -97,6 +102,19 @@ mod imp {
             let ok = unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), raw) };
             if ok == 0 {
                 return Err(std::io::Error::last_os_error()).map_err(Into::into);
+            }
+            Ok(())
+        }
+
+        pub fn assign_and_resume(&self, child: &tokio::process::Child) -> anyhow::Result<()> {
+            let Some(raw) = child.raw_handle() else {
+                anyhow::bail!("hosted child process already exited before job assignment");
+            };
+            self.assign(child)?;
+            // SAFETY: `raw` is a valid live Win32 process handle spawned with CREATE_SUSPENDED.
+            let status = unsafe { NtResumeProcess(raw) };
+            if status < 0 {
+                anyhow::bail!("NtResumeProcess failed with NTSTATUS 0x{:08x}", status as u32);
             }
             Ok(())
         }
@@ -112,7 +130,7 @@ mod imp {
             Ok(Self)
         }
 
-        pub fn assign(&self, _child: &tokio::process::Child) -> anyhow::Result<()> {
+        pub fn assign_and_resume(&self, _child: &tokio::process::Child) -> anyhow::Result<()> {
             Ok(())
         }
     }

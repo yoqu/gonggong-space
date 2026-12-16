@@ -31,6 +31,7 @@ describe('伴随模式退出确认', () => {
           instanceId: 'inst-42',
           unknown: false,
           workload: { runs: 2, terminals: 1, services: 1, previews: 3 },
+          prepareToken: 'tok-1',
         }}
         onClose={trigger}
       />,
@@ -46,7 +47,14 @@ describe('伴随模式退出确认', () => {
     expect(trigger).toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: '退出并断开' }))
-    await waitFor(() => expect(m.confirmCompanionQuit).toHaveBeenCalledWith('inst-42', true))
+    await waitFor(() =>
+      expect(m.confirmCompanionQuit).toHaveBeenCalledWith(
+        'inst-42',
+        true,
+        { runs: 2, terminals: 1, services: 1, previews: 3 },
+        'tok-1',
+      ),
+    )
   })
 
   it('re-prompts when workload grows before final confirm', async () => {
@@ -54,6 +62,7 @@ describe('伴随模式退出确认', () => {
       instanceId: 'inst-42',
       unknown: false,
       workload: { runs: 3, terminals: 1, services: 1, previews: 3 },
+      prepareToken: 'tok-2',
     })
     render(
       <QuitConfirmDialog
@@ -61,6 +70,7 @@ describe('伴随模式退出确认', () => {
           instanceId: 'inst-42',
           unknown: false,
           workload: { runs: 2, terminals: 1, services: 1, previews: 3 },
+          prepareToken: 'tok-2',
         }}
       />,
     )
@@ -77,6 +87,6 @@ describe('伴随模式退出确认', () => {
     const dialog = screen.getByRole('alertdialog')
     expect(dialog.textContent).toContain('停机状态未确认')
     fireEvent.click(screen.getByRole('button', { name: '仍然退出界面' }))
-    await waitFor(() => expect(m.confirmCompanionQuit).toHaveBeenCalledWith('', true))
+    await waitFor(() => expect(m.confirmCompanionQuit).toHaveBeenCalledWith('', true, undefined, undefined))
   })
 })

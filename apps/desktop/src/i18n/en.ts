@@ -262,8 +262,6 @@ export const en = {
   '已连接 {host}': 'Connected to {host}',
   在浏览器中打开共工: 'Open Gonggong in the browser',
   '要重启并中断运行中的任务吗？': 'Restart and interrupt the running tasks?',
-  '本机有 {n} 个任务正在运行，重启后它们会被中断。':
-    '{n} {n:task is|tasks are} running on this computer and will be interrupted by the restart.',
   仍然重启: 'Restart anyway',
   共工空间: 'Gonggong Space',
   发现新版本: 'New version available',
@@ -363,6 +361,15 @@ export const en = {
     'New work started just now. Confirm again to interrupt all of it.',
   仍然退出界面: 'Quit UI anyway',
   退出并断开: 'Quit and disconnect',
+  '本机仍有 {summary} 正在运行，重启后它们会被中断。':
+    '{summary} currently running on this computer will be interrupted after restart.',
   '检测到由命令行或系统服务启动的外部 gg 实例仍在运行，确认解除绑定将一并停止该后台进程。':
     'An external gg instance started from the CLI or system service is running. Confirming unbind will also stop that background process.',
+  '要改为由客户端管理后台服务吗？': 'Switch background service to client management?',
+  '将卸载外部终端服务，改由共工桌面端统一管理后台连接与开机自启。':
+    'The external CLI service will be uninstalled, and Gonggong Desktop will manage background connection and login autostart.',
+  确认接管: 'Take over management',
+  '将一并清理 {n} 个托管工作区。': '{n} managed {n:workspace|workspaces} will be cleared.',
+  '当前仍有 {summary} 正在运行，确认解除绑定将一并停止后台服务。':
+    'Active work is running ({summary}). Confirming unbind will stop the background service.',
 } satisfies Record<string, string>

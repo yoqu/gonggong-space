@@ -96,6 +96,7 @@ export type Snapshot =
       origin?: DaemonOrigin
       daemonVersion?: string
       instanceId?: string
+      workload?: QuitWorkload
     }
 
 export interface AppInfo {
@@ -256,6 +257,7 @@ export interface QuitConfirmPayload {
   instanceId: string | null
   unknown: boolean
   workload: QuitWorkload | null
+  prepareToken?: string | null
 }
 
 export interface UnbindPreview {
@@ -324,15 +326,23 @@ export const ipc = {
   retryAutostartRegistration: () => invoke<void>('retry_autostart_registration'),
   adoptExternalService: () => invoke<void>('adopt_external_service'),
   unbindPreview: () => invoke<UnbindPreview>('unbind_preview'),
-  acquireUpgradeLease: (ttlMs: number) => invoke<void>('acquire_upgrade_lease', { ttlMs }),
+  acquireUpgradeLease: (ttlMs: number, requireIdle = true) =>
+    invoke<void>('acquire_upgrade_lease', { ttlMs, requireIdle }),
   cancelUpgradeLease: () => invoke<void>('cancel_upgrade_lease'),
   uninstallCleanup: (force: boolean) => invoke<void>('uninstall_cleanup', { force }),
   cancelCompanionQuit: () => invoke<void>('cancel_companion_quit'),
-  confirmCompanionQuit: (instanceId: string, forceIfBusy: boolean, seenWorkload?: QuitWorkload) =>
-    invoke<QuitConfirmPayload | null>(
-      'confirm_companion_quit',
-      seenWorkload === undefined ? { instanceId, forceIfBusy } : { instanceId, forceIfBusy, seenWorkload },
-    ),
+  confirmCompanionQuit: (
+    instanceId: string,
+    forceIfBusy: boolean,
+    seenWorkload?: QuitWorkload,
+    prepareToken?: string | null,
+  ) =>
+    invoke<QuitConfirmPayload | null>('confirm_companion_quit', {
+      instanceId,
+      forceIfBusy,
+      ...(seenWorkload === undefined ? {} : { seenWorkload }),
+      ...(prepareToken == null ? {} : { prepareToken }),
+    }),
   setHideDockOnClose: (on: boolean) => invoke<void>('set_hide_dock_on_close', { on }),
   unbind: (allowExternal?: boolean) =>
     invoke<void>('unbind', allowExternal === undefined ? {} : { allowExternal }),

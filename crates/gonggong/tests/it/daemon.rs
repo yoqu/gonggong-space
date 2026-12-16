@@ -239,3 +239,121 @@ async fn revoked_reject_stops_hosted_services_and_terminals_before_wiping() {
     let fatal = gonggong::config::LastFatal::load(home.path()).unwrap().expect("last-fatal.json recorded");
     assert_eq!(fatal.reason, RejectReason::Revoked);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_waits_for_active_agent_process_exit_before_releasing_lock() {
+    use gonggong::protocol::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let pid_file = home.path().join("agent.pid");
+    let wrap = home.path().join("agent-wrap.sh");
+    let mock = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/mock-agent/agent.js");
+    std::fs::write(
+        &wrap,
+        format!("#!/bin/sh\necho $$ > '{}'\nexec node '{}' \"$@\"\n", pid_file.display(), mock.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut opts = options(home.path(), port);
+    opts.adapter_cmd = Some(format!("sh {}", wrap.display()));
+    let daemon = Daemon::start(opts).unwrap();
+
+    let (s, _) = listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+    text(&mut ws).await;
+    ws.send(Message::text(r#"{"t":"welcome","machineId":"m1","heartbeatSec":10,"tunnel":false,"release":true}"#))
+        .await
+        .unwrap();
+
+    let run_start = ServerToDaemon::RunStart(Box::new(RunStart {
+        run_id: "r-hang".into(),
+        group_id: "g1".into(),
+        group_name: "Group".into(),
+        thread_root_id: None,
+        bot: RunBot {
+            id: "b1".into(),
+            name: "Bot".into(),
+            agent_kind: AgentKind::Claude,
+            system_prompt: String::new(),
+            tier: Tier::Workspace,
+            model: None,
+            effort: None,
+            approval: Approval::Ask,
+            allowlist: vec![],
+            always_allow: vec![],
+            ai_review: false,
+            git: None,
+            agent_settings: Default::default(),
+        },
+        workspace: WorkspaceSpec {
+            repo: None,
+            cd_path: None,
+            protect_base: false,
+            extra_dirs: vec![],
+            extra_repos: vec![],
+            allow_worktree: None,
+            ..Default::default()
+        },
+        resume_session_id: None,
+        new_session_reason: None,
+        mcp_servers: vec![],
+        skills: vec![],
+        plugins: vec![],
+        hidden_tools: vec![],
+        cli_profiles: vec![],
+        artifacts: vec![],
+        artifact_exclude: vec![],
+        command: None,
+        sync: None,
+        env: Default::default(),
+        prompt: RunPrompt {
+            text: "mock:hang".into(),
+            triggered_by: "王磊".into(),
+            context: vec![],
+            omitted: 0,
+            fallback_context: vec![],
+            attachments: vec![],
+            quote: None,
+        },
+    }));
+    ws.send(Message::text(serde_json::to_string(&run_start).unwrap())).await.unwrap();
+
+    // Wait until mock:hang has actually started streaming ("working "), proving the agent child is mid-turn.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let msg = text(&mut ws).await;
+            match serde_json::from_value::<DaemonToServer>(msg.clone()) {
+                Ok(DaemonToServer::RunEvent { event: RunEvent::Text { .. }, .. }) => break,
+                Ok(DaemonToServer::RunDone(done)) => panic!("run finished unexpectedly before shutdown: {done:?}"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("mock agent did not start streaming");
+
+    let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+
+    let engine = daemon.engine();
+    assert_eq!(engine.workload_summary().runs, 1);
+
+    daemon.shutdown_handle().request();
+    assert!(tokio::time::timeout(Duration::from_secs(12), daemon.wait_shared()).await.is_ok());
+
+    assert_eq!(engine.workload_summary().runs, 0, "active/cancelling runs must finish before daemon lock releases");
+    let ps = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8_lossy(&ps.stdout);
+    let alive = !stat.trim().is_empty() && !stat.trim().starts_with('Z');
+    if alive {
+        let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+    }
+    assert!(!alive, "agent process {pid} was still running (stat={stat:?}) after Daemon shutdown returned");
+}

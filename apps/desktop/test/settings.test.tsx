@@ -79,7 +79,9 @@ it('shows local paths and the server, toggles preferences and unbinds after conf
     '这台电脑将断开连接，团队密钥和托管工作区会被清理，你手动选择的本机目录和本地备份会保留。此操作不可撤销。',
   )
   expect(dialog.textContent).not.toContain('/cd')
-  fireEvent.click(within(dialog).getByRole('button', { name: '解除绑定' }))
+  const confirm = within(dialog).getByRole('button', { name: '解除绑定' }) as HTMLButtonElement
+  await waitFor(() => expect(confirm.disabled).toBe(false))
+  fireEvent.click(confirm)
   expect(within(dialog).getByRole('button', { name: '解除绑定' }).getAttribute('aria-busy')).toBe('true')
   expect((within(dialog).getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.keyDown(document, { key: 'Escape' })
@@ -314,4 +316,57 @@ it('warns and passes allowExternal=true when unbinding with a running external g
   )
   fireEvent.click(within(dialog).getByRole('button', { name: '解除绑定' }))
   await waitFor(() => expect(m.unbind).toHaveBeenCalledWith(true))
+})
+
+it('requires explicit confirmation before adopting an external gg service registration', async () => {
+  m.settings.mockResolvedValue({
+    autoUpgrade: true,
+    launchAtLogin: false,
+    keepAliveOnQuit: true,
+    autoConnectAtLogin: false,
+    autostartPendingVerify: false,
+    registrationError: null,
+    externalServiceDetected: true,
+    hideDockOnClose: false,
+    mirror: { kind: 'npmmirror' },
+    env: {},
+  })
+  render(<SettingsPage go={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '切换为客户端管理' }))
+  expect(m.adoptExternalService).not.toHaveBeenCalled()
+
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog.textContent).toContain('要改为由客户端管理后台服务吗？')
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认接管' }))
+  await waitFor(() => expect(m.adoptExternalService).toHaveBeenCalledTimes(1))
+})
+
+it('gates unbind confirmation until preview finishes and shows workspace count and active workload', async () => {
+  let resolvePreview!: (v: {
+    runningOrigin: 'desktopManaged'
+    externalServiceInstalled: false
+    workload: { runs: number; terminals: number; services: number; previews: number }
+    managedWorkspacesCount: number
+  }) => void
+  m.unbindPreview.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolvePreview = resolve
+      }),
+  )
+  render(<SettingsPage go={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '解除绑定…' }))
+  const dialog = await screen.findByRole('alertdialog')
+  const confirm = within(dialog).getByRole('button', { name: '解除绑定' }) as HTMLButtonElement
+  expect(confirm.disabled).toBe(true)
+
+  resolvePreview({
+    runningOrigin: 'desktopManaged',
+    externalServiceInstalled: false,
+    workload: { runs: 1, terminals: 0, services: 1, previews: 0 },
+    managedWorkspacesCount: 3,
+  })
+  await waitFor(() => expect(confirm.disabled).toBe(false))
+  expect(dialog.textContent).toContain('3 个托管工作区')
+  expect(dialog.textContent).toContain('1 个任务 · 1 个托管服务')
 })

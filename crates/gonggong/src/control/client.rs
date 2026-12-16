@@ -71,6 +71,7 @@ pub struct StatusSubscription {
     keys: SessionKeys,
     initial_seq: u64,
     initial_status: Option<Status>,
+    initial_workload: WorkloadSummary,
 }
 
 impl fmt::Debug for StatusSubscription {
@@ -84,9 +85,17 @@ impl StatusSubscription {
         (self.initial_seq, self.initial_status.clone())
     }
 
+    pub fn initial_workload(&self) -> WorkloadSummary {
+        self.initial_workload.clone()
+    }
+
     pub async fn next(&mut self) -> Option<Result<(u64, Status), RpcError>> {
+        self.next_with_workload().await.map(|r| r.map(|(seq, status, _)| (seq, status)))
+    }
+
+    pub async fn next_with_workload(&mut self) -> Option<Result<(u64, Status, WorkloadSummary), RpcError>> {
         match read_json::<_, ControlResponse>(&mut self.stream, &mut self.keys).await {
-            Ok(ControlResponse::StatusEvent { seq, status }) => Some(Ok((seq, status))),
+            Ok(ControlResponse::StatusEvent { seq, status, workload }) => Some(Ok((seq, status, workload))),
             Ok(ControlResponse::Error { code, message }) => Some(Err(RpcError::Remote { code, message })),
             Ok(other) => Some(Err(RpcError::Transport(format!("unexpected subscription frame: {other:?}")))),
             Err(AuthError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => None,
@@ -97,6 +106,13 @@ impl StatusSubscription {
 
 fn lock_is_held(home: &Path) -> bool {
     home.join("daemon.lock").exists() && Lock::acquire(home).is_err()
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedQuit {
+    pub instance_id: String,
+    pub workload: WorkloadSummary,
+    pub prepare_token: String,
 }
 
 impl ControlClient {
@@ -221,15 +237,17 @@ impl ControlClient {
         mut self,
         install_id: Option<String>,
         claim_controller: bool,
+        controller_id: Option<String>,
     ) -> Result<StatusSubscription, RpcError> {
-        let req = ControlRequest::SubscribeStatus { install_id, claim_controller };
+        let req = ControlRequest::SubscribeStatus { install_id, claim_controller, controller_id };
         let resp = self.call(req).await?;
         match resp {
-            ControlResponse::Subscribed { seq, status } => Ok(StatusSubscription {
+            ControlResponse::Subscribed { seq, status, workload } => Ok(StatusSubscription {
                 stream: self.stream,
                 keys: self.keys,
                 initial_seq: seq,
                 initial_status: status,
+                initial_workload: workload,
             }),
             ControlResponse::Error { code, message } => Err(RpcError::Remote { code, message }),
             other => Err(RpcError::Transport(format!("unexpected response: {other:?}"))),
@@ -349,17 +367,25 @@ impl ControlClient {
         self.expect_ok(ControlRequest::SetRuntimeMode { install_id, mode }).await
     }
 
-    pub async fn acquire_upgrade_lease(&mut self, install_id: String, ttl_ms: u64) -> Result<(), RpcError> {
-        self.expect_ok(ControlRequest::AcquireUpgradeLease { install_id, ttl_ms }).await
+    pub async fn acquire_upgrade_lease(
+        &mut self,
+        install_id: String,
+        ttl_ms: u64,
+        controller_id: Option<String>,
+        require_idle: bool,
+    ) -> Result<(), RpcError> {
+        self.expect_ok(ControlRequest::AcquireUpgradeLease { install_id, ttl_ms, controller_id, require_idle }).await
     }
 
     pub async fn cancel_upgrade_lease(&mut self, install_id: String) -> Result<(), RpcError> {
         self.expect_ok(ControlRequest::CancelUpgradeLease { install_id }).await
     }
 
-    pub async fn prepare_companion_quit(&mut self, install_id: String) -> Result<(String, WorkloadSummary), RpcError> {
+    pub async fn prepare_companion_quit(&mut self, install_id: String) -> Result<PreparedQuit, RpcError> {
         match self.call(ControlRequest::PrepareCompanionQuit { install_id }).await? {
-            ControlResponse::PreparedQuit { instance_id, workload } => Ok((instance_id, workload)),
+            ControlResponse::PreparedQuit { instance_id, workload, prepare_token } => {
+                Ok(PreparedQuit { instance_id, workload, prepare_token })
+            }
             ControlResponse::Error { code, message } => Err(RpcError::Remote { code, message }),
             other => Err(RpcError::Transport(format!("unexpected response: {other:?}"))),
         }
@@ -373,12 +399,14 @@ impl ControlClient {
         &mut self,
         install_id: String,
         instance_id: String,
+        prepare_token: Option<String>,
         force_if_busy: bool,
         seen_workload: Option<WorkloadSummary>,
     ) -> Result<(), RpcError> {
         self.expect_ok(ControlRequest::ConfirmCompanionQuit {
             install_id,
             instance_id,
+            prepare_token,
             force_if_busy,
             seen_workload,
         })

@@ -216,6 +216,12 @@ if [ -n "$mac_desktop" ]; then
     *" aarch64-apple-darwin "*) ;;
     *) local_mac+=(aarch64-apple-darwin) ;;
   esac
+  if [ -z "$peer_x86" ]; then
+    case " ${local_mac[*]-} " in
+      *" x86_64-apple-darwin "*) ;;
+      *) local_mac+=(x86_64-apple-darwin) ;;
+    esac
+  fi
 fi
 mac_build ${local_mac[@]+"${local_mac[@]}"}
 
@@ -252,13 +258,21 @@ if [ -n "$mac_desktop" ]; then
     cmd=build
     if [ "$arch" = x86_64 ]; then
       peer_done
-      [ -z "$peer_x86" ] || cmd=bundle
+      if [ -n "$peer_x86" ]; then
+        cmd=bundle
+      else
+        mac_build x86_64-apple-darwin
+      fi
     fi
-    if [ ! -f "$ROOT/target/$arch-apple-darwin/release/gg" ]; then
-      mac_build "$arch-apple-darwin"
+    sidecar_bin="$ROOT/target/$arch-apple-darwin/release/gg"
+    [ -f "$sidecar_bin" ] || mac_build "$arch-apple-darwin"
+    expected_mach="arm64"
+    [ "$arch" != x86_64 ] || expected_mach="x86_64"
+    if file "$sidecar_bin" | grep -q 'Mach-O'; then
+      file "$sidecar_bin" | grep -q "$expected_mach" || { echo "error: $sidecar_bin is not $expected_mach" >&2; exit 1; }
     fi
     mkdir -p "$ROOT/apps/desktop/src-tauri/binaries"
-    cp "$ROOT/target/$arch-apple-darwin/release/gg" "$ROOT/apps/desktop/src-tauri/binaries/gg-$arch-apple-darwin"
+    cp "$sidecar_bin" "$ROOT/apps/desktop/src-tauri/binaries/gg-$arch-apple-darwin"
     echo "== desktop $arch ($cmd)"
     bundle="$ROOT/target/$arch-apple-darwin/release/bundle"
     rm -rf "$bundle"

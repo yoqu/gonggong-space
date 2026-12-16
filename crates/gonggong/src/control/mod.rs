@@ -495,6 +495,8 @@ pub enum ControlRequest {
         install_id: Option<String>,
         #[serde(default)]
         claim_controller: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        controller_id: Option<String>,
     },
     ProcessSince {
         run_id: String,
@@ -546,6 +548,10 @@ pub enum ControlRequest {
     AcquireUpgradeLease {
         install_id: String,
         ttl_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        controller_id: Option<String>,
+        #[serde(default)]
+        require_idle: bool,
     },
     CancelUpgradeLease {
         install_id: String,
@@ -559,6 +565,8 @@ pub enum ControlRequest {
     ConfirmCompanionQuit {
         install_id: String,
         instance_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prepare_token: Option<String>,
         force_if_busy: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen_workload: Option<WorkloadSummary>,
@@ -583,10 +591,14 @@ pub enum ControlResponse {
     Subscribed {
         seq: u64,
         status: Option<Status>,
+        #[serde(default)]
+        workload: WorkloadSummary,
     },
     StatusEvent {
         seq: u64,
         status: Status,
+        #[serde(default)]
+        workload: WorkloadSummary,
     },
     ProcessSince {
         patch: Option<ProcessPatch>,
@@ -609,6 +621,8 @@ pub enum ControlResponse {
     PreparedQuit {
         instance_id: String,
         workload: WorkloadSummary,
+        #[serde(default)]
+        prepare_token: String,
     },
     Error {
         code: ControlErrorCode,

@@ -318,61 +318,194 @@ impl Backlog {
 }
 
 /// Suspends accepting new server-dispatched workload while keeping heartbeats and cancellations responsive.
+#[derive(Default)]
+struct IntakeState {
+    paused: bool,
+    shutting_down: bool,
+    prepare_seq: u64,
+    active_prepare_token: Option<String>,
+    pending: VecDeque<ServerToDaemon>,
+}
+
 #[derive(Clone, Default)]
 pub struct IntakeGate {
-    paused: Arc<AtomicBool>,
-    pending: Arc<Mutex<Vec<ServerToDaemon>>>,
+    state: Arc<Mutex<IntakeState>>,
     notify: Arc<Notify>,
 }
 
 impl IntakeGate {
     pub fn pause(&self) {
-        self.paused.store(true, Ordering::Release);
+        self.state.lock().unwrap().paused = true;
     }
 
     pub fn resume(&self) {
-        self.paused.store(false, Ordering::Release);
-        self.notify.notify_waiters();
+        {
+            let mut s = self.state.lock().unwrap();
+            s.paused = false;
+            s.active_prepare_token = None;
+        }
+        self.notify.notify_one();
+    }
+
+    pub fn resume_if_token(&self, token: &str) -> bool {
+        let resumed = {
+            let mut s = self.state.lock().unwrap();
+            if s.active_prepare_token.as_deref() == Some(token) {
+                s.paused = false;
+                s.active_prepare_token = None;
+                true
+            } else {
+                false
+            }
+        };
+        if resumed {
+            self.notify.notify_one();
+        }
+        resumed
     }
 
     pub fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Acquire)
+        self.state.lock().unwrap().paused
     }
 
-    pub fn pending_runs(&self) -> usize {
-        self.pending.lock().unwrap().iter().filter(|m| matches!(m, ServerToDaemon::RunStart(_))).count()
+    pub fn is_shutting_down(&self) -> bool {
+        self.state.lock().unwrap().shutting_down
     }
 
-    pub fn pending_services(&self) -> usize {
-        self.pending
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|m| matches!(m, ServerToDaemon::ServiceRestart { .. } | ServerToDaemon::SiteHost(_)))
-            .count()
+    pub fn has_pending(&self) -> bool {
+        !self.state.lock().unwrap().pending.is_empty()
     }
 
-    fn has_pending(&self) -> bool {
-        !self.pending.lock().unwrap().is_empty()
+    pub fn notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.notify.notified()
     }
 
-    fn defer(&self, msg: ServerToDaemon) {
-        self.pending.lock().unwrap().push(msg);
+    pub fn add_pending_counts(&self, w: &mut crate::status::WorkloadSummary) {
+        let s = self.state.lock().unwrap();
+        Self::add_pending_counts_locked(&s, w);
     }
 
-    fn take_pending(&self) -> Vec<ServerToDaemon> {
-        std::mem::take(&mut *self.pending.lock().unwrap())
+    fn add_pending_counts_locked(s: &IntakeState, w: &mut crate::status::WorkloadSummary) {
+        for m in &s.pending {
+            match m {
+                ServerToDaemon::RunStart(_) => w.runs += 1,
+                ServerToDaemon::ServiceRestart { .. } | ServerToDaemon::SiteHost(_) => w.services += 1,
+                ServerToDaemon::PreviewsSync { previews } => w.previews += previews.len(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Atomically pauses intake, issues a single-use prepare token, and samples full engine + pending workload.
+    pub fn prepare_quit(
+        &self,
+        instance_id: &str,
+        engine_workload: impl FnOnce() -> crate::status::WorkloadSummary,
+    ) -> (String, crate::status::WorkloadSummary) {
+        let mut s = self.state.lock().unwrap();
+        s.paused = true;
+        s.prepare_seq += 1;
+        let token = format!("{instance_id}:{}", s.prepare_seq);
+        s.active_prepare_token = Some(token.clone());
+        let mut w = engine_workload();
+        Self::add_pending_counts_locked(&s, &mut w);
+        (token, w)
+    }
+
+    /// Atomically validates the prepare token, rechecks workload against `seen`, and arms shutdown under lock.
+    pub fn confirm_quit(
+        &self,
+        prepare_token: Option<&str>,
+        force_if_busy: bool,
+        seen: Option<&crate::status::WorkloadSummary>,
+        engine_workload: impl FnOnce() -> crate::status::WorkloadSummary,
+        on_approve: impl FnOnce(),
+    ) -> Result<(), (crate::control::ControlErrorCode, crate::status::WorkloadSummary, &'static str)> {
+        let mut s = self.state.lock().unwrap();
+        let valid_token = prepare_token.is_some_and(|t| s.active_prepare_token.as_deref() == Some(t));
+        if !s.paused || !valid_token {
+            return Err((
+                crate::control::ControlErrorCode::InvalidState,
+                crate::status::WorkloadSummary::default(),
+                "quit confirmation token is missing or expired",
+            ));
+        }
+        let mut w = engine_workload();
+        Self::add_pending_counts_locked(&s, &mut w);
+        if (!force_if_busy && !w.is_idle())
+            || seen.is_some_and(|prev| {
+                w.runs > prev.runs
+                    || w.terminals > prev.terminals
+                    || w.services > prev.services
+                    || w.previews > prev.previews
+            })
+        {
+            return Err((crate::control::ControlErrorCode::WorkloadChanged, w, ""));
+        }
+        s.active_prepare_token = None;
+        s.shutting_down = true;
+        on_approve();
+        Ok(())
+    }
+
+    /// Synchronously executes `dispatch(msg)` or defers `msg` into FIFO `pending` while holding `IntakeGate` lock,
+    /// ensuring intake checks and engine workload registration cannot interleave with quit verification.
+    pub fn dispatch_or_defer(&self, msg: ServerToDaemon, dispatch: impl FnOnce(ServerToDaemon)) {
+        let mut s = self.state.lock().unwrap();
+        if s.shutting_down {
+            return;
+        }
+        if s.paused && Self::should_defer_locked(&s, &msg) {
+            s.pending.push_back(msg);
+            return;
+        }
+        dispatch(msg);
+    }
+
+    pub fn drain_ready(&self, mut dispatch: impl FnMut(ServerToDaemon)) {
+        let mut s = self.state.lock().unwrap();
+        if s.paused || s.shutting_down {
+            return;
+        }
+        while let Some(msg) = s.pending.pop_front() {
+            dispatch(msg);
+        }
+    }
+
+    fn should_defer_locked(s: &IntakeState, msg: &ServerToDaemon) -> bool {
+        if is_intake_work(msg) {
+            return true;
+        }
+        msg_run_id(msg).is_some_and(|id| {
+            s.pending.iter().any(|queued| matches!(queued, ServerToDaemon::RunStart(run) if run.run_id == id))
+        })
+    }
+}
+
+fn msg_run_id(msg: &ServerToDaemon) -> Option<&str> {
+    match msg {
+        ServerToDaemon::RunStart(run) => Some(&run.run_id),
+        ServerToDaemon::RunCancel { run_id }
+        | ServerToDaemon::RunAppend { run_id, .. }
+        | ServerToDaemon::RunTier { run_id, .. }
+        | ServerToDaemon::ApprovalDecision { run_id, .. }
+        | ServerToDaemon::QuestionAnswer { run_id, .. }
+        | ServerToDaemon::TaskStop { run_id, .. }
+        | ServerToDaemon::RunDiscard { run_id } => Some(run_id),
+        _ => None,
     }
 }
 
 fn is_intake_work(msg: &ServerToDaemon) -> bool {
-    matches!(
-        msg,
+    match msg {
         ServerToDaemon::RunStart(_)
-            | ServerToDaemon::ServiceRestart { .. }
-            | ServerToDaemon::SiteHost(_)
-            | ServerToDaemon::WorkspaceInstanceCreate(_)
-    )
+        | ServerToDaemon::ServiceRestart { .. }
+        | ServerToDaemon::SiteHost(_)
+        | ServerToDaemon::WorkspaceInstanceCreate(_)
+        | ServerToDaemon::WorkspaceInstanceRetry(_) => true,
+        ServerToDaemon::PreviewsSync { previews } => !previews.is_empty(),
+        _ => false,
+    }
 }
 
 pub struct Service<H: Handler> {
@@ -438,15 +571,18 @@ impl<H: Handler> Service<H> {
         let (outbox, mut rx) = Outbox::channel();
         let mut backlog = Backlog::default();
         let mut backoff = Duration::from_secs(1);
+        let mut needs_reconcile = false;
         self.monitor.agents(self.agents.borrow().clone());
         loop {
             if *shutdown.borrow_and_update() {
                 return drain::ServiceExit::Shutdown;
             }
-            if let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
+            if !needs_reconcile
+                && let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
                 && rx.is_empty()
                 && backlog.is_idle_for_switch()
                 && !intake.has_pending()
+                && !intake.is_paused()
                 && self.handler.is_completely_idle()
             {
                 return drain::ServiceExit::VersionSwitch(switch.commit_handoff(
@@ -457,17 +593,28 @@ impl<H: Handler> Service<H> {
                 ));
             }
             let error = match self
-                .session(&outbox, &mut rx, &mut backlog, &mut shutdown, &intake, &report_notify, &switch)
+                .session(
+                    &outbox,
+                    &mut rx,
+                    &mut backlog,
+                    &mut shutdown,
+                    &intake,
+                    &report_notify,
+                    &switch,
+                    &mut needs_reconcile,
+                )
                 .await
             {
                 Ok(SessionEnd::Rejected(fatal)) => return drain::ServiceExit::Fatal(fatal),
                 Ok(SessionEnd::Shutdown) => return drain::ServiceExit::Shutdown,
                 Ok(SessionEnd::VersionSwitch(handoff)) => return drain::ServiceExit::VersionSwitch(handoff),
                 Ok(SessionEnd::Dropped) => {
+                    needs_reconcile = true;
                     backoff = Duration::from_secs(1);
                     crate::t!("连接已断开").to_string()
                 }
                 Err(e) => {
+                    needs_reconcile = true;
                     tracing::warn!("connection failed: {e:#}");
                     format!("{e:#}")
                 }
@@ -481,10 +628,12 @@ impl<H: Handler> Service<H> {
             let wait = tokio::time::sleep(delay);
             tokio::pin!(wait);
             loop {
-                if let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
+                if !needs_reconcile
+                    && let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
                     && rx.is_empty()
                     && backlog.is_idle_for_switch()
                     && !intake.has_pending()
+                    && !intake.is_paused()
                     && self.handler.is_completely_idle()
                 {
                     return drain::ServiceExit::VersionSwitch(switch.commit_handoff(
@@ -521,6 +670,18 @@ impl<H: Handler> Service<H> {
         backlog.push(msg);
     }
 
+    fn dispatch_msg(&self, outbox: &Outbox, msg: ServerToDaemon) {
+        self.monitor.inbound(&msg);
+        match msg {
+            ServerToDaemon::UpgradeStart { request_id, upgrade } => {
+                if let Some(up) = &self.upgrader {
+                    outbox.send(DaemonToServer::UpgradeResult { request_id, state: up.start(upgrade) });
+                }
+            }
+            msg => self.handler.handle(msg, outbox),
+        }
+    }
+
     async fn maybe_drain_switch(
         &self,
         ws: &mut Ws,
@@ -529,20 +690,24 @@ impl<H: Handler> Service<H> {
         backlog: &Backlog,
         intake: &IntakeGate,
         switch: &drain::DesktopSwitch,
+        needs_reconcile: &mut bool,
     ) -> Option<SessionEnd> {
         let (target, explicit) = switch.pending_target(self.upgrader.as_ref())?;
         if !rx.is_empty()
             || !backlog.is_idle_for_switch()
             || intake.has_pending()
+            || intake.is_paused()
             || !self.handler.is_completely_idle()
         {
             return None;
         }
+        *needs_reconcile = true;
         match drain::close_drain(ws, &self.handler, outbox, intake, Duration::from_secs(2)).await {
             drain::DrainResult::ReadyToSwitch
                 if rx.is_empty()
                     && backlog.is_idle_for_switch()
                     && !intake.has_pending()
+                    && !intake.is_paused()
                     && self.handler.is_completely_idle() =>
             {
                 Some(SessionEnd::VersionSwitch(switch.commit_handoff(self.upgrader.as_ref(), explicit, target, false)))
@@ -562,6 +727,7 @@ impl<H: Handler> Service<H> {
         intake: &IntakeGate,
         report_notify: &Notify,
         switch: &drain::DesktopSwitch,
+        needs_reconcile: &mut bool,
     ) -> anyhow::Result<SessionEnd> {
         let mut ws = tokio::select! {
             biased;
@@ -607,6 +773,7 @@ impl<H: Handler> Service<H> {
         let heartbeat_sec = match welcome? {
             ServerToDaemon::Welcome { heartbeat_sec, machine_id, upgrade, tunnel, release } => {
                 tracing::info!(machine_id, "connected");
+                *needs_reconcile = false;
                 self.monitor.online(heartbeat_sec);
                 switch.on_welcome();
                 self.handler.connected(tunnel);
@@ -653,6 +820,7 @@ impl<H: Handler> Service<H> {
         backlog.pinged();
         within(stall, ws.send(Message::Ping(Default::default()))).await?;
         loop {
+            intake.drain_ready(|msg| self.dispatch_msg(outbox, msg));
             // A message leaves the backlog once handed to the socket, then all go out with one flush. A failed write
             // keeps the rest for the next connection; a run.done lost with the link is resent (see `unconfirmed`).
             let ready = backlog.ready(Clock::now());
@@ -674,7 +842,7 @@ impl<H: Handler> Service<H> {
                 ping_at = Some(Instant::now());
                 backlog.pinged();
             }
-            if let Some(end) = self.maybe_drain_switch(&mut ws, outbox, rx, backlog, intake, switch).await {
+            if let Some(end) = self.maybe_drain_switch(&mut ws, outbox, rx, backlog, intake, switch, needs_reconcile).await {
                 return Ok(end);
             }
             let hold = backlog.hold();
@@ -688,21 +856,7 @@ impl<H: Handler> Service<H> {
                 }
                 incoming = ws.next() => match incoming {
                     Some(Ok(Message::Text(t))) => match serde_json::from_str::<ServerToDaemon>(&t) {
-                        Ok(msg) => {
-                            if intake.is_paused() && is_intake_work(&msg) {
-                                intake.defer(msg);
-                                continue;
-                            }
-                            self.monitor.inbound(&msg);
-                            match msg {
-                                ServerToDaemon::UpgradeStart { request_id, upgrade } => {
-                                    if let Some(up) = &self.upgrader {
-                                        outbox.send(DaemonToServer::UpgradeResult { request_id, state: up.start(upgrade) });
-                                    }
-                                }
-                                msg => self.handler.handle(msg, outbox),
-                            }
-                        }
+                        Ok(msg) => intake.dispatch_or_defer(msg, |m| self.dispatch_msg(outbox, m)),
                         Err(e) => tracing::warn!("ignoring unknown server message: {e}"),
                     },
                     Some(Ok(Message::Pong(_))) => {
@@ -746,12 +900,7 @@ impl<H: Handler> Service<H> {
                 _ = report_notify.notified() => {
                     self.handler.report(outbox);
                 }
-                _ = intake.notify.notified(), if !intake.is_paused() && intake.has_pending() => {
-                    for msg in intake.take_pending() {
-                        self.monitor.inbound(&msg);
-                        self.handler.handle(msg, outbox);
-                    }
-                }
+                _ = intake.notified() => {}
                 _ = switch.notify().notified() => {}
                 _ = idle.tick() => {
                     // Restart into a staged CLI build only when nothing runs or waits to be reported.

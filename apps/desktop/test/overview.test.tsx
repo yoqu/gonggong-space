@@ -280,7 +280,11 @@ describe('overview', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
     expect(m.unbind).not.toHaveBeenCalled()
     fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '重新绑定' }))
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '清除并重新绑定' }))
+    const confirm = within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: '清除并重新绑定',
+    }) as HTMLButtonElement
+    await waitFor(() => expect(confirm.disabled).toBe(false))
+    fireEvent.click(confirm)
     await waitFor(() => expect(m.unbind).toHaveBeenCalledTimes(1))
   })
 

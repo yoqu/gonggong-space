@@ -1146,4 +1146,8 @@ pub(super) const EN: &[(&str, &str)] = &[
         "systemd user service was not detected. Background connection stays active for this session, but login autostart is unavailable",
     ),
     ("缓存中新增了未推送分支或暂存记录，请重新确认", "New unpushed branches or stashes appeared in this cache. Review and confirm again"),
+    (
+        "协议不兼容，升级后的后台客户端启动失败且无可用兼容版本",
+        "Protocol incompatible: upgraded background client failed to start and no compatible version remains",
+    ),
 ];

@@ -16,9 +16,13 @@ pub async fn login(app: AppHandle, host: State<'_, Host>, server: String, code: 
     let machine = gonggong::bind::machine_info();
     let trust = fingerprint.map_or(Ok(Trust::System), |fp| Trust::fingerprint(&fp)).map_err(|e| format!("{e:#}"))?;
     let (config, _) = gonggong::bind::login(&server, &code, machine, trust).await.map_err(|e| format!("{e:#}"))?;
-    config.save().map_err(|e| e.to_string())?;
-    gonggong::supervisor::UnbindIntent::clear(&host.home);
-    let _ = gonggong::config::LastFatal::clear(&host.home);
+    {
+        let _bind = gonggong::config::bind_lock(&host.home).map_err(|e| e.to_string())?;
+        config.save().map_err(|e| e.to_string())?;
+        gonggong::supervisor::SupervisorPaused::clear(&host.home);
+        gonggong::supervisor::UnbindIntent::clear(&host.home);
+        let _ = gonggong::config::LastFatal::clear(&host.home);
+    }
     if let Ok(spec) = super::settings::desktop_spec() {
         let legacy = super::settings::TauriLegacyAutostart(&app);
         if let Ok(outcome) = gonggong::desktop_autostart::apply_after_first_bind(&spec, &legacy, &gonggong::autostart::System) {
