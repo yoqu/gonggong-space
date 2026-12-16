@@ -4,10 +4,18 @@ import {
   PROTOCOL_VERSION,
   type RunStart,
   type ShareTaskRes,
+  type TrashWorkDto,
+  type WorkDto,
 } from '@gonggong/protocol'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { artifactMembers, artifacts, messages, personalTasks } from '../src/db/schema.js'
+import {
+  artifactMembers,
+  artifacts,
+  messages,
+  personalTasks,
+  workMemberPermissions,
+} from '../src/db/schema.js'
 import { sanitizeForShare } from '../src/modules/personal/sanitize.js'
 import { createTestApp, inbox, type TestApp } from './support/app.js'
 import { client, events } from './support/http.js'
@@ -55,6 +63,18 @@ describe('sanitizeForShare', () => {
     expect(sanitizeForShare('混合斜杠 C:\\Work/mix\\notes.md 与 file://C:/Work/report.txt')).toBe(
       '混合斜杠 <path> 与 <path>',
     )
+    expect(sanitizeForShare('[报告](/Users/test/项目(归档)/secret.txt)')).toBe('[报告](<path>)')
+    expect(sanitizeForShare('[报告](C:/Work/项目(归档)/report (1).txt)')).toBe('[报告](<path>)')
+    expect(sanitizeForShare('[报告](file:///Users/test/项目(归档)/secret.txt)')).toBe('[报告](<path>)')
+    expect(sanitizeForShare('Windows C:\\Program Files (x86)\\MyApp (Beta)\\app (1).exe 已更新')).toBe(
+      'Windows <path> 已更新',
+    )
+    expect(sanitizeForShare('见（/Users/test/项目（归档）/secret.txt）与 (/Users/test/项目(归档))')).toBe(
+      '见（<path>）与 (<path>)',
+    )
+    expect(sanitizeForShare('打开 /Users/test/report(1).txt 然后看 notes.md')).toBe(
+      '打开 <path> 然后看 notes.md',
+    )
     expect(
       sanitizeForShare(
         'paths: /home/u/a b/c.ts, /var/log/x.log, /private/tmp/y, /tmp/my dir/z.txt, /Volumes/Disk A/f, /opt/bin/x, /etc/hosts',
@@ -71,6 +91,11 @@ describe('sanitizeForShare', () => {
     expect(sanitizeForShare('联系 mailto:user@example.com 或 x://foo/bar')).toBe(
       '联系 mailto:user@example.com 或 x://foo/bar',
     )
+    expect(
+      sanitizeForShare(
+        '[链接](https://example.com/Users/alice/项目(归档)/docs) 和 http://localhost:3000/c:/a(1)',
+      ),
+    ).toBe('[链接](https://example.com/Users/alice/项目(归档)/docs) 和 http://localhost:3000/c:/a(1)')
     const longPath = `/Users/alice/中文 目录/${'very_long_segment_'.repeat(5)}secret.ts`
     const sanitized = sanitizeForShare(`prefix ${longPath} suffix`)
     expect(sanitized).toBe('prefix <path> suffix')
@@ -268,15 +293,60 @@ describe('POST /api/tasks/:id/share', () => {
       .where(and(eq(artifactMembers.artifactId, art!.id), eq(artifactMembers.userId, bob.id)))
     expect(grant?.role).toBe('view')
 
-    // Bob can view the artifact (with masked groupTitle!), CANNOT view the private task timeline or open artifact AI chat
+    // Bob can view the artifact (with masked groupTitle and sanitized title!), CANNOT view the private task timeline or open artifact AI chat
+    const rawArtTitle = '登录原型 /Users/alice/中文 目录/spec.md C:/Work/Example/report.txt'
+    const sanitizedArtTitle = '登录原型 <path> <path>'
     const bobView = await other.get<{ title: string; groupTitle: string }>(`/api/artifacts/${art!.id}`)
     expect(bobView.status).toBe(200)
     expect(bobView.body.groupTitle).toBe('')
+    expect(bobView.body.title).toBe(sanitizedArtTitle)
     const aliceView = await me.get<{ title: string; groupTitle: string }>(`/api/artifacts/${art!.id}`)
     expect(aliceView.status).toBe(200)
     expect(aliceView.body.groupTitle).toContain('私有任务标题')
+    expect(aliceView.body.title).toBe(rawArtTitle)
+
+    // /api/works keeps owner's raw title while sanitizing title for non-member viewer
+    const bobWorks = await other.get<WorkDto[]>('/api/works')
+    expect(bobWorks.status).toBe(200)
+    expect(bobWorks.body.find((w) => w.id === art!.id)).toMatchObject({
+      groupTitle: '',
+      title: sanitizedArtTitle,
+    })
+    const aliceWorks = await me.get<WorkDto[]>('/api/works')
+    expect(aliceWorks.body.find((w) => w.id === art!.id)?.title).toBe(rawArtTitle)
+
+    expect((await other.post(`/api/artifacts/${art!.id}/chat`, {})).status).toBe(403)
+
+    // /api/works/trash also masks groupTitle and sanitizes title for non-member work admin
+    await t.db
+      .insert(workMemberPermissions)
+      .values({ userId: bob.id, role: 'admin', allowedTypes: ['prototype', 'slides', 'site', 'other'] })
+    const [archivedArt] = await t.db
+      .insert(artifacts)
+      .values({
+        groupId: task.body.id,
+        botId: bot.id,
+        title: '归档原型 /Users/alice/secret/v1',
+        dir: 'design/archived-proto',
+        kind: 'prototype',
+        visibility: 'private',
+        createdBy: alice.id,
+        archivedAt: new Date(),
+        archivedBy: alice.id,
+      })
+      .returning()
+    const bobTrash = await other.get<TrashWorkDto[]>('/api/works/trash')
+    expect(bobTrash.status).toBe(200)
+    expect(bobTrash.body.find((w) => w.id === archivedArt!.id)).toMatchObject({
+      groupTitle: '',
+      title: '归档原型 <path>',
+    })
+
     expect((await other.get(`/api/groups/${task.body.id}/timeline`)).status).toBe(404)
     expect((await other.post(`/api/artifacts/${art!.id}/chat`, {})).status).toBe(403)
+    expect((await other.post(`/api/artifacts/${art!.id}/agent-send`, { text: '外部越权指令' })).status).toBe(
+      403,
+    )
 
     // Target group received the artifact card message and sanitized card.title/note without leaking private paths or task chat
     const targetMsgs = await other.get<{ messages: MessageDto[] }>(`/api/groups/${collabGroup.id}/timeline`)

@@ -46,6 +46,7 @@ import {
   messageDto,
   postEvent,
 } from '../messages/service.js'
+import { sanitizeForShare } from '../personal/sanitize.js'
 import { type Artifact, findArtifact, readableBy, readableInTeam } from './access.js'
 import { artifactActivity, endRunActivity } from './activity.js'
 import { artifactBlobs, readBlob } from './blobs.js'
@@ -334,8 +335,16 @@ export async function artifactDetail(ctx: Ctx, a: Artifact, viewerId?: string): 
   const groupKind = home?.kind as ArtifactDto['groupKind']
   const hideGroupTitle =
     groupKind === 'works' || ((groupKind === 'dm' || groupKind === 'task') && (!viewerId || !member))
+  const base = dto(a, head, live)
+  const externalTask = groupKind === 'task' && (!viewerId || !member)
   return {
-    ...dto(a, head, live),
+    ...base,
+    ...(externalTask && {
+      title: sanitizeForShare(base.title),
+      ...(base.activity && {
+        activity: base.activity.map((x) => ({ ...x, title: sanitizeForShare(x.title) })),
+      }),
+    }),
     creatorName: creator?.name ?? null,
     groupTitle: hideGroupTitle ? '' : home ? translateGroupTitle(home.title) : '',
     ...(groupKind && { groupKind }),
@@ -843,7 +852,10 @@ export async function runArtifacts(
   const named = (ids: string[]) =>
     picked
       .filter(({ a }) => ids.includes(a.id))
-      .map(({ a }) => `「${a.title}」（${a.dir}/）`)
+      .map(({ a }) => {
+        const label = a.groupId !== groupId && a.createdBy !== userId ? sanitizeForShare(a.title) : a.title
+        return `「${label}」（${a.dir}/）`
+      })
       .join('、')
   const focus = strong.length ? strong : foreground ? [foreground] : null
   const editableStrong = strong.filter((id) => !readOnlyIds.includes(id))

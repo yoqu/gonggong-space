@@ -37,6 +37,7 @@ import { findMember, inTeamOfGroup } from '../groups/service.js'
 import { groupTitle, translateGroupTitle } from '../groups/title.js'
 import { forgetGuests } from '../messages/guests.js'
 import { postEvent } from '../messages/service.js'
+import { sanitizeForShare } from '../personal/sanitize.js'
 import { groupPluginLists, pluginsOn } from '../plugins/service.js'
 import { avatarUrl } from '../users/dto.js'
 import {
@@ -321,17 +322,23 @@ export async function deleteWorkPermanently(ctx: Ctx, me: { id: string }, artifa
 export async function postWork(ctx: Ctx, me: { id: string; name: string }, a: Artifact, groupId: string) {
   if (a.archivedAt) return fail('conflict', '作品已删除')
   const to = (await findMember(ctx, groupId, me.id)) ?? fail('not_found', '群不存在或你已不在群内')
+  let sanitizeExternalTask = false
   if (groupId !== a.groupId) {
-    const [home] = await ctx.db.select({ teamId: groups.teamId }).from(groups).where(eq(groups.id, a.groupId))
+    const [home] = await ctx.db
+      .select({ teamId: groups.teamId, kind: groups.kind })
+      .from(groups)
+      .where(eq(groups.id, a.groupId))
     if (home?.teamId !== to.group.teamId) return fail('forbidden', '只能分享到本团队的群')
     if (a.visibility !== 'team') return fail('conflict', '先把作品设为团队可见，其他群的成员才能打开')
+    sanitizeExternalTask = home?.kind === 'task'
   }
+  const rawCard = await cardOf(ctx.db, a)
   await postEvent(
     ctx,
     groupId,
     '{user} 分享了作品「{title}」',
-    { user: me.name, title: a.title },
-    { card: await cardOf(ctx.db, a) },
+    { user: me.name, title: sanitizeExternalTask ? sanitizeForShare(a.title) : a.title },
+    { card: sanitizeExternalTask ? { ...rawCard, title: sanitizeForShare(rawCard.title) } : rawCard },
   )
 }
 
@@ -504,7 +511,7 @@ export async function listWorks(ctx: Ctx, userId: string, teamId: string): Promi
           : translateGroupTitle(r.groupTitle),
       groupKind,
       groupVisibility,
-      title: r.a.title,
+      title: groupKind === 'task' && !r.member ? sanitizeForShare(r.a.title) : r.a.title,
       pluginTitle: (r.manifest as PluginManifest | null)?.title ?? null,
       site: r.a.siteDir !== null,
       type,
@@ -583,7 +590,7 @@ export async function listTrashWorks(ctx: Ctx, userId: string, teamId: string): 
             : translateGroupTitle(r.groupTitle),
         groupKind,
         groupVisibility,
-        title: r.a.title,
+        title: groupKind === 'task' && !r.member ? sanitizeForShare(r.a.title) : r.a.title,
         pluginTitle: (r.manifest as PluginManifest | null)?.title ?? null,
         site: r.a.siteDir !== null,
         type,

@@ -541,6 +541,54 @@ describe('Personal ChatView reuse & MessageComposer task mode', () => {
       expect(card?.className).toContain('tl-item--flash')
     })
   })
+
+  it('shows WorkspaceBanner with 重试 action when personal task cd directory fails', async () => {
+    const taskGroup = makeGroup({ botIds: [BOT1_ID] })
+    const failedState = {
+      botId: BOT1_ID,
+      workspace: 'cd' as const,
+      state: 'failed' as const,
+      path: '/Users/alice/missing',
+      git: null,
+      error: '目录不存在',
+      reason: null,
+      tier: null,
+      model: null,
+      effort: null,
+      context: null,
+      extraDirs: [],
+      repoPaths: {},
+    }
+    const calls = mockApi(
+      baseChatRoutes(TASK_ID, [], [], {
+        [`GET /groups/${TASK_ID}/bot-states`]: [failedState],
+        [`POST /groups/${TASK_ID}/bots/${BOT1_ID}/recheck`]: undefined,
+      }),
+    )
+    useWorkspace.setState((s) => ({
+      ...s,
+      botStates: {
+        [TASK_ID]: {
+          [BOT1_ID]: failedState,
+        },
+      },
+    }))
+
+    render(
+      <MemoryRouter initialEntries={[`/tasks/${TASK_ID}`]}>
+        <ChatView group={taskGroup} />
+        <Toaster />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Claude-MBP 工作区未就绪：目录不存在')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.method === 'POST' && c.path === `/groups/${TASK_ID}/bots/${BOT1_ID}/recheck`),
+      ).toBe(true),
+    )
+  })
 })
 
 describe('TaskShareDialog & path sanitization', () => {
@@ -563,9 +611,15 @@ describe('TaskShareDialog & path sanitization', () => {
       '检查 <path> 和 <path> 与 <path> 以及 https://example.com/C:/docs 和 mailto:u@example.com',
     )
 
-    // Full sanitization leaves HTTPS URLs intact
+    // Full sanitization leaves HTTPS URLs intact & handles parenthesized segments inside Markdown links
     const full = sanitizeShareText('参考 https://example.com/home/docs 和 /Users/alice/中文 目录/app.ts')
     expect(full).toBe('参考 https://example.com/home/docs 和 <path>')
+    expect(sanitizeShareText('[报告](/Users/test/项目(归档)/secret.txt)')).toBe('[报告](<path>)')
+    expect(
+      sanitizeShareText(
+        '[链接](https://example.com/Users/alice/项目(归档)/docs) 和 http://localhost:3000/c:/a(1)',
+      ),
+    ).toBe('[链接](https://example.com/Users/alice/项目(归档)/docs) 和 http://localhost:3000/c:/a(1)')
   })
 
   it('defaults to latest bot reply with neutral title on follow-up replies, supports artifacts, and posts to /api/tasks/:id/share', async () => {

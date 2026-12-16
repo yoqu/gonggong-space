@@ -54,13 +54,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { Ctx } from '../../context.js'
 import { requireMachine } from '../../daemon/auth.js'
-import { artifacts, artifactVersions, bots, runs } from '../../db/schema.js'
+import { artifacts, artifactVersions, bots, groups, runs } from '../../db/schema.js'
 import { t } from '../../i18n/index.js'
 import { QuotaExceeded } from '../../lib/blob-store.js'
 import { sha256 } from '../../lib/crypto.js'
 import { fail } from '../../lib/errors.js'
 import { requireUser } from '../auth/session.js'
 import { findMember, readerGroupDto, requireMember } from '../groups/service.js'
+import { sanitizeForShare } from '../personal/sanitize.js'
 import { previewOrigin } from '../previews/routes.js'
 import { publishRun } from '../runs/dto.js'
 import { machineRun } from '../runs/machine-run.js'
@@ -514,8 +515,12 @@ export function artifactRoutes(ctx: Ctx) {
     app.post<{ Params: { id: string } }>('/api/artifacts/:id/chat', async (req): Promise<ArtifactChatDto> => {
       const me = await requireUser(ctx, req)
       const a = await requireArtifact(ctx, req.params.id, me.id)
-      const root = await artifactChatRoot(ctx, a)
       const member = await findMember(ctx, a.groupId, me.id)
+      if (!member) {
+        const [home] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
+        if (home?.kind === 'task') return fail('forbidden', '仅所有者可见')
+      }
+      const root = await artifactChatRoot(ctx, a)
       return member
         ? { rootId: root.id }
         : { rootId: root.id, group: await readerGroupDto(ctx, me.id, a.groupId) }
@@ -539,7 +544,12 @@ export function artifactRoutes(ctx: Ctx) {
       async (req, reply) => {
         const me = await requireUser(ctx, req)
         const a = await requireArtifact(ctx, req.params.id, me.id)
-        const out = await exportZip(ctx, a, await requireVersion(ctx.db, a, req.query.version || null))
+        const member = await findMember(ctx, a.groupId, me.id)
+        const [home] = member
+          ? []
+          : await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
+        const target = !member && home?.kind === 'task' ? { ...a, title: sanitizeForShare(a.title) } : a
+        const out = await exportZip(ctx, target, await requireVersion(ctx.db, a, req.query.version || null))
         return reply
           .headers({
             'content-type': 'application/zip',

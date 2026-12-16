@@ -1321,4 +1321,13 @@ export const en = {
   '没有可用的 Bot': 'No available Bot',
   只有任务所有者可以操作: 'Only the task owner can do this',
   '所选 Bot 不在该工作目录所在的电脑上': 'The selected Bot is not on the computer of this working directory',
+  '项目工作目录已变更，请刷新后重试': 'Project working directory changed; please refresh and try again',
+  '当前对话有正在执行的任务，完成后再切换工作目录':
+    'This chat has a task in progress; wait for it to finish before changing the working directory',
+  '当前对话有待执行的任务使用其他电脑的 Bot，请先停止后再切换工作目录':
+    'This chat has a pending task using a Bot on another computer; stop it before changing the working directory',
+  '该项目下有正在执行的对话，完成后再修改工作目录':
+    'This project has a chat in progress; wait for it to finish before changing the working directory',
+  '该项目下有待执行的对话使用其他电脑的 Bot，请先停止后再修改工作目录':
+    'This project has a pending chat using a Bot on another computer; stop it before changing the working directory',
 } satisfies Record<string, string>

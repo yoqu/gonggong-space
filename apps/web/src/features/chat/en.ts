@@ -238,6 +238,7 @@ export default {
   网络或证书问题: 'network or certificate problem',
   连接超时: 'connection timed out',
   '正在让 {name} 的电脑重新克隆…': "Asking {name}'s computer to clone again…",
+  '正在重新检查 {name} 的工作区…': "Rechecking {name}'s workspace…",
   '{name} 已暂停：所在电脑连不上仓库（{why}），在这台电脑的「Git 访问」里配置后重新检查':
     "{name} is paused: its computer can't reach the repo ({why}). Set it up under Git access on this computer, then recheck",
   去配置: 'Set up',

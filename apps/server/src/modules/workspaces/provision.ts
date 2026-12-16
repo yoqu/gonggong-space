@@ -69,6 +69,15 @@ function track(ctx: Ctx, p: Pending) {
 
 const forget = (ctx: Ctx, requestId: string) => pendingOf(ctx).delete(requestId)
 
+/** Drops any in-flight ensure/cd request for `(groupId, botId)` (or every bot of `groupId`) when cleared without a replacement daemon request. */
+export function cancelPendingWorkspace(ctx: Ctx, groupId: string, botId?: string) {
+  const map = pendingMaps.get(ctx)
+  if (!map) return
+  for (const [id, active] of map) {
+    if (active.groupId === groupId && (!botId || active.botId === botId)) map.delete(id)
+  }
+}
+
 const MANAGED = {
   workspaceKind: 'managed',
   cdPath: null,
@@ -602,14 +611,18 @@ async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
   if (req && (req.machineId !== machineId || req.groupId !== msg.groupId || req.botId !== msg.botId)) return
   const [row] = await ctx.db
     .select({
+      groupKind: groups.kind,
       name: bots.name,
       ownerId: bots.ownerId,
       machineId: bots.machineId,
+      kind: groupBots.workspaceKind,
+      cdPath: groupBots.cdPath,
       state: groupBots.workspaceState,
       error: groupBots.workspaceError,
     })
     .from(groupBots)
     .innerJoin(bots, eq(bots.id, groupBots.botId))
+    .innerJoin(groups, eq(groups.id, groupBots.groupId))
     .where(
       and(
         eq(groupBots.groupId, msg.groupId),
@@ -622,13 +635,21 @@ async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
     )
   if (!row) return
   if (req && msg.state !== 'cloning') forget(ctx, msg.requestId as string)
+  // Personal tasks pre-write `(workspaceKind = 'cd', cdPath)` before `requestCd` and clear it on `none`; ignore stale replies.
+  if (row.groupKind === 'task' && req?.kind === 'cd' && (row.kind !== 'cd' || row.cdPath !== req.cdPath))
+    return
   // Answers for the group's previous repo are stale.
   if (req && ((await currentRepo(ctx, msg.groupId))?.id ?? null) !== req.repoId) return
   if (req?.kind === 'default') return onDefault(ctx, req, msg, row.name)
 
-  // A refused /cd leaves the current workspace untouched.
+  // A refused /cd leaves an already-ready or cloning workspace untouched, while an initial/pending or failed cd surfaces the failure so runs wait visibly and stay retryable.
   const boundCdPath = req?.deriveWorktree ? (msg.path ?? req.cdPath) : req?.cdPath
-  if (!(req?.kind === 'cd' && req.cdPath && msg.state !== 'ready'))
+  const keepPreviousWorkspace =
+    req?.kind === 'cd' &&
+    !!req.cdPath &&
+    msg.state !== 'ready' &&
+    (row.state === 'ready' || row.state === 'cloning')
+  if (!keepPreviousWorkspace)
     await updateBotState(ctx, msg.groupId, msg.botId, {
       workspaceState: msg.state,
       // A retry's `cloning` keeps the last error, so the same failure is not announced again.
@@ -638,11 +659,16 @@ async function onState(ctx: Ctx, machineId: string, msg: WorkspaceState) {
       ...(msg.state === 'ready' && { gitStatus: msg.git }),
       ...(req?.kind === 'cd' &&
         msg.state === 'ready' && { workspaceKind: boundCdPath ? 'cd' : 'managed', cdPath: boundCdPath }),
+      ...(req?.kind === 'cd' &&
+        req.cdPath &&
+        msg.state !== 'ready' && { workspaceKind: 'cd', cdPath: req.cdPath }),
     })
   if (req?.kind === 'cd' && msg.state === 'ready') await rememberDir(ctx, req, msg)
   if (req?.kind === 'cd' && req.cdPath && msg.state === 'failed')
     await forgetLocalPath(ctx, machineId, req.cdPath)
-  if (req?.kind === 'cd' && msg.state !== 'cloning')
+  const sameCdFailure =
+    req?.kind === 'cd' && msg.state === 'failed' && row.state === 'failed' && msg.error === row.error
+  if (req?.kind === 'cd' && msg.state !== 'cloning' && !sameCdFailure)
     await onCdResult(ctx, msg, req.cdPath === null, !!req.deriveWorktree)
   // The daemon cancelled the superseded clone; a refused new directory must not leave a phantom clone in progress.
   if (req?.kind === 'cd' && req.cdPath && msg.state === 'failed' && row.state === 'cloning')
@@ -729,6 +755,7 @@ async function onOnline(ctx: Ctx, machineId: string) {
   const rows = await ctx.db
     .select({
       groupId: groupBots.groupId,
+      groupKind: groups.kind,
       id: bots.id,
       name: bots.name,
       machineId: bots.machineId,
@@ -753,7 +780,7 @@ async function onOnline(ctx: Ctx, machineId: string) {
         or(isNull(groupBots.workspaceReason), ne(groupBots.workspaceReason, 'worktree_broken')),
       ),
     )
-  for (const { groupId, cdPath, state, ...bot } of rows) {
+  for (const { groupId, groupKind, cdPath, state, ...bot } of rows) {
     // A request already sent on this connection is still being answered by the daemon.
     if (
       [...pendingOf(ctx).values()].some(
@@ -778,7 +805,7 @@ async function onOnline(ctx: Ctx, machineId: string) {
       current.reason === 'worktree_broken'
     )
       continue
-    if (current.state !== state && current.cdPath)
+    if ((groupKind === 'task' || current.state !== state) && current.cdPath)
       await requestCd(ctx, { groupId, botId: bot.id, path: current.cdPath })
     else if (cdPath) await sendCd(ctx, groupId, bot, cdPath, 'default')
     else await ensureWorkspace(ctx, groupId, bot, true)

@@ -13,10 +13,13 @@ import { isUuid } from '../../lib/ids.js'
 import { requireTeam } from '../teams/service.js'
 import {
   assertBotMatchesWorkspace,
+  assertTaskWorkspaceSwitchSafe,
   loadTaskDtos,
   projectDto,
   publishTaskUpdated,
+  reconcileTaskBotsWorkspace,
   requireUsableBot,
+  sameWorkspaceConfig,
   validateLocalWorkspace,
 } from './service.js'
 
@@ -138,6 +141,25 @@ export async function updateProject(
     const bot = await requireUsableBot(ctx, userId, existing.teamId, nextBotId)
     assertBotMatchesWorkspace(bot, userId, nextWorkspace)
   }
+  const wsChanged =
+    input.workspaceConfig !== undefined &&
+    !sameWorkspaceConfig(input.workspaceConfig, existing.workspaceConfig)
+  const affectedTasks = wsChanged
+    ? await ctx.db
+        .select({ groupId: personalTasks.groupId })
+        .from(personalTasks)
+        .innerJoin(groups, eq(groups.id, personalTasks.groupId))
+        .where(and(eq(personalTasks.projectId, existing.id), isNull(groups.archivedAt)))
+    : []
+  if (wsChanged && affectedTasks.length) {
+    await assertTaskWorkspaceSwitchSafe(
+      ctx,
+      affectedTasks.map((r) => r.groupId),
+      userId,
+      nextWorkspace,
+      { isProjectScope: true },
+    )
+  }
   const now = ctx.now()
   const [updated] = await ctx.db
     .update(personalProjects)
@@ -156,6 +178,12 @@ export async function updateProject(
   if (!updated) return fail('not_found', '项目不存在')
   const dto = projectDto(updated)
   ctx.bus.publish([userId], { t: 'personal.projectUpdated', project: dto })
+  if (wsChanged && affectedTasks.length) {
+    for (const row of affectedTasks) {
+      await reconcileTaskBotsWorkspace(ctx, row.groupId, userId, nextWorkspace)
+      await publishTaskUpdated(ctx, userId, row.groupId)
+    }
+  }
   return dto
 }
 

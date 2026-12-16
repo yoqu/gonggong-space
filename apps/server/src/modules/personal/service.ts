@@ -6,7 +6,7 @@ import type {
   PersonalWorkspaceMode,
   TaskStatus,
 } from '@gonggong/protocol'
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import {
   bots,
@@ -17,16 +17,20 @@ import {
   personalProjects,
   personalTasks,
   runs,
+  threadSessions,
 } from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { isSharedWith } from '../bots/shares.js'
-import { groupDtos } from '../groups/service.js'
+import { groupDtos, publishGroup } from '../groups/service.js'
 import type { MessageMeta } from '../messages/service.js'
 import { isProtectedInstancePath } from '../repos/service.js'
-import { UNFINISHED } from '../runs/dto.js'
+import { LIVE, UNFINISHED, WAITING } from '../runs/dto.js'
+import { schedule } from '../runs/scheduler.js'
 import { requireTeam } from '../teams/service.js'
-import { ABSOLUTE } from '../workspaces/cd.js'
+import { ABSOLUTE, requestCd } from '../workspaces/cd.js'
+import { cancelPendingWorkspace } from '../workspaces/provision.js'
+import { publishBotState, RESET_SESSION, updateBotState } from '../workspaces/state.js'
 import { deriveStage2Title } from './title.js'
 
 export type PersonalProjectRow = typeof personalProjects.$inferSelect
@@ -167,6 +171,13 @@ export function assertBotMatchesWorkspace(
   if (bot.machineId !== config.machineId) return fail('conflict', '所选 Bot 不在该工作目录所在的电脑上')
 }
 
+/** Compares two PersonalWorkspaceConfig values by structural equality. */
+export function sameWorkspaceConfig(a: PersonalWorkspaceConfig, b: PersonalWorkspaceConfig): boolean {
+  if (a.kind === 'none' && b.kind === 'none') return true
+  if (a.kind === 'local' && b.kind === 'local') return a.machineId === b.machineId && a.path === b.path
+  return false
+}
+
 /** Resolves the effective local workspace config of a personal task from its project (or task-level cd binding). */
 export async function effectiveTaskWorkspace(
   ctx: Ctx,
@@ -174,13 +185,20 @@ export async function effectiveTaskWorkspace(
   opts?: { project?: PersonalProjectRow | null; projectIdOverride?: string | null },
 ): Promise<PersonalWorkspaceConfig> {
   if (opts?.project) return opts.project.workspaceConfig
-  const targetProjectId = opts?.projectIdOverride !== undefined ? opts.projectIdOverride : task.projectId
-  if (targetProjectId) {
+  if (opts && 'projectIdOverride' in opts) {
+    if (!opts.projectIdOverride) return { kind: 'none' }
     const [proj] = await ctx.db
       .select({ workspaceConfig: personalProjects.workspaceConfig })
       .from(personalProjects)
-      .where(eq(personalProjects.id, targetProjectId))
-    if (proj) return proj.workspaceConfig
+      .where(eq(personalProjects.id, opts.projectIdOverride))
+    return proj?.workspaceConfig ?? { kind: 'none' }
+  }
+  if (task.projectId) {
+    const [proj] = await ctx.db
+      .select({ workspaceConfig: personalProjects.workspaceConfig })
+      .from(personalProjects)
+      .where(eq(personalProjects.id, task.projectId))
+    return proj?.workspaceConfig ?? { kind: 'none' }
   }
   if (task.workspaceMode === 'local') {
     const [cdRow] = await ctx.db
@@ -200,6 +218,157 @@ export async function effectiveTaskWorkspace(
     }
   }
   return { kind: 'none' }
+}
+
+/** Blocks workspace rebinding while any affected task has active runs or queued cross-machine runs. */
+export async function assertTaskWorkspaceSwitchSafe(
+  ctx: Ctx,
+  groupIds: string[],
+  userId: string,
+  nextConfig: PersonalWorkspaceConfig,
+  opts?: { isProjectScope?: boolean },
+) {
+  if (!groupIds.length) return
+  const [live] = await ctx.db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(inArray(runs.groupId, groupIds), or(inArray(runs.status, LIVE), eq(runs.finalizing, true))))
+    .limit(1)
+  if (live) {
+    return fail(
+      'conflict',
+      opts?.isProjectScope
+        ? '该项目下有正在执行的对话，完成后再修改工作目录'
+        : '当前对话有正在执行的任务，完成后再切换工作目录',
+    )
+  }
+  if (nextConfig.kind === 'local') {
+    const waiting = await ctx.db
+      .select({ ownerId: bots.ownerId, machineId: bots.machineId })
+      .from(runs)
+      .innerJoin(bots, eq(bots.id, runs.botId))
+      .where(and(inArray(runs.groupId, groupIds), inArray(runs.status, WAITING)))
+    if (waiting.some((r) => r.ownerId !== userId || r.machineId !== nextConfig.machineId)) {
+      return fail(
+        'conflict',
+        opts?.isProjectScope
+          ? '该项目下有待执行的对话使用其他电脑的 Bot，请先停止后再修改工作目录'
+          : '当前对话有待执行的任务使用其他电脑的 Bot，请先停止后再切换工作目录',
+      )
+    }
+  }
+}
+
+export async function resetTaskBotThreadSessions(ctx: Ctx, groupId: string, botId: string) {
+  await ctx.db
+    .update(threadSessions)
+    .set({ sessionId: null, newSessionReason: 'config_changed', updatedAt: ctx.now() })
+    .where(
+      and(
+        eq(threadSessions.botId, botId),
+        inArray(
+          threadSessions.rootMessageId,
+          ctx.db.select({ id: messages.id }).from(messages).where(eq(messages.groupId, groupId)),
+        ),
+      ),
+    )
+}
+
+/** Reconciles every active group_bots row of a personal task to match `targetConfig` without leaving stale cd bindings. */
+export async function reconcileTaskBotsWorkspace(
+  ctx: Ctx,
+  groupId: string,
+  userId: string,
+  targetConfig: PersonalWorkspaceConfig,
+) {
+  const now = ctx.now()
+  await ctx.db
+    .update(personalTasks)
+    .set({ workspaceMode: targetConfig.kind === 'local' ? 'local' : 'none', updatedAt: now })
+    .where(eq(personalTasks.groupId, groupId))
+
+  const rows = await ctx.db
+    .select({
+      gb: groupBots,
+      ownerId: bots.ownerId,
+      machineId: bots.machineId,
+    })
+    .from(groupBots)
+    .innerJoin(bots, eq(bots.id, groupBots.botId))
+    .where(and(eq(groupBots.groupId, groupId), isNull(groupBots.removedAt)))
+
+  let removedAny = false
+  for (const { gb, ownerId, machineId } of rows) {
+    if (targetConfig.kind === 'none') {
+      cancelPendingWorkspace(ctx, groupId, gb.botId)
+      if (gb.workspaceKind !== 'managed' || gb.cdPath !== null || gb.workspaceState !== 'ready') {
+        await updateBotState(ctx, groupId, gb.botId, {
+          workspaceKind: 'managed',
+          cdPath: null,
+          workspacePath: null,
+          gitStatus: null,
+          workspaceError: null,
+          workspaceReason: null,
+          workspaceState: 'ready',
+          ...RESET_SESSION,
+          newSessionReason: 'config_changed',
+        })
+        await resetTaskBotThreadSessions(ctx, groupId, gb.botId)
+        await schedule(ctx, gb.botId)
+      }
+      continue
+    }
+
+    if (ownerId !== userId || machineId !== targetConfig.machineId) {
+      cancelPendingWorkspace(ctx, groupId, gb.botId)
+      await ctx.db
+        .update(groupBots)
+        .set({
+          removedAt: now,
+          workspaceKind: 'managed',
+          cdPath: null,
+          workspacePath: null,
+          gitStatus: null,
+          workspaceError: null,
+          workspaceReason: null,
+          workspaceState: 'ready',
+          ...RESET_SESSION,
+          newSessionReason: 'config_changed',
+        })
+        .where(and(eq(groupBots.groupId, groupId), eq(groupBots.botId, gb.botId)))
+      await resetTaskBotThreadSessions(ctx, groupId, gb.botId)
+      removedAny = true
+      continue
+    }
+
+    if (gb.workspaceKind !== 'cd' || gb.cdPath !== targetConfig.path) {
+      await updateBotState(ctx, groupId, gb.botId, {
+        workspaceKind: 'cd',
+        cdPath: targetConfig.path,
+        workspacePath: null,
+        gitStatus: null,
+        workspaceError: null,
+        workspaceReason: null,
+        workspaceState: 'pending',
+        ...RESET_SESSION,
+        newSessionReason: 'config_changed',
+      })
+      await resetTaskBotThreadSessions(ctx, groupId, gb.botId)
+      await requestCd(ctx, { groupId, botId: gb.botId, path: targetConfig.path })
+    } else if (gb.workspaceState === 'failed' || gb.workspaceState === 'pending') {
+      if (gb.workspaceState === 'failed') {
+        await updateBotState(ctx, groupId, gb.botId, {
+          workspaceState: 'pending',
+          workspaceError: null,
+          workspaceReason: null,
+        })
+      } else {
+        await publishBotState(ctx, gb)
+      }
+      await requestCd(ctx, { groupId, botId: gb.botId, path: targetConfig.path })
+    }
+  }
+  if (removedAny) await publishGroup(ctx, groupId)
 }
 
 /** Loads a live personal task owned by `userId` in a live team. */

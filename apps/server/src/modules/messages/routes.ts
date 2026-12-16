@@ -4,6 +4,7 @@ import {
   type ArtifactContext,
   type BranchMessageRes,
   EditMessageReq,
+  type PersonalWorkspaceConfig,
   parseMentions,
   SendMessageReq,
   type TimelineDto,
@@ -12,7 +13,15 @@ import {
 import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { Ctx } from '../../context.js'
-import { botShares, bots as botsTable, groupBots, groups, messages, personalTasks } from '../../db/schema.js'
+import {
+  botShares,
+  bots as botsTable,
+  groupBots,
+  groups,
+  messages,
+  personalTasks,
+  threadSessions,
+} from '../../db/schema.js'
 import { t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { artifactGuestBot } from '../artifacts/chat.js'
@@ -27,6 +36,7 @@ import { activeBots, findMember, requireMember, requireReader } from '../groups/
 import { pushToAll } from '../notifications/message-push.js'
 import {
   assertBotMatchesWorkspace,
+  assertTaskWorkspaceSwitchSafe,
   effectiveTaskWorkspace,
   requireUsableBot,
   syncPersonalTask,
@@ -42,7 +52,8 @@ import {
   publishThread,
   threadRoot,
 } from '../threads/service.js'
-import { joinWorkspace, requestCd } from '../workspaces/provision.js'
+import { cancelPendingWorkspace, requestCd } from '../workspaces/provision.js'
+import { publishBotState, RESET_SESSION } from '../workspaces/state.js'
 import { answerActions } from './actions.js'
 import { appendTarget, sendAppend } from './append.js'
 import { branchMessage } from './branch.js'
@@ -153,12 +164,15 @@ export function messageRoutes(ctx: Ctx) {
       if (!body.trim() && !attachmentIds.length) return fail('invalid', '消息不能为空')
       let taskTargetBot: typeof botsTable.$inferSelect | undefined
       let accessibleTaskBots: (typeof botsTable.$inferSelect)[] = []
+      let effectiveWs: PersonalWorkspaceConfig = { kind: 'none' }
       let projectLocal: { kind: 'local'; machineId: string; path: string } | null = null
       let missingBots: (typeof botsTable.$inferSelect)[] = []
+      const staleTaskBotIds: string[] = []
+      const retryCdBotIds: string[] = []
       const inGroupInitial = await activeBots(ctx, group.id).execute()
 
       if (taskRow) {
-        const effectiveWs = await effectiveTaskWorkspace(ctx, taskRow)
+        effectiveWs = await effectiveTaskWorkspace(ctx, taskRow)
         if (effectiveWs.kind === 'local') projectLocal = effectiveWs
         accessibleTaskBots = await ctx.db
           .select()
@@ -193,9 +207,6 @@ export function messageRoutes(ctx: Ctx) {
           seenAttach.add(b.id)
           return !inGroupInitial.some((ig) => ig.id === b.id)
         })
-        if (projectLocal) {
-          for (const b of missingBots) assertBotMatchesWorkspace(b, me.id, projectLocal)
-        }
       }
 
       const bots = Promise.resolve([
@@ -255,6 +266,51 @@ export function messageRoutes(ctx: Ctx) {
             ? [fallback.id]
             : explicit)
       const pickTargets = target || command ? [] : mentions
+      if (taskRow) {
+        const sendBotIds = [
+          ...new Set([...(picked ? [picked] : []), ...(target ? [] : command ? command.mentions : mentions)]),
+        ]
+        for (const bid of sendBotIds) {
+          const bot = await requireUsableBot(ctx, me.id, group.teamId, bid)
+          if (projectLocal) assertBotMatchesWorkspace(bot, me.id, projectLocal)
+        }
+        if (sendBotIds.length) {
+          const activeGb = await ctx.db
+            .select({
+              botId: groupBots.botId,
+              workspaceKind: groupBots.workspaceKind,
+              cdPath: groupBots.cdPath,
+              workspaceState: groupBots.workspaceState,
+            })
+            .from(groupBots)
+            .where(
+              and(
+                eq(groupBots.groupId, group.id),
+                inArray(groupBots.botId, sendBotIds),
+                isNull(groupBots.removedAt),
+              ),
+            )
+          const gbMap = new Map(activeGb.map((r) => [r.botId, r]))
+          for (const bid of sendBotIds) {
+            const gb = gbMap.get(bid)
+            if (!gb) continue
+            const isStale = projectLocal
+              ? gb.workspaceKind !== 'cd' || gb.cdPath !== projectLocal.path
+              : gb.workspaceKind === 'cd' || gb.cdPath !== null
+            if (isStale) staleTaskBotIds.push(bid)
+            else if (
+              projectLocal &&
+              gb.cdPath === projectLocal.path &&
+              (gb.workspaceState === 'failed' || gb.workspaceState === 'pending')
+            ) {
+              retryCdBotIds.push(bid)
+            }
+          }
+          if (staleTaskBotIds.length) {
+            await assertTaskWorkspaceSwitchSafe(ctx, [group.id], me.id, effectiveWs)
+          }
+        }
+      }
       const existingPickTargets = pickTargets.filter((id) => !missingBots.some((b) => b.id === id))
       const picks = await checkPicks(ctx, me, group.id, runOptions, existingPickTargets)
       for (const b of missingBots) {
@@ -271,7 +327,7 @@ export function messageRoutes(ctx: Ctx) {
           : null
 
       // The advisory lock serializes retries/double-clicks carrying the same clientId.
-      const { row, created, attachedBots } = await ctx.db.transaction(async (tx) => {
+      const { row, created, updatedBotRows, cdBotIds } = await ctx.db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${group.id}:${me.id}:${clientId}`}))`)
         const [existing] = await tx
           .select()
@@ -283,44 +339,105 @@ export function messageRoutes(ctx: Ctx) {
               sql`${messages.meta}->>'clientId' = ${clientId}`,
             ),
           )
-        if (existing) return { row: existing, created: false, attachedBots: [] as typeof missingBots }
+        if (existing) {
+          return {
+            row: existing,
+            created: false,
+            updatedBotRows: [] as (typeof groupBots.$inferSelect)[],
+            cdBotIds: [] as string[],
+          }
+        }
         const id = randomUUID()
         const files = await claimAttachments(tx, attachmentIds, {
           uploaderId: me.id,
           groupId: group.id,
           messageId: id,
         })
+        const changedRows: (typeof groupBots.$inferSelect)[] = []
+        const cdTargets: string[] = []
         if (taskRow) {
+          const now = ctx.now()
+          const targetFields = projectLocal
+            ? {
+                workspaceKind: 'cd',
+                cdPath: projectLocal.path,
+                workspacePath: null,
+                gitStatus: null,
+                workspaceError: null,
+                workspaceReason: null,
+                workspaceState: 'pending',
+                ...RESET_SESSION,
+                newSessionReason: 'config_changed',
+              }
+            : {
+                workspaceKind: 'managed',
+                cdPath: null,
+                workspacePath: null,
+                gitStatus: null,
+                workspaceError: null,
+                workspaceReason: null,
+                workspaceState: 'ready',
+                ...RESET_SESSION,
+                newSessionReason: 'config_changed',
+              }
           for (const b of missingBots) {
-            await tx
+            const [saved] = await tx
               .insert(groupBots)
-              .values({
-                groupId: group.id,
-                botId: b.id,
-                ...(projectLocal && {
-                  workspaceKind: 'cd',
-                  cdPath: projectLocal.path,
-                  workspaceState: 'pending',
-                }),
-              })
+              .values({ groupId: group.id, botId: b.id, ...targetFields, addedAt: now })
               .onConflictDoUpdate({
                 target: [groupBots.groupId, groupBots.botId],
-                set: {
-                  removedAt: null,
-                  guest: false,
-                  addedAt: ctx.now(),
-                  ...(projectLocal && {
-                    workspaceKind: 'cd',
-                    cdPath: projectLocal.path,
-                    workspaceState: 'pending',
-                  }),
-                },
+                set: { removedAt: null, guest: false, addedAt: now, ...targetFields },
               })
+              .returning()
+            if (saved) changedRows.push(saved)
+            if (projectLocal) cdTargets.push(b.id)
           }
-          if (picked && taskTargetBot && picked !== taskRow.primaryBotId) {
+          if (staleTaskBotIds.length) {
+            const staleUpdated = await tx
+              .update(groupBots)
+              .set(targetFields)
+              .where(and(eq(groupBots.groupId, group.id), inArray(groupBots.botId, staleTaskBotIds)))
+              .returning()
+            changedRows.push(...staleUpdated)
+            await tx
+              .update(threadSessions)
+              .set({ sessionId: null, newSessionReason: 'config_changed', updatedAt: now })
+              .where(
+                and(
+                  inArray(threadSessions.botId, staleTaskBotIds),
+                  inArray(
+                    threadSessions.rootMessageId,
+                    tx.select({ id: messages.id }).from(messages).where(eq(messages.groupId, group.id)),
+                  ),
+                ),
+              )
+            if (projectLocal) cdTargets.push(...staleTaskBotIds)
+          }
+          if (retryCdBotIds.length && projectLocal) {
+            const retried = await tx
+              .update(groupBots)
+              .set({ workspaceState: 'pending', workspaceError: null, workspaceReason: null })
+              .where(
+                and(
+                  eq(groupBots.groupId, group.id),
+                  inArray(groupBots.botId, retryCdBotIds),
+                  eq(groupBots.workspaceState, 'failed'),
+                ),
+              )
+              .returning()
+            changedRows.push(...retried)
+            cdTargets.push(...retryCdBotIds)
+          }
+          const targetMode = projectLocal ? 'local' : 'none'
+          const botChanged = Boolean(picked && taskTargetBot && picked !== taskRow.primaryBotId)
+          if (botChanged || taskRow.workspaceMode !== targetMode) {
             await tx
               .update(personalTasks)
-              .set({ primaryBotId: taskTargetBot.id, updatedAt: ctx.now() })
+              .set({
+                ...(botChanged && taskTargetBot && { primaryBotId: taskTargetBot.id }),
+                workspaceMode: targetMode,
+                updatedAt: now,
+              })
               .where(eq(personalTasks.groupId, group.id))
           }
         }
@@ -354,16 +471,23 @@ export function messageRoutes(ctx: Ctx) {
           })
           .returning()) as [MessageRow]
         if (root && !chat) await followOnReply(tx, root, inserted, userMentions)
-        return { row: inserted, created: true, attachedBots: missingBots }
+        return {
+          row: inserted,
+          created: true,
+          updatedBotRows: changedRows,
+          cdBotIds: [...new Set(cdTargets)],
+        }
       })
 
       const dto = messageDto(row, me.name)
       if (created) {
-        if (attachedBots.length) {
-          for (const b of attachedBots) {
-            if (projectLocal)
-              await requestCd(ctx, { groupId: group.id, botId: b.id, path: projectLocal.path })
-            else await joinWorkspace(ctx, group.id, b, { joined: true, chosen: null })
+        for (const gbRow of updatedBotRows) {
+          if (taskRow && !projectLocal) cancelPendingWorkspace(ctx, group.id, gbRow.botId)
+          await publishBotState(ctx, gbRow)
+        }
+        if (projectLocal && cdBotIds.length) {
+          for (const bid of cdBotIds) {
+            await requestCd(ctx, { groupId: group.id, botId: bid, path: projectLocal.path })
           }
         }
         await publishMessage(ctx, dto)

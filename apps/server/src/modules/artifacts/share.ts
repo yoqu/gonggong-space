@@ -3,13 +3,14 @@ import { type ArtifactShareDto, type ArtifactShareReq, PREVIEW_SHARE_DEFAULT_DAY
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import type { FastifyRequest } from 'fastify'
 import type { Ctx } from '../../context.js'
-import { artifacts, artifactVersions, bots, previewShares, previews } from '../../db/schema.js'
+import { artifacts, artifactVersions, bots, groups, previewShares, previews } from '../../db/schema.js'
 import { audit } from '../../lib/audit.js'
 import { newToken, sha256 } from '../../lib/crypto.js'
 import { fail } from '../../lib/errors.js'
 import { open, seal } from '../../lib/seal.js'
 import { sysParams } from '../admin/params.js'
 import { findMember } from '../groups/service.js'
+import { sanitizeForShare } from '../personal/sanitize.js'
 import { openPortListener } from '../previews/gateway.js'
 import { previewOrigin } from '../previews/routes.js'
 import { newSlug } from '../previews/service.js'
@@ -36,8 +37,12 @@ export async function openArtifactPreview(ctx: Ctx, a: Artifact, versionId: stri
     .where(and(eq(previews.artifactId, a.id), pinned, isNull(previews.closedAt)))
     .limit(1)
   if (open) return open
-  const [bot] = a.botId ? await ctx.db.select().from(bots).where(eq(bots.id, a.botId)) : []
+  const [[bot], [home]] = await Promise.all([
+    a.botId ? ctx.db.select().from(bots).where(eq(bots.id, a.botId)) : [],
+    ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId)),
+  ])
   if (!bot?.machineId) return fail('conflict', '产物所属的 Bot 没有绑定电脑')
+  const safeTitle = home?.kind === 'task' ? sanitizeForShare(a.title) : a.title
   const [p] = await ctx.db
     .insert(previews)
     .values({
@@ -46,7 +51,7 @@ export async function openArtifactPreview(ctx: Ctx, a: Artifact, versionId: stri
       machineId: bot.machineId,
       groupId: a.groupId,
       botId: bot.id,
-      title: v ? `${a.title} v${v.n}` : a.title,
+      title: v ? `${safeTitle} v${v.n}` : safeTitle,
       artifactId: a.id,
       artifactVersionId: v?.id ?? null,
     })

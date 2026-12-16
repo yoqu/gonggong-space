@@ -20,13 +20,16 @@ import { messageDto, publishMessage } from '../messages/service.js'
 import { stopRuns } from '../runs/stop.js'
 import { triggerRuns } from '../runs/trigger.js'
 import { requestCd } from '../workspaces/cd.js'
-import { joinWorkspace } from '../workspaces/provision.js'
+import { publishBotState } from '../workspaces/state.js'
 import {
   assertBotMatchesWorkspace,
+  assertTaskWorkspaceSwitchSafe,
   effectiveTaskWorkspace,
   loadTaskDto,
+  reconcileTaskBotsWorkspace,
   requireTaskOwner,
   requireUsableBot,
+  sameWorkspaceConfig,
   syncPersonalTask,
   validateLocalWorkspace,
 } from './service.js'
@@ -57,7 +60,16 @@ export async function createTask(
     project = found
   }
 
-  const effectiveConfig = input.workspaceConfig ?? project?.workspaceConfig ?? { kind: 'none' as const }
+  if (
+    project &&
+    input.workspaceConfig !== undefined &&
+    !sameWorkspaceConfig(input.workspaceConfig, project.workspaceConfig)
+  ) {
+    return fail('conflict', '项目工作目录已变更，请刷新后重试')
+  }
+  const effectiveConfig = project
+    ? project.workspaceConfig
+    : (input.workspaceConfig ?? { kind: 'none' as const })
   if (effectiveConfig.kind === 'local') {
     await validateLocalWorkspace(ctx, me.id, effectiveConfig)
     assertBotMatchesWorkspace(bot, me.id, effectiveConfig)
@@ -175,11 +187,13 @@ export async function updateTask(
     targetProject = project
   }
 
+  const prevConfig = await effectiveTaskWorkspace(ctx, task)
   const targetConfig = await effectiveTaskWorkspace(ctx, task, {
     project: targetProject,
     ...(input.projectId !== undefined ? { projectIdOverride: input.projectId } : {}),
   })
   const localConfig = targetConfig.kind === 'local' ? targetConfig : null
+  const wsChanged = !sameWorkspaceConfig(prevConfig, targetConfig)
 
   let newBot: Awaited<ReturnType<typeof requireUsableBot>> | null = null
   if (input.primaryBotId !== undefined && input.primaryBotId !== null) {
@@ -195,9 +209,12 @@ export async function updateTask(
       if (currentBot) assertBotMatchesWorkspace(currentBot, me.id, localConfig)
     }
   }
+  if (wsChanged) {
+    await assertTaskWorkspaceSwitchSafe(ctx, [task.groupId], me.id, targetConfig)
+  }
 
   const now = ctx.now()
-  let needsWorkspaceJoin = false
+  let insertedBotRow: typeof groupBots.$inferSelect | null = null
   await ctx.db.transaction(async (tx) => {
     if (input.title !== undefined) {
       await tx.update(groups).set({ name: input.title }).where(eq(groups.id, task.groupId))
@@ -208,8 +225,7 @@ export async function updateTask(
         .from(groupBots)
         .where(and(eq(groupBots.groupId, task.groupId), eq(groupBots.botId, newBot.id)))
       if (!gb || gb.removedAt !== null) {
-        needsWorkspaceJoin = true
-        await tx
+        const [savedGb] = await tx
           .insert(groupBots)
           .values({
             groupId: task.groupId,
@@ -230,39 +246,28 @@ export async function updateTask(
               addedAt: now,
             },
           })
+          .returning()
+        if (savedGb) insertedBotRow = savedGb
       }
     }
     await tx
       .update(personalTasks)
       .set({
         ...(input.title !== undefined && { titleLocked: true }),
-        ...(input.projectId !== undefined && { projectId: input.projectId }),
+        ...(input.projectId !== undefined && {
+          projectId: input.projectId,
+          workspaceMode: localConfig ? 'local' : 'none',
+        }),
         ...(input.primaryBotId !== undefined && { primaryBotId: input.primaryBotId }),
-        ...(localConfig && input.projectId !== undefined && { workspaceMode: 'local' }),
         ...(input.archived !== undefined && { archivedAt: input.archived ? (task.archivedAt ?? now) : null }),
         updatedAt: now,
       })
       .where(eq(personalTasks.groupId, task.groupId))
   })
 
-  if (newBot && needsWorkspaceJoin) {
-    if (localConfig) {
-      await requestCd(ctx, { groupId: task.groupId, botId: newBot.id, path: localConfig.path })
-    } else {
-      await joinWorkspace(ctx, task.groupId, newBot, { joined: true, chosen: null })
-    }
-  } else if (localConfig && input.projectId !== undefined && task.primaryBotId) {
-    await ctx.db
-      .update(groupBots)
-      .set({
-        workspaceKind: 'cd',
-        cdPath: localConfig.path,
-        workspaceState: 'pending',
-        workspaceError: null,
-        workspaceReason: null,
-      })
-      .where(and(eq(groupBots.groupId, task.groupId), eq(groupBots.botId, task.primaryBotId)))
-    await requestCd(ctx, { groupId: task.groupId, botId: task.primaryBotId, path: localConfig.path })
+  if (insertedBotRow) await publishBotState(ctx, insertedBotRow)
+  if (insertedBotRow || wsChanged || input.projectId !== undefined) {
+    await reconcileTaskBotsWorkspace(ctx, task.groupId, me.id, targetConfig)
   }
 
   const dto = await loadTaskDto(ctx, me.id, task.groupId)
