@@ -1,8 +1,9 @@
 import { type BuiltinDesignSystemDto, compileDesignMdTokens, type DesignSystemDto } from '@gonggong/protocol'
-import { type ChangeEvent, useMemo, useState } from 'react'
+import { type ChangeEvent, type CSSProperties, useMemo, useRef, useState } from 'react'
 import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/api'
+import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { ago, fullTime } from '../../lib/time'
 import {
@@ -13,6 +14,7 @@ import {
   DropZone,
   EmptyState,
   Icon,
+  Presence,
   SearchField,
   SegmentedControl,
   Spinner,
@@ -93,6 +95,12 @@ export function DesignSystemsView() {
   )
 
   const totalShown = teamItems.length + presetItems.length + legacyItems.length
+  const hadCardsRef = useRef(false)
+  const prevFilterRef = useRef(`${filter}|${q}`)
+  const settledRef = useRef(false)
+  if (hadCardsRef.current && prevFilterRef.current !== `${filter}|${q}`) settledRef.current = true
+  prevFilterRef.current = `${filter}|${q}`
+  if (totalShown > 0) hadCardsRef.current = true
   const filterItems = [
     { value: 'all' as const, label: t('全部') },
     { value: 'team' as const, label: t('团队共享') },
@@ -171,9 +179,13 @@ export function DesignSystemsView() {
               />
             </div>
           ) : (
-            <ul className="ds-grid" aria-label={t('设计系统列表')}>
-              {teamItems.map((d) => (
-                <li key={`team:${d.id}`} className="ds-card">
+            <ul
+              className="ds-grid"
+              aria-label={t('设计系统列表')}
+              data-settled={settledRef.current || undefined}
+            >
+              {teamItems.map((d, i) => (
+                <li key={`team:${d.id}`} className="ds-card" style={{ '--i': i } as CSSProperties}>
                   <button
                     type="button"
                     className="ds-card__btn"
@@ -199,8 +211,12 @@ export function DesignSystemsView() {
                 </li>
               ))}
 
-              {presetItems.map((p) => (
-                <li key={`preset:${p.id}`} className="ds-card">
+              {presetItems.map((p, i) => (
+                <li
+                  key={`preset:${p.id}`}
+                  className="ds-card"
+                  style={{ '--i': teamItems.length + i } as CSSProperties}
+                >
                   <button
                     type="button"
                     className="ds-card__btn"
@@ -224,8 +240,12 @@ export function DesignSystemsView() {
                 </li>
               ))}
 
-              {legacyItems.map((d) => (
-                <li key={`legacy:${d.id}`} className="ds-card">
+              {legacyItems.map((d, i) => (
+                <li
+                  key={`legacy:${d.id}`}
+                  className="ds-card"
+                  style={{ '--i': teamItems.length + presetItems.length + i } as CSSProperties}
+                >
                   <button
                     type="button"
                     className="ds-card__btn"
@@ -257,30 +277,34 @@ export function DesignSystemsView() {
         </>
       )}
 
-      {importing ? (
-        <ImportDesignDialog
-          scope="team"
-          onClose={() => setImporting(false)}
-          onImported={(ds, meta) => {
-            setImporting(false)
-            if (!meta?.overwritten) {
-              toast({ type: 'success', message: t('已导入团队设计系统「{name}」', { name: ds.title }) })
-            }
-          }}
-        />
-      ) : null}
+      <Presence>
+        {importing ? (
+          <ImportDesignDialog
+            scope="team"
+            onClose={() => setImporting(false)}
+            onImported={(ds, meta) => {
+              setImporting(false)
+              if (!meta?.overwritten) {
+                toast({ type: 'success', message: t('已导入团队设计系统「{name}」', { name: ds.title }) })
+              }
+            }}
+          />
+        ) : null}
+      </Presence>
 
-      {detail ? (
-        <DesignSystemDetailDialog
-          target={detail}
-          canEdit={
-            detail.kind === 'team' &&
-            Boolean(me && (isSysAdmin || isTeamAdmin || detail.item.createdBy === me))
-          }
-          onSwitch={setDetail}
-          onClose={() => setDetail(null)}
-        />
-      ) : null}
+      <Presence>
+        {detail ? (
+          <DesignSystemDetailDialog
+            target={detail}
+            canEdit={
+              detail.kind === 'team' &&
+              Boolean(me && (isSysAdmin || isTeamAdmin || detail.item.createdBy === me))
+            }
+            onSwitch={setDetail}
+            onClose={() => setDetail(null)}
+          />
+        ) : null}
+      </Presence>
     </div>
   )
 }
@@ -315,6 +339,12 @@ function DesignSystemDetailDialog({
 }) {
   const { catalog } = useTeamDesignSystems()
   const [tab, setTab] = useState<'preview' | 'md' | 'css'>('preview')
+  const prevTabRef = useRef(tab)
+  const tabSwappedRef = useRef(false)
+  if (prevTabRef.current !== tab) {
+    prevTabRef.current = tab
+    tabSwappedRef.current = true
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
@@ -514,7 +544,7 @@ function DesignSystemDetailDialog({
             />
           ) : null}
           {tab === 'preview' ? (
-            <div className="ds-detail__scroll">
+            <div key="preview" className={cx('ds-detail__scroll', tabSwappedRef.current && 'ui-fade-swap')}>
               {canEdit ? (
                 <div className="ds-detail__fields">
                   <TextField
@@ -576,7 +606,7 @@ function DesignSystemDetailDialog({
               )}
             </div>
           ) : tab === 'md' ? (
-            <div className="ds-detail__scroll">
+            <div key="md" className={cx('ds-detail__scroll', tabSwappedRef.current && 'ui-fade-swap')}>
               {canEdit ? (
                 <>
                   <DropZone
@@ -605,7 +635,7 @@ function DesignSystemDetailDialog({
               )}
             </div>
           ) : (
-            <div className="ds-detail__scroll">
+            <div key="css" className={cx('ds-detail__scroll', tabSwappedRef.current && 'ui-fade-swap')}>
               {canEdit ? (
                 <Textarea
                   className="ds-detail__code"
@@ -626,21 +656,23 @@ function DesignSystemDetailDialog({
           )}
         </div>
       </Dialog>
-      {deleting && target.kind === 'team' ? (
-        <ConfirmActionDialog
-          title={t('要删除设计系统「{title}」吗？', { title: target.item.title })}
-          message={t('删除后将从团队设计系统列表中移除，不影响已生成的作品。')}
-          consequences={[]}
-          label={t('删除')}
-          done={t('已删除')}
-          run={() => deleteTeamDesignSystem(target.item.id)}
-          onDone={() => {
-            setDeleting(false)
-            onClose()
-          }}
-          onClose={() => setDeleting(false)}
-        />
-      ) : null}
+      <Presence>
+        {deleting && target.kind === 'team' ? (
+          <ConfirmActionDialog
+            title={t('要删除设计系统「{title}」吗？', { title: target.item.title })}
+            message={t('删除后将从团队设计系统列表中移除，不影响已生成的作品。')}
+            consequences={[]}
+            label={t('删除')}
+            done={t('已删除')}
+            run={() => deleteTeamDesignSystem(target.item.id)}
+            onDone={() => {
+              setDeleting(false)
+              onClose()
+            }}
+            onClose={() => setDeleting(false)}
+          />
+        ) : null}
+      </Presence>
       {guard.dialog}
     </>
   )

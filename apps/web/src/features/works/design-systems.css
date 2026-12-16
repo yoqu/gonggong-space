@@ -22,7 +22,15 @@
   overflow: hidden;
   transition:
     box-shadow var(--fade-in),
-    transform var(--spring-interactive);
+    transform var(--spring-interactive),
+    scale var(--spring-interactive);
+}
+.ds-grid:not([data-settled]) .ds-card {
+  --enter-y: 6px;
+  animation:
+    ui-fade-in var(--fade-in) backwards,
+    ui-enter var(--spring-smooth) backwards;
+  animation-delay: calc(min(var(--i, 0), 6) * var(--stagger-step));
 }
 @media (hover: hover) {
   .ds-card:hover {
@@ -31,6 +39,25 @@
       0 12px 28px -8px rgba(0, 0, 0, 0.1),
       0 2px 6px rgba(0, 0, 0, 0.04);
     transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ds-card:active {
+    scale: var(--press-card);
+  }
+}
+.ds-card:has(:focus-visible) {
+  box-shadow:
+    inset 0 0 0 1px var(--control-stroke),
+    0 0 0 3px color-mix(in srgb, var(--focus-ring) 40%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-card {
+    transition: none;
+    animation-delay: 0s;
+  }
+  .ds-card:hover {
+    transform: none;
   }
 }
 .ds-card__btn {
@@ -45,6 +72,9 @@
   font: inherit;
   text-align: start;
   cursor: pointer;
+}
+.ds-card__btn:focus-visible {
+  outline: none;
 }
 .ds-card__banner {
   display: flex;
