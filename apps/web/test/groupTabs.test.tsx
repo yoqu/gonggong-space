@@ -1,5 +1,5 @@
 import type { GroupDto, GroupTabDto } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useInspector } from '../src/app/inspector'
 import { useSession } from '../src/app/session'
@@ -192,5 +192,49 @@ describe('link tab', () => {
     expect(frame().getAttribute('referrerpolicy')).toBe('no-referrer')
     rerender(<LinkTab tab={{ kind: 'link', url: `${location.origin}/x`, title: '本站' }} tabKey="k" active />)
     expect(frame().getAttribute('sandbox')).not.toContain('allow-same-origin')
+  })
+
+  it('guards AddTabDialog drafts, disables unchanged RenameTabDialog save & clears error on edit, and standardizes delete confirm title', async () => {
+    let failRename = true
+    mockApi({
+      'GET /groups/g_guard/tabs': { tabs: [docs] },
+      'GET /groups/g_guard/knowledge': { entries: [], canManage: false },
+      'PATCH /groups/g_guard/tabs/t1': () =>
+        failRename ? apiError(400, 'bad', '名称重名') : { tabs: [docs] },
+    })
+
+    render(<GroupTabBar group={{ ...group, id: 'g_guard' }} />)
+    const tabBtn = await screen.findByTestId('group-tab')
+
+    // AddTabDialog discard guard when URL is entered
+    fireEvent.click(screen.getByRole('button', { name: '添加标签' }))
+    fireEvent.change(await screen.findByLabelText('链接地址'), { target: { value: 'https://example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    const discard = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discard).getByRole('button', { name: '放弃更改' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '添加标签' })).toBeNull())
+
+    // RenameTabDialog disables 保存 when unchanged and clears error when typing
+    fireEvent.contextMenu(tabBtn)
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重命名' }))
+    const renameDlg = await screen.findByRole('dialog', { name: '重命名标签' })
+    const saveBtn = within(renameDlg).getByRole('button', { name: '保存' }) as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+
+    const titleInput = within(renameDlg).getByLabelText('标题')
+    fireEvent.change(titleInput, { target: { value: '接口文档 v2' } })
+    expect(saveBtn.disabled).toBe(false)
+    fireEvent.click(saveBtn)
+    expect(await within(renameDlg).findByText('名称重名')).toBeTruthy()
+    failRename = false
+    fireEvent.change(titleInput, { target: { value: '接口文档 v3' } })
+    expect(within(renameDlg).queryByText('名称重名')).toBeNull()
+    fireEvent.click(within(renameDlg).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '重命名标签' })).toBeNull())
+
+    // GroupTabBar standardized delete confirm title
+    fireEvent.contextMenu(tabBtn)
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除标签' }))
+    expect(await screen.findByRole('alertdialog', { name: '要删除标签「接口文档」吗？' })).toBeTruthy()
   })
 })

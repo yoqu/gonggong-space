@@ -1,9 +1,10 @@
 import type { FeishuAppDto, FeishuOverviewDto } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { useSession } from '../src/app/session'
+import { useToasts } from '../src/ui'
 import { mockApi } from './mockApi'
 
 class NoopSocket {
@@ -115,5 +116,33 @@ describe('管理后台 · 飞书总览', () => {
     expect(within(chats).getByText('— / 3')).toBeTruthy()
     expect(within(chats).getByText(/飞书群设置了仅群主和管理员可添加成员/)).toBeTruthy()
     expect(within(chats).getByRole('link', { name: '打开群' }).getAttribute('href')).toBe('/g/g1')
+  })
+
+  it('locks retry action while in flight and toasts the retry review result in FeishuOverviewTables', async () => {
+    let resolveConfigure!: () => void
+    const calls = mockApi({
+      ...page,
+      'GET /admin/feishu/overview': overview(),
+      'POST /bots/b2/feishu/configure': () =>
+        new Promise((r) => {
+          resolveConfigure = () => r({ app: app({ appId: 'cli_b2', review: 'approved' }) })
+        }),
+    })
+    useToasts.setState({ items: [] })
+    renderIt()
+    const bots = await screen.findByRole('grid', { name: 'Bot 的飞书应用' })
+    const gemini = within(bots).getByRole('row', { name: /gemini/ })
+    fireEvent.click(within(gemini).getByRole('button', { name: '操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重试' }))
+    fireEvent.click(within(gemini).getByRole('button', { name: '操作' }))
+    const retryItem = (await screen.findByRole('menuitem', { name: '重试' })) as HTMLButtonElement
+    expect(retryItem.disabled).toBe(true)
+    fireEvent.click(retryItem)
+    expect(calls.filter((c) => c.path === '/bots/b2/feishu/configure')).toHaveLength(1)
+
+    await act(async () => resolveConfigure())
+    await waitFor(() =>
+      expect(useToasts.getState().items.some((x) => String(x.message).includes('已通过'))).toBe(true),
+    )
   })
 })

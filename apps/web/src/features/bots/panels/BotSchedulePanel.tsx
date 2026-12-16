@@ -2,6 +2,7 @@ import type { BotDto } from '@gonggong/protocol'
 import { useEffect, useState } from 'react'
 import { t } from '../../../i18n'
 import { toastError } from '../../../lib/errors'
+import { browserTimeZone } from '../../../lib/time'
 import { Button, Form, FormRow, PopUpButton, Switch, TextField, toast } from '../../../ui'
 import { botsApi } from '../model'
 
@@ -47,7 +48,7 @@ export function BotSchedulePanel({
 }) {
   const [enabled, setEnabled] = useState(bot.memoryMaintenanceEnabled)
   const [cron, setCron] = useState(bot.memoryMaintenanceCron || NIGHTLY_CRON)
-  const [tz, setTz] = useState(bot.memoryMaintenanceTz || 'Asia/Shanghai')
+  const [tz, setTz] = useState(bot.memoryMaintenanceTz || browserTimeZone || 'Asia/Shanghai')
   const [preset, setPreset] = useState<Preset>(presetOf(bot.memoryMaintenanceCron || NIGHTLY_CRON))
   const [inactivityDays, setInactivityDays] = useState(String(bot.inactivityDays))
   const [saving, setSaving] = useState(false)
@@ -56,7 +57,7 @@ export function BotSchedulePanel({
     const nextCron = bot.memoryMaintenanceCron || NIGHTLY_CRON
     setEnabled(bot.memoryMaintenanceEnabled)
     setCron(nextCron)
-    setTz(bot.memoryMaintenanceTz || 'Asia/Shanghai')
+    setTz(bot.memoryMaintenanceTz || browserTimeZone || 'Asia/Shanghai')
     setPreset(presetOf(nextCron))
     setInactivityDays(String(bot.inactivityDays))
   }, [bot.memoryMaintenanceEnabled, bot.memoryMaintenanceCron, bot.memoryMaintenanceTz, bot.inactivityDays])
@@ -97,43 +98,47 @@ export function BotSchedulePanel({
         <FormRow label={t('记忆维护')}>
           <Switch aria-label={t('记忆维护')} checked={enabled} disabled={!canEdit} onChange={setEnabled} />
         </FormRow>
-        <FormRow label={t('维护频率')}>
-          <PopUpButton<Preset>
-            aria-label={t('维护频率')}
-            value={preset}
-            disabled={!canEdit || !enabled}
-            options={[
-              { value: 'nightly', label: t('每晚（03:00）') },
-              { value: 'weekly', label: t('每周（周日 03:00）') },
-              { value: 'custom', label: t('自定义 Cron') },
-            ]}
-            onChange={(next) => {
-              setPreset(next)
-              if (next === 'nightly') setCron(NIGHTLY_CRON)
-              else if (next === 'weekly') setCron(WEEKLY_CRON)
-            }}
-          />
-        </FormRow>
-        {preset === 'custom' ? (
-          <FormRow label="Cron">
-            <TextField
-              aria-label="Cron"
-              value={cron}
-              disabled={!canEdit || !enabled}
-              placeholder="0 3 * * *"
-              onChange={(e) => setCron(e.target.value)}
-            />
-          </FormRow>
+        {enabled ? (
+          <>
+            <FormRow label={t('维护频率')}>
+              <PopUpButton<Preset>
+                aria-label={t('维护频率')}
+                value={preset}
+                disabled={!canEdit}
+                options={[
+                  { value: 'nightly', label: t('每晚（03:00）') },
+                  { value: 'weekly', label: t('每周（周日 03:00）') },
+                  { value: 'custom', label: t('自定义 Cron') },
+                ]}
+                onChange={(next) => {
+                  setPreset(next)
+                  if (next === 'nightly') setCron(NIGHTLY_CRON)
+                  else if (next === 'weekly') setCron(WEEKLY_CRON)
+                }}
+              />
+            </FormRow>
+            {preset === 'custom' ? (
+              <FormRow label="Cron">
+                <TextField
+                  aria-label="Cron"
+                  value={cron}
+                  disabled={!canEdit}
+                  placeholder="0 3 * * *"
+                  onChange={(e) => setCron(e.target.value)}
+                />
+              </FormRow>
+            ) : null}
+            <FormRow label={t('时区')}>
+              <TextField
+                aria-label={t('时区')}
+                value={tz}
+                disabled={!canEdit}
+                placeholder="Asia/Shanghai"
+                onChange={(e) => setTz(e.target.value)}
+              />
+            </FormRow>
+          </>
         ) : null}
-        <FormRow label={t('时区')}>
-          <TextField
-            aria-label={t('时区')}
-            value={tz}
-            disabled={!canEdit || !enabled}
-            placeholder="Asia/Shanghai"
-            onChange={(e) => setTz(e.target.value)}
-          />
-        </FormRow>
         <FormRow label={t('多久算长期无活动')}>
           <PopUpButton
             aria-label={t('多久算长期无活动')}

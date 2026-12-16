@@ -22,7 +22,7 @@ export default {
     "Stored encrypted as your personal secret and usable by the group's bots on others' computers (group bots rarely run on your own computer)",
   '这个连接器使用团队统一的账号，需要团队管理员在团队密钥里填写':
     'This connector uses a shared team account; a team admin fills it in the team secrets',
-  '解绑「{name}」？': 'Unlink "{name}"?',
+  '要解绑「{name}」吗？': 'Unlink "{name}"?',
   '将删除你在本团队填写的密钥，所有群里的 Bot 都不能再用你的账号访问「{name}」。':
     'Deletes the secrets you filled in this team; bots in every group can no longer reach "{name}" with your account.',
   '这些也会一起断开：{names}': 'These are cut off too: {names}',

@@ -5,6 +5,7 @@ import {
   type BotDto,
   type BotOwnerDto,
   type BotRole,
+  type FeishuAppView,
   INHERIT_PROVIDER,
   type MachineDto,
   type UserDto,
@@ -34,6 +35,7 @@ import {
   toast,
   useDiscardGuard,
 } from '../../ui'
+import { FeishuAppTag } from '../feishu/FeishuAppTag'
 import { BindCodePanel, useBindCode } from '../machines/BindCodePanel'
 import { OS_LABEL } from '../machines/model'
 import { providerBlocked } from '../machines/providers'
@@ -184,6 +186,9 @@ function NextStep({ bot, self, canManage }: { bot: BotDto; self: boolean; canMan
   const bind = useBindCode(bindHere)
   const [scanning, setScanning] = useState(false)
   const [feishuBound, setFeishuBound] = useState(false)
+  const feishuReq = useGet<FeishuAppView>(feishuBound ? `/bots/${bot.id}/feishu` : null)
+  const feishuApp = feishuReq.data?.app ?? null
+  const feishuReady = feishuApp?.status === 'connected' && feishuApp.review === 'approved'
   const machine = useWorkspace((s) => s.machines.find((m) => m.id === bot.machineId))
   const agent = AGENT_META[bot.agentKind].name
   const next: { tone: keyof typeof RESULT_VARIANT; desc: string } =
@@ -223,7 +228,19 @@ function NextStep({ bot, self, canManage }: { bot: BotDto; self: boolean; canMan
         <GroupBox>
           <GroupRow label={t('飞书机器人')}>
             {feishuBound ? (
-              <Tag tone="green">{t('已接入飞书')}</Tag>
+              feishuReq.data ? (
+                feishuReady ? (
+                  <Tag tone="green">{t('已接入飞书')}</Tag>
+                ) : (
+                  <FeishuAppTag app={feishuApp} />
+                )
+              ) : feishuReq.error ? (
+                <Button size="small" variant="plain" onClick={feishuReq.reload}>
+                  {t('重试')}
+                </Button>
+              ) : (
+                <Spinner size={14} />
+              )
             ) : (
               <Button size="small" onClick={() => setScanning(true)}>
                 {t('扫码创建飞书机器人')}
@@ -239,7 +256,10 @@ function NextStep({ bot, self, canManage }: { bot: BotDto; self: boolean; canMan
               path={`/bots/${bot.id}/feishu`}
               update={false}
               onClose={() => setScanning(false)}
-              onDone={() => setFeishuBound(true)}
+              onDone={() => {
+                if (feishuBound) feishuReq.reload()
+                else setFeishuBound(true)
+              }}
             />
           </Suspense>
         ) : null}
@@ -293,11 +313,20 @@ export function NewBotDialog({ me, machineId, onClose, onCreated }: Props) {
   const owner = owners?.find((o) => o.id === draft?.ownerId)
   if (created && live) {
     const self = created.ownerId === me.id
-    const done: ModalAction = { label: t('完成'), onClick: onClose }
-    const chat: ModalAction = { label: t('和它聊一句'), onClick: () => void openDm().then(onClose) }
+    const done: ModalAction = { label: t('完成'), disabled: openDm.opening, onClick: onClose }
+    const chat: ModalAction = {
+      label: t('和它聊一句'),
+      loading: openDm.opening,
+      disabled: openDm.opening,
+      onClick: () =>
+        void openDm().then((ok) => {
+          if (ok) onClose()
+        }),
+    }
     const ready = live.presence !== 'offline' && live.presence !== 'agent_missing'
     return (
       <Shell
+        busy={openDm.opening}
         onClose={onClose}
         actions={
           !self || live.binding === 'pending_bind'

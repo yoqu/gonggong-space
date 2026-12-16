@@ -45,13 +45,20 @@ function LaterItem({
 }) {
   const navigate = useNavigate()
   const [custom, setCustom] = useState(false)
+  const [updatingRemind, setUpdatingRemind] = useState(false)
   const m = item.message
   const due = isDue(item)
   const id = m.id
-  const updateRemind = (at: Date | null) =>
-    void savedApi.save(id, at).then((ok) => {
+  const updateRemind = async (at: Date | null) => {
+    if (updatingRemind) return
+    setUpdatingRemind(true)
+    try {
+      const ok = await savedApi.save(id, at)
       if (ok) toast({ type: 'success', message: t('已更新提醒') })
-    })
+    } finally {
+      setUpdatingRemind(false)
+    }
+  }
   return (
     <div
       data-id={`later:${id}`}
@@ -100,7 +107,7 @@ function LaterItem({
               <Button
                 size="small"
                 variant={due ? 'primary' : 'default'}
-                disabled={leaving}
+                disabled={leaving || updatingRemind}
                 onClick={() => onLeave(t('已完成'), savedApi.done(id, true), () => savedApi.done(id, false))}
               >
                 {t('完成')}
@@ -108,11 +115,11 @@ function LaterItem({
               <MenuButton
                 className="ui-btn ui-btn--small"
                 portal
-                disabled={leaving}
+                disabled={leaving || updatingRemind}
                 items={remindPresets().map((p) => ({ value: p.value, label: p.label }))}
                 onSelect={(v) => {
                   if (v === 'remind:custom') setCustom(true)
-                  else updateRemind(remindPresets().find((p) => p.value === v)?.at ?? null)
+                  else void updateRemind(remindPresets().find((p) => p.value === v)?.at ?? null)
                 }}
               >
                 {t('改期')}
@@ -121,7 +128,7 @@ function LaterItem({
           ) : (
             <Button
               size="small"
-              disabled={leaving}
+              disabled={leaving || updatingRemind}
               onClick={() =>
                 onLeave(t('已移回进行中'), savedApi.done(id, false), () => savedApi.done(id, true))
               }
@@ -135,7 +142,7 @@ function LaterItem({
           variant="plain"
           title={t('移除')}
           className="notif__delete"
-          disabled={leaving}
+          disabled={leaving || updatingRemind}
           onClick={() =>
             onLeave(t('已移除#later'), savedApi.remove(id), () =>
               savedApi.save(id, item.remindAt ? new Date(item.remindAt) : null),
@@ -146,7 +153,15 @@ function LaterItem({
         </IconButton>
       </div>
       <Presence>
-        {custom ? <RemindDialog onPick={updateRemind} onClose={() => setCustom(false)} /> : null}
+        {custom ? (
+          <RemindDialog
+            onPick={(at) => {
+              setCustom(false)
+              void updateRemind(at)
+            }}
+            onClose={() => setCustom(false)}
+          />
+        ) : null}
       </Presence>
     </div>
   )
@@ -161,9 +176,11 @@ export function ActivityLater() {
   const [loadingMore, setLoadingMore] = useState(false)
   const { leaving, leave } = useLeaving()
   const seq = useRef(0)
+  const [loading, setLoading] = useState(false)
 
   const load = useCallback(async () => {
     const my = ++seq.current
+    setLoading(true)
     try {
       const { items } = await api.get<SavedListDto>(`/saved?state=${tab}`)
       if (my !== seq.current) return
@@ -172,6 +189,8 @@ export function ActivityLater() {
       setFailed(false)
     } catch {
       if (my === seq.current) setFailed(true)
+    } finally {
+      if (my === seq.current) setLoading(false)
     }
   }, [tab])
 
@@ -233,7 +252,7 @@ export function ActivityLater() {
       </div>
       {failed && !ordered ? (
         <div className="notif__empty">
-          <Alert variant="error" title={t('稍后加载失败')} onRetry={() => void load()} />
+          <Alert variant="error" title={t('稍后加载失败')} retrying={loading} onRetry={() => void load()} />
         </div>
       ) : !ordered ? (
         <div className="notif__empty">

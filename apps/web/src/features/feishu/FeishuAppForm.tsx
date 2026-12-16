@@ -1,5 +1,5 @@
 import type { FeishuAppView } from '@gonggong/protocol'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { locale, t } from '../../i18n'
 import { api, errorText } from '../../lib/api'
 import {
@@ -33,12 +33,14 @@ export function FeishuAppForm({
   removeLabel,
   blocked,
   onChange,
+  onDirtyChange,
 }: {
   path: string
   removeLabel: string
   blocked?: string
   /** After the app was saved, removed, scanned or its config retried. */
   onChange?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const feishu = useFeishuApp(path)
   const { app, error: loadError, loading: loadPending, retrying } = feishu
@@ -55,6 +57,12 @@ export function FeishuAppForm({
   const [scan, setScan] = useState<'create' | 'update' | 'media' | null>(null)
   const [replacing, setReplacing] = useState(false)
   const isBot = path.startsWith('/bots/')
+  const dirty = (!app || replacing) && Boolean(appId.trim() || appSecret.trim())
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
   const save = async () => {
     setBusy(true)
@@ -104,7 +112,7 @@ export function FeishuAppForm({
           <Button size="small" disabled={!!blocked} onClick={() => setScan('update')}>
             {t('更新权限')}
           </Button>
-          {isBot ? (
+          {isBot && app.review !== 'pending' ? (
             <Button size="small" variant="plain" disabled={!!blocked} onClick={() => setScan('media')}>
               {t('开通附件上传')}
             </Button>
@@ -148,20 +156,36 @@ export function FeishuAppForm({
               placeholder={app ? app.appId : 'cli_…'}
               autoComplete="off"
               value={appId}
-              onChange={(e) => setAppId(e.target.value)}
+              onChange={(e) => {
+                setAppId(e.target.value)
+                setError('')
+              }}
             />
             <SecureField
               aria-label="App Secret"
               placeholder="App Secret"
               autoComplete="new-password"
               value={appSecret}
-              onChange={(e) => setAppSecret(e.target.value)}
+              onChange={(e) => {
+                setAppSecret(e.target.value)
+                setError('')
+              }}
             />
           </div>
           {error ? <Alert variant="error" description={error} /> : null}
           <div className="feishu-app__actions">
             {app ? (
-              <Button size="small" variant="plain" disabled={busy} onClick={() => setReplacing(false)}>
+              <Button
+                size="small"
+                variant="plain"
+                disabled={busy}
+                onClick={() => {
+                  setReplacing(false)
+                  setAppId('')
+                  setAppSecret('')
+                  setError('')
+                }}
+              >
                 {t('取消')}
               </Button>
             ) : null}
@@ -195,8 +219,8 @@ export function FeishuAppForm({
       <Presence>
         {removing ? (
           <ConfirmActionDialog
-            title={t('要{action}吗？', { action: removeLabel })}
-            message={t('确定移除飞书应用 {appId}？', { appId: app?.appId ?? '' })}
+            title={t('要{action} {appId} 吗？', { action: removeLabel, appId: app?.appId ?? '' })}
+            message=""
             consequences={[
               t('断开该应用的长连接，飞书里将无法再使用它'),
               t('飞书开发者后台中的应用不受影响'),

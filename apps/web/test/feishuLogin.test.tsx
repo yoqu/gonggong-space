@@ -1,5 +1,5 @@
 import type { FeishuIdentityView, FeishuTicketDto, SystemParams, UserDto } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
@@ -300,6 +300,7 @@ describe('设置 · 账户 · 飞书', () => {
     await openAccount()
     expect(await screen.findByText('wanglei@corp.com')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '解绑' }))
+    expect(await screen.findByRole('alertdialog', { name: '要解绑飞书身份 王磊 吗？' })).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: '解绑飞书' }))
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'DELETE' && c.path === '/me/feishu')).toBe(true),
@@ -330,5 +331,24 @@ describe('管理后台 · 飞书 · 对外地址', () => {
       }),
     )
     expect(await screen.findByText('https://gg.example.com/api/auth/feishu/callback')).toBeTruthy()
+  })
+
+  it('shows loading state on FeishuAdminPage switches while toggling', async () => {
+    useSession.setState({ user: { ...me, role: 'sysadmin' }, status: 'ready' })
+    let resolveToggle!: () => void
+    mockApi({
+      'GET /admin/feishu': { app: null },
+      'GET /admin/params': { feishuAutoSignup: true, publicUrl: 'https://gg.example.com' },
+      'PUT /admin/params': () =>
+        new Promise((r) => {
+          resolveToggle = () => r({ feishuAutoSignup: false, publicUrl: 'https://gg.example.com' })
+        }),
+    })
+    renderAt('/admin/feishu')
+    const sw = await screen.findByRole('switch', { name: '飞书自动开户' })
+    fireEvent.click(sw)
+    expect(sw.getAttribute('aria-busy')).toBe('true')
+    await act(async () => resolveToggle())
+    await waitFor(() => expect(sw.getAttribute('aria-busy')).not.toBe('true'))
   })
 })

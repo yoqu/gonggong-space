@@ -1,13 +1,13 @@
 import type { BotDto, BotPlaceDto, UserBriefDto, UserDto } from '@gonggong/protocol'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { t } from '../../i18n'
-import { api } from '../../lib/api'
+import { api, errorText } from '../../lib/api'
 import { cx } from '../../lib/cx'
 import { realtime } from '../../lib/realtime'
 import { ago } from '../../lib/time'
 import { useGet } from '../../lib/useGet'
-import { Button, ChatHeader, SegmentedControl, Tag } from '../../ui'
+import { Alert, Button, ChatHeader, DiscardChangesDialog, SegmentedControl, Spinner, Tag } from '../../ui'
 import { RUN_STATUS } from '../chat/TimelineItems'
 import { figureOfFace } from '../home/stage/looks'
 import { stepText } from '../runs/mcp'
@@ -25,17 +25,41 @@ const REFETCH_MS = 300
 /** Groups the bot is in; refetched whenever one of its runs changes, a live turn's step moves in place. */
 function usePlaces(botId: string, enabled: boolean) {
   const [places, setPlaces] = useState<BotPlaceDto[] | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [prevBotId, setPrevBotId] = useState(botId)
+  if (prevBotId !== botId) {
+    setPrevBotId(botId)
+    setPlaces(null)
+    setError('')
+  }
+  const loadRef = useRef<() => void>(() => {})
+  const reload = useCallback(() => loadRef.current(), [])
+
   useEffect(() => {
     if (!enabled) return
     let timer: ReturnType<typeof setTimeout> | undefined
     let seq = 0
     const load = () => {
+      clearTimeout(timer)
       const mine = ++seq
+      setLoading(true)
       api.get<BotPlaceDto[]>(`/bots/${botId}/activity`).then(
-        (p) => mine === seq && setPlaces(p),
-        () => mine === seq && setPlaces([]),
+        (p) => {
+          if (mine !== seq) return
+          setPlaces(p)
+          setError('')
+          setLoading(false)
+        },
+        (e) => {
+          if (mine !== seq) return
+          // Keep previously loaded places visible if a background refresh fails.
+          setError(errorText(e))
+          setLoading(false)
+        },
       )
     }
+    loadRef.current = load
     load()
     const off = realtime.subscribe((e) => {
       if (e.t === 'run.step' && e.botId === botId)
@@ -51,11 +75,13 @@ function usePlaces(botId: string, enabled: boolean) {
     })
     return () => {
       seq++
+      loadRef.current = () => {}
       clearTimeout(timer)
       off()
     }
   }, [botId, enabled])
-  return places
+
+  return { places, error, loading, reload }
 }
 
 /** `~` for the home dir; the daemon's managed dir (<home>/workspaces/<groupId>/…) gets a name instead of its ids. */
@@ -92,8 +118,9 @@ function Card({ title, meta, children }: { title: string; meta?: ReactNode; chil
 }
 
 function Live({ bot, places }: { bot: BotDto; places: BotPlaceDto[] | null }) {
-  const live = places?.filter((p) => p.run) ?? []
-  if (!live.length) return <p className="bot-page__idle">{places ? idleText(bot) : '…'}</p>
+  if (!places) return <Spinner />
+  const live = places.filter((p) => p.run)
+  if (!live.length) return <p className="bot-page__idle">{idleText(bot)}</p>
   return (
     <ul className="bot-page__list" aria-label={t('正在工作')}>
       {live.map((p) => {
@@ -183,11 +210,27 @@ export function BotPage({
   const canView = owner || me.role === 'sysadmin'
   const shared = bot.sharedWith.includes(me.id)
   const [mode, setMode] = useState<BotPageMode>('settings')
-  const places = usePlaces(bot.id, canView && mode === 'activity')
+  const [dirty, setDirty] = useState(false)
+  const [pendingMode, setPendingMode] = useState<BotPageMode | null>(null)
+  const {
+    places,
+    error: placesError,
+    loading: placesLoading,
+    reload: reloadPlaces,
+  } = usePlaces(bot.id, canView && mode === 'activity')
   const users = useGet<UserBriefDto[]>('/users').data ?? []
   const openDm = useDm(bot)
   const role = roleOf(botRole(bot), bot.agentKind)
   const presence = PRESENCE[bot.presence]
+
+  const switchMode = (next: BotPageMode) => {
+    if (next === mode) return
+    if (mode === 'settings' && dirty) {
+      setPendingMode(next)
+      return
+    }
+    setMode(next)
+  }
 
   return (
     <section className="bot-page" aria-label={t('Bot 概况')}>
@@ -204,6 +247,7 @@ export function BotPage({
                   icon: 'bubble' as const,
                   label: t('私聊#chat'),
                   text: t('私聊#chat'),
+                  disabled: openDm.opening,
                   onClick: () => void openDm(),
                 },
               ]
@@ -253,32 +297,60 @@ export function BotPage({
                 { value: 'settings', label: t('设置') },
                 { value: 'activity', label: t('动态与用量') },
               ]}
-              onChange={setMode}
+              onChange={switchMode}
             />
           ) : null}
         </div>
 
         {mode === 'settings' ? (
-          <BotDetail key={bot.id} bot={bot} me={me} users={users} plain layout="split" />
+          <BotDetail
+            key={bot.id}
+            bot={bot}
+            me={me}
+            users={users}
+            plain
+            layout="split"
+            onDirtyChange={setDirty}
+          />
         ) : (
           <div className="bot-page__main">
             <BotWarning bot={bot} users={users} owner={owner} />
             {canView ? (
-              <>
-                <Card title={t('正在工作')}>
-                  <Live bot={bot} places={places} />
-                </Card>
-                {places ? (
-                  <Card title={t('工作位置')} meta={t('{n} 个群', { n: places.length })}>
-                    <Places places={places} />
+              placesError && !places ? (
+                <Alert
+                  variant="error"
+                  title={t('动态加载失败')}
+                  description={placesError}
+                  retrying={placesLoading}
+                  onRetry={reloadPlaces}
+                />
+              ) : (
+                <>
+                  <Card title={t('正在工作')}>
+                    <Live bot={bot} places={places} />
                   </Card>
-                ) : null}
-              </>
+                  {places ? (
+                    <Card title={t('工作位置')} meta={t('{n} 个群', { n: places.length })}>
+                      <Places places={places} />
+                    </Card>
+                  ) : null}
+                </>
+              )
             ) : null}
             <UsageWorkspace key={bot.id} base="/usage" botId={bot.id} showTeamFilter={false} />
           </div>
         )}
       </div>
+      <DiscardChangesDialog
+        open={!!pendingMode}
+        onCancel={() => setPendingMode(null)}
+        onDiscard={() => {
+          const next = pendingMode
+          setPendingMode(null)
+          setDirty(false)
+          if (next) setMode(next)
+        }}
+      />
     </section>
   )
 }

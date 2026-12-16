@@ -445,4 +445,37 @@ describe('稍后处理 reminder wording and custom time', () => {
     expect(within(dialog).getByText('提醒时间需晚于现在')).toBeTruthy()
     expect((within(dialog).getByRole('button', { name: '确定' }) as HTMLButtonElement).disabled).toBe(true)
   })
+
+  it('shows retrying on ActivityLater error alert and locks 改期 while updateRemind is pending', async () => {
+    let resolveList!: (v: unknown) => void
+    let resolveSave!: (v: unknown) => void
+    const calls = renderAt('/later', {
+      'GET /notifications': [],
+      'GET /threads?unread=true&limit=50': { threads: [] },
+      'GET /saved?state=open': () =>
+        new Promise((r) => {
+          resolveList = r
+        }),
+      'PUT /messages/m1/save': () =>
+        new Promise((r) => {
+          resolveSave = r
+        }),
+    })
+
+    await act(async () => resolveList(apiError(500, 'err', '稍后超时')))
+    const alert = await screen.findByRole('alert')
+    const retryBtn = within(alert).getByRole('button', { name: '重试' })
+    fireEvent.click(retryBtn)
+    expect(retryBtn.getAttribute('aria-busy')).toBe('true')
+    await act(async () => resolveList({ items: [saved({ remindAt: '2026-11-09T01:00:00.000Z' })] }))
+
+    const item = await screen.findByTestId('later-m1')
+    const remindBtn = within(item).getByRole('button', { name: '改期' }) as HTMLButtonElement
+    fireEvent.click(remindBtn)
+    fireEvent.click(await screen.findByRole('menuitem', { name: /明天/ }))
+    expect(remindBtn.disabled).toBe(true)
+    expect(calls.filter((c) => c.path === '/messages/m1/save')).toHaveLength(1)
+    await act(async () => resolveSave({}))
+    await waitFor(() => expect(remindBtn.disabled).toBe(false))
+  })
 })

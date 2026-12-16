@@ -8,17 +8,17 @@ import type {
   WebhookDto,
   WebhookTokenDto,
 } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { UserMessage } from '../src/features/chat/TimelineItems'
-import { resetWebhooks } from '../src/features/webhooks/store'
+import { resetWebhooks, useWebhooks } from '../src/features/webhooks/store'
 import { WebhookUrlDialog } from '../src/features/webhooks/WebhookDialog'
 import { WebhooksView } from '../src/features/webhooks/WebhooksView'
 import { useToasts } from '../src/ui/toast'
-import { mockApi } from './mockApi'
+import { apiError, mockApi } from './mockApi'
 
 const level = (value: string) => ({ value, name: value })
 const CATALOG: AgentCatalog = {
@@ -234,7 +234,9 @@ describe('WebhooksView', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
 
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
-    const confirmDialog = await screen.findByRole('alertdialog', { name: '删除 Webhook「Jenkins 部署」？' })
+    const confirmDialog = await screen.findByRole('alertdialog', {
+      name: '要删除 Webhook「Jenkins 部署」吗？',
+    })
     fireEvent.click(within(confirmDialog).getByRole('button', { name: '删除' }))
     await vi.waitFor(() =>
       expect(calls).toContainEqual({ method: 'DELETE', path: '/webhooks/w1', body: undefined }),
@@ -341,5 +343,86 @@ describe('WebhookUrlDialog', () => {
       if (origExec) Object.defineProperty(document, 'execCommand', origExec)
       else Reflect.deleteProperty(document, 'execCommand')
     }
+  })
+
+  it('shows Alert above list when reload fails with existing webhooks, standardizes rotate/delete confirms, and clears WebhookDialog error on retry', async () => {
+    let failGet = false
+    let failSave = true
+    const existing: WebhookDto = {
+      id: 'w1',
+      groupId: 'g1',
+      name: 'Jenkins 部署',
+      hasToken: true,
+      enabled: true,
+      canManage: true,
+      prompt: null,
+      botIds: [],
+      runOptions: {},
+      ownerId: 'u1',
+      ownerName: '王磊',
+      createdByBotId: null,
+      createdAt: '2026-11-19T06:00:00Z',
+      lastCalledAt: null,
+      lastStatus: null,
+      lastRunId: null,
+    }
+    mockApi({
+      'GET /groups/g1/webhooks': () =>
+        failGet
+          ? apiError(500, 'err', '读取 Webhook 失败')
+          : ({ webhooks: [existing] } satisfies GroupWebhooksDto),
+      'PATCH /webhooks/w1': () => (failSave ? apiError(400, 'bad', '保存失败：名称重复') : existing),
+    })
+
+    render(
+      <WebhooksView
+        group={
+          {
+            id: 'g1',
+            teamId: 't1',
+            name: '测试群',
+            kind: 'group',
+            botIds: [],
+            members: [],
+          } as unknown as GroupDto
+        }
+        readOnly={false}
+      />,
+    )
+    await screen.findByText('Jenkins 部署')
+
+    // Reload fails while list exists -> Alert shown above list, existing row kept
+    failGet = true
+    act(() => {
+      useWebhooks.reload('g1')
+    })
+    const listErr = await screen.findByRole('alert')
+    expect(listErr.textContent).toContain('读取 Webhook 失败')
+    expect(screen.getByText('Jenkins 部署')).toBeTruthy()
+    failGet = false
+    fireEvent.click(within(listErr).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+
+    // Standardized rotate confirm title
+    fireEvent.click(screen.getByRole('button', { name: '重置令牌' }))
+    const rotDlg = await screen.findByRole('alertdialog', { name: '要重置「Jenkins 部署」的令牌吗？' })
+    fireEvent.click(within(rotDlg).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    // WebhookDialog surfaces error Alert and clears it when retrying, plus standardized delete title
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    const dlg = await screen.findByRole('dialog', { name: '编辑 Webhook' })
+    fireEvent.click(within(dlg).getByRole('button', { name: '保存' }))
+    expect(await within(dlg).findByText('保存失败：名称重复')).toBeTruthy()
+
+    failSave = false
+    fireEvent.click(within(dlg).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑 Webhook' })).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    expect(
+      await screen.findByRole('alertdialog', { name: '要删除 Webhook「Jenkins 部署」吗？' }),
+    ).toBeTruthy()
   })
 })

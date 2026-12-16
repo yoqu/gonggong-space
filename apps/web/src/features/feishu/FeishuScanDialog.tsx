@@ -3,14 +3,41 @@ import { QRCodeSVG } from 'qrcode.react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { api, errorText } from '../../lib/api'
-import { Alert, Dialog, Spinner } from '../../ui'
+import { copyWithToast } from '../../lib/clipboard'
+import { Alert, Button, Dialog, Spinner } from '../../ui'
 import { FeishuAppSteps, useFeishuApp } from './FeishuAppSteps'
 
 const POLL_MS = 1500
+const FEISHU_ADMIN = 'https://www.feishu.cn/admin'
 
 /** Saved is not done: what is left (approval, availability range), live from the app itself. */
-function Saved({ path, onChange }: { path: string; onChange: () => void }) {
+function Saved({
+  path,
+  update,
+  media,
+  onChange,
+}: {
+  path: string
+  update: boolean
+  media?: boolean
+  onChange: () => void
+}) {
   const { app, error, loading, reload, retry, retrying } = useFeishuApp(path)
+  if (media)
+    return (
+      <Alert
+        variant="info"
+        title={t('已提交附件上传权限申请')}
+        description={
+          <>
+            {t('企业管理员在飞书管理后台审核通过后自动生效')}{' '}
+            <a href={FEISHU_ADMIN} target="_blank" rel="noreferrer">
+              {t('打开飞书管理后台')}
+            </a>
+          </>
+        }
+      />
+    )
   if (error)
     return (
       <Alert
@@ -22,7 +49,15 @@ function Saved({ path, onChange }: { path: string; onChange: () => void }) {
       />
     )
   if (!app) return <Spinner />
-  return <FeishuAppSteps app={app} retrying={retrying} full onRetry={() => void retry().then(onChange)} />
+  return (
+    <FeishuAppSteps
+      app={app}
+      retrying={retrying}
+      full
+      showRangeNote={!update}
+      onRetry={() => void retry().then(onChange)}
+    />
+  )
 }
 
 /**
@@ -46,16 +81,29 @@ export function FeishuScanDialog({
 }) {
   const [session, setSession] = useState<FeishuRegisterDto | null>(null)
   const [error, setError] = useState('')
+  const [starting, setStarting] = useState(false)
   const [now, setNow] = useState(Date.now())
   const handled = useRef<string | null>(null)
+  const startingRef = useRef(false)
 
   const start = useCallback(() => {
-    setSession(null)
-    setError('')
+    if (startingRef.current) return
+    startingRef.current = true
+    setStarting(true)
     api
       .post<FeishuRegisterDto>(`${path}/register`, { update, ...(media && { media: true }) })
-      .then(setSession)
-      .catch((e) => setError(errorText(e)))
+      .then((next) => {
+        setSession(next)
+        setError('')
+      })
+      .catch((e) => {
+        setSession(null)
+        setError(errorText(e))
+      })
+      .finally(() => {
+        startingRef.current = false
+        setStarting(false)
+      })
   }, [path, update, media])
 
   useEffect(start, [start])
@@ -106,16 +154,18 @@ export function FeishuScanDialog({
       width={420}
       title={media ? t('开通飞书附件上传权限') : update ? t('更新飞书应用权限') : t('扫码创建或接入飞书应用')}
       message={
-        media
-          ? t('用飞书扫码补开图片与文件上传权限，提交后需企业管理员审核')
-          : update
-            ? t('用飞书扫码，确认后自动完成配置')
-            : t('用飞书扫码，可新建应用或选择已有应用，确认后自动完成配置')
+        succeeded
+          ? undefined
+          : media
+            ? t('用飞书扫码补开图片与文件上传权限，提交后需企业管理员审核')
+            : update
+              ? t('用飞书扫码，确认后自动完成配置')
+              : t('用飞书扫码，可新建应用或选择已有应用，确认后自动完成配置')
       }
       onClose={cancel}
       closeOnBackdrop={false}
       actions={[
-        ...(ended ? [{ label: t('重新生成'), onClick: start }] : []),
+        ...(ended ? [{ label: t('重新生成'), loading: starting, disabled: starting, onClick: start }] : []),
         {
           label: succeeded ? t('完成') : t('取消'),
           variant: succeeded ? 'primary' : undefined,
@@ -125,21 +175,32 @@ export function FeishuScanDialog({
     >
       <div className="feishu-scan">
         {!session && !error ? <Spinner /> : null}
-        {error ? <Alert variant="error" description={error} onRetry={start} /> : null}
+        {error ? <Alert variant="error" description={error} retrying={starting} onRetry={start} /> : null}
         {session?.status === 'waiting' ? (
           <>
             <QRCodeSVG value={session.url} size={196} marginSize={2} title={t('飞书扫码')} />
-            <a href={session.url} target="_blank" rel="noreferrer">
-              {t('在飞书中打开')}
-            </a>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <a href={session.url} target="_blank" rel="noreferrer">
+                {t('在飞书中打开')}
+              </a>
+              <Button
+                size="small"
+                variant="plain"
+                onClick={() => void copyWithToast(session.url, t('已复制链接'))}
+              >
+                {t('复制链接')}
+              </Button>
+            </div>
             <span className="feishu-scan__hint">
               {t('{time} 后过期', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` })}
             </span>
           </>
         ) : null}
         {session?.status === 'expired' ? <Alert variant="warning" description={t('二维码已过期')} /> : null}
-        {session?.status === 'failed' ? <Alert variant="error" description={session.error ?? ''} /> : null}
-        {succeeded ? <Saved path={path} onChange={onDone} /> : null}
+        {session?.status === 'failed' ? (
+          <Alert variant="error" description={session.error ?? ''} retrying={starting} onRetry={start} />
+        ) : null}
+        {succeeded ? <Saved path={path} update={update} media={media} onChange={onDone} /> : null}
       </div>
     </Dialog>
   )

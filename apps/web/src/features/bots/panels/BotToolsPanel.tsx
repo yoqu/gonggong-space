@@ -16,6 +16,7 @@ import {
   Tag,
   TextField,
   toast,
+  useDiscardGuard,
 } from '../../../ui'
 import { botCapabilitiesApi } from '../capabilitiesApi'
 
@@ -58,6 +59,8 @@ export function BotToolsPanel({
   const [kvText, setKvText] = useState('')
   const [enabled, setEnabled] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [removing, setRemoving] = useState<McpServerDto | null>(null)
 
   const load = useCallback(async () => {
@@ -76,10 +79,28 @@ export function BotToolsPanel({
     void load()
   }, [load])
 
+  const dirty =
+    editing === 'new'
+      ? Boolean(name.trim() || command.trim() || url.trim() || argsText.trim() || kvText.trim())
+      : editing !== null &&
+        (name !== editing.config.name ||
+          enabled !== editing.enabled ||
+          transport !== editing.config.transport ||
+          (transport === 'stdio'
+            ? editing.config.transport !== 'stdio' ||
+              command !== editing.config.command ||
+              argsText !== editing.config.args.join(' ') ||
+              kvText !== formatKv(editing.config.env)
+            : editing.config.transport !== 'http' ||
+              url !== editing.config.url ||
+              kvText !== formatKv(editing.config.headers)))
+
   useEffect(() => {
-    onDirtyChange?.(owner && editing !== null)
-  }, [owner, editing, onDirtyChange])
+    onDirtyChange?.(owner && dirty)
+  }, [owner, dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+
+  const guard = useDiscardGuard(owner && dirty, () => setEditing(null))
 
   const openNew = () => {
     setEditing('new')
@@ -150,117 +171,132 @@ export function BotToolsPanel({
   }
 
   const toggle = async (item: McpServerDto, next: boolean) => {
+    if (togglingId) return
+    setTogglingId(item.id)
     try {
       await botCapabilitiesApi.updateMcp(botId, item.id, { enabled: next, config: item.config })
       setServers((prev) => prev?.map((s) => (s.id === item.id ? { ...s, enabled: next } : s)) ?? null)
     } catch (e) {
       toastError(e)
+    } finally {
+      setTogglingId(null)
     }
   }
 
   const confirmDelete = async () => {
-    if (!removing) return
+    if (!removing || deleting) return
     const target = removing
-    setRemoving(null)
+    setDeleting(true)
     try {
       await botCapabilitiesApi.deleteMcp(botId, target.id)
       toast({ type: 'success', message: t('已移除「{name}」', { name: target.config.name }) })
+      setRemoving(null)
       await load()
     } catch (e) {
       toastError(e)
+    } finally {
+      setDeleting(false)
     }
   }
 
   if (editing) {
     return (
-      <div className="bot-panel">
-        <div className="bot-panel__toolbar">
-          <Button size="small" variant="plain" onClick={() => setEditing(null)}>
-            <Icon name="chevron-left" size={12} /> {t('工具列表')}
-          </Button>
+      <>
+        <div className="bot-panel">
+          <div className="bot-panel__toolbar">
+            <Button size="small" variant="plain" onClick={guard.requestClose}>
+              <Icon name="chevron-left" size={12} /> {t('工具列表')}
+            </Button>
+          </div>
+          <Form onSubmit={() => void save()}>
+            <FormRow label={t('名称')}>
+              <TextField
+                aria-label={t('名称')}
+                value={name}
+                placeholder="github"
+                onChange={(e) => setName(e.target.value)}
+              />
+            </FormRow>
+            <FormRow label={t('类型')}>
+              <SegmentedControl<'stdio' | 'http'>
+                aria-label={t('类型')}
+                value={transport}
+                items={[
+                  { value: 'stdio', label: 'Stdio' },
+                  { value: 'http', label: 'HTTP' },
+                ]}
+                onChange={setTransport}
+              />
+            </FormRow>
+            {transport === 'stdio' ? (
+              <>
+                <FormRow label={t('命令')}>
+                  <TextField
+                    aria-label={t('命令')}
+                    value={command}
+                    placeholder="npx"
+                    onChange={(e) => setCommand(e.target.value)}
+                  />
+                </FormRow>
+                <FormRow label={t('参数')}>
+                  <TextField
+                    aria-label={t('参数')}
+                    value={argsText}
+                    placeholder="-y @modelcontextprotocol/server-github"
+                    onChange={(e) => setArgsText(e.target.value)}
+                  />
+                </FormRow>
+                <FormRow label={t('环境变量')} align="top">
+                  <TextField
+                    multiline
+                    rows={3}
+                    aria-label={t('环境变量')}
+                    value={kvText}
+                    placeholder="KEY=VALUE"
+                    onChange={(e) => setKvText(e.target.value)}
+                  />
+                </FormRow>
+              </>
+            ) : (
+              <>
+                <FormRow label="URL">
+                  <TextField
+                    aria-label="URL"
+                    value={url}
+                    placeholder="https://mcp.example.com/sse"
+                    onChange={(e) => setUrl(e.target.value)}
+                  />
+                </FormRow>
+                <FormRow label={t('请求头')} align="top">
+                  <TextField
+                    multiline
+                    rows={3}
+                    aria-label={t('请求头')}
+                    value={kvText}
+                    placeholder="Authorization=Bearer ..."
+                    onChange={(e) => setKvText(e.target.value)}
+                  />
+                </FormRow>
+              </>
+            )}
+            <FormRow label={t('启用')}>
+              <Switch aria-label={t('启用')} checked={enabled} onChange={setEnabled} />
+            </FormRow>
+          </Form>
+          <div className="bot-panel__footer">
+            <span />
+            <Button
+              variant="primary"
+              disabled={!valid || !dirty || saving}
+              loading={saving}
+              onClick={() => void save()}
+            >
+              {t('保存')}
+            </Button>
+          </div>
         </div>
-        <Form onSubmit={() => void save()}>
-          <FormRow label={t('名称')}>
-            <TextField
-              aria-label={t('名称')}
-              value={name}
-              placeholder="github"
-              onChange={(e) => setName(e.target.value)}
-            />
-          </FormRow>
-          <FormRow label={t('类型')}>
-            <SegmentedControl<'stdio' | 'http'>
-              aria-label={t('类型')}
-              value={transport}
-              items={[
-                { value: 'stdio', label: 'Stdio' },
-                { value: 'http', label: 'HTTP' },
-              ]}
-              onChange={setTransport}
-            />
-          </FormRow>
-          {transport === 'stdio' ? (
-            <>
-              <FormRow label={t('命令')}>
-                <TextField
-                  aria-label={t('命令')}
-                  value={command}
-                  placeholder="npx"
-                  onChange={(e) => setCommand(e.target.value)}
-                />
-              </FormRow>
-              <FormRow label={t('参数')}>
-                <TextField
-                  aria-label={t('参数')}
-                  value={argsText}
-                  placeholder="-y @modelcontextprotocol/server-github"
-                  onChange={(e) => setArgsText(e.target.value)}
-                />
-              </FormRow>
-              <FormRow label={t('环境变量')} align="top">
-                <TextField
-                  multiline
-                  rows={3}
-                  aria-label={t('环境变量')}
-                  value={kvText}
-                  placeholder="KEY=VALUE"
-                  onChange={(e) => setKvText(e.target.value)}
-                />
-              </FormRow>
-            </>
-          ) : (
-            <>
-              <FormRow label="URL">
-                <TextField
-                  aria-label="URL"
-                  value={url}
-                  placeholder="https://mcp.example.com/sse"
-                  onChange={(e) => setUrl(e.target.value)}
-                />
-              </FormRow>
-              <FormRow label={t('请求头')} align="top">
-                <TextField
-                  multiline
-                  rows={3}
-                  aria-label={t('请求头')}
-                  value={kvText}
-                  placeholder="Authorization=Bearer ..."
-                  onChange={(e) => setKvText(e.target.value)}
-                />
-              </FormRow>
-            </>
-          )}
-          <FormRow label={t('启用')}>
-            <Switch aria-label={t('启用')} checked={enabled} onChange={setEnabled} />
-          </FormRow>
-        </Form>
-        <div className="bot-panel__footer">
-          <span />
-          <Button variant="primary" disabled={!valid || saving} loading={saving} onClick={() => void save()}>
-            {t('保存')}
-          </Button>
-        </div>
-      </div>
+        {guard.dialog}
+      </>
     )
   }
 
@@ -276,7 +312,13 @@ export function BotToolsPanel({
       ) : null}
 
       {error ? (
-        <Alert variant="error" title={t('加载失败')} description={error} onRetry={() => void load()} />
+        <Alert
+          variant="error"
+          title={t('加载失败')}
+          description={error}
+          retrying={loading}
+          onRetry={() => void load()}
+        />
       ) : loading && !servers ? (
         <div className="bot-panel__center">
           <Spinner />
@@ -303,6 +345,8 @@ export function BotToolsPanel({
                   <Switch
                     aria-label={item.config.name}
                     checked={item.enabled}
+                    loading={togglingId === item.id}
+                    disabled={togglingId === item.id}
                     onChange={(next) => void toggle(item, next)}
                   />
                   <Button size="small" variant="plain" onClick={() => openEdit(item)}>
@@ -320,12 +364,20 @@ export function BotToolsPanel({
 
       <AlertDialog
         open={!!removing}
-        title={t('移除「{name}」？', { name: removing?.config.name ?? '' })}
+        title={t('要移除「{name}」吗？', { name: removing?.config.name ?? '' })}
         message={t('移除后该 Bot 下一轮运行起不再加载此 MCP 工具。')}
-        onClose={() => setRemoving(null)}
+        onClose={() => {
+          if (!deleting) setRemoving(null)
+        }}
         actions={[
-          { label: t('取消'), onClick: () => setRemoving(null) },
-          { label: t('移除'), variant: 'destructive', onClick: () => void confirmDelete() },
+          { label: t('取消'), disabled: deleting, onClick: () => setRemoving(null) },
+          {
+            label: t('移除'),
+            variant: 'destructive',
+            loading: deleting,
+            disabled: deleting,
+            onClick: () => void confirmDelete(),
+          },
         ]}
       />
     </div>

@@ -16,11 +16,12 @@ import { App } from '../src/App'
 import { useInspector } from '../src/app/inspector'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
+import { ActivityThreads } from '../src/features/activity/ActivityThreads'
 import { useQuote } from '../src/features/attachments/quote'
 import { useRunDeltas } from '../src/features/chat/deltas'
 import { useRecalled } from '../src/features/chat/recalled'
 import { fullTime } from '../src/lib/time'
-import { mockApi } from './mockApi'
+import { apiError, mockApi } from './mockApi'
 
 const me: UserDto = {
   id: 'u1',
@@ -911,5 +912,74 @@ describe('re-editing a recalled thread reply', () => {
       (screen.getByPlaceholderText('输入消息，@ 触发 Bot 或引用文件，/ 查看命令') as HTMLTextAreaElement)
         .value,
     ).toBe('')
+  })
+})
+
+describe('ActivityThreads pagination, retrying, and action locks', () => {
+  it('shows retrying on load error, paginates using root.seq when latest is empty, and locks item actions while pending', async () => {
+    const emptyLatestItems = Array.from({ length: 20 }, (_, i) => ({
+      root: msg({ seq: 100 - i, id: `r_${100 - i}`, body: `话题 ${100 - i}` }),
+      latest: [],
+      groupName: '研发群',
+      groupId: 'g1',
+      state: {
+        rootId: `r_${100 - i}`,
+        groupId: 'g1',
+        following: true,
+        lastReadSeq: 0,
+        unread: i === 0 ? 1 : 0,
+        mentioned: false,
+      },
+    }))
+    let resolveList!: (v: unknown) => void
+    let resolveRead!: (v: unknown) => void
+    let resolveFollow!: (v: unknown) => void
+    const calls = mockApi({
+      'GET /threads': () =>
+        new Promise((r) => {
+          resolveList = r
+        }),
+      'PUT /messages/r_100/thread/read': () =>
+        new Promise((r) => {
+          resolveRead = r
+        }),
+      'PUT /messages/r_99/thread/follow': () =>
+        new Promise((r) => {
+          resolveFollow = r
+        }),
+    })
+
+    render(
+      <MemoryRouter>
+        <ActivityThreads />
+      </MemoryRouter>,
+    )
+
+    // Initial error shows retrying state on click
+    await act(async () => resolveList(apiError(500, 'err', '话题超时')))
+    const alert = await screen.findByRole('alert')
+    const retryBtn = within(alert).getByRole('button', { name: '重试' })
+    fireEvent.click(retryBtn)
+    expect(retryBtn.getAttribute('aria-busy')).toBe('true')
+    await act(async () => resolveList({ threads: emptyLatestItems }))
+
+    // 加载更多 uses tail.root.seq (81) when tail.latest is []
+    fireEvent.click(await screen.findByRole('button', { name: '加载更多' }))
+    expect(calls.some((c) => c.path === '/threads?before=81')).toBe(true)
+    await act(async () => resolveList({ threads: [] }))
+
+    // Per-item 标为已读 + 取消关注 lock against duplicate requests while pending
+    const readBtn = screen.getByRole('button', { name: '标为已读' })
+    const unfollowBtns = screen.getAllByRole('button', { name: '取消关注' })
+    fireEvent.click(readBtn)
+    expect((unfollowBtns[0] as HTMLButtonElement).disabled).toBe(true)
+    expect(calls.filter((c) => c.path === '/messages/r_100/thread/read')).toHaveLength(1)
+    await act(async () => resolveRead({}))
+
+    fireEvent.click(unfollowBtns[1]!)
+    expect((unfollowBtns[1] as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(unfollowBtns[1]!)
+    expect(calls.filter((c) => c.path === '/messages/r_99/thread/follow')).toHaveLength(1)
+    await act(async () => resolveFollow({}))
   })
 })

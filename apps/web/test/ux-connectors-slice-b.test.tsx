@@ -276,4 +276,54 @@ describe('Slice B Connectors TDD (U-06, U-07, U-08, U-24, U-25, U-26)', () => {
     expect(screen.getByText(/设计搭档/)).toBeTruthy()
     expect(screen.getByText('等待电脑主人 陈思远 连接')).toBeTruthy()
   })
+
+  it('guards ConnectorDialog secret draft on Escape/close and standardizes 解绑 confirm title', async () => {
+    const dw = connector({
+      id: 'c1',
+      manifest: manifest({
+        name: 'dw',
+        title: '数仓',
+        description: '查询数仓',
+        secrets: ['DW_KEY'],
+        secretSpecs: [{ name: 'DW_KEY', title: 'DW_KEY', description: '', mode: 'personal', required: true }],
+      }),
+      personal: true,
+      connected: false,
+      missing: ['DW_KEY'],
+      status: 'unconnected',
+    })
+    const boundConnector = connector({
+      id: 'c2',
+      manifest: manifest({
+        name: 'meegle',
+        title: '飞书项目',
+        description: '需求与缺陷',
+        secrets: ['TOKEN'],
+        secretSpecs: [{ name: 'TOKEN', title: 'TOKEN', description: '', mode: 'personal', required: true }],
+      }),
+      personal: true,
+      connected: true,
+      missing: [],
+      status: 'ok',
+    })
+    mockApi({
+      ...routes([dw, boundConnector]),
+    })
+    renderChat()
+    const menu = await openMenu()
+    fireEvent.click(await within(menu).findByRole('button', { name: '连接' }))
+    const dialog = await screen.findByRole('dialog', { name: '数仓' })
+    fireEvent.change(within(dialog).getByLabelText('DW_KEY'), { target: { value: 'draft-secret' } })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    const discard = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discard).getByRole('button', { name: '放弃更改' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '数仓' })).toBeNull())
+
+    // Standardized unlink confirm title
+    const menu2 = await openMenu()
+    fireEvent.click(await within(menu2).findByRole('button', { name: '飞书项目' }))
+    const dlg2 = await screen.findByRole('dialog', { name: '飞书项目' })
+    fireEvent.click(within(dlg2).getByRole('button', { name: '解绑' }))
+    expect(await screen.findByRole('alertdialog', { name: '要解绑「飞书项目」吗？' })).toBeTruthy()
+  })
 })

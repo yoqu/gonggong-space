@@ -13,6 +13,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { CURRENCY_STORAGE_KEY, fmtCost, fmtUnitPrice } from '../src/features/usage/formatters'
+import { DEFAULT_USAGE_FILTERS } from '../src/features/usage/types'
+import { UsageFilterBar } from '../src/features/usage/UsageFilterBar'
 import { UsageTrendPanel } from '../src/features/usage/UsageTrendPanel'
 import { UsageWorkspace } from '../src/features/usage/UsageWorkspace'
 import { api } from '../src/lib/api'
@@ -872,5 +874,70 @@ describe('UsageWorkspace & unified motion tokens', () => {
     const activeKpi = await screen.findByTestId('usage-kpi-active')
     expect(activeKpi.textContent).toContain('活跃会话')
     expect(activeKpi.textContent).not.toContain('Bot')
+  })
+
+  it('hides pricing popover when !hasCost && !canSyncPricing, hides 会话类型 for <=1 group, renders syncPricingError Alert, and uses clean runs/sessions copy', async () => {
+    // 1) !hasCost && !canSyncPricing + <=1 group hides pricing pill and 会话类型
+    const min = makeFixtures(MINIMAL_CAPS)
+    min.facets.groups = [{ value: 'g1', label: '核心研发群', count: 5 }]
+    vi.spyOn(api, 'get').mockImplementation((path: string) => {
+      if (path.includes('/facets')) return Promise.resolve(min.facets)
+      if (path.includes('/overview')) return Promise.resolve(min.overview)
+      if (path.includes('/timeseries')) return Promise.resolve(min.timeseries)
+      if (path.includes('/breakdown')) return Promise.resolve({ by: 'model', totalItems: 0, items: [] })
+      if (path.includes('/heatmap')) return Promise.resolve({ mode: 'calendar', metric: 'tokens', cells: [] })
+      return Promise.resolve({ total: 0, page: 1, pageSize: 25, items: [] })
+    })
+    const singleView = render(<UsageWorkspace base="/usage" botId="b1" showTeamFilter={false} />)
+    await screen.findByTestId('usage-kpi-strip')
+    const bar1 = screen.getByTestId('usage-filterbar')
+    expect(within(bar1).queryByTestId('usage-pricing-pill')).toBeNull()
+    expect(within(bar1).queryByRole('button', { name: '会话类型' })).toBeNull()
+    singleView.unmount()
+
+    // 2) canSyncPricing keeps pricing pill even when !hasCost, and renders syncPricingError inside Alert
+    const fb = render(
+      <UsageFilterBar
+        filters={DEFAULT_USAGE_FILTERS}
+        onChange={() => {}}
+        onResetFilters={() => {}}
+        facets={min.facets}
+        teams={[]}
+        kpi={null}
+        hasCost={false}
+        costFormat={{ currency: 'cny', usdToCny: 7.25 }}
+        onCurrencyChange={() => {}}
+        pricing={null}
+        canSyncPricing
+        syncPricingError="目录拉取超时"
+        refreshSec={0}
+        onRefreshSecChange={() => {}}
+        onManualRefresh={() => {}}
+        refreshing={false}
+        onExport={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('usage-pricing-pill'))
+    const pop = await screen.findByTestId('usage-pricing-popover')
+    expect(within(pop).getByRole('alert').textContent).toContain('目录拉取超时')
+    fb.unmount()
+
+    // 3) Full workspace: Runs pagination drops 点击行查看详情; Sessions replaces Tool copy with 工具*
+    vi.restoreAllMocks()
+    stubUsageApi(FULL_CAPS)
+    render(<UsageWorkspace base="/admin/usage" showTeamFilter />)
+    await screen.findByTestId('usage-kpi-strip')
+
+    fireEvent.click(screen.getByRole('tab', { name: '运行明细' }))
+    const runsTab = await screen.findByTestId('usage-runs-tab')
+    expect(within(runsTab).getByText('第 1 / 1 页 · 共 2 条')).toBeTruthy()
+    expect(within(runsTab).queryByText(/点击行查看详情/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: '会话洞察' }))
+    const sessionsTab = await screen.findByTestId('usage-sessions-tab')
+    expect(within(sessionsTab).getByText('工具调用')).toBeTruthy()
+    expect(within(sessionsTab).getByRole('radiogroup', { name: '工具视图' })).toBeTruthy()
+    expect(within(sessionsTab).getByRole('img', { name: '工具分类占比' })).toBeTruthy()
+    expect(within(sessionsTab).queryByText(/Tool 使用|Tool 视图|Tool 分类占比/)).toBeNull()
   })
 })

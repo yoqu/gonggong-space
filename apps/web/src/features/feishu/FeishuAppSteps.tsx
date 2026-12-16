@@ -131,11 +131,13 @@ export function FeishuAppSteps({
   retrying,
   onRetry,
   full,
+  showRangeNote = true,
 }: {
   app: FeishuAppDto
   retrying: boolean
   onRetry: () => void
   full?: boolean
+  showRangeNote?: boolean
 }) {
   const ready = app.status === 'connected' && app.review === 'approved'
   // Approved while the dialog is open: the summary's check draws in, so the change is seen, not just found.
@@ -148,7 +150,7 @@ export function FeishuAppSteps({
           <Mark state="done" land={arrived} />
           {t('已接通')}
         </span>
-        <RangeNote />
+        {showRangeNote ? <RangeNote /> : null}
       </div>
     ) : null
   const link = app.status === 'connected' ? 'done' : app.status === 'connecting' ? 'wait' : 'fail'
@@ -171,7 +173,7 @@ export function FeishuAppSteps({
             </a>
           </span>
           <span className="feishu-steps__actions">
-            <Button size="small" variant="plain" disabled={retrying} onClick={onRetry}>
+            <Button size="small" variant="plain" loading={retrying} disabled={retrying} onClick={onRetry}>
               {t('立即检查')}
             </Button>
             <Detail text={app.configError} />
@@ -183,9 +185,11 @@ export function FeishuAppSteps({
           {app.configError ? <span className="feishu-steps__detail">{app.configError}</span> : null}
         </Step>
       )}
-      <Step state="note" title={t('开放给成员')}>
-        <RangeNote />
-      </Step>
+      {showRangeNote ? (
+        <Step state="note" title={t('开放给成员')}>
+          <RangeNote />
+        </Step>
+      ) : null}
     </ul>
   )
 }

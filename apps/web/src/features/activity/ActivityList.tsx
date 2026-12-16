@@ -70,6 +70,8 @@ export function ActivityList({
   const [notes, setNotes] = useState<NotificationDto[] | null>(null)
   const [threads, setThreads] = useState<ThreadInboxItemDto[]>([])
   const [failed, setFailed] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const loadSeq = useRef(0)
   const [bulk, setBulk] = useState<'read' | 'clear' | null>(null)
   const [threadsReadAll, setThreadsReadAll] = useState<{ run: () => Promise<void> } | null>(null)
   const handleThreadsReadAll = useCallback((fn: (() => Promise<void>) | null) => {
@@ -108,10 +110,20 @@ export function ActivityList({
   }, [])
 
   const load = useCallback(() => {
-    setFailed(false)
+    const seq = ++loadSeq.current
+    setLoading(true)
     Promise.all([api.get<NotificationDto[]>('/notifications'), loadThreads()]).then(
-      ([list]) => setNotes(list),
-      () => setFailed(true),
+      ([list]) => {
+        if (seq !== loadSeq.current) return
+        setNotes(list)
+        setFailed(false)
+        setLoading(false)
+      },
+      () => {
+        if (seq !== loadSeq.current) return
+        setFailed(true)
+        setLoading(false)
+      },
     )
   }, [loadThreads])
 
@@ -308,9 +320,9 @@ export function ActivityList({
           <ActivityThreads onReadAllReady={handleThreadsReadAll} />
         ) : tab === 'later' ? (
           <ActivityLater />
-        ) : failed ? (
+        ) : failed && !notes ? (
           <div className="notif__empty">
-            <Alert variant="error" title={t('动态加载失败')} onRetry={load} />
+            <Alert variant="error" title={t('动态加载失败')} retrying={loading} onRetry={load} />
           </div>
         ) : !notes ? (
           <div className="notif__empty">

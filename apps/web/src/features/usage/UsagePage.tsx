@@ -280,9 +280,6 @@ export function UsagePanel({ base = '/usage', teamId = '' }: { base?: string; te
       ) : (
         <EmptyState compact illustration={<NoDataArt />} title={t('近 30 天没有运行')} />
       )}
-      <p className="usage-note">
-        {t('近 30 天 · 不做配额限制 · Codex 未上报用量的轮次计为「未上报」，不计入 Token 合计。')}
-      </p>
     </>
   )
 }

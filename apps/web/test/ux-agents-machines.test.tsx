@@ -19,7 +19,7 @@ import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
 import { AgentsPanel } from '../src/features/agents/AgentsPanel'
 import type { AgentsSource } from '../src/features/agents/source'
-import { DiagnosticsPanel, WorkspacesPanel } from '../src/features/machines/AdminPanels'
+import { DiagnosticsPanel, UpgradeGuide, WorkspacesPanel } from '../src/features/machines/AdminPanels'
 import { GitAccessPanel } from '../src/features/machines/GitAccessPanel'
 import { AdminMachinePage, MachinePage } from '../src/features/machines/MachinePage'
 import { MirrorRows } from '../src/features/machines/MirrorRows'
@@ -675,5 +675,98 @@ describe('ProviderEditor fetch models for custom providers', () => {
     render(<ProviderEditor source={source} editing={kimi} onClose={() => {}} onSaved={() => {}} />)
     await screen.findByLabelText('Anthropic 兼容 模型')
     expect(screen.queryByRole('button', { name: '拉取模型' })).toBeNull()
+  })
+
+  it('keeps failed workspaces selected with error reason on partial delete, spins slimming button, and locks UpgradeNow', async () => {
+    const ws1 = {
+      groupId: 'g1',
+      groupName: '群一',
+      dm: false,
+      botId: 'b1',
+      botName: 'BotA',
+      kind: 'managed' as const,
+      backing: 'clone' as const,
+      path: '/w/1',
+      size: 100,
+      state: 'unused' as const,
+      changes: null,
+      lastUsedAt: null,
+    }
+    const ws2 = {
+      groupId: 'g2',
+      groupName: '群二',
+      dm: false,
+      botId: 'b2',
+      botName: 'BotB',
+      kind: 'managed' as const,
+      backing: 'clone' as const,
+      path: '/w/2',
+      size: 100,
+      state: 'unused' as const,
+      changes: null,
+      lastUsedAt: null,
+    }
+    let resolveSlim!: () => void
+    let resolveUpgrade!: () => void
+    const m: MachineDto = { ...machine, features: ['storageAdmin', 'upgrade'], daemonVersion: '0.9.0' }
+    const calls = mockApi({
+      'GET /machines/m1/workspaces': () => ({ entries: [ws1, ws2], disk: null }),
+      'POST /machines/m1/workspaces/delete': (b: unknown) => {
+        const body = b as { path?: string }
+        if (body.path === '/w/2') return apiError(500, 'err', '目录被占用')
+        return { ok: true }
+      },
+      'POST /machines/m1/workspaces/gc': () =>
+        new Promise((r) => {
+          resolveSlim = () => r({ before: 200, after: 100 })
+        }),
+      'POST /machines/m1/upgrade': () =>
+        new Promise((r) => {
+          resolveUpgrade = () => r({ state: 'downloading', version: '1.0.0' })
+        }),
+    })
+    useToasts.setState({ items: [] })
+
+    const view = render(
+      <>
+        <WorkspacesPanel machine={m} />
+        <Toaster />
+      </>,
+    )
+    const boxA = (await screen.findByRole('checkbox', { name: 'BotA' })) as HTMLInputElement
+    const boxB = screen.getByRole('checkbox', { name: 'BotB' }) as HTMLInputElement
+
+    // Slim button shows aria-busy while gc is pending
+    const slimBtns = screen.getAllByRole('button', { name: '瘦身' })
+    fireEvent.click(slimBtns[0]!)
+    expect(slimBtns[0]!.getAttribute('aria-busy')).toBe('true')
+    await act(async () => resolveSlim())
+
+    // Partial delete failure keeps BotB checked and includes error reason in warning toast
+    fireEvent.click(boxA)
+    fireEvent.click(boxB)
+    fireEvent.click(screen.getByRole('button', { name: '删除所选' }))
+    const dlg = await screen.findByRole('alertdialog', { name: '要删除所选的 2 个工作区吗？' })
+    fireEvent.click(within(dlg).getByRole('button', { name: '删除' }))
+
+    await waitFor(() => expect(useToasts.getState().items.some((x) => x.type === 'warning')).toBe(true))
+    const warnToast = useToasts.getState().items.find((x) => x.type === 'warning')
+    expect(warnToast?.message).toContain('目录被占用')
+    expect(boxA.checked).toBe(false)
+    expect(boxB.checked).toBe(true)
+    view.unmount()
+
+    // UpgradeNow locks against duplicate POST while busy
+    render(
+      <>
+        <UpgradeGuide machine={m} latest="1.0.0" />
+        <Toaster />
+      </>,
+    )
+    const upBtn = screen.getByRole('button', { name: '立即升级' })
+    fireEvent.click(upBtn)
+    fireEvent.click(upBtn)
+    expect(calls.filter((c) => c.path === '/machines/m1/upgrade')).toHaveLength(1)
+    await act(async () => resolveUpgrade())
   })
 })

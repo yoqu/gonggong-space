@@ -2,9 +2,18 @@ import { WEBHOOK_MAX_BOTS, type WebhookDto, type WebhookTokenDto } from '@gonggo
 import { useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
+import { errorText } from '../../lib/api'
 import { copyWithToast } from '../../lib/clipboard'
-import { toastError } from '../../lib/errors'
-import { Button, ConfirmActionDialog, Dialog, Presence, TextArea, TextField, useDiscardGuard } from '../../ui'
+import {
+  Alert,
+  Button,
+  ConfirmActionDialog,
+  Dialog,
+  Presence,
+  TextArea,
+  TextField,
+  useDiscardGuard,
+} from '../../ui'
 import { CandidateBotPicker, selectedRunOptions } from '../bots/CandidateBotPicker'
 import type { Picks } from '../chat/RunConfigChips'
 import '../groups/groups.css'
@@ -75,11 +84,16 @@ export function WebhookDialog({
   const [candidates, setCandidates] = useState<string[]>(webhook?.botIds ?? [])
   const [picks, setPicks] = useState<Picks>(webhook?.runOptions ?? {})
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const snapshot = JSON.stringify([name, prompt, candidates, picks])
   const [initial] = useState(snapshot)
   const dirty = snapshot !== initial
-  const guard = useDiscardGuard(dirty, onClose)
+  const handleClose = () => {
+    setError('')
+    onClose()
+  }
+  const guard = useDiscardGuard(dirty && !saving, handleClose)
   const close = saving ? () => {} : guard.requestClose
 
   const ready = name.trim().length > 0 && candidates.length <= WEBHOOK_MAX_BOTS
@@ -87,6 +101,7 @@ export function WebhookDialog({
   const save = async () => {
     if (!ready || saving) return
     setSaving(true)
+    setError('')
     try {
       const body = {
         name: name.trim(),
@@ -96,14 +111,14 @@ export function WebhookDialog({
       }
       if (webhook) {
         await webhooksApi.update(webhook.id, body)
-        onClose()
+        handleClose()
       } else {
         const created = await webhooksApi.create(groupId, body)
-        onClose()
+        handleClose()
         onCreated?.(created)
       }
     } catch (e) {
-      toastError(e)
+      setError(errorText(e))
       setSaving(false)
     }
   }
@@ -134,6 +149,7 @@ export function WebhookDialog({
         }
       >
         <div className="gs-dialog-form" inert={saving}>
+          {error ? <Alert variant="error" description={error} /> : null}
           <TextField
             label={t('名称')}
             value={name}
@@ -166,7 +182,7 @@ export function WebhookDialog({
       <Presence>
         {webhook && confirmDelete ? (
           <ConfirmActionDialog
-            title={t('删除 Webhook「{name}」？', { name: webhook.name })}
+            title={t('要删除 Webhook「{name}」吗？', { name: webhook.name })}
             message={t('此操作不可恢复，外部系统（如 Jenkins）将无法继续通过该地址推送消息。')}
             consequences={[t('现有调用地址和令牌将立即失效')]}
             label={t('删除')}

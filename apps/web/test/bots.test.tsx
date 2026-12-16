@@ -24,7 +24,12 @@ import { BotDialog } from '../src/features/bots/BotDialog'
 import { BotDetail, type BotTab } from '../src/features/bots/BotSettings'
 import { botStateText } from '../src/features/bots/model'
 import { NewBotDialog } from '../src/features/bots/NewBotDialog'
+import { BotEnginePanel } from '../src/features/bots/panels/BotEnginePanel'
+import { BotInstallsView } from '../src/features/bots/panels/BotInstallsView'
+import { BotMemoryPanel } from '../src/features/bots/panels/BotMemoryPanel'
+import { BotToolsPanel } from '../src/features/bots/panels/BotToolsPanel'
 import { storeTeam } from '../src/lib/team'
+import { Toaster, useToasts } from '../src/ui'
 import { mockCrop, uploadAvatar } from './crop'
 import { group } from './gitFixtures'
 
@@ -1455,7 +1460,7 @@ describe('bot page profile', () => {
     const page = await screen.findByRole('region', { name: 'Bot 概况' })
     expect(within(page).getByText('Claude Code · Opus · 高')).toBeTruthy()
     expect(within(page).getByText('信任名单（1）')).toBeTruthy()
-    await waitFor(() => expect(within(page).getByText('已绑定')).toBeTruthy())
+    await waitFor(() => expect(within(page).getByText('已接通')).toBeTruthy())
     expect(within(page).getByText('1 人')).toBeTruthy()
 
     const detail = within(page).getByRole('complementary', { name: 'Bot 详情' })
@@ -1980,5 +1985,318 @@ describe('slice W1: bot settings, permissions, admin and new bot fixes', () => {
 
     expect(readFileSync('src/features/bots/ShareRequest.tsx', 'utf8')).toContain("import './bots.css'")
     expect(readFileSync('src/features/bots/NewBotDialog.tsx', 'utf8')).not.toContain('./BotSettings')
+  })
+
+  it('guards BotMemoryPanel back navigation, keeps delete AlertDialog open while deleting, and locks pin actions', async () => {
+    const item = {
+      id: 'mem1',
+      title: '发布规范',
+      summary: '先跑 check',
+      pinned: false,
+      version: 1,
+      updatedAt: '2026-12-01T00:00:00Z',
+    }
+    let finishDelete!: () => void
+    let finishPin!: () => void
+    routes['GET /api/bots/b1/memories'] = () => ({ entries: [item], dir: '/mem', canManage: true })
+    routes['GET /api/bots/b1/memories/mem1'] = () => ({ ...item, body: '先跑 check' })
+    routes['GET /api/bots/b1/memories/mem1/versions'] = () => []
+    routes['DELETE /api/bots/b1/memories/mem1'] = () =>
+      new Promise<void>((r) => {
+        finishDelete = r
+      }).then(() => ({ ok: true }))
+    routes['PATCH /api/bots/b1/memories/mem1'] = () =>
+      new Promise<void>((r) => {
+        finishPin = r
+      }).then(() => ({ ...item, pinned: true }))
+
+    render(<BotMemoryPanel botId="b1" canEdit />)
+    await screen.findByText('发布规范')
+
+    // Pin lock prevents duplicate PATCH
+    const pinBtn = screen.getByRole('button', { name: '置顶' })
+    fireEvent.click(pinBtn)
+    expect(pinBtn.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(pinBtn)
+    await act(async () => finishPin())
+    expect(calls.filter((c) => c.key === 'PATCH /api/bots/b1/memories/mem1')).toHaveLength(1)
+
+    // Open item, modify, guard back button
+    fireEvent.click(screen.getByText('发布规范'))
+    const titleInput = await screen.findByLabelText('标题')
+    fireEvent.change(titleInput, { target: { value: '修改后标题' } })
+    fireEvent.click(screen.getByRole('button', { name: /记忆列表/ }))
+    const discardDlg = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discardDlg).getByRole('button', { name: '继续编辑' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    // Delete from edit mode opens standardized AlertDialog and keeps it open until request finishes
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    const delDlg = await screen.findByRole('alertdialog', { name: '要删除「发布规范」吗？' })
+    const delConfirm = within(delDlg).getByRole('button', { name: '删除' })
+    fireEvent.click(delConfirm)
+    await waitFor(() => expect(delConfirm.getAttribute('aria-busy')).toBe('true'))
+    expect(screen.getByRole('alertdialog', { name: '要删除「发布规范」吗？' })).toBeTruthy()
+
+    await act(async () => finishDelete())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  it('tracks true field diff in BotToolsPanel, guards dirty back, locks switch, and keeps delete dialog open while removing', async () => {
+    const srv = {
+      name: 'docs',
+      transport: 'stdio' as const,
+      command: 'npx',
+      args: ['-y', 'docs-mcp'],
+      env: {},
+      url: null,
+      headers: {},
+    }
+    const mcpDto = {
+      id: 'mcp1',
+      botId: 'b1',
+      enabled: true,
+      config: srv,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    }
+    let finishDelete!: () => void
+    let finishToggle!: () => void
+    routes['GET /api/bots/b1/mcp'] = () => [mcpDto]
+    routes['PUT /api/bots/b1/mcp/mcp1'] = () =>
+      new Promise<void>((r) => {
+        finishToggle = r
+      }).then(() => ({ ...mcpDto, enabled: false }))
+    routes['DELETE /api/bots/b1/mcp/mcp1'] = () =>
+      new Promise<void>((r) => {
+        finishDelete = r
+      }).then(() => ({ ok: true }))
+
+    render(<BotToolsPanel botId="b1" owner />)
+    await screen.findByText('docs')
+
+    // Switch lock while toggling MCP tool
+    const sw = screen.getByRole('switch', { name: 'docs' })
+    fireEvent.click(sw)
+    expect(sw.getAttribute('aria-busy')).toBe('true')
+    await act(async () => finishToggle())
+
+    // Click edit on existing tool -> 保存 disabled until actual change; clean back closes immediately
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    const saveBtn = (await screen.findByRole('button', { name: '保存' })) as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /工具列表/ }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(await screen.findByText('docs')).toBeTruthy()
+
+    // Edit name -> 保存 enables and back is guarded
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    fireEvent.change(await screen.findByLabelText('名称'), { target: { value: 'docs-v2' } })
+    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /工具列表/ }))
+    const discardDlg = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discardDlg).getByRole('button', { name: '放弃更改' }))
+
+    // Standardized delete AlertDialog stays open until DELETE resolves
+    await screen.findByText('docs')
+    fireEvent.click(screen.getByRole('button', { name: '移除' }))
+    const delDlg = await screen.findByRole('alertdialog', { name: '要移除「docs」吗？' })
+    const delBtn = within(delDlg).getByRole('button', { name: '移除' })
+    fireEvent.click(delBtn)
+    await waitFor(() => expect(delBtn.getAttribute('aria-busy')).toBe('true'))
+    expect(screen.getByRole('alertdialog', { name: '要移除「docs」吗？' })).toBeTruthy()
+    await act(async () => finishDelete())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  it('requires confirm before removing in BotInstallsView, retries installable errors, and surfaces secret-needs failure', async () => {
+    const installedItem = {
+      listing: {
+        id: 'l1',
+        type: 'skill' as const,
+        name: 'code-review',
+        title: '代码评审',
+        description: '自动审查',
+        layer: 'team' as const,
+        status: 'listed' as const,
+        versionId: 'v1',
+        revision: 1,
+      },
+      scope: 'bot' as const,
+      enabled: true,
+      pinVersionId: null,
+      resolvedVersionId: 'v1',
+      resolvedRevision: 1,
+      banReason: null,
+      updatedBy: '王磊',
+      updatedAt: '2026-12-01T00:00:00Z',
+    }
+    let failInstallable = true
+    routes['GET /api/bots/b1/installs'] = () => [installedItem]
+    routes['GET /api/bots/b1/installable'] = () =>
+      failInstallable
+        ? new Response(JSON.stringify({ error: 'internal', message: '商店维护中' }), {
+            status: 500,
+            headers: { 'content-type': 'application/json' },
+          })
+        : []
+    routes['GET /api/bots/b1/capabilities'] = () => ({
+      connectors: [],
+      mcps: [],
+      skills: [],
+      ready: [],
+      groups: [],
+      unavailable: [
+        {
+          source: 'bot',
+          sourceLabel: 'Bot',
+          pluginId: 'l1',
+          name: 'code-review',
+          title: '代码评审',
+          description: '自动审查',
+          blocker: 'needs-secret',
+          reasonLabel: '缺密钥',
+          reason: '需配置 API Key',
+          action: 'fill-secret',
+          groupId: 'g9',
+          groups: [{ id: 'g9', name: '测试群' }],
+          missingSecrets: ['OPENAI_KEY'],
+          statusLabel: '待填写',
+          ownMachine: true,
+        },
+      ],
+    })
+    routes['GET /api/groups/g9/secret-needs'] = () =>
+      new Response(JSON.stringify({ error: 'forbidden', message: '无权限读取密钥' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      })
+    routes['DELETE /api/bots/b1/installs/l1'] = () => ({ ok: true })
+
+    useToasts.setState({ items: [] })
+    render(
+      <>
+        <BotInstallsView
+          botId="b1"
+          owner
+          filterInstall={() => true}
+          filterInstallable={() => true}
+          filterInherited={() => false}
+          emptyText="空"
+          addLabel="添加技能"
+          inheritedLabel={(n) => `继承(${n})`}
+        />
+        <Toaster />
+      </>,
+    )
+
+    await screen.findByText('代码评审')
+
+    // Picker surfaces installable fetch failure with retry
+    fireEvent.click(screen.getByRole('button', { name: '添加技能' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('商店维护中')
+    failInstallable = false
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('没有可添加的条目')).toBeTruthy()
+
+    // 去填写 fetches secret-needs imperatively and surfaces error toast on failure
+    fireEvent.click(screen.getByRole('button', { name: '去填写' }))
+    await waitFor(() =>
+      expect(useToasts.getState().items.some((x) => String(x.message).includes('无权限读取密钥'))).toBe(true),
+    )
+
+    // 移除 confirms via AlertDialog before DELETE
+    fireEvent.click(screen.getByRole('button', { name: '移除' }))
+    expect(calls.some((c) => c.key === 'DELETE /api/bots/b1/installs/l1')).toBe(false)
+    const confirm = await screen.findByRole('alertdialog', { name: '要移除「代码评审」吗？' })
+    expect(within(confirm).getByText('移除后该 Bot 下一轮运行起不再使用它。')).toBeTruthy()
+    fireEvent.click(within(confirm).getByRole('button', { name: '移除' }))
+    await waitFor(() => expect(calls.some((c) => c.key === 'DELETE /api/bots/b1/installs/l1')).toBe(true))
+  })
+
+  it('standardizes BotEnginePanel switch title and keeps NewBotDialog open on DM error while showing FeishuAppTag in NextStep', async () => {
+    const engineBot = bot({ id: 'b1', agentKind: 'claude', catalog: CATALOG, machineId: 'm1' })
+    const codexMbp: MachineDto = {
+      ...mbp,
+      agents: mbp.agents.map((a) => ({ ...a, available: true })),
+    }
+    useWorkspace.setState({ machines: [codexMbp], bots: [engineBot], groups: [] })
+    const panel = render(
+      <BotEnginePanel
+        bot={engineBot}
+        machine={codexMbp}
+        providerView={null}
+        providerBlockedReason={null}
+        canEdit
+        owner
+      />,
+    )
+    fireEvent.click(screen.getByRole('tab', { name: /Codex/ }))
+    fireEvent.click(screen.getByRole('option', { name: /自动/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByRole('alertdialog', { name: '要切换为 Codex 吗？' })).toBeTruthy()
+    panel.unmount()
+
+    // NewBotDialog: POST /groups failure keeps dialog open and NextStep reads /bots/:id/feishu for pending status
+    routes['GET /api/bots/owners'] = () => [{ id: 'u1', name: '王磊', machines: [mbp] }]
+    routes['POST /api/bots'] = () => bot({ id: 'b_new', name: '新助手' })
+    routes['POST /api/bots/b_new/feishu/register'] = () => ({
+      id: 'reg1',
+      url: 'https://open.feishu.cn/page/register?code=1',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      status: 'succeeded',
+      error: null,
+      configError: null,
+      app: {
+        appId: 'cli_new',
+        status: 'connected',
+        error: null,
+        configError: null,
+        review: 'pending',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    })
+    routes['GET /api/bots/b_new/feishu'] = () => ({
+      app: {
+        appId: 'cli_new',
+        status: 'connected',
+        error: null,
+        configError: null,
+        review: 'pending',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    })
+    routes['POST /api/groups'] = () =>
+      new Response(JSON.stringify({ error: 'internal', message: '创建群失败' }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      })
+
+    const onClose = vi.fn()
+    render(
+      <MemoryRouter>
+        <NewBotDialog me={wang} onClose={onClose} />
+        <Toaster />
+      </MemoryRouter>,
+    )
+    fireEvent.change(await screen.findByLabelText('名称'), { target: { value: '新助手' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建并绑定' }))
+    await screen.findByText('新助手 已创建')
+
+    // Trigger Feishu scan -> NextStep renders actual FeishuAppTag ("待审核" / "等待审核") instead of false "已接入飞书"
+    fireEvent.click(screen.getByRole('button', { name: '扫码创建飞书机器人' }))
+    const scanDlg = await screen.findByRole('dialog', { name: '扫码创建或接入飞书应用' })
+    await waitFor(() => expect(screen.queryByText('已接入飞书')).toBeNull())
+    expect(await screen.findByText('等待审核')).toBeTruthy()
+    fireEvent.click(within(scanDlg).getByRole('button', { name: '完成' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '扫码创建或接入飞书应用' })).toBeNull())
+
+    // Clicking 和它聊一句 when POST /groups fails must NOT close NewBotDialog
+    fireEvent.click(screen.getByRole('button', { name: '和它聊一句' }))
+    await waitFor(() =>
+      expect(useToasts.getState().items.some((x) => String(x.message).includes('创建群失败'))).toBe(true),
+    )
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

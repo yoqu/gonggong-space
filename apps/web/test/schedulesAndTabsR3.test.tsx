@@ -270,7 +270,7 @@ describe('R3B P1-6: GroupTabBar, group-tabs.css and NewTabMenu', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: '删除标签' }))
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
 
-    const confirm = await screen.findByRole('alertdialog', { name: '删除标签「接口文档」？' })
+    const confirm = await screen.findByRole('alertdialog', { name: '要删除标签「接口文档」吗？' })
     expect(within(confirm).getByText('所有群成员顶部标签栏将移除该入口，原内容本身不会被删除。')).toBeTruthy()
 
     fireEvent.click(within(confirm).getByRole('button', { name: '取消' }))
@@ -279,7 +279,7 @@ describe('R3B P1-6: GroupTabBar, group-tabs.css and NewTabMenu', () => {
 
     fireEvent.contextMenu(tabButtons[0]!)
     fireEvent.click(await screen.findByRole('menuitem', { name: '删除标签' }))
-    const confirmAgain = await screen.findByRole('alertdialog', { name: '删除标签「接口文档」？' })
+    const confirmAgain = await screen.findByRole('alertdialog', { name: '要删除标签「接口文档」吗？' })
     fireEvent.click(within(confirmAgain).getByRole('button', { name: '删除' }))
 
     await waitFor(() =>
@@ -352,7 +352,7 @@ describe('R3B P1-6: GroupTabBar, group-tabs.css and NewTabMenu', () => {
     fireEvent.click(screen.getByRole('button', { name: '管理标签' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '接口文档' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '删除标签' }))
-    const confirm = await screen.findByRole('alertdialog', { name: '删除标签「接口文档」？' })
+    const confirm = await screen.findByRole('alertdialog', { name: '要删除标签「接口文档」吗？' })
     fireEvent.click(within(confirm).getByRole('button', { name: '取消' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)

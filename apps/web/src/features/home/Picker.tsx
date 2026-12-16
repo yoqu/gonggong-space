@@ -90,6 +90,7 @@ export function Picker({
             <div
               className="home-picker__search-row"
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault()
                   const step = e.key === 'ArrowDown' ? 1 : -1

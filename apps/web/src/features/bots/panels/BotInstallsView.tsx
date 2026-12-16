@@ -8,11 +8,11 @@ import type {
 import { useCallback, useEffect, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 import { t } from '../../../i18n'
-import { api } from '../../../lib/api'
+import { api, errorText } from '../../../lib/api'
 import { toastError } from '../../../lib/errors'
-import { useGet } from '../../../lib/useGet'
 import {
   Alert,
+  AlertDialog,
   Button,
   Disclosure,
   GroupBox,
@@ -46,7 +46,7 @@ function RouterBotInstallsView(props: BotInstallsViewProps) {
 export function BotInstallsView(props: BotInstallsViewProps) {
   const inRouter = useInRouterContext()
   if (inRouter) return <RouterBotInstallsView {...props} />
-  return <BotInstallsViewInner {...props} nav={(to) => window.location.assign(to)} />
+  return <BotInstallsViewInner {...props} nav={() => {}} />
 }
 
 function BotInstallsViewInner({
@@ -66,27 +66,43 @@ function BotInstallsViewInner({
   const [caps, setCaps] = useState<BotCapabilitiesDto | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [installableError, setInstallableError] = useState('')
+  const [loadingInstallable, setLoadingInstallable] = useState(false)
   const [picking, setPicking] = useState(false)
   const [query, setQuery] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [fillTarget, setFillTarget] = useState<{ groupId: string; missing: string[] } | null>(null)
+  const [removing, setRemoving] = useState<InstallDto | null>(null)
+  const [fillingKey, setFillingKey] = useState<string | null>(null)
+  const [fillTarget, setFillTarget] = useState<{
+    groupId: string
+    missing: string[]
+    needs: SecretNeedDto[]
+  } | null>(null)
   const [notifyingId, setNotifyingId] = useState<string | null>(null)
   const [notifiedIds, setNotifiedIds] = useState<Record<string, boolean>>({})
-  const fillNeeds = useGet<SecretNeedDto[]>(
-    fillTarget ? `/groups/${fillTarget.groupId}/secret-needs` : null,
-  ).data
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const [own, avail, assembled] = await Promise.all([
+      const [own, availRes, assembled] = await Promise.all([
         botCapabilitiesApi.listInstalls(botId),
-        owner ? botCapabilitiesApi.listInstallable(botId).catch(() => []) : Promise.resolve([]),
+        owner
+          ? botCapabilitiesApi.listInstallable(botId).then(
+              (data) => ({ data, err: '' }),
+              (e) => ({ data: null, err: errorText(e) }),
+            )
+          : Promise.resolve({ data: [] as InstallableDto[], err: '' }),
         botCapabilitiesApi.getCapabilities(botId).catch(() => null),
       ])
       setInstalls(own.filter(filterInstall))
-      setInstallable(avail.filter(filterInstallable))
+      if (availRes.data !== null) {
+        setInstallable(availRes.data.filter(filterInstallable))
+        setInstallableError('')
+      } else {
+        setInstallable(null)
+        setInstallableError(availRes.err)
+      }
       setCaps(assembled)
     } catch (e) {
       setError(e instanceof Error ? e.message : t('加载失败'))
@@ -94,6 +110,20 @@ function BotInstallsViewInner({
       setLoading(false)
     }
   }, [botId, owner, filterInstall, filterInstallable])
+
+  const reloadInstallable = useCallback(async () => {
+    if (!owner) return
+    setLoadingInstallable(true)
+    setInstallableError('')
+    try {
+      const avail = await botCapabilitiesApi.listInstallable(botId)
+      setInstallable(avail.filter(filterInstallable))
+    } catch (e) {
+      setInstallableError(errorText(e))
+    } finally {
+      setLoadingInstallable(false)
+    }
+  }, [botId, owner, filterInstallable])
 
   useEffect(() => {
     void load()
@@ -131,15 +161,31 @@ function BotInstallsViewInner({
   }
 
   const removeItem = async (item: InstallDto) => {
+    if (busyId) return
     setBusyId(item.listing.id)
     try {
       await botCapabilitiesApi.deleteInstall(botId, item.listing.id)
       toast({ type: 'success', message: t('已移除「{name}」', { name: item.listing.title }) })
+      setRemoving(null)
       await load()
     } catch (e) {
       toastError(e)
     } finally {
       setBusyId(null)
+    }
+  }
+
+  const openFill = async (item: BotCapabilityItemDto, groupId: string) => {
+    const key = itemKeyOf(item)
+    if (fillingKey) return
+    setFillingKey(key)
+    try {
+      const needs = await api.get<SecretNeedDto[]>(`/groups/${groupId}/secret-needs`)
+      setFillTarget({ groupId, missing: item.missingSecrets, needs })
+    } catch (e) {
+      toastError(e)
+    } finally {
+      setFillingKey(null)
     }
   }
 
@@ -195,8 +241,10 @@ function BotInstallsViewInner({
           <Button
             size="small"
             variant="primary"
+            loading={fillingKey === key}
+            disabled={!!fillingKey}
             onClick={() => {
-              if (target) setFillTarget({ groupId: target.id, missing: item.missingSecrets })
+              if (target) void openFill(item, target.id)
               else nav('/market?tab=installed')
             }}
           >
@@ -309,7 +357,19 @@ function BotInstallsViewInner({
             value={query}
             onChange={setQuery}
           />
-          {!candidates.length ? (
+          {installableError ? (
+            <Alert
+              variant="error"
+              title={t('加载失败')}
+              description={installableError}
+              retrying={loadingInstallable}
+              onRetry={() => void reloadInstallable()}
+            />
+          ) : loadingInstallable && !installable ? (
+            <div className="bot-panel__center">
+              <Spinner />
+            </div>
+          ) : !candidates.length ? (
             <div className="bot-panel__empty">{t('没有可添加的条目')}</div>
           ) : (
             <GroupBox>
@@ -340,7 +400,13 @@ function BotInstallsViewInner({
       ) : null}
 
       {error ? (
-        <Alert variant="error" title={t('加载失败')} description={error} onRetry={() => void load()} />
+        <Alert
+          variant="error"
+          title={t('加载失败')}
+          description={error}
+          retrying={loading}
+          onRetry={() => void load()}
+        />
       ) : loading && !installs ? (
         <div className="bot-panel__center">
           <Spinner />
@@ -378,6 +444,7 @@ function BotInstallsViewInner({
                         <Switch
                           aria-label={item.listing.title}
                           checked={item.enabled}
+                          loading={busyId === item.listing.id}
                           disabled={busyId === item.listing.id}
                           onChange={(next) => void toggleItem(item, next)}
                         />
@@ -385,7 +452,7 @@ function BotInstallsViewInner({
                           size="small"
                           variant="plain"
                           disabled={busyId === item.listing.id}
-                          onClick={() => void removeItem(item)}
+                          onClick={() => setRemoving(item)}
                         >
                           {t('移除')}
                         </Button>
@@ -439,14 +506,39 @@ function BotInstallsViewInner({
         </Disclosure>
       ) : null}
 
+      <AlertDialog
+        open={!!removing}
+        title={t('要移除「{name}」吗？', { name: removing?.listing.title ?? '' })}
+        message={t('移除后该 Bot 下一轮运行起不再使用它。')}
+        onClose={() => {
+          if (!removing || busyId !== removing.listing.id) setRemoving(null)
+        }}
+        actions={[
+          {
+            label: t('取消'),
+            disabled: !!removing && busyId === removing.listing.id,
+            onClick: () => setRemoving(null),
+          },
+          {
+            label: t('移除'),
+            variant: 'destructive',
+            loading: !!removing && busyId === removing.listing.id,
+            disabled: !!removing && busyId === removing.listing.id,
+            onClick: () => {
+              if (removing) void removeItem(removing)
+            },
+          },
+        ]}
+      />
       <Presence>
-        {fillTarget && fillNeeds ? (
+        {fillTarget ? (
           <NeedsDialog
             groupId={fillTarget.groupId}
             needs={
-              fillTarget.missing.length && fillNeeds.some((n) => fillTarget.missing.includes(n.spec.name))
-                ? fillNeeds.filter((n) => fillTarget.missing.includes(n.spec.name))
-                : fillNeeds
+              fillTarget.missing.length &&
+              fillTarget.needs.some((n) => fillTarget.missing.includes(n.spec.name))
+                ? fillTarget.needs.filter((n) => fillTarget.missing.includes(n.spec.name))
+                : fillTarget.needs
             }
             onDone={() => {
               setFillTarget(null)

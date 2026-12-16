@@ -113,6 +113,14 @@ export function WebhooksView({ group, readOnly }: { group: GroupDto; readOnly: b
   if (!list) return <Spinner />
   return (
     <>
+      {error ? (
+        <Alert
+          variant="error"
+          title={t('加载失败')}
+          description={error}
+          onRetry={() => useWebhooks.reload(group.id)}
+        />
+      ) : null}
       {list.length ? (
         <>
           <div className="gs-toolbar">
@@ -169,7 +177,7 @@ export function WebhooksView({ group, readOnly }: { group: GroupDto; readOnly: b
       {confirmRotate ? (
         <AlertDialog
           open
-          title={t('重置「{name}」的令牌？', { name: confirmRotate.name })}
+          title={t('要重置「{name}」的令牌吗？', { name: confirmRotate.name })}
           message={t('旧的调用地址将立即失效，需要同步更新 Jenkins 等外部系统的配置。')}
           onClose={() => {
             if (!rotating) setConfirmRotate(null)

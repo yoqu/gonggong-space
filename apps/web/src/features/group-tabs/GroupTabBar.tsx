@@ -275,7 +275,7 @@ export function GroupTabBar({ group, readOnly = false }: { group: GroupDto; read
       <Presence>
         {deleting ? (
           <ConfirmActionDialog
-            title={t('删除标签「{title}」？', { title: deleting.title })}
+            title={t('要删除标签「{title}」吗？', { title: deleting.title })}
             message={t('所有群成员顶部标签栏将移除该入口，原内容本身不会被删除。')}
             consequences={[t('需要时可随时重新添加该标签')]}
             label={t('删除')}

@@ -44,8 +44,8 @@ export function FeishuIdentityRow({
       <Presence>
         {unlinking ? (
           <ConfirmActionDialog
-            title={t('解绑飞书')}
-            message={t('确定解绑飞书身份 {name}？', { name: identity?.name ?? '' })}
+            title={t('要解绑飞书身份 {name} 吗？', { name: identity?.name ?? '' })}
+            message=""
             consequences={[t('将无法再用飞书登录'), t('在飞书群里 @Bot 将不再被识别为你')]}
             label={t('解绑飞书')}
             done={t('已解绑飞书')}

@@ -6,7 +6,7 @@ import {
   type UserBriefDto,
   type UserDto,
 } from '@gonggong/protocol'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
@@ -16,6 +16,7 @@ import {
   AgentIcon,
   Alert,
   Button,
+  DiscardChangesDialog,
   GroupBox,
   GroupRow,
   Icon,
@@ -26,6 +27,7 @@ import {
   toast,
 } from '../../ui'
 import { FeishuAppForm } from '../feishu/FeishuAppForm'
+import { feishuAppState } from '../feishu/FeishuAppTag'
 import { providerBlocked } from '../machines/providers'
 import type { AccessFocus } from './accessScope'
 import { BotAvatar } from './avatars'
@@ -196,7 +198,7 @@ export function BotWarning({ bot, users, owner }: { bot: BotDto; users: UserBrie
  * Shared across BotPage, BotDialog, and BotsAdminPage.
  */
 export function BotDetail({
-  bot,
+  bot: propBot,
   me,
   users,
   plain,
@@ -220,20 +222,45 @@ export function BotDetail({
   onDirtyChange?: (dirty: boolean) => void
   onChanged?: () => void
 }) {
+  const [bot, setBot] = useState(propBot)
+  useEffect(() => {
+    setBot(propBot)
+  }, [propBot])
+
   const owner = me.id === bot.ownerId
   const canEdit = owner || me.role === 'sysadmin'
   const machine = useWorkspace((s) => s.machines.find((m) => m.id === bot.machineId))
   const providerReason = providerBlocked(me.id, bot.ownerId, machine)
   const [providerView] = useMachineProviders(bot.machineId, !!providerReason)
-  const feishu = useGet<FeishuAppView>(canEdit ? `/bots/${bot.id}/feishu` : null).data
+  const feishuReq = useGet<FeishuAppView>(canEdit ? `/bots/${bot.id}/feishu` : null)
+  const feishu = feishuReq.data
+  const feishuState = feishuAppState(feishu?.app ?? null)
+  const feishuReady = feishu?.app?.status === 'connected' && feishu.app.review === 'approved'
 
   const splitActive = useSplitLayout(layout === 'split')
   const [panel, setPanel] = useState<BotSettingsPanel | null>(() => tabToPanel(initialTab))
+  const [panelDirty, setPanelDirty] = useState(false)
+  const [pendingNav, setPendingNav] = useState<(() => void) | null>(null)
   const [savingInline, setSavingInline] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const lastRowRef = useRef<BotSettingsPanel | null>(null)
   const scrollTopRef = useRef(0)
+
+  const handleDirtyChange = useCallback(
+    (d: boolean) => {
+      setPanelDirty(d)
+      onDirtyChange?.(d)
+    },
+    [onDirtyChange],
+  )
+
+  const handleChanged = useCallback(() => {
+    const latest = useWorkspace.getState().bots.find((b) => b.id === propBot.id)
+    if (latest) setBot(latest)
+    handleDirtyChange(false)
+    onChanged?.()
+  }, [propBot.id, handleDirtyChange, onChanged])
 
   useEffect(() => {
     setPanel(tabToPanel(initialTab))
@@ -243,8 +270,15 @@ export function BotDetail({
 
   const selectSplitPanel = (next: BotSettingsPanel) => {
     if (next === activeSplitPanel) return
-    onDirtyChange?.(false)
-    setPanel(next)
+    const go = () => {
+      handleDirtyChange(false)
+      setPanel(next)
+    }
+    if (panelDirty) {
+      setPendingNav(() => go)
+      return
+    }
+    go()
   }
 
   const openPanel = (next: BotSettingsPanel) => {
@@ -254,18 +288,25 @@ export function BotDetail({
   }
 
   const goBack = () => {
-    const target = lastRowRef.current
-    onDirtyChange?.(false)
-    setPanel(null)
-    requestAnimationFrame(() => {
-      if (rootRef.current) rootRef.current.scrollTop = scrollTopRef.current
-      if (target) {
-        const el = rootRef.current?.querySelector<HTMLElement>(
-          `button.bot-settings-row--${target}, .bot-settings-row--${target} .ui-group__main`,
-        )
-        el?.focus()
-      }
-    })
+    const go = () => {
+      const target = lastRowRef.current
+      handleDirtyChange(false)
+      setPanel(null)
+      requestAnimationFrame(() => {
+        if (rootRef.current) rootRef.current.scrollTop = scrollTopRef.current
+        if (target) {
+          const el = rootRef.current?.querySelector<HTMLElement>(
+            `button.bot-settings-row--${target}, .bot-settings-row--${target} .ui-group__main`,
+          )
+          el?.focus()
+        }
+      })
+    }
+    if (panelDirty) {
+      setPendingNav(() => go)
+      return
+    }
+    go()
   }
 
   const toggleMemoryMaintenance = async (enabled: boolean) => {
@@ -316,7 +357,12 @@ export function BotDetail({
     switch (active) {
       case 'identity':
         return (
-          <BotIdentityPanel bot={bot} canEdit={canEdit} onDirtyChange={onDirtyChange} onChanged={onChanged} />
+          <BotIdentityPanel
+            bot={bot}
+            canEdit={canEdit}
+            onDirtyChange={handleDirtyChange}
+            onChanged={handleChanged}
+          />
         )
       case 'engine':
         return (
@@ -327,20 +373,30 @@ export function BotDetail({
             machine={machine}
             providerView={providerView}
             providerBlockedReason={providerReason}
-            onDirtyChange={onDirtyChange}
-            onChanged={onChanged}
+            onDirtyChange={handleDirtyChange}
+            onChanged={handleChanged}
           />
         )
       case 'schedule':
         return (
-          <BotSchedulePanel bot={bot} canEdit={canEdit} onDirtyChange={onDirtyChange} onChanged={onChanged} />
+          <BotSchedulePanel
+            bot={bot}
+            canEdit={canEdit}
+            onDirtyChange={handleDirtyChange}
+            onChanged={handleChanged}
+          />
         )
       case 'soul':
         return (
-          <BotSoulPanel bot={bot} canEdit={canEdit} onDirtyChange={onDirtyChange} onChanged={onChanged} />
+          <BotSoulPanel
+            bot={bot}
+            canEdit={canEdit}
+            onDirtyChange={handleDirtyChange}
+            onChanged={handleChanged}
+          />
         )
       case 'memory':
-        return <BotMemoryPanel botId={bot.id} canEdit={canEdit} onDirtyChange={onDirtyChange} />
+        return <BotMemoryPanel botId={bot.id} canEdit={canEdit} onDirtyChange={handleDirtyChange} />
       case 'connectors':
         return <BotConnectorsPanel botId={bot.id} machineId={bot.machineId} owner={owner} />
       case 'access':
@@ -352,16 +408,23 @@ export function BotDetail({
             machine={machine}
             groupId={groupId}
             focus={focus}
-            onDirtyChange={onDirtyChange}
-            onChanged={onChanged}
+            onDirtyChange={handleDirtyChange}
+            onChanged={handleChanged}
           />
         )
       case 'tools':
-        return <BotToolsPanel botId={bot.id} owner={owner} onDirtyChange={onDirtyChange} />
+        return <BotToolsPanel botId={bot.id} owner={owner} onDirtyChange={handleDirtyChange} />
       case 'skills':
         return <BotSkillsPanel botId={bot.id} machineId={bot.machineId} owner={owner} />
       case 'feishu':
-        return <FeishuAppForm path={`/bots/${bot.id}/feishu`} removeLabel={t('移除飞书应用')} />
+        return (
+          <FeishuAppForm
+            path={`/bots/${bot.id}/feishu`}
+            removeLabel={t('移除飞书应用')}
+            onChange={feishuReq.reload}
+            onDirtyChange={handleDirtyChange}
+          />
+        )
       case 'share':
         return <BotShares bot={bot} users={users} />
       case 'advanced':
@@ -373,8 +436,8 @@ export function BotDetail({
             machine={machine}
             providerView={providerView}
             providerBlockedReason={providerReason}
-            onDirtyChange={onDirtyChange}
-            onChanged={onChanged}
+            onDirtyChange={handleDirtyChange}
+            onChanged={handleChanged}
           />
         )
     }
@@ -396,7 +459,7 @@ export function BotDetail({
     access: accessSummary(bot),
     tools: bot.mcpCount > 0 ? t('{n} 个', { n: bot.mcpCount }) : undefined,
     skills: bot.skillCount > 0 ? t('{n} 个', { n: bot.skillCount }) : undefined,
-    feishu: feishu?.app ? t('已绑定') : t('未绑定'),
+    feishu: feishuState.label,
     share: bot.sharedWith.length ? t('{n} 人', { n: bot.sharedWith.length }) : undefined,
     advanced: bot.machineName ?? undefined,
   }
@@ -469,7 +532,7 @@ export function BotDetail({
                 label: t('飞书应用'),
                 icon: 'message' as const,
                 tone: 'blue' as const,
-                dot: !!feishu?.app,
+                dot: feishuReady,
               },
               {
                 id: 'share' as const,
@@ -616,6 +679,7 @@ export function BotDetail({
                 <Switch
                   aria-label={t('记忆维护')}
                   checked={bot.memoryMaintenanceEnabled}
+                  loading={savingInline}
                   disabled={!canEdit || savingInline}
                   onChange={(next) => void toggleMemoryMaintenance(next)}
                 />
@@ -700,7 +764,7 @@ export function BotDetail({
                   className="bot-settings-row--feishu"
                   icon="message"
                   label={t('飞书应用')}
-                  value={feishu?.app ? t('已绑定') : t('未绑定')}
+                  value={feishuState.label}
                   onClick={() => openPanel('feishu')}
                 />
               ) : null}
@@ -739,12 +803,21 @@ export function BotDetail({
             bot={bot}
             onDone={() => {
               setDeleting(false)
-              onChanged?.()
+              handleChanged()
             }}
             onClose={() => setDeleting(false)}
           />
         ) : null}
       </Presence>
+      <DiscardChangesDialog
+        open={!!pendingNav}
+        onCancel={() => setPendingNav(null)}
+        onDiscard={() => {
+          const fn = pendingNav
+          setPendingNav(null)
+          fn?.()
+        }}
+      />
     </aside>
   )
 }

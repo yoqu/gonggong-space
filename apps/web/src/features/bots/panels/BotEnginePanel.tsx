@@ -153,7 +153,7 @@ export function BotEnginePanel({
       ) : null}
       <AlertDialog
         open={confirmSwitch}
-        title={t('切换为 {agent}？', { agent: AGENT_META[value.agent].name })}
+        title={t('要切换为 {agent} 吗？', { agent: AGENT_META[value.agent].name })}
         message={t(
           '切换后将重置该 Bot 在所有群和话题中的当前会话及模型设置；正在运行的任务会继续完成，下一轮起使用新 Agent。',
         )}

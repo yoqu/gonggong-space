@@ -4,12 +4,13 @@ import { Link } from 'react-router'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { locale, t } from '../../i18n'
-import { ApiError, api } from '../../lib/api'
+import { ApiError, api, errorText } from '../../lib/api'
 import { copyWithToast } from '../../lib/clipboard'
 import { toastError } from '../../lib/errors'
 import { useGet } from '../../lib/useGet'
 import {
   Alert,
+  AlertDialog,
   Button,
   ConfirmActionDialog,
   GroupBox,
@@ -145,12 +146,16 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
   const bots = useWorkspace((s) => s.bots)
   const [connecting, setConnecting] = useState<BotDto | null>(null)
   const [chatId, setChatId] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busyKey, setBusyKey] = useState<string | null>(null)
   const [unbinding, setUnbinding] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [createBusy, setCreateBusy] = useState(false)
+  const [createError, setCreateError] = useState('')
+  const busy = busyKey !== null
 
-  const run = async (call: () => Promise<unknown>, done: string) => {
-    setBusy(true)
+  const run = async (key: string, call: () => Promise<unknown>, done: string) => {
+    if (busyKey) return
+    setBusyKey(key)
     try {
       await call()
       reload()
@@ -158,27 +163,28 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
     } catch (e) {
       toastError(e)
     } finally {
-      setBusy(false)
+      setBusyKey(null)
     }
   }
 
   // Bots and members are pulled in on binding; a bot Feishu refused is listed below with why and a retry.
   const bind = async () => {
-    if (!chatId) return
-    setBusy(true)
+    if (!chatId || busyKey) return
+    setBusyKey('bind')
     try {
       await bindFeishuChat(group.id, chatId)
       reload()
     } catch (e) {
       toastError(e)
     } finally {
-      setBusy(false)
+      setBusyKey(null)
     }
   }
 
   // A failed retry still reloads: the bot's row shows Feishu's latest reason.
   const pullBot = async (botId: string) => {
-    setBusy(true)
+    if (busyKey) return
+    setBusyKey(`pull:${botId}`)
     try {
       await api.post(`${path}/bots/${botId}`, {})
       toast({ type: 'success', message: t('已拉入飞书群') })
@@ -189,12 +195,13 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
       else toastError(e)
     } finally {
       reload()
-      setBusy(false)
+      setBusyKey(null)
     }
   }
 
   const syncMembers = async () => {
-    setBusy(true)
+    if (busyKey) return
+    setBusyKey('sync')
     try {
       const r = await api.post<FeishuMemberSyncDto>(`${path}/sync-members`, {})
       toast({
@@ -211,7 +218,7 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
     } catch (e) {
       toastError(e)
     } finally {
-      setBusy(false)
+      setBusyKey(null)
     }
   }
 
@@ -247,7 +254,7 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
                 '飞书群里已绑定飞书账号的团队成员会自动加入本群，退出飞书群即移出本群；在本群添加的成员也会被拉进飞书群。后来才注册或入团队的人，点「同步飞书群成员」补上',
               )}
             >
-              <Button disabled={busy} onClick={() => void syncMembers()}>
+              <Button loading={busyKey === 'sync'} disabled={busy} onClick={() => void syncMembers()}>
                 {t('同步飞书群成员')}
               </Button>
             </GroupRow>
@@ -257,9 +264,11 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
                 description={t('与飞书群名「{name}」不一致，改成一样便于两边对应', { name: data.chat.name })}
               >
                 <Button
+                  loading={busyKey === 'rename'}
                   disabled={busy}
                   onClick={() =>
                     void run(
+                      'rename',
                       () => api.patch(`/groups/${group.id}`, { name: data.chat?.name.slice(0, 60) }),
                       t('已改为飞书群名称'),
                     )
@@ -281,9 +290,11 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
               <Switch
                 ariaLabel={t('网页消息发到飞书群')}
                 checked={data.chat.syncOutbound}
+                loading={busyKey === 'outbound'}
                 disabled={busy}
                 onChange={(syncOutbound) =>
                   void run(
+                    'outbound',
                     () => api.patch(path, { syncOutbound }),
                     syncOutbound ? t('已开启同步到飞书群') : t('已关闭同步到飞书群'),
                   )
@@ -310,6 +321,7 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
                 onChange={(v) => {
                   const syncAll = v === 'all'
                   void run(
+                    'syncAll',
                     () => api.patch(path, { syncAll }),
                     syncAll ? t('已开启同步全部飞书消息') : t('已关闭同步全部飞书消息'),
                   )
@@ -374,7 +386,12 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
                   options={data.chats.map((c) => ({ value: c.chatId, label: c.name }))}
                   onChange={setChatId}
                 />
-                <Button variant="primary" disabled={!chatId || busy} onClick={() => void bind()}>
+                <Button
+                  variant="primary"
+                  loading={busyKey === 'bind'}
+                  disabled={!chatId || busy}
+                  onClick={() => void bind()}
+                >
                   {t('关联')}
                 </Button>
               </div>
@@ -386,7 +403,13 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
               label={t('新建飞书群')}
               description={t('用本群名称新建飞书群并关联，拉入已绑定飞书的成员和 Bot')}
             >
-              <Button disabled={busy} onClick={() => setCreating(true)}>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setCreateError('')
+                  setCreating(true)
+                }}
+              >
                 {t('创建飞书群')}
               </Button>
             </GroupRow>
@@ -429,7 +452,11 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
                   ) : b.inChat ? (
                     <Tag tone="green">{t('已在群中')}</Tag>
                   ) : (
-                    <Button disabled={busy} onClick={() => void pullBot(b.botId)}>
+                    <Button
+                      loading={busyKey === `pull:${b.botId}`}
+                      disabled={busy}
+                      onClick={() => void pullBot(b.botId)}
+                    >
                       {b.issue ? t('重试') : t('拉入飞书群')}
                     </Button>
                   )}
@@ -454,26 +481,59 @@ export function GroupFeishuTab({ group }: { group: GroupDto }) {
       </Presence>
       <Presence>
         {creating && !data.chat ? (
-          <ConfirmActionDialog
-            title={t('创建飞书群')}
-            message={t('确定新建飞书群「{name}」并关联到本群？', { name: group.name })}
-            consequences={createConsequences(data)}
-            label={t('创建')}
-            done={t('已创建并关联飞书群')}
-            run={() => api.post(`${path}/chat`, {})}
-            onDone={() => {
-              setCreating(false)
-              reload()
+          <AlertDialog
+            open
+            title={t('要新建飞书群「{name}」并关联到本群吗？', { name: group.name })}
+            detail={(() => {
+              const consequences = createConsequences(data)
+              return consequences.length || createError ? (
+                <>
+                  {consequences.length ? (
+                    <ul className="ui-consequences">
+                      {consequences.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {createError ? <Alert variant="error" description={createError} /> : null}
+                </>
+              ) : undefined
+            })()}
+            onClose={() => {
+              if (!createBusy) setCreating(false)
             }}
-            onClose={() => setCreating(false)}
+            actions={[
+              { label: t('取消'), disabled: createBusy, onClick: () => setCreating(false) },
+              {
+                label: t('创建'),
+                variant: 'primary',
+                loading: createBusy,
+                disabled: createBusy,
+                onClick: async () => {
+                  if (createBusy) return
+                  setCreateBusy(true)
+                  setCreateError('')
+                  try {
+                    await api.post(`${path}/chat`, {})
+                    toast({ type: 'success', message: t('已创建并关联飞书群') })
+                    setCreating(false)
+                    reload()
+                  } catch (e) {
+                    setCreateError(errorText(e))
+                  } finally {
+                    setCreateBusy(false)
+                  }
+                },
+              },
+            ]}
           />
         ) : null}
       </Presence>
       <Presence>
         {unbinding && data.chat ? (
           <ConfirmActionDialog
-            title={t('取消关联飞书群')}
-            message={t('确定取消关联飞书群 {name}？', { name: data.chat.name })}
+            title={t('要取消关联飞书群「{name}」吗？', { name: data.chat.name })}
+            message=""
             consequences={[t('飞书群里 @Bot 将不再触发运行'), t('已同步的消息保留')]}
             label={t('取消关联')}
             done={t('已取消关联飞书群')}

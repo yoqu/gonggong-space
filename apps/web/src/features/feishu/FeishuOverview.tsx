@@ -1,4 +1,9 @@
-import type { FeishuOverviewBotDto, FeishuOverviewChatDto, FeishuOverviewDto } from '@gonggong/protocol'
+import type {
+  FeishuAppView,
+  FeishuOverviewBotDto,
+  FeishuOverviewChatDto,
+  FeishuOverviewDto,
+} from '@gonggong/protocol'
 import { lazy, Suspense, useState } from 'react'
 import { Link } from 'react-router'
 import { t } from '../../i18n'
@@ -7,7 +12,7 @@ import { copyWithToast } from '../../lib/clipboard'
 import { toastError } from '../../lib/errors'
 import { localDate } from '../../lib/time'
 import { useGet } from '../../lib/useGet'
-import { Button, Icon, type MenuItem, Presence, Table } from '../../ui'
+import { Button, Icon, type MenuItem, Presence, Table, toast } from '../../ui'
 import { FeishuAppTag } from './FeishuAppTag'
 import { feishuHintText } from './FeishuIssueEvent'
 import './feishu.css'
@@ -70,23 +75,39 @@ export function FeishuProgress({ data }: { data: FeishuOverviewDto }) {
 export function FeishuOverviewTables({ data, reload }: { data: FeishuOverviewDto; reload: () => void }) {
   const [all, setAll] = useState(false)
   const [scan, setScan] = useState<{ botId: string; update: boolean } | null>(null)
+  const [retryingBotId, setRetryingBotId] = useState<string | null>(null)
   const shown = (all ? data.bots : data.bots.filter((b) => b.app)).map((b) => ({ ...b, id: b.botId }))
 
   const actions = (b: BotRow): MenuItem[] =>
     !b.app
       ? [{ label: t('接入#bot'), value: 'create' }]
       : [
-          ...(b.app.review === 'pending' ? [{ label: t('重试'), value: 'retry' }] : []),
+          ...(b.app.review === 'pending'
+            ? [{ label: t('重试'), value: 'retry', disabled: retryingBotId !== null }]
+            : []),
           { label: t('更新权限'), value: 'update' },
         ]
 
   const act = async (value: string, b: BotRow) => {
     if (value !== 'retry') return setScan({ botId: b.botId, update: value === 'update' })
+    if (retryingBotId !== null) return
+    setRetryingBotId(b.botId)
     try {
-      await api.post(`/bots/${b.botId}/feishu/configure`, {})
+      const res = await api.post<FeishuAppView>(`/bots/${b.botId}/feishu/configure`, {})
       reload()
+      toast({
+        type: res.app?.review === 'approved' ? 'success' : 'info',
+        message:
+          res.app?.review === 'approved'
+            ? t('已通过飞书审核')
+            : res.app?.configError
+              ? t('飞书配置尚未就绪：{reason}', { reason: res.app.configError })
+              : t('仍在等待飞书审核'),
+      })
     } catch (e) {
       toastError(e)
+    } finally {
+      setRetryingBotId(null)
     }
   }
 

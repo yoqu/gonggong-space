@@ -239,6 +239,7 @@ export function FeishuAdminPage() {
                 ariaLabel={t('在飞书内打开共工链接')}
                 label={webApp ? t('已开启') : t('已关闭#off')}
                 checked={webApp}
+                loading={togglingWebApp}
                 disabled={togglingWebApp}
                 onChange={(v) => void toggleWebApp(v)}
               />
@@ -290,6 +291,7 @@ export function FeishuAdminPage() {
                 ariaLabel={t('飞书自动开户')}
                 label={autoSignup ? t('已开启') : t('已关闭#off')}
                 checked={autoSignup}
+                loading={toggling}
                 disabled={toggling}
                 onChange={(v) => void toggle(v)}
               />

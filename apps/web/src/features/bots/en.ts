@@ -369,7 +369,7 @@ export default {
   搜索记忆: 'Search memories',
   新建记忆: 'New memory',
   还没有记忆条目: 'No memories yet',
-  '删除「{title}」？': 'Delete "{title}"?',
+  '要删除「{title}」吗？': 'Delete "{title}"?',
   '删除后该条记忆将不再注入到 Bot 的后续会话。':
     'Once deleted, this memory will no longer be injected into future sessions.',
   '工具「{name}」已添加': 'Tool "{name}" added',
@@ -382,7 +382,8 @@ export default {
   请求头: 'Headers',
   添加工具: 'Add tool',
   '尚未添加 Bot 专属工具': 'No bot-specific tools added yet',
-  '移除「{name}」？': 'Remove "{name}"?',
+  '要移除「{name}」吗？': 'Remove "{name}"?',
+  '移除后该 Bot 下一轮运行起不再使用它。': 'This Bot will stop using it from the next run.',
   '移除后该 Bot 下一轮运行起不再加载此 MCP 工具。':
     'This MCP tool will stop loading for this Bot from the next run.',
   '已添加「{name}」': 'Added "{name}"',
@@ -408,4 +409,6 @@ export default {
   飞书机器人: 'Feishu bot',
   扫码创建飞书机器人: 'Create Feishu bot by scanning',
   已接入飞书: 'Connected to Feishu',
+  动态加载失败: "Couldn't load activity",
+  '要切换为 {agent} 吗？': 'Switch to {agent}?',
 } satisfies Record<string, string>

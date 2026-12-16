@@ -9,7 +9,7 @@ import type {
   McpServerDto,
   UserDto,
 } from '@gonggong/protocol'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkspace } from '../src/app/workspace'
@@ -17,8 +17,11 @@ import { BotPage } from '../src/features/bots/BotPage'
 import { BotDetail } from '../src/features/bots/BotSettings'
 import { NewBotDialog } from '../src/features/bots/NewBotDialog'
 import { BotMemoryPanel } from '../src/features/bots/panels/BotMemoryPanel'
+import { BotSchedulePanel } from '../src/features/bots/panels/BotSchedulePanel'
 import { BotSkillsPanel } from '../src/features/bots/panels/BotSkillsPanel'
 import { BotToolsPanel } from '../src/features/bots/panels/BotToolsPanel'
+import { realtime } from '../src/lib/realtime'
+import { browserTimeZone } from '../src/lib/time'
 
 const me: UserDto = {
   id: 'u1',
@@ -217,6 +220,9 @@ describe('BotSettings grouped IA & drill-down', () => {
         ),
       ).toBe(true)
     })
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true),
+    )
 
     // Navigate back to grouped list
     fireEvent.click(screen.getByRole('button', { name: '返回' }))
@@ -610,5 +616,284 @@ describe('BotPage & NewBotDialog', () => {
 
     expect(await screen.findByText('wanglei-mbp')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Claude Code · 自动/ })).toBeTruthy()
+  })
+
+  it('guards BotDetail split navigation, drill-down back, FeishuAppForm, and BotPage mode switch with DiscardChangesDialog', async () => {
+    mockFetch((_method, path) => {
+      if (path.endsWith('/feishu')) return { app: null }
+      if (path.endsWith('/providers')) return EMPTY_PROVIDERS
+      if (path.includes('/usage/facets')) {
+        return {
+          models: [],
+          providers: [],
+          agentKinds: [],
+          bots: [],
+          users: [],
+          groups: [],
+          capabilities: {
+            hasInputOutput: false,
+            hasCost: false,
+            hasCache: false,
+            hasProvider: false,
+            hasModels: false,
+            hasTools: false,
+            hasPlugins: false,
+            retentionDays: 30,
+          },
+        }
+      }
+      if (path.includes('/usage/overview')) {
+        return {
+          range: { from: '2026-12-01', to: '2026-12-08', bucket: 'day' },
+          kpi: {
+            totalRuns: 0,
+            completedRuns: 0,
+            failedRuns: 0,
+            canceledRuns: 0,
+            slowRuns: 0,
+            totalTokens: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            tokenReportedRuns: 0,
+            totalCostUsd: 0,
+            costReportedRuns: 0,
+            totalDurationMs: 0,
+            avgDurationMs: null,
+            p95DurationMs: null,
+            activeBots: 0,
+            activeGroups: 0,
+          },
+          capabilities: {
+            hasInputOutput: false,
+            hasCost: false,
+            hasCache: false,
+            hasProvider: false,
+            hasModels: false,
+            hasTools: false,
+            hasPlugins: false,
+            retentionDays: 30,
+          },
+          pricing: null,
+        }
+      }
+      if (path.startsWith('/api/usage/timeseries')) return { buckets: [], series: [] }
+      if (path.startsWith('/api/usage/breakdown')) return { items: [], totalItems: 0 }
+      return []
+    })
+
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('960px'),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    try {
+      const { container, unmount } = render(
+        <MemoryRouter>
+          <BotPage bot={makeBot()} me={me} />
+        </MemoryRouter>,
+      )
+
+      // Switch to Feishu panel in split layout and dirty App ID
+      fireEvent.click(container.querySelector('.bot-settings-row--feishu')!)
+      const appIdInput = await screen.findByLabelText('App ID')
+      fireEvent.change(appIdInput, { target: { value: 'cli_draft' } })
+
+      // Split nav switch triggers DiscardChangesDialog; 继续编辑 preserves draft
+      fireEvent.click(container.querySelector('.bot-settings-row--identity')!)
+      const dlg1 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+      fireEvent.click(within(dlg1).getByRole('button', { name: '继续编辑' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect((screen.getByLabelText('App ID') as HTMLInputElement).value).toBe('cli_draft')
+
+      // Mode toggle triggers DiscardChangesDialog; 放弃更改 allows switching
+      fireEvent.click(screen.getByRole('radio', { name: '动态与用量' }))
+      const dlg2 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+      fireEvent.click(within(dlg2).getByRole('button', { name: '放弃更改' }))
+      await screen.findByText('正在工作')
+      unmount()
+
+      // Drill-down back button is also guarded when dirty
+      const drill = render(
+        <MemoryRouter>
+          <BotDetail bot={makeBot()} me={me} users={[]} plain layout="drilldown" />
+        </MemoryRouter>,
+      )
+      fireEvent.click(
+        drill.container.querySelector(
+          '.bot-settings-row--identity .ui-group__main, button.bot-settings-row--identity',
+        )!,
+      )
+      fireEvent.change(await screen.findByLabelText('名称'), { target: { value: '改名草稿' } })
+      fireEvent.click(screen.getByRole('button', { name: '返回' }))
+      const dlg3 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+      fireEvent.click(within(dlg3).getByRole('button', { name: '放弃更改' }))
+      expect(await screen.findByText('灵魂与记忆')).toBeTruthy()
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
+
+  it('shows Spinner while loading activity places, surfaces error Alert with retry, and keeps loaded places on background refresh failure', async () => {
+    let resolveNext!: (res: Response) => void
+    let activityCalls = 0
+    const subs: Array<(e: unknown) => void> = []
+    vi.spyOn(realtime, 'subscribe').mockImplementation((fn) => {
+      subs.push(fn as (e: unknown) => void)
+      return () => {}
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const path = url.replace(/^https?:\/\/[^/]+/, '')
+      if (path === '/api/bots/b1/activity') {
+        activityCalls++
+        return new Promise<Response>((r) => {
+          resolveNext = r
+        })
+      }
+      if (path.endsWith('/feishu')) return Promise.resolve(new Response(JSON.stringify({ app: null })))
+      if (path.endsWith('/providers')) return Promise.resolve(new Response(JSON.stringify(EMPTY_PROVIDERS)))
+      if (path.includes('/usage/facets')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              models: [],
+              providers: [],
+              agentKinds: [],
+              bots: [],
+              users: [],
+              groups: [],
+              capabilities: {
+                hasInputOutput: false,
+                hasCost: false,
+                hasCache: false,
+                hasProvider: false,
+                hasModels: false,
+                hasTools: false,
+                hasPlugins: false,
+                retentionDays: 30,
+              },
+            }),
+          ),
+        )
+      }
+      if (path.includes('/usage/overview')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              range: { from: '2026-12-01', to: '2026-12-08', bucket: 'day' },
+              kpi: {
+                totalRuns: 0,
+                completedRuns: 0,
+                failedRuns: 0,
+                canceledRuns: 0,
+                slowRuns: 0,
+                totalTokens: 0,
+                inputTokens: 0,
+                outputTokens: 0,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                tokenReportedRuns: 0,
+                totalCostUsd: 0,
+                costReportedRuns: 0,
+                totalDurationMs: 0,
+                avgDurationMs: null,
+                p95DurationMs: null,
+                activeBots: 0,
+                activeGroups: 0,
+              },
+              capabilities: {
+                hasInputOutput: false,
+                hasCost: false,
+                hasCache: false,
+                hasProvider: false,
+                hasModels: false,
+                hasTools: false,
+                hasPlugins: false,
+                retentionDays: 30,
+              },
+              pricing: null,
+            }),
+          ),
+        )
+      }
+      if (path.startsWith('/api/usage/timeseries')) {
+        return Promise.resolve(new Response(JSON.stringify({ buckets: [], series: [] })))
+      }
+      if (path.startsWith('/api/usage/breakdown')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [], totalItems: 0 })))
+      }
+      return Promise.resolve(new Response(JSON.stringify([])))
+    })
+
+    render(
+      <MemoryRouter>
+        <BotPage bot={makeBot()} me={me} />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('radio', { name: '动态与用量' }))
+    const liveCard = screen.getByRole('region', { name: '正在工作' })
+    expect(within(liveCard).queryByText('…')).toBeNull()
+    expect(within(liveCard).getByRole('status', { name: '加载中' })).toBeTruthy()
+
+    await act(async () => {
+      resolveNext(new Response(JSON.stringify({ error: 'internal', message: '接口故障' }), { status: 500 }))
+    })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('动态加载失败')
+    expect(alert.textContent).toContain('接口故障')
+
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
+    await act(async () => {
+      resolveNext(
+        new Response(
+          JSON.stringify([
+            {
+              groupId: 'g1',
+              groupName: '研发群 1',
+              groupKind: 'group',
+              workspacePath: '/Users/wang/repo-1',
+              dirs: [],
+              run: null,
+              lastRunAt: null,
+            },
+          ]),
+        ),
+      )
+    })
+    expect(await screen.findByText('研发群 1')).toBeTruthy()
+
+    // Background realtime failure preserves loaded places
+    const beforeRefresh = activityCalls
+    for (const fn of subs) fn({ t: 'run.updated', run: { botId: 'b1' } })
+    await waitFor(() => expect(activityCalls).toBeGreaterThan(beforeRefresh))
+    await act(async () => {
+      resolveNext(new Response(JSON.stringify({ error: 'internal', message: '短暂失败' }), { status: 500 }))
+    })
+    expect(screen.getByText('研发群 1')).toBeTruthy()
+  })
+
+  it('folds frequency, Cron, and timezone rows when BotSchedulePanel is disabled and falls back to browserTimeZone', () => {
+    render(
+      <BotSchedulePanel
+        bot={makeBot({ memoryMaintenanceEnabled: false, memoryMaintenanceTz: '' })}
+        canEdit
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '维护频率' })).toBeNull()
+    expect(screen.queryByLabelText('Cron')).toBeNull()
+    expect(screen.queryByLabelText('时区')).toBeNull()
+
+    fireEvent.click(screen.getByRole('switch', { name: '记忆维护' }))
+    expect(screen.getByRole('button', { name: '维护频率' })).toBeTruthy()
+    expect((screen.getByLabelText('时区') as HTMLInputElement).value).toBe(browserTimeZone || 'Asia/Shanghai')
   })
 })

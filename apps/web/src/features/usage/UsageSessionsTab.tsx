@@ -407,10 +407,10 @@ export function UsageSessionsTab({
         <section className="usage-panel" data-testid="usage-tools-card">
           <div className="usage-panel__head">
             <div className="usage-panel__head-left">
-              <span className="usage-panel__title">{t('Tool 使用')}</span>
+              <span className="usage-panel__title">{t('工具调用#usage')}</span>
               <SegmentedControl
                 size="small"
-                aria-label={t('Tool 视图')}
+                aria-label={t('工具视图')}
                 value={toolMode}
                 onChange={setToolMode}
                 items={[
@@ -460,7 +460,7 @@ export function UsageSessionsTab({
             <div className="usage-tools-side">
               {toolUsage.byToolKind.length > 0 && totalToolCalls > 0 ? (
                 <>
-                  <div className="usage-share" role="img" aria-label={t('Tool 分类占比')}>
+                  <div className="usage-share" role="img" aria-label={t('工具分类占比')}>
                     {toolUsage.byToolKind.map((k) => (
                       <span
                         key={k.toolKind}

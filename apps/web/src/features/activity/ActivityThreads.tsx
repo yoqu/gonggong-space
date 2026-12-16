@@ -1,5 +1,5 @@
 import type { ThreadInboxDto, ThreadInboxItemDto } from '@gonggong/protocol'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
@@ -33,18 +33,27 @@ export function ActivityThreads({
   const { pathname, search } = useLocation()
   const [list, setList] = useState<ThreadInboxItemDto[] | null>(null)
   const [failed, setFailed] = useState(false)
+  const [loading, setLoading] = useState(false)
   const [more, setMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set())
+  const seq = useRef(0)
+  const busyRef = useRef<Set<string>>(new Set())
   const { leaving, leave } = useLeaving()
 
   const load = useCallback(async () => {
+    const my = ++seq.current
+    setLoading(true)
     try {
       const { threads } = await api.get<ThreadInboxDto>('/threads')
+      if (my !== seq.current) return
       setList(threads)
       setMore(threads.length === 20)
       setFailed(false)
     } catch {
-      setFailed(true)
+      if (my === seq.current) setFailed(true)
+    } finally {
+      if (my === seq.current) setLoading(false)
     }
   }, [])
 
@@ -73,9 +82,20 @@ export function ActivityThreads({
       (e.t === 'message.edited' && !!list?.some((x) => x.root.id === e.message.id)),
   )
 
+  const setItemBusy = useCallback((ids: string[], on: boolean) => {
+    for (const id of ids) {
+      if (on) busyRef.current.add(id)
+      else busyRef.current.delete(id)
+    }
+    setBusyIds(new Set(busyRef.current))
+  }, [])
+
   const markRead = useCallback(
     async (ids: string[]) => {
-      const read = new Set(ids)
+      const pending = ids.filter((id) => !busyRef.current.has(id))
+      if (!pending.length) return
+      setItemBusy(pending, true)
+      const read = new Set(pending)
       setList(
         (l) =>
           l?.map((x) =>
@@ -83,13 +103,15 @@ export function ActivityThreads({
           ) ?? null,
       )
       try {
-        await Promise.all(ids.map((id) => api.put(`/messages/${id}/thread/read`, {})))
+        await Promise.all(pending.map((id) => api.put(`/messages/${id}/thread/read`, {})))
       } catch (e) {
         toastError(e)
         void load()
+      } finally {
+        setItemBusy(pending, false)
       }
     },
-    [load],
+    [load, setItemBusy],
   )
 
   const unreadIds = list?.filter((x) => x.state.unread > 0).map((x) => x.root.id) ?? []
@@ -100,7 +122,8 @@ export function ActivityThreads({
   }, [unreadKey, markRead, onReadAllReady])
 
   const older = async () => {
-    const last = list?.at(-1)?.latest.at(-1)?.seq
+    const tail = list?.at(-1)
+    const last = tail ? (tail.latest.at(-1)?.seq ?? tail.root.seq) : undefined
     if (!last || loadingMore) return
     setLoadingMore(true)
     try {
@@ -124,13 +147,19 @@ export function ActivityThreads({
     )
 
   const unfollow = async (id: string) => {
-    leave(id, () => setList((l) => l?.filter((x) => x.root.id !== id) ?? null))
-    if (!(await follow(id, false))) return void load()
-    toast({
-      type: 'success',
-      message: t('已取消关注，新回复不会再出现在这里'),
-      action: { label: t('撤销#undo'), onClick: () => void follow(id, true).then(() => load()) },
-    })
+    if (busyRef.current.has(id)) return
+    setItemBusy([id], true)
+    try {
+      leave(id, () => setList((l) => l?.filter((x) => x.root.id !== id) ?? null))
+      if (!(await follow(id, false))) return void load()
+      toast({
+        type: 'success',
+        message: t('已取消关注，新回复不会再出现在这里'),
+        action: { label: t('撤销#undo'), onClick: () => void follow(id, true).then(() => load()) },
+      })
+    } finally {
+      setItemBusy([id], false)
+    }
   }
 
   const here = `${pathname}${search}`
@@ -138,7 +167,7 @@ export function ActivityThreads({
   if (failed && !list)
     return (
       <div className="notif__empty">
-        <Alert variant="error" title={t('话题加载失败')} onRetry={() => void load()} />
+        <Alert variant="error" title={t('话题加载失败')} retrying={loading} onRetry={() => void load()} />
       </div>
     )
   if (!list)
@@ -211,6 +240,7 @@ export function ActivityThreads({
                     size="small"
                     variant="plain"
                     title={t('标为已读')}
+                    disabled={busyIds.has(item.root.id)}
                     onClick={() => void markRead([item.root.id])}
                   >
                     <Icon name="check" />
@@ -220,6 +250,7 @@ export function ActivityThreads({
                   size="small"
                   variant="plain"
                   title={t('取消关注#thread')}
+                  disabled={busyIds.has(item.root.id)}
                   onClick={() => void unfollow(item.root.id)}
                 >
                   <Icon name="bell-slash" />

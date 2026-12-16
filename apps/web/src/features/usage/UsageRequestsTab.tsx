@@ -339,7 +339,7 @@ export function UsageRequestsTab({
           />
           <div className="usage-pagination">
             <span className="usage-pagination__info">
-              {t('第 {page} / {pages} 页 · 共 {total} 条（点击行查看详情）', {
+              {t('第 {page} / {pages} 页 · 共 {total} 条', {
                 page: options.page,
                 pages: pageCount,
                 total: fmtCount(total),

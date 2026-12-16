@@ -11,6 +11,7 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { InstallList } from '../src/features/market/InstallList'
+import { ReasonDialog } from '../src/features/market/ReasonDialog'
 import { SettingsDialog } from '../src/features/settings/SettingsDialog'
 import { TeamManage } from '../src/features/teams/TeamManagePage'
 import { apiError, mockApi } from './mockApi'
@@ -557,5 +558,36 @@ describe('settings · 我的 Skill', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开市场' }))
     expect(screen.getByTestId('where').textContent).toBe('/market')
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('ReasonDialog discard guard', () => {
+  it('guards non-empty reason edits on close with DiscardChangesDialog', async () => {
+    const onClose = vi.fn()
+    render(
+      <ReasonDialog
+        title="拒绝添加申请"
+        note="请说明原因"
+        fieldLabel="拒绝原因"
+        placeholder="填写原因"
+        confirmLabel="拒绝"
+        done="已拒绝"
+        run={async () => {}}
+        onClose={onClose}
+        onDone={() => {}}
+      />,
+    )
+
+    fireEvent.change(screen.getByLabelText('拒绝原因'), { target: { value: '暂不适用' } })
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    const discard = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discard).getByRole('button', { name: '继续编辑' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    const discardAgain = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discardAgain).getByRole('button', { name: '放弃更改' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

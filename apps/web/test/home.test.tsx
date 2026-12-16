@@ -368,4 +368,27 @@ describe('主页', () => {
         .querySelector('.ui-fade-swap'),
     ).toBeTruthy()
   })
+
+  it('ignores IME composing Enter and Arrow keys inside home Picker search box', async () => {
+    const groups = Array.from({ length: 10 }, (_, i) =>
+      group({ id: `g${i + 1}`, name: i === 0 ? '发版' : `工作群 ${i + 1}` }),
+    )
+    mockApi(routes(groups, [bot({})]))
+    renderAt('/')
+    await screen.findByRole('heading', { name: /发版/ })
+    fireEvent.click(screen.getByRole('button', { name: '选择会话' }))
+    const search = await screen.findByPlaceholderText('搜索')
+
+    // IME composing Enter (keyCode 229 / isComposing) must NOT pick item or close popover
+    fireEvent.keyDown(search, { key: 'ArrowDown', isComposing: true })
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 })
+    expect(screen.getByRole('listbox', { name: '选择会话' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /在 发版 里/ })).toBeTruthy()
+
+    // Non-composing ArrowDown + Enter selects the second item and closes popover
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(await screen.findByRole('heading', { name: /工作群 2/ })).toBeTruthy()
+  })
 })

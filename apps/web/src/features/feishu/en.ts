@@ -273,4 +273,14 @@ export default {
   开通飞书附件上传权限: 'Enable Feishu file upload permissions',
   '用飞书扫码补开图片与文件上传权限，提交后需企业管理员审核':
     'Scan with Feishu to add image and file upload permissions; requires enterprise admin approval',
+  '要{action} {appId} 吗？': '{action} {appId}?',
+  '要解绑飞书身份 {name} 吗？': 'Unlink Feishu identity {name}?',
+  '要新建飞书群「{name}」并关联到本群吗？': 'Create a Feishu chat "{name}" and link it to this group?',
+  '要取消关联飞书群「{name}」吗？': 'Unlink Feishu chat "{name}"?',
+  已提交附件上传权限申请: 'File upload permission request submitted',
+  企业管理员在飞书管理后台审核通过后自动生效:
+    'Takes effect automatically after a workspace admin approves it in Feishu Admin',
+  已通过飞书审核: 'Approved by Feishu',
+  '飞书配置尚未就绪：{reason}': 'Feishu configuration is not ready yet: {reason}',
+  仍在等待飞书审核: 'Still waiting for Feishu review',
 } satisfies Record<string, string>

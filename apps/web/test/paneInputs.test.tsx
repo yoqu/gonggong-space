@@ -6,11 +6,13 @@ import {
   CheckboxGroup,
   ColorWell,
   ComboBox,
+  ConfirmActionDialog,
   DatePicker,
   DropZone,
   HelpButton,
   Link,
   PullDownButton,
+  SearchField,
   SecureField,
   Stepper,
   TextArea,
@@ -545,5 +547,40 @@ describe('PullDownButton', () => {
     fireEvent.click(btn)
     scrollAway(screen.getByTestId('clip'))
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  })
+})
+
+describe('SearchField', () => {
+  it('submits on Enter and ignores IME composition Enter (isComposing / keyCode 229)', () => {
+    const onSubmit = vi.fn()
+    render(<SearchField defaultValue="测试" onSubmit={onSubmit} />)
+    const box = screen.getByRole('searchbox', { name: '搜索' })
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 })
+    expect(onSubmit).not.toHaveBeenCalled()
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(onSubmit).toHaveBeenCalledWith('测试')
+  })
+})
+
+describe('ConfirmActionDialog', () => {
+  it('supports optional message and primary variant', async () => {
+    const run = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ConfirmActionDialog
+        title="要套用吗？"
+        consequences={['生成新版本']}
+        variant="primary"
+        label="套用"
+        done="已套用"
+        run={run}
+        onClose={() => {}}
+      />,
+    )
+    const dialog = screen.getByRole('alertdialog', { name: '要套用吗？' })
+    expect(dialog.querySelector('.ui-alert__message')).toBeNull()
+    const btn = within(dialog).getByRole('button', { name: '套用' })
+    expect(btn.className).toContain('ui-btn--primary')
+    expect(btn.className).not.toContain('ui-btn--destructive')
   })
 })

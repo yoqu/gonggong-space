@@ -1057,4 +1057,45 @@ describe('⌘K search', () => {
     fireEvent.animationEnd(dialog)
     expect(screen.queryByRole('dialog', { name: '搜索' })).toBeNull()
   })
+
+  it('keeps loaded notifications visible on reconnect failure and sets aria-busy when retrying ActivityList error', async () => {
+    let resolveLoad!: (v: unknown) => void
+    vi.stubGlobal('WebSocket', FakeSocket)
+    realtime.start()
+    useActivityMode.setState({ on: true, tab: 'all' })
+    mockApi({
+      'GET /threads?unread=true&limit=50': () => ({ threads: [] }),
+      'GET /notifications': () =>
+        new Promise((r) => {
+          resolveLoad = r
+        }),
+    })
+    const { unmount } = renderShell()
+
+    // Initial failure -> Alert with retrying spinner when clicking 重试
+    await act(async () => resolveLoad(apiError(500, 'err', '网络断开')))
+    const alert = await screen.findByRole('alert')
+    const retryBtn = within(alert).getByRole('button', { name: '重试' })
+    fireEvent.click(retryBtn)
+    expect(retryBtn.getAttribute('aria-busy')).toBe('true')
+    await act(async () => resolveLoad([note({ id: 'n1' })]))
+    await screen.findByText(/go build/)
+
+    // Reconnect failure preserves already-loaded items
+    act(() => {
+      ;(FakeSocket.last as unknown as { send: () => void }).send = vi.fn()
+      FakeSocket.last!.onopen?.()
+    })
+    realtime.stop()
+    realtime.start()
+    act(() => {
+      ;(FakeSocket.last as unknown as { send: () => void }).send = vi.fn()
+      FakeSocket.last!.onopen?.()
+    })
+    await act(async () => resolveLoad(apiError(500, 'err', '重连失败')))
+    expect(screen.getByText(/go build/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    realtime.stop()
+    unmount()
+  })
 })

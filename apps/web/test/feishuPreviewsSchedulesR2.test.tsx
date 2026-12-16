@@ -14,6 +14,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
+import { BotDetail } from '../src/features/bots/BotSettings'
 import { FeishuGroupDialog } from '../src/features/feishu/FeishuGroupDialog'
 import { PreviewsView } from '../src/features/previews/PreviewsView'
 import { SharesPage } from '../src/features/previews/SharesPage'
@@ -209,5 +210,96 @@ describe('Round 2 Consolidation — Slice 3 (Feishu, Previews, Schedules)', () =
     fireEvent.click(within(dialog).getByRole('button', { name: '关联' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(await screen.findByText('已关联飞书群 · 1 个 Bot 没能拉入，原因见下方')).toBeTruthy()
+  })
+
+  it('syncs BotDetail Feishu row label with feishuAppState and shows green dot only when connected & approved', async () => {
+    let view: { app: unknown } = {
+      app: {
+        appId: 'cli_p',
+        status: 'connected',
+        error: null,
+        configError: null,
+        review: 'pending',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    }
+    mockApi({
+      'GET /bots/b1/feishu': () => view,
+      'POST /bots/b1/feishu/configure': () => {
+        view = {
+          app: {
+            appId: 'cli_p',
+            status: 'connected',
+            error: null,
+            configError: null,
+            review: 'approved',
+            updatedAt: '2026-12-01T00:00:00Z',
+          },
+        }
+        return view
+      },
+    })
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 })
+    const botFull = {
+      ...bot,
+      sharedWith: [],
+      memoryCount: 0,
+      connectorCount: 0,
+      mcpCount: 0,
+      skillCount: 0,
+    } as unknown as BotDto
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('960px'),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    let split!: ReturnType<typeof render>
+    try {
+      split = render(
+        <MemoryRouter>
+          <BotDetail bot={botFull} me={me} users={[]} plain layout="split" />
+        </MemoryRouter>,
+      )
+      await waitFor(() => expect(split.container.querySelector('.bot-settings-row--feishu')).toBeTruthy())
+      expect(split.container.querySelector('.bot-settings-row--feishu .bot-settings-nav__dot')).toBeNull()
+      fireEvent.click(split.container.querySelector('.bot-settings-row--feishu')!)
+      await screen.findByText('等待审核')
+      fireEvent.click(await screen.findByRole('button', { name: '立即检查' }))
+      await waitFor(() =>
+        expect(
+          split.container.querySelector('.bot-settings-row--feishu .bot-settings-nav__dot'),
+        ).toBeTruthy(),
+      )
+      split.unmount()
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+
+    // Drill layout also displays synced feishuAppState label on row
+    view = {
+      app: {
+        appId: 'cli_p',
+        status: 'connected',
+        error: null,
+        configError: null,
+        review: 'pending',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    }
+    const { container } = render(
+      <MemoryRouter>
+        <BotDetail bot={botFull} me={me} users={[]} plain />
+      </MemoryRouter>,
+    )
+    await screen.findByText('等待审核')
+    expect(screen.queryByText('已绑定')).toBeNull()
+    expect(container).toBeTruthy()
   })
 })

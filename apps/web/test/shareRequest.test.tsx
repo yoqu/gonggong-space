@@ -1,5 +1,5 @@
 import type { BotDto, BotShareRequestDto, UserDto } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
@@ -130,5 +130,63 @@ describe('申请共享', () => {
     expect(within(list).getByText('写周报')).toBeTruthy()
     fireEvent.click(within(list).getByRole('button', { name: '同意' }))
     await waitFor(() => expect(calls.some((c) => c.path === '/share-requests/r1/approve')).toBe(true))
+  })
+
+  it('locks DM button during creation, guards AskDialog dirty close, and spins only the clicked ShareRequestList button', async () => {
+    let resolveDm!: (res: unknown) => void
+    let resolveApprove!: (res: unknown) => void
+    let pendingList: BotShareRequestDto[] = []
+    const calls = mockApi({
+      'POST /groups': () =>
+        new Promise((r) => {
+          resolveDm = r
+        }),
+      'GET /bots/b1/share-requests': () => pendingList,
+      'POST /share-requests/r1/approve': () =>
+        new Promise((r) => {
+          resolveApprove = r
+        }),
+    })
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <ShareRequestAction bot={bot({ sharedWith: ['u2'] })} />
+      </MemoryRouter>,
+    )
+    const dmBtn = screen.getByRole('button', { name: '私聊' })
+    fireEvent.click(dmBtn)
+    expect(dmBtn.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(dmBtn)
+    await act(async () => resolveDm({ group: { id: 'dm1' } }))
+    expect(calls.filter((c) => c.path === '/groups')).toHaveLength(1)
+    unmount()
+
+    // AskDialog discard guard when reason is typed
+    const askView = render(
+      <MemoryRouter>
+        <ShareRequestAction bot={bot({})} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '申请共享' }))
+    const dialog = await screen.findByRole('dialog', { name: '申请共享 Claude' })
+    fireEvent.change(within(dialog).getByLabelText('用途'), { target: { value: '自动发周报' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '放弃更改' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '申请共享 Claude' })).toBeNull())
+    askView.unmount()
+
+    // ShareRequestList per-button spinner & lock
+    pendingList = [ask]
+    useSession.setState({ user: { ...me, id: 'u1', name: '王磊' }, status: 'ready' })
+    render(<BotShares bot={bot({})} users={[]} />)
+    const list = await screen.findByRole('list', { name: '共享申请' })
+    const approveBtn = within(list).getByRole('button', { name: '同意' })
+    const rejectBtn = within(list).getByRole('button', { name: '拒绝' })
+    fireEvent.click(approveBtn)
+    expect(approveBtn.getAttribute('aria-busy')).toBe('true')
+    expect(rejectBtn.getAttribute('aria-busy')).not.toBe('true')
+    expect((rejectBtn as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => resolveApprove({ groupId: 'g9' }))
   })
 })

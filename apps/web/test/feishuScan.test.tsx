@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { FeishuAppForm } from '../src/features/feishu/FeishuAppForm'
 import { FeishuScanDialog } from '../src/features/feishu/FeishuScanDialog'
-import { mockApi } from './mockApi'
+import { Toaster, useToasts } from '../src/ui'
+import { apiError, mockApi } from './mockApi'
 
 const waiting: FeishuRegisterDto = {
   id: 's1',
@@ -216,5 +217,128 @@ describe('扫码创建或接入', () => {
     const dialog = await screen.findByRole('dialog', { name: '开通飞书附件上传权限' })
     expect(dialog).toBeTruthy()
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ update: true, media: true })
+  })
+
+  it('shows attachment review Alert instead of 已接通 for media scan, hides RangeNote on update, copies URL, and locks start()', async () => {
+    // 1) media: true succeeded -> hides prompt subtitle, renders review Alert, omits 已接通 & RangeNote
+    mockApi({
+      'POST /bots/b1/feishu/register': { ...waiting, status: 'succeeded' },
+      'GET /bots/b1/feishu': bound,
+    })
+    const mediaView = render(
+      <FeishuScanDialog path="/bots/b1/feishu" update media onDone={() => {}} onClose={() => {}} />,
+    )
+    const dlg1 = await screen.findByRole('dialog', { name: '开通飞书附件上传权限' })
+    expect(await within(dlg1).findByText('已提交附件上传权限申请')).toBeTruthy()
+    expect(within(dlg1).getByRole('link', { name: '打开飞书管理后台' })).toBeTruthy()
+    expect(within(dlg1).queryByText(/用飞书扫码/)).toBeNull()
+    expect(within(dlg1).queryByText('已接通')).toBeNull()
+    expect(within(dlg1).queryByText(/新应用默认只有创建者可用/)).toBeNull()
+    mediaView.unmount()
+
+    // 2) update: true (non-media) succeeded -> shows 已接通 without RangeNote
+    const updView = render(
+      <FeishuScanDialog path="/bots/b1/feishu" update onDone={() => {}} onClose={() => {}} />,
+    )
+    const dlg2 = await screen.findByRole('dialog', { name: '更新飞书应用权限' })
+    expect(await within(dlg2).findByText('已接通')).toBeTruthy()
+    expect(within(dlg2).queryByText(/新应用默认只有创建者可用/)).toBeNull()
+    updView.unmount()
+
+    // 3) waiting state offers 复制链接 + starting lock on failed/expired retry
+    let resolveStart!: (res: FeishuRegisterDto) => void
+    let failCount = 0
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    useToasts.setState({ items: [] })
+    try {
+      const calls = mockApi({
+        'POST /bots/b1/feishu/register': () => {
+          failCount++
+          if (failCount === 1) return apiError(500, 'err', '生成二维码失败')
+          return new Promise<FeishuRegisterDto>((r) => {
+            resolveStart = r
+          })
+        },
+        'DELETE /feishu/register/s1': undefined,
+      })
+      render(
+        <>
+          <FeishuScanDialog path="/bots/b1/feishu" update={false} onDone={() => {}} onClose={() => {}} />
+          <Toaster />
+        </>,
+      )
+      const retryBtn = await screen.findByRole('button', { name: '重试' })
+      fireEvent.click(retryBtn)
+      expect(retryBtn.getAttribute('aria-busy')).toBe('true')
+      fireEvent.click(retryBtn)
+      expect(calls.filter((c) => c.path === '/bots/b1/feishu/register')).toHaveLength(2)
+
+      await act(async () => resolveStart(waiting))
+      const copyBtn = await screen.findByRole('button', { name: '复制链接' })
+      fireEvent.click(copyBtn)
+      await waitFor(() =>
+        expect(useToasts.getState().items.some((x) => x.message === '已复制链接')).toBe(true),
+      )
+    } finally {
+      if (origClipboard) Object.defineProperty(navigator, 'clipboard', origClipboard)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+
+  it('clears FeishuAppForm error on cancel/edit, hides 开通附件上传 when pending, standardizes remove title, and spins 立即检查', async () => {
+    let resolveCheck!: () => void
+    let formView: FeishuAppView = {
+      app: {
+        ...bound.app!,
+        review: 'pending',
+      },
+    }
+    mockApi({
+      'GET /bots/b1/feishu': () => formView,
+      'POST /bots/b1/feishu/configure': () =>
+        new Promise<FeishuAppView>((r) => {
+          resolveCheck = () => {
+            formView = bound
+            r(bound)
+          }
+        }),
+      'PUT /bots/b1/feishu': () => apiError(400, 'bad', '凭证无效'),
+    })
+    render(<FeishuAppForm path="/bots/b1/feishu" removeLabel="移除飞书应用" />)
+    await screen.findByText('cli_bot01')
+
+    // Pending review hides 开通附件上传
+    expect(screen.queryByRole('button', { name: '开通附件上传' })).toBeNull()
+
+    // 立即检查 shows aria-busy while retrying
+    const checkBtn = screen.getByRole('button', { name: '立即检查' })
+    fireEvent.click(checkBtn)
+    expect(checkBtn.getAttribute('aria-busy')).toBe('true')
+    await act(async () => resolveCheck())
+    await screen.findByRole('button', { name: '开通附件上传' })
+
+    // Standardized remove title drops 确定… message
+    fireEvent.click(screen.getByRole('button', { name: '移除飞书应用' }))
+    const rmDlg = await screen.findByRole('alertdialog', { name: '要移除飞书应用 cli_bot01 吗？' })
+    fireEvent.click(within(rmDlg).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    // Error cleared when editing field or clicking 取消
+    fireEvent.click(screen.getByRole('button', { name: '更换应用…' }))
+    fireEvent.change(screen.getByLabelText('App ID'), { target: { value: 'cli_bad' } })
+    fireEvent.change(screen.getByLabelText('App Secret'), { target: { value: 'sec_bad' } })
+    fireEvent.click(screen.getByRole('button', { name: '更换' }))
+    expect(await screen.findByText('凭证无效')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('App ID'), { target: { value: 'cli_next' } })
+    expect(screen.queryByText('凭证无效')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('App Secret'), { target: { value: 'sec_bad2' } })
+    fireEvent.click(screen.getByRole('button', { name: '更换' }))
+    expect(await screen.findByText('凭证无效')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(await screen.findByRole('button', { name: '更换应用…' }))
+    expect(screen.queryByText('凭证无效')).toBeNull()
   })
 })

@@ -10,7 +10,17 @@ import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/api'
 import { parseHttpUrl } from '../../lib/links'
-import { Alert, Dialog, Form, FormRow, SegmentedControl, Select, Spinner, TextField } from '../../ui'
+import {
+  Alert,
+  Dialog,
+  Form,
+  FormRow,
+  SegmentedControl,
+  Select,
+  Spinner,
+  TextField,
+  useDiscardGuard,
+} from '../../ui'
 import { useKnowledge } from '../knowledge/api'
 import { groupTabsApi } from './store'
 
@@ -46,6 +56,9 @@ export function AddTabDialog({ group, onClose }: { group: GroupDto; onClose: () 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const kb = useKnowledge(group.id, '')
+  const dirty = Boolean(url.trim() || title.trim() || knowledgeId || path.trim())
+  const guard = useDiscardGuard(dirty && !busy, onClose)
+  const close = busy ? () => {} : guard.requestClose
 
   const parsedLink = parseHttpUrl(url, true)
   const link = parsedLink?.url ?? ''
@@ -122,105 +135,111 @@ export function AddTabDialog({ group, onClose }: { group: GroupDto; onClose: () 
   )
 
   return (
-    <Dialog
-      open
-      width={480}
-      title={t('添加标签')}
-      message={t('标签显示在群顶部，所有成员都能看到和打开。')}
-      closeOnScrim={false}
-      onClose={busy ? () => {} : onClose}
-      actions={[
-        { label: t('取消'), onClick: onClose, disabled: busy },
-        {
-          label: t('添加'),
-          variant: 'primary',
-          type: 'submit',
-          form: FORM,
-          disabled: (kind === 'link' ? !url.trim() : !target) || busy,
-          loading: busy,
-        },
-      ]}
-    >
-      <SegmentedControl
-        aria-label={t('标签类型')}
-        items={KINDS}
-        value={kind}
-        onChange={(k) => {
-          setKind(k)
-          setError('')
-        }}
-      />
-      <Form id={FORM} className="gtab-form" onSubmit={() => void submit()}>
-        {kind === 'link' ? (
-          <FormRow label={t('链接地址')}>
+    <>
+      <Dialog
+        open
+        width={480}
+        title={t('添加标签')}
+        message={t('标签显示在群顶部，所有成员都能看到和打开。')}
+        closeOnScrim={false}
+        onClose={close}
+        actions={[
+          { label: t('取消'), onClick: close, disabled: busy },
+          {
+            label: t('添加'),
+            variant: 'primary',
+            type: 'submit',
+            form: FORM,
+            disabled: (kind === 'link' ? !url.trim() : !target) || busy,
+            loading: busy,
+          },
+        ]}
+      >
+        <SegmentedControl
+          aria-label={t('标签类型')}
+          items={KINDS}
+          value={kind}
+          onChange={(k) => {
+            setKind(k)
+            setError('')
+          }}
+        />
+        <Form id={FORM} className="gtab-form" onSubmit={() => void submit()}>
+          {kind === 'link' ? (
+            <FormRow label={t('链接地址')}>
+              <TextField
+                autoFocus
+                aria-label={t('链接地址')}
+                placeholder="example.com"
+                value={url}
+                error={urlTouched && badLink ? t('请输入有效的网址，如 example.com') : undefined}
+                onChange={(e) => setUrl(e.target.value)}
+                onBlur={() => url.trim() && setUrlTouched(true)}
+                suffix={fetching ? <Spinner size={12} /> : undefined}
+              />
+            </FormRow>
+          ) : kind === 'knowledge' ? (
+            <FormRow label={t('知识库条目')}>
+              {kb.error ? (
+                <Alert
+                  variant="error"
+                  title={t('知识库加载失败')}
+                  description={kb.error}
+                  retrying={kb.loading}
+                  onRetry={kb.reload}
+                />
+              ) : !kb.data ? (
+                <Spinner size={14} />
+              ) : (
+                <Select
+                  label={t('知识库条目')}
+                  options={kb.data.entries.map((e) => ({ value: e.id, label: e.title }))}
+                  value={knowledgeId}
+                  onChange={setKnowledgeId}
+                  placeholder={!kb.data.entries.length ? t('知识库还没有条目') : t('请选择')}
+                  disabled={!kb.data.entries.length}
+                />
+              )}
+            </FormRow>
+          ) : kind === 'file' ? (
+            <>
+              {botPicker}
+              <FormRow label={t('文件路径')} hint={t('Bot 工作区内的相对路径，如 docs/需求.md')}>
+                <TextField
+                  aria-label={t('文件路径')}
+                  placeholder="docs/README.md"
+                  value={path}
+                  onChange={(e) => setPath(e.target.value)}
+                />
+              </FormRow>
+            </>
+          ) : (
+            <>
+              <FormRow label={t('入口')}>
+                <Select label={t('入口')} options={ENTRIES} value={entry} onChange={setEntry} />
+              </FormRow>
+              {entry === 'git-log' ? botPicker : null}
+            </>
+          )}
+          <FormRow
+            label={t('标题')}
+            hint={kind === 'link' ? t('留空时使用网页标题') : t('留空时使用默认名称')}
+          >
             <TextField
-              autoFocus
-              aria-label={t('链接地址')}
-              placeholder="example.com"
-              value={url}
-              error={urlTouched && badLink ? t('请输入有效的网址，如 example.com') : undefined}
-              onChange={(e) => setUrl(e.target.value)}
-              onBlur={() => url.trim() && setUrlTouched(true)}
-              suffix={fetching ? <Spinner size={12} /> : undefined}
+              aria-label={t('标题')}
+              maxLength={GROUP_TAB_TITLE_MAX}
+              value={title}
+              onChange={(e) => {
+                typed.current = !!e.target.value
+                setTitle(e.target.value)
+              }}
             />
           </FormRow>
-        ) : kind === 'knowledge' ? (
-          <FormRow label={t('知识库条目')}>
-            {kb.error ? (
-              <Alert
-                variant="error"
-                title={t('知识库加载失败')}
-                description={kb.error}
-                retrying={kb.loading}
-                onRetry={kb.reload}
-              />
-            ) : !kb.data ? (
-              <Spinner size={14} />
-            ) : (
-              <Select
-                label={t('知识库条目')}
-                options={kb.data.entries.map((e) => ({ value: e.id, label: e.title }))}
-                value={knowledgeId}
-                onChange={setKnowledgeId}
-                placeholder={!kb.data.entries.length ? t('知识库还没有条目') : t('请选择')}
-                disabled={!kb.data.entries.length}
-              />
-            )}
-          </FormRow>
-        ) : kind === 'file' ? (
-          <>
-            {botPicker}
-            <FormRow label={t('文件路径')} hint={t('Bot 工作区内的相对路径，如 docs/需求.md')}>
-              <TextField
-                aria-label={t('文件路径')}
-                placeholder="docs/README.md"
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-              />
-            </FormRow>
-          </>
-        ) : (
-          <>
-            <FormRow label={t('入口')}>
-              <Select label={t('入口')} options={ENTRIES} value={entry} onChange={setEntry} />
-            </FormRow>
-            {entry === 'git-log' ? botPicker : null}
-          </>
-        )}
-        <FormRow label={t('标题')} hint={kind === 'link' ? t('留空时使用网页标题') : t('留空时使用默认名称')}>
-          <TextField
-            aria-label={t('标题')}
-            maxLength={GROUP_TAB_TITLE_MAX}
-            value={title}
-            onChange={(e) => {
-              typed.current = !!e.target.value
-              setTitle(e.target.value)
-            }}
-          />
-        </FormRow>
-      </Form>
-      {error ? <Alert variant="error" description={error} /> : null}
-    </Dialog>
+        </Form>
+        {error ? <Alert variant="error" description={error} /> : null}
+      </Dialog>
+      {guard.dialog}
+    </>
   )
 }
 
@@ -237,9 +256,11 @@ export function RenameTabDialog({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const form = 'rename-group-tab'
+  const unchanged = title.trim() === tab.title
   const submit = async () => {
-    if (!title.trim() || busy) return
+    if (!title.trim() || unchanged || busy) return
     setBusy(true)
+    setError('')
     try {
       await groupTabsApi.rename(groupId, tab.id, title.trim())
       onClose()
@@ -262,7 +283,7 @@ export function RenameTabDialog({
           variant: 'primary',
           type: 'submit',
           form,
-          disabled: !title.trim(),
+          disabled: !title.trim() || unchanged || busy,
           loading: busy,
         },
       ]}
@@ -275,7 +296,10 @@ export function RenameTabDialog({
             maxLength={GROUP_TAB_TITLE_MAX}
             value={title}
             error={error || undefined}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value)
+              setError('')
+            }}
           />
         </FormRow>
       </Form>

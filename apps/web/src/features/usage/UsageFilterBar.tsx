@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react'
 import { t } from '../../i18n'
 import { ago, localDateTime } from '../../lib/time'
 import {
+  Alert,
   Button,
   DatePicker,
   Icon,
@@ -261,99 +262,101 @@ export function UsageFilterBar({
               )}
             </span>
           ) : null}
-          <Popover
-            open={pricingOpen}
-            onOpenChange={setPricingOpen}
-            placement="bottom-end"
-            trigger={
-              <button
-                type="button"
-                className="usage-pricing-pill"
-                data-testid="usage-pricing-pill"
-                aria-label={t('模型定价目录与货币设置')}
-              >
-                {pricing?.stale || pricing?.fx.stale ? (
-                  <span className="usage-pricing-pill__dot" aria-hidden="true" />
-                ) : null}
-                <span>
-                  {pricing
-                    ? t('models.dev · {n} 模型定价', { n: fmtCount(pricing.modelCount) })
-                    : costFormat.currency === 'cny'
-                      ? '¥ CNY'
-                      : '$ USD'}
-                </span>
-              </button>
-            }
-          >
-            <div className="usage-pricing-pop" data-testid="usage-pricing-popover">
-              <div className="usage-pricing-pop__head">
-                <span className="usage-pricing-pop__title">{t('模型定价与汇率')}</span>
-                {pricing?.stale || pricing?.fx.stale ? (
-                  <span className="usage-pricing-pop__stale">{t('待更新')}</span>
-                ) : null}
-              </div>
-              <div className="usage-pricing-pop__rows">
-                {pricing ? (
-                  <>
-                    <div className="usage-pricing-pop__row">
-                      <span>{t('定价来源')}</span>
-                      <strong>models.dev</strong>
-                    </div>
-                    <div className="usage-pricing-pop__row">
-                      <span>{t('覆盖规模')}</span>
-                      <strong>
-                        {t('{p} 供应商 · {m} 模型', {
-                          p: fmtCount(pricing.providerCount),
-                          m: fmtCount(pricing.modelCount),
-                        })}
-                      </strong>
-                    </div>
-                    <div className="usage-pricing-pop__row">
-                      <span>{t('目录同步')}</span>
-                      <strong title={pricing.syncedAt ? localDateTime(pricing.syncedAt) : undefined}>
-                        {pricing.syncedAt ? ago(pricing.syncedAt) : t('内置快照')}
-                      </strong>
-                    </div>
-                  </>
-                ) : null}
-                <div className="usage-pricing-pop__row">
-                  <span>{t('参考汇率')}</span>
-                  <strong title={pricing?.fx.syncedAt ? localDateTime(pricing.fx.syncedAt) : undefined}>
-                    {`1 USD = ¥${costFormat.usdToCny.toFixed(2)}`}
-                  </strong>
+          {hasCost || canSyncPricing ? (
+            <Popover
+              open={pricingOpen}
+              onOpenChange={setPricingOpen}
+              placement="bottom-end"
+              trigger={
+                <button
+                  type="button"
+                  className="usage-pricing-pill"
+                  data-testid="usage-pricing-pill"
+                  aria-label={t('模型定价目录与货币设置')}
+                >
+                  {pricing?.stale || pricing?.fx.stale ? (
+                    <span className="usage-pricing-pill__dot" aria-hidden="true" />
+                  ) : null}
+                  <span>
+                    {pricing
+                      ? t('models.dev · {n} 模型定价', { n: fmtCount(pricing.modelCount) })
+                      : costFormat.currency === 'cny'
+                        ? '¥ CNY'
+                        : '$ USD'}
+                  </span>
+                </button>
+              }
+            >
+              <div className="usage-pricing-pop" data-testid="usage-pricing-popover">
+                <div className="usage-pricing-pop__head">
+                  <span className="usage-pricing-pop__title">{t('模型定价与汇率')}</span>
+                  {pricing?.stale || pricing?.fx.stale ? (
+                    <span className="usage-pricing-pop__stale">{t('待更新')}</span>
+                  ) : null}
                 </div>
-              </div>
-              <div className="usage-pricing-pop__currency">
-                <span className="usage-pricing-pop__label">{t('显示币种')}</span>
-                <SegmentedControl
-                  size="small"
-                  aria-label={t('显示币种')}
-                  value={costFormat.currency}
-                  onChange={onCurrencyChange}
-                  items={[
-                    { value: 'cny', label: t('¥ 人民币') },
-                    { value: 'usd', label: t('$ 美元') },
-                  ]}
-                />
-              </div>
-              {syncPricingError ? <p className="usage-pricing-pop__err">{syncPricingError}</p> : null}
-              {canSyncPricing && onSyncPricing ? (
-                <div className="usage-pricing-pop__actions">
-                  <Button
+                <div className="usage-pricing-pop__rows">
+                  {pricing ? (
+                    <>
+                      <div className="usage-pricing-pop__row">
+                        <span>{t('定价来源')}</span>
+                        <strong>models.dev</strong>
+                      </div>
+                      <div className="usage-pricing-pop__row">
+                        <span>{t('覆盖规模')}</span>
+                        <strong>
+                          {t('{p} 供应商 · {m} 模型', {
+                            p: fmtCount(pricing.providerCount),
+                            m: fmtCount(pricing.modelCount),
+                          })}
+                        </strong>
+                      </div>
+                      <div className="usage-pricing-pop__row">
+                        <span>{t('目录同步')}</span>
+                        <strong title={pricing.syncedAt ? localDateTime(pricing.syncedAt) : undefined}>
+                          {pricing.syncedAt ? ago(pricing.syncedAt) : t('内置快照')}
+                        </strong>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="usage-pricing-pop__row">
+                    <span>{t('参考汇率')}</span>
+                    <strong title={pricing?.fx.syncedAt ? localDateTime(pricing.fx.syncedAt) : undefined}>
+                      {`1 USD = ¥${costFormat.usdToCny.toFixed(2)}`}
+                    </strong>
+                  </div>
+                </div>
+                <div className="usage-pricing-pop__currency">
+                  <span className="usage-pricing-pop__label">{t('显示币种')}</span>
+                  <SegmentedControl
                     size="small"
-                    variant="primary"
-                    fullWidth
-                    icon="arrow-clockwise"
-                    loading={syncingPricing}
-                    done={syncPricingDone}
-                    onClick={onSyncPricing}
-                  >
-                    {syncPricingDone ? t('已同步最新价格') : t('同步最新价格')}
-                  </Button>
+                    aria-label={t('显示币种')}
+                    value={costFormat.currency}
+                    onChange={onCurrencyChange}
+                    items={[
+                      { value: 'cny', label: t('¥ 人民币') },
+                      { value: 'usd', label: t('$ 美元') },
+                    ]}
+                  />
                 </div>
-              ) : null}
-            </div>
-          </Popover>
+                {syncPricingError ? <Alert variant="error" description={syncPricingError} /> : null}
+                {canSyncPricing && onSyncPricing ? (
+                  <div className="usage-pricing-pop__actions">
+                    <Button
+                      size="small"
+                      variant="primary"
+                      fullWidth
+                      icon="arrow-clockwise"
+                      loading={syncingPricing}
+                      done={syncPricingDone}
+                      onClick={onSyncPricing}
+                    >
+                      {syncPricingDone ? t('已同步最新价格') : t('同步最新价格')}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </Popover>
+          ) : null}
         </div>
       </div>
 
@@ -452,17 +455,19 @@ export function UsageFilterBar({
               onChange={(v) => onChange({ groupId: v })}
             />
           ) : null}
-          <PopUpButton
-            size="small"
-            aria-label={t('会话类型')}
-            value={filters.groupKind}
-            options={[
-              { value: '', label: t('全部类型') },
-              { value: 'group', label: t('群聊') },
-              { value: 'dm', label: t('私聊') },
-            ]}
-            onChange={(v) => onChange({ groupKind: v as UsageGroupKind | '' })}
-          />
+          {(facets?.groups.length ?? 0) > 1 || filters.groupKind ? (
+            <PopUpButton
+              size="small"
+              aria-label={t('会话类型')}
+              value={filters.groupKind}
+              options={[
+                { value: '', label: t('全部类型') },
+                { value: 'group', label: t('群聊') },
+                { value: 'dm', label: t('私聊') },
+              ]}
+              onChange={(v) => onChange({ groupKind: v as UsageGroupKind | '' })}
+            />
+          ) : null}
           <SegmentedControl
             size="small"
             aria-label={t('状态筛选')}

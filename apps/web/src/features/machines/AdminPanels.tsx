@@ -94,6 +94,7 @@ function UpgradeNow({ machine, latest }: { machine: MachineDto; latest: string }
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
   const start = async () => {
+    if (busy) return
     setBusy(true)
     try {
       const { state, version } = await api.post<{ state: UpgradeState; version: string }>(
@@ -390,29 +391,41 @@ export function WorkspacesPanel({ machine }: { machine: MachineDto }) {
   const target = (w: MachineWorkspace) => ({ groupId: w.groupId, botId: w.botId, path: w.path })
 
   const removeSelected = async () => {
+    if (deleting) return
     setDeleting(true)
-    let ok = 0
+    const deletedKeys = new Set<string>()
+    let lastError = ''
     for (const w of selected) {
       try {
         await api.post(`/machines/${machine.id}/workspaces/delete`, target(w))
-        ok++
+        deletedKeys.add(keyOf(w))
       } catch (e) {
-        toastError(e)
+        lastError = errorText(e)
       }
     }
+    const ok = deletedKeys.size
     const failed = selected.length - ok
-    if (ok)
-      toast(
-        failed
-          ? { type: 'info', message: t('已删除 {ok} 个，{fail} 个失败', { ok, fail: failed }) }
-          : { type: 'success', message: t('已删除 {n} 个工作区', { n: ok }) },
-      )
+    if (ok && failed) {
+      toast({
+        type: 'warning',
+        message: `${t('已删除 {ok} 个，{fail} 个失败', { ok, fail: failed })}${lastError ? `${t('：')}${lastError}` : ''}`,
+      })
+    } else if (ok) {
+      toast({ type: 'success', message: t('已删除 {n} 个工作区', { n: ok }) })
+    } else if (failed) {
+      toast({ type: 'error', message: lastError || t('删除失败') })
+    }
     setDeleting(false)
     setConfirm(false)
-    setPicked(new Set())
+    setPicked((prev) => {
+      const next = new Set(prev)
+      for (const k of deletedKeys) next.delete(k)
+      return next
+    })
     reload()
   }
   const slim = async (w: MachineWorkspace) => {
+    if (slimming) return
     setSlimming(keyOf(w))
     try {
       const r = await api.post<{ before: number; after: number }>(
@@ -537,6 +550,7 @@ export function WorkspacesPanel({ machine }: { machine: MachineDto }) {
                             size="small"
                             variant="plain"
                             title={t('压缩 Git 历史数据，不影响代码和未提交的改动')}
+                            loading={slimming === keyOf(w)}
                             disabled={slimming !== null}
                             onClick={() => void slim(w)}
                           >

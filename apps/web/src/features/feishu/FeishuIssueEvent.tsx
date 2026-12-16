@@ -37,6 +37,7 @@ export const FeishuIssueEventRow = memo(function FeishuIssueEventRow({
   const pullable = !!issue.botId && isAdmin && (retry || feishuErrorHint(issue.code).pullIn)
 
   const pull = async () => {
+    if (state !== 'idle') return
     setState('busy')
     try {
       await api.post(`/groups/${m.groupId}/feishu/bots/${issue.botId}`, {})
@@ -58,7 +59,13 @@ export const FeishuIssueEventRow = memo(function FeishuIssueEventRow({
         {!pullable ? null : state === 'done' ? (
           <span className="feishu-issue__code">{t('已拉入飞书群')}</span>
         ) : (
-          <Button size="small" variant="plain" disabled={state === 'busy'} onClick={() => void pull()}>
+          <Button
+            size="small"
+            variant="plain"
+            loading={state === 'busy'}
+            disabled={state === 'busy'}
+            onClick={() => void pull()}
+          >
             {retry ? t('重试') : t('一键拉入')}
           </Button>
         )}

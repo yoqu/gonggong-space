@@ -108,4 +108,15 @@ describe('UsagePanel & ConversationStatsPanel UX', () => {
     rerender(<ConversationStatsPanel base="/admin/conversation-stats" teamId="" />)
     expect(screen.getByRole('tab', { name: '按会话' }).getAttribute('aria-selected')).toBe('true')
   })
+
+  it('omits Codex-hardcoded usage-note footnote in UsagePanel', async () => {
+    vi.spyOn(api, 'get').mockImplementation((path: string) => {
+      if (path.includes('/daily')) return Promise.resolve([])
+      return Promise.resolve([{ key: 'b1', name: 'Bot A', totalTokens: 1200, runs: 3, unreported: 0 }])
+    })
+    const { container } = render(<UsagePanel base="/usage" />)
+    await screen.findAllByText('Bot A')
+    expect(container.querySelector('.usage-note')).toBeNull()
+    expect(screen.queryByText(/Codex 未上报用量的轮次/)).toBeNull()
+  })
 })

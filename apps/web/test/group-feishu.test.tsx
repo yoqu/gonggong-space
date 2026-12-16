@@ -1,5 +1,5 @@
 import type { GroupDto, GroupFeishuView, MessageDto } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { useSession } from '../src/app/session'
@@ -550,5 +550,99 @@ describe('飞书错误事件', () => {
     const muted = event({ feishuIssue: { botId: 'b1', code: 230035, message: 'no permission to send' } })
     render(<FeishuIssueEventRow m={muted} issue={issueOf(muted)} />)
     expect(screen.queryByRole('button', { name: '一键拉入' })).toBeNull()
+  })
+
+  it('standardizes GroupFeishuTab create/unbind confirms, spins clicked bot button, locks FeishuIssueEvent, and guards FeishuGroupDialog', async () => {
+    // 1) GroupFeishuTab 创建飞书群 primary AlertDialog + no redundant message + busyKey spinner
+    let currentView: GroupFeishuView = {
+      available: true,
+      mainAppName: '共工助手',
+      chat: null,
+      feishuError: null,
+      chats: [],
+      bots: [],
+      members: [{ userId: 'u1', name: '王磊', linked: true }],
+    }
+    mockApi({
+      'GET /groups/g1/feishu': () => currentView,
+      'POST /groups/g1/feishu/chat': () => {
+        currentView = {
+          ...currentView,
+          chat: {
+            groupId: 'g1',
+            chatId: 'oc_new',
+            name: '研发群',
+            boundAt: '2026-12-01T00:00:00Z',
+            syncOutbound: true,
+            syncAll: false,
+          },
+          bots: [{ botId: 'b1', name: 'codex', appId: 'cli_1', inChat: false, issue: null }],
+        }
+        return currentView
+      },
+      'DELETE /groups/g1/feishu': () => ({ ...currentView, chat: null }),
+    })
+    const tab = render(
+      <MemoryRouter>
+        <GroupFeishuTab group={group} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '创建飞书群' }))
+    const createDlg = await screen.findByRole('alertdialog', {
+      name: '要新建飞书群「研发群」并关联到本群吗？',
+    })
+    expect(within(createDlg).queryByText(/确定新建/)).toBeNull()
+    const createBtn = within(createDlg).getByRole('button', { name: '创建' })
+    expect(createBtn.className).toContain('ui-btn--primary')
+    fireEvent.click(createBtn)
+
+    await screen.findByRole('button', { name: '取消关联' })
+    fireEvent.click(screen.getByRole('button', { name: '取消关联' }))
+    const unbindDlg = await screen.findByRole('alertdialog', { name: '要取消关联飞书群「研发群」吗？' })
+    expect(within(unbindDlg).queryByText(/确定取消关联/)).toBeNull()
+    fireEvent.click(within(unbindDlg).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    tab.unmount()
+
+    // 2) FeishuIssueEventRow locks & spins 一键拉入 while pending
+    asMember(true)
+    let resolvePull!: () => void
+    const calls = mockApi({
+      'POST /groups/g1/feishu/bots/b1': () =>
+        new Promise((r) => {
+          resolvePull = () => r({})
+        }),
+    })
+    const m = event({})
+    const ev = render(<FeishuIssueEventRow m={m} issue={issueOf(m)} />)
+    const pullBtn = screen.getByRole('button', { name: '一键拉入' })
+    fireEvent.click(pullBtn)
+    expect(pullBtn.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(pullBtn)
+    expect(calls.filter((c) => c.path === '/groups/g1/feishu/bots/b1')).toHaveLength(1)
+    await act(async () => resolvePull())
+    ev.unmount()
+
+    // 3) FeishuGroupDialog deduplicates mainAppName note and guards picked chat with DiscardChangesDialog
+    mockApi({
+      'GET /feishu/chats': {
+        available: true,
+        mainAppName: '共工助手',
+        chats: [{ chatId: 'oc_1', name: '飞书测试群' }],
+      },
+      'GET /me/feishu': {
+        identity: { name: '王磊', avatar: null, email: null, boundAt: '2026-12-01T00:00:00Z', notify: false },
+      },
+    })
+    render(
+      <MemoryRouter>
+        <FeishuGroupDialog onClose={() => {}} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: '飞书群' }))
+    expect(screen.getAllByText(/只列出「共工助手」机器人已加入的群/)).toHaveLength(1)
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '飞书测试群' }))
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })).toBeTruthy()
   })
 })
