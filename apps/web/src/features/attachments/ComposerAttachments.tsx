@@ -30,12 +30,38 @@ export interface UploadItem {
   upload?: Upload
   /** The upload failed: the chip stays to retry with the same file. */
   failed?: boolean
+  /** Queued locally before a task/group exists; skips progress UI until `uploadAll` starts. */
+  staged?: boolean
   abort: () => void
 }
 
 let seq = 0
 
 const release = (i: UploadItem) => i.thumb && URL.revokeObjectURL(i.thumb)
+
+function collectPendingFiles(
+  existingCount: number,
+  files: File[],
+  build: (key: number, file: File, image: boolean, thumb: string | undefined) => UploadItem,
+) {
+  let room = MAX_ATTACHMENTS - existingCount
+  const added: UploadItem[] = []
+  for (const file of files) {
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      toast({ type: 'error', message: t('{name} 超过 50 MB，未添加', { name: file.name }) })
+      continue
+    }
+    if (room-- <= 0) {
+      toast({ type: 'warning', message: t('每条消息最多 {n} 个附件', { n: MAX_ATTACHMENTS }) })
+      break
+    }
+    const key = ++seq
+    const image = file.type.startsWith('image/')
+    const thumb = image && file.type !== 'image/svg+xml' ? URL.createObjectURL(file) : undefined
+    added.push(build(key, file, image, thumb))
+  }
+  return added
+}
 
 /** Files picked in the composer, uploaded right away (spec §8.7: ≤ 50 MB each, ≤ 10 per message). */
 export function useUploads(groupId: string) {
@@ -70,31 +96,16 @@ export function useUploads(groupId: string) {
   }
 
   const add = (files: File[]) => {
-    let room = MAX_ATTACHMENTS - live.current.length
-    const added: UploadItem[] = []
-    for (const file of files) {
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        toast({ type: 'error', message: t('{name} 超过 50 MB，未添加', { name: file.name }) })
-        continue
-      }
-      if (room-- <= 0) {
-        toast({ type: 'warning', message: t('每条消息最多 {n} 个附件', { n: MAX_ATTACHMENTS }) })
-        break
-      }
-      const key = ++seq
-      const abort = start(key, file)
-      const image = file.type.startsWith('image/')
-      added.push({
-        key,
-        file,
-        name: file.name,
-        size: file.size,
-        image,
-        thumb: image && file.type !== 'image/svg+xml' ? URL.createObjectURL(file) : undefined,
-        progress: 0,
-        abort,
-      })
-    }
+    const added = collectPendingFiles(live.current.length, files, (key, file, image, thumb) => ({
+      key,
+      file,
+      name: file.name,
+      size: file.size,
+      image,
+      thumb,
+      progress: 0,
+      abort: start(key, file),
+    }))
     live.current = [...live.current, ...added]
     setItems(live.current)
   }
@@ -175,6 +186,166 @@ export function useUploads(groupId: string) {
     clear,
     ids: items.flatMap((i) => (i.upload ? [i.upload.id] : [])),
     uploading: items.some((i) => !i.upload),
+    failed: items.some((i) => i.failed),
+  }
+}
+
+/**
+ * Scope-isolated local file staging before a conversation exists (e.g. `/personal`),
+ * matching `Uploads` for `FilePickers` and `AttachmentChips` and uploading when submitted.
+ */
+export function useStagedFiles(scopeKey: string) {
+  const [itemsByScope, setItemsByScope] = useState<Record<string, UploadItem[]>>({})
+  const [ghostsByScope, setGhostsByScope] = useState<Record<string, { item: UploadItem; at: number }[]>>({})
+  const itemsRef = useRef(itemsByScope)
+  itemsRef.current = itemsByScope
+  const ghostsRef = useRef(ghostsByScope)
+  ghostsRef.current = ghostsByScope
+  const { leave } = useLeaving()
+
+  const patchItem = (scope: string, key: number, patch: Partial<UploadItem>) => {
+    const list = itemsRef.current[scope]
+    if (!list) return
+    const nextList = list.map((item) => (item.key === key ? { ...item, ...patch } : item))
+    itemsRef.current = { ...itemsRef.current, [scope]: nextList }
+    setItemsByScope(itemsRef.current)
+  }
+
+  const patchKeys = (scope: string, keys: Set<number>, build: (item: UploadItem) => Partial<UploadItem>) => {
+    const list = itemsRef.current[scope]
+    if (!list) return
+    const nextList = list.map((item) => (keys.has(item.key) ? { ...item, ...build(item) } : item))
+    itemsRef.current = { ...itemsRef.current, [scope]: nextList }
+    setItemsByScope(itemsRef.current)
+  }
+
+  const add = (files: File[]) => {
+    const current = itemsRef.current[scopeKey] ?? []
+    const added = collectPendingFiles(current.length, files, (key, file, image, thumb) => ({
+      key,
+      file,
+      name: file.name,
+      size: file.size,
+      image,
+      thumb,
+      progress: 0,
+      staged: true,
+      abort: () => {},
+    }))
+    if (!added.length) return
+    itemsRef.current = { ...itemsRef.current, [scopeKey]: [...current, ...added] }
+    setItemsByScope(itemsRef.current)
+  }
+
+  const remove = (key: number) => {
+    const current = itemsRef.current[scopeKey] ?? []
+    const at = current.findIndex((item) => item.key === key)
+    const item = current[at]
+    if (!item) return
+    item.abort()
+    itemsRef.current = {
+      ...itemsRef.current,
+      [scopeKey]: current.filter((x) => x !== item),
+    }
+    setItemsByScope(itemsRef.current)
+    const curGhosts = ghostsRef.current[scopeKey] ?? []
+    ghostsRef.current = { ...ghostsRef.current, [scopeKey]: [...curGhosts, { item, at }] }
+    setGhostsByScope(ghostsRef.current)
+    leave(`staged-${scopeKey}-${key}`, () => {
+      const list = ghostsRef.current[scopeKey] ?? []
+      if (!list.some((g) => g.item === item)) return
+      release(item)
+      const next = list.filter((g) => g.item !== item)
+      if (next.length) ghostsRef.current = { ...ghostsRef.current, [scopeKey]: next }
+      else {
+        const rest = { ...ghostsRef.current }
+        delete rest[scopeKey]
+        ghostsRef.current = rest
+      }
+      setGhostsByScope(ghostsRef.current)
+    })
+  }
+
+  const clear = useCallback(() => {
+    const list = itemsRef.current[scopeKey] ?? []
+    for (const item of list) {
+      release(item)
+      if (!item.upload) item.abort()
+    }
+    if (scopeKey in itemsRef.current) {
+      const rest = { ...itemsRef.current }
+      delete rest[scopeKey]
+      itemsRef.current = rest
+      setItemsByScope(rest)
+    }
+    const ghosts = ghostsRef.current[scopeKey] ?? []
+    for (const g of ghosts) release(g.item)
+    if (scopeKey in ghostsRef.current) {
+      const rest = { ...ghostsRef.current }
+      delete rest[scopeKey]
+      ghostsRef.current = rest
+      setGhostsByScope(rest)
+    }
+  }, [scopeKey])
+
+  const uploadAll = async (groupId: string): Promise<Upload[]> => {
+    const current = itemsRef.current[scopeKey] ?? []
+    if (!current.length) return []
+    const keys = new Set(current.map((item) => item.key))
+    patchKeys(scopeKey, keys, () => ({ staged: false, failed: false, progress: 0 }))
+    const active: { abort: () => void }[] = []
+    try {
+      return await Promise.all(
+        current.map((item) => {
+          const transfer = uploadFile(groupId, item.file, (progress) =>
+            patchItem(scopeKey, item.key, { progress }),
+          )
+          active.push(transfer)
+          patchItem(scopeKey, item.key, { abort: transfer.abort })
+          return transfer.done.then((upload) => {
+            patchItem(scopeKey, item.key, { upload, progress: 100 })
+            return upload
+          })
+        }),
+      )
+    } catch (err) {
+      for (const transfer of active) transfer.abort()
+      patchKeys(scopeKey, keys, () => ({ staged: true, upload: undefined, progress: 0, abort: () => {} }))
+      throw err
+    }
+  }
+
+  useEffect(
+    () => () => {
+      for (const list of Object.values(itemsRef.current)) {
+        for (const item of list) {
+          release(item)
+          if (!item.upload) item.abort()
+        }
+      }
+      for (const list of Object.values(ghostsRef.current)) {
+        for (const g of list) release(g.item)
+      }
+    },
+    [],
+  )
+
+  const items = itemsByScope[scopeKey] ?? []
+  const ghosts = ghostsByScope[scopeKey] ?? []
+  const shown: (UploadItem & { leaving?: true })[] = [...items]
+  for (const { item, at } of ghosts) shown.splice(Math.min(at, shown.length), 0, { ...item, leaving: true })
+
+  return {
+    items,
+    shown,
+    add,
+    remove,
+    retry: () => {},
+    restore: () => {},
+    clear,
+    uploadAll,
+    ids: items.flatMap((i) => (i.upload ? [i.upload.id] : [])),
+    uploading: items.some((i) => !i.staged && !i.upload),
     failed: items.some((i) => i.failed),
   }
 }
@@ -269,8 +440,8 @@ function useJustUploaded(items: UploadItem[]) {
   const pending = useRef(new Set<number>())
   const [done, setDone] = useState<ReadonlySet<number>>(() => new Set())
   useLayoutEffect(() => {
-    const now = items.filter((i) => i.upload && pending.current.has(i.key)).map((i) => i.key)
-    pending.current = new Set(items.filter((i) => !i.upload).map((i) => i.key))
+    const now = items.filter((i) => i.upload && !i.staged && pending.current.has(i.key)).map((i) => i.key)
+    pending.current = new Set(items.filter((i) => !i.upload && !i.staged).map((i) => i.key))
     if (now.length) setDone((d) => new Set([...d, ...now]))
   }, [items])
   const settle = (key: number) =>
@@ -355,7 +526,7 @@ export function AttachmentChips({ uploads }: { uploads: Uploads }) {
             <button type="button" className="att-chip__retry" onClick={() => uploads.retry(i.key)}>
               {t('上传失败 · 重试')}
             </button>
-          ) : i.upload ? null : (
+          ) : i.upload || i.staged ? null : (
             <>
               <span className="att-chip__progress">{i.progress}%</span>
               <span className="att-chip__bar" aria-hidden="true" style={{ scale: `${i.progress / 100} 1` }} />

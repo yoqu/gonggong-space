@@ -472,23 +472,51 @@ describe('PersonalStage (/personal)', () => {
     expect(screen.queryByText(/智能路由/)).toBeNull()
     expect(screen.queryByText(/跟随个人默认/)).toBeNull()
     expect(screen.queryByText(/Fast/i)).toBeNull()
+    // Shared Composer tools & zero 仅本条 badge on new-chat stage
+    expect(screen.getByRole('button', { name: '表情' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '附件' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '图片' })).toBeTruthy()
+    expect(screen.queryByText('仅本条')).toBeNull()
+
+    // Shared Stage Companion perches on hover and goes idle on pointer out
+    const stageEl = screen.getByTestId('personal-stage')
+    const actorCanvas = stageEl.querySelector('.home-companion canvas')
+    expect(actorCanvas?.getAttribute('data-kind')).toBe('claude')
 
     // Exposed project bar directly above textarea remembers p1 and loads p1's isolated draft
     const projBtn = screen.getByRole('button', { name: /前端重构/ })
     expect(projBtn).toBeTruthy()
     const textarea = screen.getByRole('textbox', { name: '输入你想做的事' }) as HTMLTextAreaElement
     expect(textarea.value).toBe('重构登录页草稿')
+    if (actorCanvas) {
+      fireEvent.pointerOver(textarea)
+      expect(actorCanvas.getAttribute('data-action')).toBe('perch')
+      fireEvent.pointerOut(textarea, { relatedTarget: stageEl })
+      expect(actorCanvas.getAttribute('data-action')).toBe('idle')
+    }
 
-    // Switch project to p2 -> isolated draft & project's default bot/model apply
+    // Switch project via shared Picker (role="listbox" / role="option" + '+ 新项目' footer)
     fireEvent.click(projBtn)
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '数据脚本' }))
+    const projList = await screen.findByRole('listbox', { name: '选择项目' })
+    expect(within(projList).getAllByText('/Users/wanglei/code/app').length).toBeGreaterThan(0)
+    expect(within(projList).getByRole('option', { name: '不指定项目' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '+ 新项目' })).toBeTruthy()
+    fireEvent.click(within(projList).getByRole('option', { name: /数据脚本/ }))
     await waitFor(() => expect(textarea.value).toBe('导出 CSV 草稿'))
     expect(readLastProject(UUID_USER, UUID_TEAM)).toBe(UUID_PROJ_2)
 
     // Switch back to p1
     fireEvent.click(screen.getByRole('button', { name: /数据脚本/ }))
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '前端重构' }))
+    const projList2 = await screen.findByRole('listbox', { name: '选择项目' })
+    fireEvent.click(within(projList2).getByRole('option', { name: /前端重构/ }))
     await waitFor(() => expect(textarea.value).toBe('重构登录页草稿'))
+
+    // Clicking '+ 新项目' in picker footer opens ProjectDialog
+    fireEvent.click(screen.getByRole('button', { name: /前端重构/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '+ 新项目' }))
+    const newProjDialog = await screen.findByRole('dialog', { name: '新建项目' })
+    fireEvent.click(within(newProjDialog).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建项目' })).toBeNull())
 
     // IME composition Enter MUST NOT submit
     fireEvent.compositionStart(textarea)
@@ -591,15 +619,15 @@ describe('PersonalStage (/personal)', () => {
     )
 
     // 1. Switch Bot on p1 from UUID_BOT_1 (Claude Opus 4.6) -> UUID_BOT_2 (GPT-5.3 Codex): model MUST NOT keep Claude Opus 4.6
-    fireEvent.click(screen.getByRole('button', { name: '选择执行电脑与Bot' }))
+    fireEvent.click(screen.getByRole('button', { name: '执行的 Bot' }))
     const botMenu = await screen.findByRole('menu')
     // Local p1 directory on UUID_MACHINE must exclude sharedBot and otherMachineBot
     expect(within(botMenu).queryByText(/共享Bot/)).toBeNull()
     expect(within(botMenu).queryByText(/Linux同人Bot/)).toBeNull()
-    fireEvent.click(within(botMenu).getByRole('menuitemcheckbox', { name: /Codex 助手/ }))
+    fireEvent.click(within(botMenu).getByRole('menuitemradio', { name: /Codex 助手/ }))
 
     await waitFor(() => {
-      const modelBtn = screen.getByRole('button', { name: '选择模型' })
+      const modelBtn = screen.getByRole('button', { name: /Codex 助手 的模型与推理强度/ })
       expect(modelBtn.textContent).not.toContain('Claude Opus 4.6')
       expect(modelBtn.textContent).toContain('GPT-5.3 Codex')
     })
@@ -610,7 +638,8 @@ describe('PersonalStage (/personal)', () => {
     expect(screen.getByText('file-a.png')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /前端重构/ }))
-    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '无目录项目' }))
+    const projList = await screen.findByRole('listbox', { name: '选择项目' })
+    fireEvent.click(within(projList).getByRole('option', { name: '无目录项目' }))
     await waitFor(() => expect(screen.queryByText('file-a.png')).toBeNull())
 
     // Send on p2 must NOT upload/reference file-a.png
@@ -706,7 +735,7 @@ describe('PersonalStage (/personal)', () => {
     )
 
     // Stage falls back to Codex 助手 and MUST NOT show Claude Opus 4.6
-    const modelBtn = screen.getByRole('button', { name: '选择模型' })
+    const modelBtn = screen.getByRole('button', { name: /Codex 助手 的模型与推理强度/ })
     expect(modelBtn.textContent).not.toContain('Claude Opus 4.6')
     expect(modelBtn.textContent).toContain('GPT-5.3 Codex')
 
@@ -877,6 +906,8 @@ describe('PersonalStage attachments, onboarding, and guards', () => {
     const file = new File(['hello'], 'shot.png', { type: 'image/png' })
     fireEvent.change(fileInput, { target: { files: [file] } })
     expect(screen.getByText('shot.png')).toBeTruthy()
+    expect(document.querySelector('img[alt="shot.png"]')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '预览 shot.png' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/tasks/${UUID_TASK_1}`))
@@ -891,21 +922,187 @@ describe('PersonalStage attachments, onboarding, and guards', () => {
     })
   })
 
-  it('shows 绑定电脑 and 创建 Bot onboarding links when no bots are available', () => {
+  it('supports Picker search (>8 projects), RunConfigChip effort selection, and overriding project defaultModel back to bot default', async () => {
+    const opusEffortCatalog: BotCatalogDto['catalog'] = {
+      current: 'claude-sonnet-4-6',
+      efforts: [
+        { value: 'low', name: '低' },
+        { value: 'medium', name: '中' },
+        { value: 'high', name: '高' },
+      ],
+      effort: 'medium',
+      models: [
+        {
+          value: 'claude-sonnet-4-6',
+          name: 'Claude Sonnet 4.6',
+          efforts: [{ value: 'medium', name: '中' }],
+          effort: 'medium',
+        },
+        {
+          value: 'claude-opus-4-6',
+          name: 'Claude Opus 4.6',
+          efforts: [
+            { value: 'low', name: '低' },
+            { value: 'medium', name: '中' },
+            { value: 'high', name: '高' },
+          ],
+          effort: 'medium',
+        },
+      ],
+    }
+    const projects = [
+      makeProject(UUID_PROJ_1, '默认Opus项目', {
+        defaultBotId: UUID_BOT_1,
+        defaultModel: 'claude-opus-4-6',
+      }),
+      ...Array.from({ length: 8 }, (_, i) =>
+        makeProject(`55555555-5555-4555-8555-55555555556${i}`, `日常项目 ${i + 1}`),
+      ),
+      makeProject(UUID_PROJ_2, '麓客运营脚本', {
+        defaultBotId: UUID_BOT_1,
+        defaultModel: null,
+      }),
+    ]
+    saveLastProject(UUID_USER, UUID_TEAM, UUID_PROJ_1)
+    const createdTask = makeTask(UUID_TASK_1, '高推理任务', { projectId: UUID_PROJ_2 })
+    const calls = mockApi(
+      baseRoutes(
+        { projects, tasks: [], archivedCount: 0 },
+        {
+          [`GET /bots/${UUID_BOT_1}/catalog`]: { catalog: opusEffortCatalog },
+          'POST /tasks': createdTask,
+        },
+      ),
+    )
+    useWorkspace.setState({
+      bots: [makeBot(UUID_BOT_1, 'Claude 助手', { model: null, catalog: opusEffortCatalog })],
+      machines: [makeMachine()],
+      loaded: true,
+    })
+    usePersonalStore.setState({ projects, tasks: [], archivedCount: 0, loaded: true })
+
+    render(
+      <MemoryRouter initialEntries={['/personal']}>
+        <PersonalStage onBindMachine={vi.fn()} onNewBot={vi.fn()} />
+        <Where />
+      </MemoryRouter>,
+    )
+
+    // 1. Override project defaultModel ('claude-opus-4-6') back to bot default ('默认（Claude Sonnet 4.6）')
+    const modelBtn = screen.getByRole('button', { name: 'Claude 助手 的模型与推理强度' })
+    await waitFor(() => expect((modelBtn as HTMLButtonElement).disabled).toBe(false))
+    expect(modelBtn.textContent).toContain('Claude Opus 4.6')
+    fireEvent.click(modelBtn)
+    const modelMenu1 = await screen.findByRole('menu')
+    fireEvent.click(within(modelMenu1).getByRole('menuitemcheckbox', { name: '默认（Claude Sonnet 4.6）' }))
+    await waitFor(() => expect(modelBtn.textContent).not.toContain('Claude Opus 4.6'))
+    expect(modelBtn.textContent).toContain('Claude Sonnet 4.6')
+
+    // 2. Searchable project Picker (>8 items) filters and selects via Enter
+    fireEvent.click(screen.getByRole('button', { name: /默认Opus项目/ }))
+    const search = await screen.findByRole('searchbox')
+    fireEvent.change(search, { target: { value: '麓客' } })
+    const list = screen.getByRole('listbox', { name: '选择项目' })
+    expect(
+      within(list)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual([expect.stringContaining('麓客运营脚本')])
+    fireEvent.keyDown(search, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('button', { name: /选择项目: 麓客运营脚本/ })).toBeTruthy())
+
+    // 3. Pick model + effort via RunConfigChip and submit via Enter
+    fireEvent.click(modelBtn)
+    const modelMenu2 = await screen.findByRole('menu')
+    fireEvent.click(within(modelMenu2).getByRole('menuitemcheckbox', { name: 'Claude Opus 4.6' }))
+    fireEvent.click(modelBtn)
+    const effortMenu = await screen.findByRole('menu')
+    fireEvent.click(within(effortMenu).getByRole('menuitemcheckbox', { name: '高' }))
+    expect(modelBtn.textContent).toContain('Claude Opus 4.6')
+    expect(modelBtn.textContent).toContain('高')
+
+    const textarea = screen.getByRole('textbox', { name: '输入你想做的事' })
+    fireEvent.change(textarea, { target: { value: '帮我分析原因' } })
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/tasks')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST' && c.path === '/tasks')?.body).toMatchObject({
+      projectId: UUID_PROJ_2,
+      botId: UUID_BOT_1,
+      body: '帮我分析原因',
+      runOptions: { model: 'claude-opus-4-6', effort: 'high' },
+    })
+  })
+
+  it('uses shared GuideCard for zero-bot onboarding (both with and without a bound machine) and keeps shelf usable when bound project machine has no bots', async () => {
     const onBind = vi.fn()
     const onNewBot = vi.fn()
     useWorkspace.setState({ bots: [], machines: [makeMachine()], loaded: true })
 
-    render(
+    const { rerender } = render(
       <MemoryRouter initialEntries={['/personal']}>
         <PersonalStage onBindMachine={onBind} onNewBot={onNewBot} />
       </MemoryRouter>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '绑定电脑' }))
-    expect(onBind).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByRole('button', { name: '创建 Bot' }))
+    expect(screen.getByRole('heading', { name: '在 mac-studio 上启用第一个 Bot' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '新建 Bot' }))
     expect(onNewBot).toHaveBeenCalledWith(UUID_MACHINE)
+    fireEvent.click(screen.getByRole('button', { name: '绑定其他电脑' }))
+    expect(onBind).toHaveBeenCalledTimes(1)
+
+    // Zero machines & zero bots -> GuideCard step-1 bind prompt
+    mockApi(
+      baseRoutes(
+        { projects: [], tasks: [], archivedCount: 0 },
+        {
+          'POST /bind-codes': {
+            code: 'K7QM-4X2P',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            link: 'gonggong://bind?server=x&code=K7QM-4X2P',
+            agentPrompt: '请帮我接入共工：curl … | sh',
+          },
+        },
+      ),
+    )
+    useWorkspace.setState({ bots: [], machines: [], loaded: true })
+    rerender(
+      <MemoryRouter initialEntries={['/personal']}>
+        <PersonalStage onBindMachine={onBind} onNewBot={onNewBot} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('heading', { name: '接入你的第一个 Agent' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '其他方式' }))
+    expect(onBind).toHaveBeenCalledTimes(2)
+
+    // Bot exists on machine A, but selected project binds machine B (0 bots) -> keep shelf & offer machine B bot creation
+    const otherMachineId = '33333333-3333-4333-8333-333333333399'
+    const projB = makeProject(UUID_PROJ_1, 'Linux项目', {
+      defaultBotId: null,
+      workspaceConfig: { kind: 'local', machineId: otherMachineId, path: '/srv/repo' },
+    })
+    saveLastProject(UUID_USER, UUID_TEAM, UUID_PROJ_1)
+    usePersonalStore.setState({ projects: [projB], tasks: [], archivedCount: 0, loaded: true })
+    useWorkspace.setState({
+      bots: [makeBot(UUID_BOT_1, 'Mac助手', { machineId: UUID_MACHINE, machineName: 'mac-studio' })],
+      machines: [
+        makeMachine(UUID_MACHINE, true),
+        { ...makeMachine(otherMachineId, true), name: 'linux-box' },
+      ],
+      loaded: true,
+    })
+    rerender(
+      <MemoryRouter initialEntries={['/personal']}>
+        <PersonalStage onBindMachine={onBind} onNewBot={onNewBot} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('button', { name: /选择项目: Linux项目/ })).toBeTruthy()
+    const noBotBtn = screen.getByRole('button', { name: '执行的 Bot' }) as HTMLButtonElement
+    expect(noBotBtn.disabled).toBe(true)
+    expect(noBotBtn.textContent).toContain('暂无可用 Bot')
+    fireEvent.click(screen.getByRole('button', { name: '在 linux-box 上新建 Bot' }))
+    expect(onNewBot).toHaveBeenCalledWith(otherMachineId)
   })
 })
 

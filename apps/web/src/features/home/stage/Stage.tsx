@@ -8,13 +8,73 @@ import {
   useRef,
   useState,
 } from 'react'
+import { t } from '../../../i18n'
 import { prefersReducedMotion } from '../../../lib/motion'
 import { hasRig } from '../../bots/agentFigures'
+import { botMood, faceOf } from '../../bots/avatars'
 import type { Action } from '../../bots/rig/motion'
 import { Companion } from '../Companion'
 import { MentionCast } from '../MentionCast'
+import { bodyColor } from './figure'
+import { figureOfFace } from './looks'
 import { type ActorBox, type ActorSpec, StageEngine } from './scene'
 import { PUPIL, Wordmark } from './Wordmark'
+
+const GHOSTS = ['claude', 'codex', 'gemini', 'antigravity'] as const
+const INTRO_KEY = 'gg.home.intro'
+
+/**
+ * The stage's entrance (the logo writing itself, the figures hopping in) plays on the first visit of a session only:
+ * coming back from a thread or another page finds everything in place. A second mount right after the first (React's
+ * strict mode) still counts as the first.
+ */
+export function useStageIntro(away = false) {
+  const [intro, setIntro] = useState(() => {
+    const now = Date.now()
+    const at = Number(sessionStorage.getItem(INTRO_KEY)) || 0
+    if (at && now - at > 1000) return false
+    if (!at) sessionStorage.setItem(INTRO_KEY, String(now))
+    return true
+  })
+  // A thread opened in place: coming back from it is a later visit too.
+  if (away && intro) setIntro(false)
+  return intro
+}
+
+const presenceText = (b: BotDto) =>
+  b.presence === 'agent_missing'
+    ? t('Agent 缺失')
+    : b.presence === 'running'
+      ? t('运行中')
+      : b.presence === 'online'
+        ? t('在线')
+        : t('离线')
+
+/** Converts a real Bot into a StageActor using its personality or agent figure. */
+export function stageActorOf(b: BotDto): StageActor {
+  const kind = figureOfFace(faceOf(b))
+  return {
+    id: b.id,
+    kind,
+    tint: bodyColor(kind),
+    state: botMood(b),
+    pickable: true,
+    label: b.name,
+    detail: [b.machineName, presenceText(b)].filter(Boolean).join(' · '),
+  }
+}
+
+/** Placeholder silhouette actors shown on the stage before any Bot exists. */
+export function ghostActors(): StageActor[] {
+  return GHOSTS.map((k) => ({
+    id: `ghost:${k}`,
+    kind: k,
+    tint: bodyColor(k),
+    state: 'offline' as const,
+    pickable: false,
+    ghost: true,
+  }))
+}
 
 export interface StageHandle {
   keystroke: (caret: number) => void

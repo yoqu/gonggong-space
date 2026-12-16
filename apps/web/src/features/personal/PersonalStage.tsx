@@ -1,5 +1,5 @@
-import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from '@gonggong/protocol'
-import { type ChangeEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import type { RunConfigPick } from '@gonggong/protocol'
+import { type FormEvent, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { useSession } from '../../app/session'
@@ -7,14 +7,17 @@ import { useIsMobile } from '../../app/viewport'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
-import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { storedTeam } from '../../lib/team'
-import { Button, Icon, IconButton, Mascot, MenuButton, type MenuItem, Presence, toast } from '../../ui'
-import { uploadFile } from '../attachments/api'
-import { botCostume } from '../bots/avatars'
+import { Composer, Icon, IconButton, Presence } from '../../ui'
+import { AttachmentChips, FilePickers, useStagedFiles } from '../attachments/ComposerAttachments'
+import { useBotCatalog } from '../bots/AgentConfig'
 import { uuid } from '../chat/MessageComposer'
-import { availablePersonalBots, StageBotPicker, StageModelPicker } from './BotModelPickers'
+import { RunConfigChip, TaskBotPicker } from '../chat/RunConfigChips'
+import { GuideCard } from '../home/GuideCard'
+import { Picker, type PickItem } from '../home/Picker'
+import { ghostActors, Stage, type StageHandle, stageActorOf, useStageIntro } from '../home/stage/Stage'
+import { availablePersonalBots } from './BotModelPickers'
 import {
   loadPersonalDraft,
   readLastBot,
@@ -26,6 +29,11 @@ import {
 } from './mode'
 import { ProjectDialog } from './ProjectDialog'
 import { usePersonalStore } from './store'
+import '../chat/composer.css'
+import '../home/home.css'
+
+const MAX_INPUT_PX = 240
+const STAGE_MAX = 6
 
 export function PersonalStage({
   onBindMachine,
@@ -52,36 +60,47 @@ export function PersonalStage({
   const requiredMachineId =
     activeProject?.workspaceConfig.kind === 'local' ? activeProject.workspaceConfig.machineId : null
 
+  const allPersonalBots = useMemo(() => availablePersonalBots(bots, meId, null), [bots, meId])
   const availableBots = useMemo(
     () => availablePersonalBots(bots, meId, requiredMachineId),
     [bots, meId, requiredMachineId],
   )
   const myMachines = useMemo(() => machines.filter((m) => m.ownerId === meId), [machines, meId])
+  const ghost = workspaceLoaded && !allPersonalBots.length
+  const targetMachine =
+    (requiredMachineId ? myMachines.find((m) => m.id === requiredMachineId) : null) ??
+    myMachines.find((m) => m.online) ??
+    myMachines[0] ??
+    null
   const scopeKey = `${meId}:${teamId}:${effectiveProjectId ?? 'none'}`
 
+  const [prevScope, setPrevScope] = useState(scopeKey)
   const [draft, setDraft] = useState(() => loadPersonalDraft(meId, effectiveProjectId, teamId))
-  const [botPick, setBotPick] = useState<{ scope: string; botId: string | null } | null>(null)
-  const [modelChoice, setModelChoice] = useState<{
-    scope: string
-    kind: 'picked'
-    botId: string
-    model: string | null
-  } | null>(null)
-  const [filesByScope, setFilesByScope] = useState<Record<string, { id: string; file: File }[]>>({})
-  const [dropping, setDropping] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [creatingProject, setCreatingProject] = useState(false)
-  const files = filesByScope[scopeKey] ?? []
-
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const composingRef = useRef(false)
-  const sendingRef = useRef(false)
-
-  // Reload isolated draft whenever active project, user, or team changes.
-  useEffect(() => {
+  if (scopeKey !== prevScope) {
+    setPrevScope(scopeKey)
     setDraft(loadPersonalDraft(meId, effectiveProjectId, teamId))
-  }, [meId, teamId, effectiveProjectId])
+  }
+
+  const [botPick, setBotPick] = useState<{ scope: string; botId: string | null } | null>(null)
+  const [pickChoice, setPickChoice] = useState<{
+    scope: string
+    botId: string
+    pick: RunConfigPick | null
+  } | null>(null)
+  const [projectOpen, setProjectOpen] = useState(false)
+  const [creatingProject, setCreatingProject] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState(0)
+
+  const pageRef = useRef<HTMLDivElement>(null)
+  const stage = useRef<StageHandle>(null)
+  const imagePickerRef = useRef<HTMLInputElement>(null)
+  const filePickerRef = useRef<HTMLInputElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const sendingRef = useRef(false)
+  const staged = useStagedFiles(scopeKey)
+  const intro = useStageIntro()
 
   const selectedBot = useMemo(() => {
     const pickedId = botPick?.scope === scopeKey ? botPick.botId : null
@@ -99,25 +118,35 @@ export function PersonalStage({
     return availableBots[0] ?? null
   }, [availableBots, botPick, scopeKey, activeProject, meId, teamId])
 
-  const effectiveModel = useMemo(() => {
-    if (!selectedBot) return null
-    if (
-      modelChoice?.scope === scopeKey &&
-      modelChoice.kind === 'picked' &&
-      modelChoice.botId === selectedBot.id
-    ) {
-      return modelChoice.model
-    }
-    if (
-      activeProject?.defaultModel &&
-      (activeProject.defaultBotId === selectedBot.id ||
-        (!activeProject.defaultBotId &&
-          selectedBot.catalog?.models.some((m) => m.value === activeProject.defaultModel)))
-    ) {
-      return activeProject.defaultModel
+  const liveCatalog = useBotCatalog(selectedBot?.id)?.catalog
+  const projectDefaultModel = useMemo(() => {
+    if (!selectedBot || !activeProject?.defaultModel) return null
+    if (activeProject.defaultBotId === selectedBot.id) return activeProject.defaultModel
+    if (!activeProject.defaultBotId) {
+      const catalog = liveCatalog ?? selectedBot.catalog ?? null
+      if (catalog?.models.some((m) => m.value === activeProject.defaultModel)) {
+        return activeProject.defaultModel
+      }
     }
     return null
-  }, [selectedBot, modelChoice, scopeKey, activeProject])
+  }, [selectedBot, activeProject, liveCatalog])
+
+  const hasPickedForScope =
+    !!selectedBot && pickChoice?.scope === scopeKey && pickChoice.botId === selectedBot.id
+  const effectivePick: RunConfigPick | undefined = hasPickedForScope
+    ? (pickChoice.pick ?? undefined)
+    : projectDefaultModel
+      ? { model: projectDefaultModel }
+      : undefined
+  const hasRunOptions = !!(
+    effectivePick &&
+    (effectivePick.model !== undefined || effectivePick.effort !== undefined)
+  )
+
+  const actors = useMemo(
+    () => (ghost ? ghostActors() : availableBots.slice(0, STAGE_MAX).map(stageActorOf)),
+    [ghost, availableBots],
+  )
 
   const selectProject = (nextId: string | null) => {
     useShellMode.getState().selectProject(meId, teamId, nextId)
@@ -128,61 +157,30 @@ export function PersonalStage({
     savePersonalDraft(meId, effectiveProjectId, next, teamId)
   }
 
-  const clearScopeFiles = () =>
-    setFilesByScope((prev) => {
-      if (!(scopeKey in prev)) return prev
-      const rest = { ...prev }
-      delete rest[scopeKey]
-      return rest
-    })
-
-  const addFiles = (incoming: File[]) => {
-    if (!incoming.length) return
-    setFilesByScope((prev) => {
-      const next = [...(prev[scopeKey] ?? [])]
-      for (const file of incoming) {
-        if (file.size > MAX_ATTACHMENT_BYTES) {
-          toast({ type: 'error', message: t('{name} 超过 50 MB，未添加', { name: file.name }) })
-          continue
-        }
-        if (next.length >= MAX_ATTACHMENTS) {
-          toast({ type: 'warning', message: t('每条消息最多 {n} 个附件', { n: MAX_ATTACHMENTS }) })
-          break
-        }
-        next.push({ id: uuid(), file })
-      }
-      return { ...prev, [scopeKey]: next }
-    })
-  }
-
-  const onFilePick = (e: ChangeEvent<HTMLInputElement>) => {
-    addFiles([...(e.target.files ?? [])])
-    e.target.value = ''
-  }
-
-  const canSend = !busy && !!selectedBot && (draft.trim().length > 0 || files.length > 0)
+  const canSend = !busy && !!selectedBot && (draft.trim().length > 0 || staged.items.length > 0)
 
   const submit = async () => {
     if (sendingRef.current || busy || !selectedBot) return
     const trimmed = draft.trim()
-    if (!trimmed && !files.length) return
+    if (!trimmed && !staged.items.length) return
     sendingRef.current = true
     setBusy(true)
-    const runOptions = effectiveModel ? { model: effectiveModel } : undefined
     try {
       saveLastProject(meId, teamId, effectiveProjectId)
       saveLastBot(meId, teamId, selectedBot.id)
 
-      if (!files.length) {
+      if (!staged.items.length) {
         const created = await usePersonalStore.getState().createTask({
           projectId: effectiveProjectId,
           botId: selectedBot.id,
           body: trimmed,
           clientId: uuid(),
           attachmentIds: [],
-          ...(runOptions ? { runOptions } : {}),
+          ...(hasRunOptions ? { runOptions: effectivePick } : {}),
           ...(activeProject ? { workspaceConfig: activeProject.workspaceConfig } : {}),
         })
+        stage.current?.send()
+        setSent((n) => n + 1)
         updateDraft('')
         navigate(`/tasks/${created.id}`)
         return
@@ -195,19 +193,21 @@ export function PersonalStage({
         body: '',
         clientId: uuid(),
         attachmentIds: [],
-        ...(runOptions ? { runOptions } : {}),
+        ...(hasRunOptions ? { runOptions: effectivePick } : {}),
         ...(activeProject ? { workspaceConfig: activeProject.workspaceConfig } : {}),
       })
-      const uploads = await Promise.all(files.map((item) => uploadFile(created.id, item.file, () => {}).done))
+      const uploads = await staged.uploadAll(created.id)
       await api.post(`/groups/${created.id}/messages`, {
         body: trimmed,
         clientId: uuid(),
         attachmentIds: uploads.map((u) => u.id),
         botId: selectedBot.id,
-        ...(runOptions ? { runOptions: { [selectedBot.id]: runOptions } } : {}),
+        ...(hasRunOptions ? { runOptions: { [selectedBot.id]: effectivePick } } : {}),
       })
+      stage.current?.send()
+      setSent((n) => n + 1)
       updateDraft('')
-      clearScopeFiles()
+      staged.clear()
       navigate(`/tasks/${created.id}`)
     } catch (e) {
       toastError(e)
@@ -217,39 +217,50 @@ export function PersonalStage({
     }
   }
 
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return
-    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
-    e.preventDefault()
-    void submit()
+  const typed = (e: FormEvent<HTMLDivElement>) => {
+    const el = e.target
+    if (!(el instanceof HTMLTextAreaElement)) return
+    stage.current?.keystroke(el.value.length ? (el.selectionStart ?? 0) / Math.max(40, el.value.length) : 0.5)
   }
 
-  const projectMenuItems: MenuItem[] = useMemo(
-    () => [
-      ...projects.map((p) => ({
-        value: `proj:${p.id}`,
-        label: p.name,
-        checked: effectiveProjectId === p.id,
-        icon: 'folder' as const,
-      })),
-      ...(projects.length ? [{ separator: true as const }] : []),
-      {
-        value: 'none',
-        label: t('不指定项目'),
-        checked: effectiveProjectId === null,
-      },
-      { separator: true as const },
-      {
-        value: 'new',
-        label: t('+ 新项目'),
-        icon: 'plus' as const,
-      },
-    ],
-    [projects, effectiveProjectId],
-  )
+  const projectItems: PickItem[] = [
+    ...projects.map((p) => ({
+      key: `proj:${p.id}`,
+      section: t('项目'),
+      label: p.name,
+      detail: p.workspaceConfig.kind === 'local' ? p.workspaceConfig.path : undefined,
+      icon: <Icon name="folder" size={16} />,
+      selected: effectiveProjectId === p.id,
+      onPick: () => selectProject(p.id),
+    })),
+    {
+      key: 'none',
+      section: t('项目'),
+      label: t('不指定项目'),
+      selected: effectiveProjectId === null,
+      onPick: () => selectProject(null),
+    },
+  ]
+
+  const title = ghost
+    ? targetMachine
+      ? t('在 {machine} 上启用第一个 Bot', { machine: targetMachine.name })
+      : t('接入你的第一个 Agent')
+    : t('今天想做什么？')
 
   return (
-    <div className="personal-stage" data-testid="personal-stage">
+    // biome-ignore lint/a11y/noStaticElementInteractions: a drop anywhere animates the stage; the composer handles the files
+    <div
+      ref={pageRef}
+      className="home personal-stage--home"
+      data-settled={!intro || undefined}
+      data-testid="personal-stage"
+      onDragEnter={() => stage.current?.carry(true)}
+      onDragLeave={(e) => {
+        if (!pageRef.current?.contains(e.relatedTarget as Node | null)) stage.current?.carry(false)
+      }}
+      onDrop={() => stage.current?.carry(false)}
+    >
       {mobile ? (
         <div className="personal-stage__mobile-nav">
           <IconButton title={t('展开会话列表')} onClick={() => navigate('/')}>
@@ -258,170 +269,159 @@ export function PersonalStage({
         </div>
       ) : null}
 
-      <div className="personal-stage__center">
-        <Mascot
-          size={84}
-          action={selectedBot?.presence === 'running' ? 'run' : 'idle'}
-          costume={selectedBot ? botCostume(selectedBot) : undefined}
-        />
-        <h1 className="personal-stage__title">{t('今天想做什么？')}</h1>
+      <div className="home__center">
+        <Stage
+          ref={stage}
+          actors={actors}
+          heroId={ghost ? null : (selectedBot?.id ?? null)}
+          focused={focused}
+          intro={intro}
+          onPick={(id) => {
+            if (id === selectedBot?.id) textareaRef.current?.focus()
+            else {
+              stage.current?.summon(id)
+              setBotPick({ scope: scopeKey, botId: id })
+              setPickChoice(null)
+              saveLastBot(meId, teamId, id)
+            }
+          }}
+        >
+          <h1 className="home__title">{title}</h1>
 
-        <div className="personal-stage__card">
-          <div className="personal-stage__project-bar">
-            <MenuButton
-              className="personal-stage__project-btn"
-              aria-label={activeProject ? `${t('选择项目')}: ${activeProject.name}` : t('不指定项目')}
-              portal
-              items={projectMenuItems}
-              onSelect={(value) => {
-                if (value === 'new') setCreatingProject(true)
-                else if (value === 'none') selectProject(null)
-                else if (value.startsWith('proj:')) selectProject(value.slice('proj:'.length))
+          {ghost ? (
+            <GuideCard machine={targetMachine} onBindMachine={onBindMachine} onNewBot={onNewBot} />
+          ) : (
+            <div
+              className="home-card ui-panel-swap"
+              onFocusCapture={() => setFocused(true)}
+              onBlurCapture={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
               }}
+              onInput={typed}
             >
-              <Icon name="folder" size={14} />
-              <span>{activeProject?.name ?? t('不指定项目')}</span>
-              <Icon name="chevron-down" size={11} />
-            </MenuButton>
-          </div>
-
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: drop target for composer files */}
-          <div
-            className={cx('personal-stage__composer', dropping && 'personal-stage__composer--drop')}
-            onDragOver={(e) => {
-              if (!e.dataTransfer.types.includes('Files')) return
-              e.preventDefault()
-              setDropping(true)
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false)
-            }}
-            onDrop={(e) => {
-              setDropping(false)
-              if (e.dataTransfer.files.length) {
-                e.preventDefault()
-                addFiles(Array.from(e.dataTransfer.files))
-              }
-            }}
-          >
-            {files.length ? (
-              <div className="personal-stage__files">
-                {files.map(({ id, file }) => (
-                  <span key={id} className="personal-stage__file">
-                    <Icon name="paperclip" size={12} />
-                    <span className="personal-stage__file-name">{file.name}</span>
+              <div className="home-shelf" data-testid="home-shelf">
+                <Picker
+                  label={t('选择项目')}
+                  items={projectItems}
+                  open={projectOpen}
+                  onOpenChange={setProjectOpen}
+                  trigger={
                     <button
                       type="button"
-                      className="att-chip__rm"
-                      aria-label={t('移除 {name}', { name: file.name })}
-                      onClick={() =>
-                        setFilesByScope((prev) => ({
-                          ...prev,
-                          [scopeKey]: (prev[scopeKey] ?? []).filter((item) => item.id !== id),
-                        }))
-                      }
+                      className="home-shelf__trigger"
+                      data-perch
+                      aria-label={activeProject ? `${t('选择项目')}: ${activeProject.name}` : t('不指定项目')}
                     >
-                      <Icon name="xmark" size={10} weight={2.2} />
+                      <Icon name="folder" size={13} />
+                      <span className="home-shelf__label">{activeProject?.name ?? t('不指定项目')}</span>
+                      <Icon name="chevron-down" size={10} />
                     </button>
+                  }
+                  footer={(close) => (
+                    <button
+                      type="button"
+                      className="home-picker__action"
+                      onClick={() => {
+                        close()
+                        setCreatingProject(true)
+                      }}
+                    >
+                      <Icon name="folder-plus" size={13} />
+                      {t('+ 新项目')}
+                    </button>
+                  )}
+                />
+
+                {activeProject?.workspaceConfig.kind === 'local' ? (
+                  <span
+                    className="home-shelf__note personal-shelf__path"
+                    title={activeProject.workspaceConfig.path}
+                  >
+                    {activeProject.workspaceConfig.path}
                   </span>
-                ))}
+                ) : null}
+
+                {selectedBot ? (
+                  selectedBot.presence === 'online' || selectedBot.presence === 'running' ? null : (
+                    <span className="home-shelf__note">{t('离线 · 上线后执行')}</span>
+                  )
+                ) : workspaceLoaded ? (
+                  <button
+                    type="button"
+                    className="home-shelf__mode"
+                    onClick={() => onNewBot(targetMachine?.id ?? requiredMachineId ?? undefined)}
+                  >
+                    <Icon name="plus" size={12} />
+                    <span>
+                      {targetMachine
+                        ? t('在 {machine} 上新建 Bot', { machine: targetMachine.name })
+                        : t('新建 Bot')}
+                    </span>
+                  </button>
+                ) : null}
               </div>
-            ) : null}
 
-            <textarea
-              ref={textareaRef}
-              className="personal-stage__textarea"
-              aria-label={t('输入你想做的事')}
-              placeholder={t('输入你想做的事')}
-              value={draft}
-              disabled={busy}
-              onChange={(e) => updateDraft(e.target.value)}
-              onPaste={(e) => {
-                if (e.clipboardData.files.length) {
-                  e.preventDefault()
-                  addFiles(Array.from(e.clipboardData.files))
-                }
-              }}
-              onCompositionStart={() => {
-                composingRef.current = true
-              }}
-              onCompositionEnd={() => {
-                setTimeout(() => {
-                  composingRef.current = false
-                })
-              }}
-              onKeyDown={onKeyDown}
-            />
-
-            <input ref={fileInputRef} type="file" multiple hidden onChange={onFilePick} />
-
-            <div className="personal-stage__toolbar">
-              <button
-                type="button"
-                className="pn-composer__tool"
-                aria-label={t('添加附件')}
-                title={t('添加附件')}
+              <FilePickers uploads={staged} imageRef={imagePickerRef} fileRef={filePickerRef} />
+              <Composer
+                value={draft}
+                onChange={updateDraft}
+                onSend={() => void submit()}
+                canSend={canSend}
+                busy={busy}
                 disabled={busy}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Icon name="paperclip" size={16} />
-              </button>
-
-              <div className="personal-stage__pickers">
-                <StageBotPicker
-                  bots={availableBots}
-                  selectedBot={selectedBot}
-                  onSelect={(nextBotId) => {
-                    setBotPick({ scope: scopeKey, botId: nextBotId })
-                    setModelChoice({ scope: scopeKey, kind: 'picked', botId: nextBotId, model: null })
-                    saveLastBot(meId, teamId, nextBotId)
-                  }}
-                />
-                <StageModelPicker
-                  bot={selectedBot}
-                  value={effectiveModel}
-                  onSelect={(nextModel) => {
-                    if (selectedBot) {
-                      setModelChoice({
-                        scope: scopeKey,
-                        kind: 'picked',
-                        botId: selectedBot.id,
-                        model: nextModel,
-                      })
-                    }
-                  }}
-                />
-              </div>
-
-              <button
-                type="button"
-                className="pn-composer__send"
-                aria-label={t('发送')}
-                title={t('发送（Enter），换行（Shift/Ctrl + Enter）')}
-                data-state={busy ? 'busy' : canSend ? 'ready' : 'idle'}
-                disabled={!canSend}
-                onClick={() => void submit()}
-              >
-                <Icon name="send" weight={2.2} />
-              </button>
+                sent={sent}
+                onFiles={staged.add}
+                maxInputHeight={Math.min(MAX_INPUT_PX, window.innerHeight * 0.4)}
+                placeholder={t('输入你想做的事')}
+                inputRef={textareaRef}
+                textareaProps={{ 'aria-label': t('输入你想做的事') }}
+                tools={[
+                  { icon: 'smile', label: t('表情') },
+                  { icon: 'paperclip', label: t('附件'), onClick: () => filePickerRef.current?.click() },
+                  { icon: 'image', label: t('图片'), onClick: () => imagePickerRef.current?.click() },
+                ]}
+                hint={false}
+                above={
+                  staged.shown.length ? (
+                    <div className="composer__chips" data-testid="composer-chips">
+                      <AttachmentChips uploads={staged} />
+                    </div>
+                  ) : undefined
+                }
+                accessory={
+                  <>
+                    <TaskBotPicker
+                      bot={selectedBot}
+                      options={availableBots}
+                      onPick={(nextBotId) => {
+                        setBotPick({ scope: scopeKey, botId: nextBotId })
+                        setPickChoice(null)
+                        saveLastBot(meId, teamId, nextBotId)
+                      }}
+                    />
+                    {selectedBot ? (
+                      <span className="run-config">
+                        <RunConfigChip
+                          key={selectedBot.id}
+                          bot={selectedBot}
+                          pick={effectivePick}
+                          bare
+                          onPick={(next) =>
+                            setPickChoice({
+                              scope: scopeKey,
+                              botId: selectedBot.id,
+                              pick: next,
+                            })
+                          }
+                        />
+                      </span>
+                    ) : null}
+                  </>
+                }
+              />
             </div>
-          </div>
-        </div>
-
-        {workspaceLoaded && !availableBots.length ? (
-          <div className="personal-stage__onboarding">
-            <Button size="small" onClick={onBindMachine}>
-              {t('绑定电脑#personal')}
-            </Button>
-            <Button
-              size="small"
-              variant="primary"
-              onClick={() => onNewBot(requiredMachineId ?? myMachines[0]?.id)}
-            >
-              {t('创建 Bot')}
-            </Button>
-          </div>
-        ) : null}
+          )}
+        </Stage>
       </div>
 
       <Presence>

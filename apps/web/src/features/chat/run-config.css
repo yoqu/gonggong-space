@@ -49,6 +49,12 @@
 .run-config__once {
   color: var(--accent-text);
 }
+.task-bot-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
 @media (pointer: coarse) {
   .run-config__chip {
     min-height: 32px;

@@ -57,15 +57,19 @@ export const withModel = (catalog: AgentCatalog | null, effort: string | null, m
  * What a new session of the bot may pick (its provider's models when third-party, design §4.4); undefined while
  * asked. `key` refetches it, e.g. when the provider in effect changes.
  */
-export function useBotCatalog(botId: string, key?: unknown) {
-  const [state, setState] = useState<{ catalog: AgentCatalog | null; error: string | null }>()
+export function useBotCatalog(botId: string | null | undefined, key?: unknown) {
+  const [state, setState] = useState<{ botId: string; catalog: AgentCatalog | null; error: string | null }>()
   const [refreshing, setRefreshing] = useState(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` only triggers a refetch
   useEffect(() => {
+    if (!botId) {
+      setState(undefined)
+      return
+    }
     let live = true
     api.get<BotCatalogDto>(`/bots/${botId}/catalog`).then(
-      ({ catalog }) => live && setState({ catalog, error: null }),
-      (e) => live && setState({ catalog: null, error: errorText(e) }),
+      ({ catalog }) => live && setState({ botId, catalog, error: null }),
+      (e) => live && setState({ botId, catalog: null, error: errorText(e) }),
     )
     return () => {
       live = false
@@ -73,10 +77,11 @@ export function useBotCatalog(botId: string, key?: unknown) {
   }, [botId, key])
   /** 刷新模型: the machine probes the agent again, e.g. after its CLI config was edited. */
   const refresh = async () => {
+    if (!botId) return
     setRefreshing(true)
     try {
       const { catalog } = await api.post<BotCatalogDto>(`/bots/${botId}/catalog/refresh`)
-      setState({ catalog, error: null })
+      setState({ botId, catalog, error: null })
       toast({ type: 'success', message: t('已刷新，共 {n} 个可选模型', { n: catalog?.models.length ?? 0 }) })
     } catch (e) {
       toastError(e)
@@ -84,7 +89,10 @@ export function useBotCatalog(botId: string, key?: unknown) {
       setRefreshing(false)
     }
   }
-  return state && { ...state, refresh: { run: refresh, busy: refreshing } }
+  const active = botId && state?.botId === botId ? state : undefined
+  return (
+    active && { catalog: active.catalog, error: active.error, refresh: { run: refresh, busy: refreshing } }
+  )
 }
 
 /** Asks the bot's machine to probe the agent for its models again. */

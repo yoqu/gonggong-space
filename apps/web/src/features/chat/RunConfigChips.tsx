@@ -24,13 +24,14 @@ export function mentionedBots(draft: string, bots: BotDto[]) {
   })
 }
 
-/** Plan M1: the bot owner or a group admin; anyone in a DM or personal task. */
+/** Plan M1: the bot owner or a group admin; anyone in a DM, personal task, or unstaged personal prompt. */
 export function useCanConfigure(group: GroupDto | undefined) {
   const me = useSession((s) => s.user)
   const admin =
-    group?.kind === 'dm' ||
-    group?.kind === 'task' ||
-    !!group?.members.find((m) => m.userId === me?.id)?.isAdmin
+    !group ||
+    group.kind === 'dm' ||
+    group.kind === 'task' ||
+    !!group.members.find((m) => m.userId === me?.id)?.isAdmin
   return (bot: BotDto) => admin || bot.ownerId === me?.id
 }
 
@@ -172,16 +173,16 @@ export function RunConfigChip({
   group,
   bot,
   pick,
-  editable,
+  editable = true,
   onPick,
   scope = 'message',
   bare = false,
   leaving = false,
 }: {
-  group: GroupDto
+  group?: GroupDto
   bot: BotDto
   pick: RunConfigPick | undefined
-  editable: boolean
+  editable?: boolean
   onPick: (next: RunConfigPick | null) => void
   scope?: 'message' | 'schedule' | 'webhook'
   bare?: boolean
@@ -189,7 +190,7 @@ export function RunConfigChip({
   leaving?: boolean
 }) {
   const message = scope === 'message'
-  const state = useWorkspace((s) => s.botStates[group.id]?.[bot.id])
+  const state = useWorkspace((s) => (group ? s.botStates[group.id]?.[bot.id] : undefined))
   const live = useBotCatalog(bot.id)
   const catalog = live ? live.catalog : bot.catalog
   const saved = { model: state?.model ?? bot.model, effort: state?.effort ?? bot.effort }
@@ -220,11 +221,13 @@ export function RunConfigChip({
       (next.effort === undefined || next.effort === saved.effort)
     onPick(same ? null : next)
   }
-  const save = () =>
-    api
+  const save = () => {
+    if (!group) return
+    void api
       .put(`/groups/${group.id}/bots/${bot.id}/config`, { model, effort })
       .then(() => set({}))
       .catch(toastError)
+  }
   const efforts = effortOptions(available, model)
   const items: MenuItem[] = [
     { header: t('模型') },
@@ -246,9 +249,9 @@ export function RunConfigChip({
             .map((o) => ({ label: o.label, value: `e:${o.value}`, checked: effort === o.value })),
         ]
       : []),
-    ...(pick && message && group.kind !== 'task'
+    ...(pick && message && group && group.kind !== 'task'
       ? [{ separator: true as const }, { label: t('设为本群默认'), value: 'save' }]
-      : pick && message && group.kind === 'task' && group.botIds.includes(bot.id)
+      : pick && message && group?.kind === 'task' && group.botIds.includes(bot.id)
         ? [{ separator: true as const }, { label: t('设为当前对话默认'), value: 'save' }]
         : []),
     ...(pick && !message ? [{ separator: true as const }, { label: t('跟随默认'), value: 'reset' }] : []),
@@ -274,7 +277,7 @@ export function RunConfigChip({
       }}
     >
       <span className="run-config__label">{text}</span>
-      {pick ? (
+      {pick && (!message || group) ? (
         <span className="run-config__once">
           {message ? t('仅本条') : scope === 'webhook' ? t('本 Webhook') : t('本任务')}
         </span>

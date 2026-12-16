@@ -10,7 +10,6 @@ import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { prefersReducedMotion } from '../../lib/motion'
 import { Button, Icon } from '../../ui'
-import { botMood, faceOf } from '../bots/avatars'
 import { MessageComposer } from '../chat/MessageComposer'
 import { ThreadView } from '../chat/ThreadView'
 import { openTeamOf } from '../teams/store'
@@ -18,54 +17,25 @@ import { ContextShelf, type ShelfMenu } from './ContextShelf'
 import { GuideCard } from './GuideCard'
 import { type HomeMemory, loadMemory, type Recent, remember, saveMemory } from './memory'
 import { availableBots, type HomeTarget, resolveTarget, stageBots, targetForBot, targetKey } from './resolve'
-import { bodyColor } from './stage/figure'
-import { figureOfFace } from './stage/looks'
-import { Stage, type StageActor, type StageHandle } from './stage/Stage'
+import {
+  ghostActors,
+  Stage,
+  type StageActor,
+  type StageHandle,
+  stageActorOf,
+  useStageIntro,
+} from './stage/Stage'
 import './home.css'
 
 const STAGE_MAX = 6
 /** How long the stage takes to fold away after a send, before the thread takes its place. */
 const LEAVE_MS = 340
-const GHOSTS = ['claude', 'codex', 'gemini', 'antigravity'] as const
-const INTRO_KEY = 'gg.home.intro'
 
-/**
- * The stage's entrance (the logo writing itself, the figures hopping in) plays on the first visit of a session only:
- * coming back from a thread or another page finds everything in place. A second mount right after the first (React's
- * strict mode) still counts as the first.
- */
-function useIntro(away: boolean) {
-  const [intro, setIntro] = useState(() => {
-    const now = Date.now()
-    const at = Number(sessionStorage.getItem(INTRO_KEY)) || 0
-    if (at && now - at > 1000) return false
-    if (!at) sessionStorage.setItem(INTRO_KEY, String(now))
-    return true
-  })
-  // A thread opened in place: coming back from it is a later visit too.
-  if (away && intro) setIntro(false)
-  return intro
-}
-
-const presenceText = (b: BotDto) =>
-  b.presence === 'agent_missing'
-    ? t('Agent 缺失')
-    : b.presence === 'running'
-      ? t('运行中')
-      : b.presence === 'online'
-        ? t('在线')
-        : t('离线')
 /** A thread's name in 最近继续: its first line, without the @ 主页 put in front. */
 const firstLine = (body: string, bot: BotDto | null) =>
   (bot && body.startsWith(`@${bot.name} `) ? body.slice(bot.name.length + 2) : body)
     .split('\n')[0]
     ?.slice(0, 40) ?? ''
-
-/** A bot on the stage wears its face: its personality, else its agent's figure, or 共字君. */
-const figure = (b: BotDto) => {
-  const kind = figureOfFace(faceOf(b))
-  return { kind, tint: bodyColor(kind) }
-}
 
 /** Only real bots take the stage once the workspace has been set up. */
 function useActors(
@@ -76,25 +46,11 @@ function useActors(
   ghost: boolean,
 ): StageActor[] {
   const { group, bot } = target
-  return useMemo(() => {
-    if (ghost)
-      return GHOSTS.map((k) => ({
-        id: `ghost:${k}`,
-        kind: k,
-        tint: bodyColor(k),
-        state: 'offline' as const,
-        pickable: false,
-        ghost: true,
-      }))
-    return stageBots(available, { group, bot }, memory, meId, STAGE_MAX).map((b) => ({
-      id: b.id,
-      ...figure(b),
-      state: botMood(b),
-      pickable: true,
-      label: b.name,
-      detail: [b.machineName, presenceText(b)].filter(Boolean).join(' · '),
-    }))
-  }, [available, group, bot, memory, meId, ghost])
+  return useMemo(
+    () =>
+      ghost ? ghostActors() : stageBots(available, { group, bot }, memory, meId, STAGE_MAX).map(stageActorOf),
+    [available, group, bot, memory, meId, ghost],
+  )
 }
 
 /**
@@ -149,7 +105,7 @@ export function HomePage({
   const pageRef = useRef<HTMLDivElement>(null)
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(leave.current), [])
-  const intro = useIntro(!!(focusGroup && focusRoot))
+  const intro = useStageIntro(!!(focusGroup && focusRoot))
   const firstTitle = useRef<string | null>(null)
 
   const thread = !!target.bot && !(target.group && memory.main.includes(target.group.id))
