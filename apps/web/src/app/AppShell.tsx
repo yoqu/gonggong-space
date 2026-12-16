@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { useQuietToasts } from '../features/activity/quietToasts'
 import { BotDialogHost } from '../features/bots/BotDialogHost'
 import { syncPush } from '../features/notifications/push'
+import { ModeSwitcher } from '../features/personal/ModeSwitcher'
 import { SettingsHost } from '../features/settings/SettingsHost'
 import { useSettings } from '../features/settings/store'
 import { TeamSwitcher, useMultiTeam } from '../features/teams/TeamSwitcher'
@@ -111,6 +112,11 @@ export function ShellBar({
   )
   return (
     <div className={cx('shellbar', showModeTabs && activity && 'shellbar--activity')}>
+      {showModeTabs ? (
+        <div className="shellbar__modebar">
+          <ModeSwitcher />
+        </div>
+      ) : null}
       <Toolbar
         leading={
           multiTeam ? (

@@ -19,6 +19,7 @@ import {
 import { create } from 'zustand'
 import { shallow } from 'zustand/shallow'
 import { gitOperationSettled } from '../features/git/notify'
+import { usePersonalStore } from '../features/personal/store'
 import { otherTeam, refreshTeamsSoon } from '../features/teams/store'
 import { t } from '../i18n'
 import { api } from '../lib/api'
@@ -136,8 +137,21 @@ export const useWorkspace = create<WorkspaceState>()((set, get) => ({
   activeGroupId: null,
   setActiveGroup: (activeGroupId) => set({ activeGroupId }),
   applyEvent(e) {
+    if (
+      e.t === 'personal.taskUpdated' ||
+      e.t === 'personal.taskRemoved' ||
+      e.t === 'personal.projectUpdated' ||
+      e.t === 'personal.projectRemoved'
+    ) {
+      usePersonalStore.getState().applyEvent(e)
+      return
+    }
     // Events of the user's other teams only move those teams' unread counts.
     if (e.t === 'group.updated') {
+      if (e.group.kind === 'task') {
+        usePersonalStore.getState().applyEvent(e)
+        return
+      }
       if (otherTeam(e.group.teamId)) refreshTeamsSoon()
       else set((s) => ({ groups: upsert(s.groups, e.group) }))
     } else if (e.t === 'group.removed') set((s) => ({ groups: s.groups.filter((g) => g.id !== e.groupId) }))
@@ -145,6 +159,10 @@ export const useWorkspace = create<WorkspaceState>()((set, get) => ({
       const s = get()
       // A thread reply lives in its thread: neither the last line nor unread (plan 话题).
       if (e.message.threadRootId && !e.message.alsoSent) return
+      if (usePersonalStore.getState().hasTask(e.message.groupId)) {
+        usePersonalStore.getState().applyGroupEvent(e, s.bots)
+        return
+      }
       if (!s.groups.some((g) => g.id === e.message.groupId)) refreshTeamsSoon()
       else {
         const groups = mapGroups(s.groups, (g) =>
@@ -154,6 +172,10 @@ export const useWorkspace = create<WorkspaceState>()((set, get) => ({
       }
     } else if (e.t === 'run.updated') {
       const s = get()
+      if (usePersonalStore.getState().hasTask(e.run.groupId)) {
+        usePersonalStore.getState().applyGroupEvent(e, s.bots)
+        return
+      }
       const groups = mapGroups(s.groups, (g) => withRun(g, e.run, s.bots))
       if (groups !== s.groups) set({ groups })
     } else if (e.t === 'bot.updated') {

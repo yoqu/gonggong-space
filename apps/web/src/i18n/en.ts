@@ -25,6 +25,7 @@ import machines from '../features/machines/en'
 import market from '../features/market/en'
 import notifications from '../features/notifications/en'
 import onboarding from '../features/onboarding/en'
+import personal from '../features/personal/en'
 import plugins from '../features/plugins/en'
 import previews from '../features/previews/en'
 import reactions from '../features/reactions/en'
@@ -78,6 +79,7 @@ export const en = {
   ...market,
   ...notifications,
   ...onboarding,
+  ...personal,
   ...plugins,
   ...previews,
   ...reactions,

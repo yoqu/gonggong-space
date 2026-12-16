@@ -1,6 +1,6 @@
 import type { BotDto, GroupBotStateDto, GroupDto, GroupPreviewsDto, MachineDto } from '@gonggong/protocol'
 import { Suspense, useEffect, useState } from 'react'
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { ActivityList } from '../features/activity/ActivityList'
 import { useLinkedArtifact } from '../features/artifacts/link'
@@ -16,6 +16,14 @@ import { HomePage } from '../features/home/HomePage'
 import { AdminMachinePage, BindMachineDialog, MachinePage, MachinesOverview } from '../features/machines/lazy'
 import { MarketPage } from '../features/market/MarketPage'
 import { UserGuide } from '../features/onboarding/UserGuide'
+import {
+  impliedMode,
+  PersonalSidebar,
+  PersonalStage,
+  readShellMode,
+  usePersonalStore,
+  useShellMode,
+} from '../features/personal'
 import { openInWorkbench } from '../features/previews/store'
 import { useSavedSync } from '../features/saved/store'
 import { useGroupOutsideList } from '../features/teams/store'
@@ -228,10 +236,10 @@ function useLinkedBot() {
 }
 
 export function ChatPage({ notFound = false }: { notFound?: boolean }) {
-  const { groupId, botId, machineId, spaceId } = useParams()
+  const { groupId, botId, machineId, spaceId, taskId } = useParams()
   const navigate = useNavigate()
   // 机器与 Bot: its tree replaces the conversation list; /machines alone opens nothing yet.
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const managing = isMachinesPath(pathname)
   const works = isWorksPath(pathname)
   const threads = pathname === '/threads'
@@ -257,6 +265,14 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const { groups, bots, machines, workspaceLoaded } = useWorkspace(
     useShallow((s) => ({ groups: s.groups, bots: s.bots, machines: s.machines, workspaceLoaded: s.loaded })),
   )
+  const { personalTasks, archivedTasks, personalLoaded, archivedLoaded } = usePersonalStore(
+    useShallow((s) => ({
+      personalTasks: s.tasks,
+      archivedTasks: s.archivedTasks,
+      personalLoaded: s.loaded,
+      archivedLoaded: s.archivedLoaded,
+    })),
+  )
   const [groupsState, retryGroups, spacesState, retrySpaces] = useChatData()
   const [creating, setCreating] = useState(false)
   const [fromFeishu, setFromFeishu] = useLinkedFeishuChat()
@@ -276,15 +292,45 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const joinable = useTeamSections((s) => s.directory[0]?.id)
   const inspector = useInspector((s) => s.view)
   const threadLayout = useThreadLayout()
-  // biome-ignore lint/correctness/useExhaustiveDependencies: switching groups closes the rail
-  useEffect(() => () => useInspector.getState().close(), [groupId])
-  // The group must be loaded, so the workbench has switched to it for good.
-  useLinkedRun(group)
-  useLinkedPreview(group?.id)
-  useLinkedArtifact(group?.id)
-  useLinkedBot()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: switching groups or tasks closes the rail
+  useEffect(() => () => useInspector.getState().close(), [groupId, taskId])
   const viewed = useGroupOutsideList(groupId, groupsState === 'ready' && !group)
-  const benchGroup = botId || machineId || spaceId ? null : (group?.id ?? homeFocus)
+  const isTaskGroup = Boolean(
+    groupId && (personalTasks.some((x) => x.id === groupId) || viewed?.kind === 'task'),
+  )
+  useEffect(() => {
+    if (me?.id) useShellMode.getState().hydrate(me.id)
+  }, [me?.id])
+  useEffect(() => {
+    useShellMode.getState().syncRoute(pathname, search, me?.id, { isTaskGroup })
+  }, [pathname, search, me?.id, isTaskGroup])
+  const storedMode = useShellMode((s) => s.mode)
+  const storedUserId = useShellMode((s) => s.userId)
+  const implied = impliedMode(pathname, isTaskGroup)
+  const effectiveMode = implied ?? (me?.id && storedUserId !== me.id ? readShellMode(me.id) : storedMode)
+  const isPersonal = effectiveMode === 'personal' || pathname === '/personal' || Boolean(taskId)
+  useEffect(() => {
+    if (!isPersonal) return
+    void usePersonalStore.getState().load()
+    return realtime.onReconnect(() => void usePersonalStore.getState().load({ force: true }))
+  }, [isPersonal])
+  const openTask = taskId
+    ? (personalTasks.find((x) => x.id === taskId) ?? archivedTasks.find((x) => x.id === taskId))
+    : undefined
+  useEffect(() => {
+    if (taskId && personalLoaded && !openTask && !archivedLoaded) {
+      void usePersonalStore.getState().load({ includeArchived: true })
+    }
+  }, [taskId, personalLoaded, openTask, archivedLoaded])
+  useEffect(() => {
+    if (openTask?.unreadCompleted) void usePersonalStore.getState().markRead(openTask.id)
+  }, [openTask?.id, openTask?.unreadCompleted])
+  // The group must be loaded, so the workbench has switched to it for good.
+  useLinkedRun(openTask?.group ?? group)
+  useLinkedPreview(openTask?.id ?? group?.id)
+  useLinkedArtifact(openTask?.id ?? group?.id)
+  useLinkedBot()
+  const benchGroup = botId || machineId || spaceId ? null : (openTask?.id ?? group?.id ?? homeFocus)
   useEffect(() => useWorkbench.getState().setGroup(benchGroup), [benchGroup])
   const benchShown = useWorkbench((s) => !!benchGroup && s.groupId === benchGroup && s.open)
   const sidebarCollapsed = useSidebarCollapse((s) => s.collapsed)
@@ -294,17 +340,29 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   useBackLayer('inspector', !!inspector, () => useInspector.getState().close(), mobile)
   useBackLayer('bench', benchShown, () => useWorkbench.getState().setOpen(false), mobile)
 
+  if (groupId && isTaskGroup) return <Navigate to={`/tasks/${groupId}${search}`} replace />
+
   return (
     <>
       <ChatLayout
         sidebarCollapsed={inChat && sidebarCollapsed}
         mobileView={
-          notFound || groupId || botId || machineId || spaceId || works || market || factory || home
+          notFound ||
+          groupId ||
+          taskId ||
+          botId ||
+          machineId ||
+          spaceId ||
+          works ||
+          market ||
+          factory ||
+          home ||
+          (isPersonal && pathname === '/personal')
             ? 'chat'
             : 'list'
         }
-        sidebarLabel={managing ? t('电脑与 Bot') : undefined}
-        nav={(orientation) => <AppRail orientation={orientation} />}
+        sidebarLabel={managing ? t('电脑与 Bot') : isPersonal ? t('个人导航') : undefined}
+        nav={isPersonal ? undefined : (orientation) => <AppRail orientation={orientation} />}
         workbench={
           benchShown ? (
             <Suspense fallback={null}>
@@ -312,8 +370,14 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
             </Suspense>
           ) : undefined
         }
-        strip={<ConversationStrip groups={groups} />}
-        chatStrip={group ? <ChatStrip key={group.id} group={group} /> : null}
+        strip={isPersonal ? undefined : <ConversationStrip groups={groups} />}
+        chatStrip={
+          openTask ? (
+            <ChatStrip key={openTask.id} group={openTask.group} />
+          ) : group ? (
+            <ChatStrip key={group.id} group={group} />
+          ) : null
+        }
         rail={inspector ? <InspectorSlot /> : undefined}
         railOpen={!!inspector}
         railReplace={threadLayout === 'replace'}
@@ -327,14 +391,43 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
         sidebar={
           // 市场, 作品 and 沙盘 are pages of their own: the conversation list beside them is noise, so they take the full width.
           market || works || factory ? null : managing ? (
-            <MachineSidebar
-              bots={myBots}
-              sharedBots={sharedBots}
-              machines={myMachines}
-              loaded={workspaceLoaded}
+            isPersonal ? (
+              <div className="personal-subcol">
+                <div className="personal-backbar">
+                  <Button
+                    size="small"
+                    variant="plain"
+                    icon="arrow-left"
+                    onClick={() => navigate('/personal')}
+                  >
+                    {t('返回个人模式')}
+                  </Button>
+                </div>
+                <MachineSidebar
+                  bots={myBots}
+                  sharedBots={sharedBots}
+                  machines={myMachines}
+                  loaded={workspaceLoaded}
+                  onBindMachine={() => setBinding(true)}
+                  onNewBot={(machineId) => setNewBot({ machineId })}
+                  onConfirmBot={(id) => confirmBot(id)}
+                />
+              </div>
+            ) : (
+              <MachineSidebar
+                bots={myBots}
+                sharedBots={sharedBots}
+                machines={myMachines}
+                loaded={workspaceLoaded}
+                onBindMachine={() => setBinding(true)}
+                onNewBot={(machineId) => setNewBot({ machineId })}
+                onConfirmBot={(id) => confirmBot(id)}
+              />
+            )
+          ) : isPersonal ? (
+            <PersonalSidebar
               onBindMachine={() => setBinding(true)}
               onNewBot={(machineId) => setNewBot({ machineId })}
-              onConfirmBot={(id) => confirmBot(id)}
             />
           ) : (
             <div className="sidebar">
@@ -365,17 +458,30 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
               illustration={<DeniedArt />}
               title={t('页面不存在')}
               description={t('链接可能已失效，或你没有访问权限。')}
-              action={<Button onClick={() => navigate('/')}>{t('返回消息')}</Button>}
+              action={
+                <Button onClick={() => navigate(isPersonal ? '/personal' : '/')}>{t('返回消息')}</Button>
+              }
             />
           </div>
         ) : market ? (
-          <MarketPage />
+          <>
+            {isPersonal ? (
+              <div className="personal-backbar personal-backbar--floating">
+                <Button size="small" variant="plain" icon="arrow-left" onClick={() => navigate('/personal')}>
+                  {t('返回个人模式')}
+                </Button>
+              </div>
+            ) : null}
+            <MarketPage />
+          </>
         ) : factory ? (
           <Suspense fallback={null}>
             <FactoryPage onBack={mobile ? () => navigate('/') : undefined} />
           </Suspense>
         ) : works ? (
-          <WorksPage onBack={mobile ? () => navigate('/') : undefined} />
+          <WorksPage
+            onBack={mobile || isPersonal ? () => navigate(isPersonal ? '/personal' : '/') : undefined}
+          />
         ) : machineId ? (
           openMachine ? (
             <Suspense fallback={null}>
@@ -476,6 +582,31 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
               <Mascot action="wait" size={72} label={t('加载中')} />
             </div>
           )
+        ) : taskId ? (
+          openTask ? (
+            <ChatView
+              key={openTask.id}
+              group={openTask.group}
+              onBack={mobile ? () => navigate('/personal') : undefined}
+            />
+          ) : !personalLoaded || !archivedLoaded ? (
+            <div className="chat__placeholder">
+              <Mascot action="wait" size={72} label={t('加载中')} />
+            </div>
+          ) : (
+            <div className="chat__placeholder">
+              <EmptyState
+                illustration={<DeniedArt />}
+                title={t('对话不存在或已删除')}
+                action={<Button onClick={() => navigate('/personal')}>{t('返回新聊天')}</Button>}
+              />
+            </div>
+          )
+        ) : isPersonal && !groupId ? (
+          <PersonalStage
+            onBindMachine={() => setBinding(true)}
+            onNewBot={(machineId) => setNewBot({ machineId })}
+          />
         ) : group ? (
           <ChatView key={group.id} group={group} onBack={mobile ? () => navigate('/') : undefined} />
         ) : viewed ? (
@@ -527,7 +658,7 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
           </div>
         )}
       </ChatLayout>
-      <UserGuide ready={workspaceLoaded && groupsState === 'ready'} />
+      {isPersonal ? null : <UserGuide ready={workspaceLoaded && groupsState === 'ready'} />}
       <Presence>
         {creating && me ? (
           <Suspense fallback={null}>
