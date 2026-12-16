@@ -51,6 +51,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : t('读取失�
 /** One level per request (`url` of a directory), cached until 刷新 or another `source` starts over. */
 function useTree(source: string, url: (dir: string) => string, dirs: string[]) {
   const [gen, setGen] = useState(0)
+  const [, setDirTick] = useState(0)
   const key = `${source}|${gen}`
   const [state, setState] = useState<{ key: string; listings: Record<string, Listing> }>({
     key,
@@ -76,7 +77,18 @@ function useTree(source: string, url: (dir: string) => string, dirs: string[]) {
       )
     }
   })
-  return { listings, reload: () => setGen((n) => n + 1) }
+
+  const reloadDir = (dir: string) => {
+    asked.current.delete(`${key}\n${dir}`)
+    setState((s) => {
+      if (s.key !== key || !(dir in s.listings)) return s
+      const { [dir]: _, ...rest } = s.listings
+      return { key, listings: rest }
+    })
+    setDirTick((n) => n + 1)
+  }
+
+  return { listings, reload: () => setGen((n) => n + 1), reloadDir }
 }
 
 interface Compare {
@@ -122,11 +134,13 @@ function RefPickerList({
   top: ReactNode
   onPick: (rev: string) => void
 }) {
-  const { refs, error } = useGitRefs(groupId, botId)
+  const { refs, error, fetching, reload } = useGitRefs(groupId, botId)
   return (
     <RefList
       refs={refs}
       error={error}
+      retrying={fetching}
+      onRetry={reload}
       selected={value}
       commits
       top={top}
@@ -287,7 +301,7 @@ export function FilesTab({ tab, tabKey }: TabProps<'files'>) {
   const rev = tab.rev ?? null
   const repo = gitBase(groupId, tab.botId)
   const files = `/groups/${groupId}/bots/${tab.botId}/files`
-  const { listings, reload } = useTree(
+  const { listings, reload, reloadDir } = useTree(
     rev ? `${repo}@${rev}` : `${files}|${ignored}`,
     (dir) =>
       rev
@@ -384,7 +398,10 @@ export function FilesTab({ tab, tabKey }: TabProps<'files'>) {
     if ('error' in l)
       return [
         <div key={`${dir}\n!`} className="ft__note ft__note--error" style={pad}>
-          {l.error}
+          <span>{l.error}</span>
+          <Button size="small" variant="plain" onClick={() => reloadDir(dir)}>
+            {t('重试')}
+          </Button>
         </div>,
       ]
     const out = l.entries.flatMap((e) => {
@@ -417,7 +434,7 @@ export function FilesTab({ tab, tabKey }: TabProps<'files'>) {
             <FileIcon name={e.name} size={14} />
           )}
           <span className="ft__name">{e.name}</span>
-          {compare ? (
+          {compare && !compare.error ? (
             <CompareMark compare={compare} path={path} dir={e.dir} />
           ) : e.uncommitted && !rev ? (
             <UncommittedMark />
@@ -522,9 +539,19 @@ export function FilesTab({ tab, tabKey }: TabProps<'files'>) {
         )}
       </div>
     ) : (
-      <div ref={treeRef} role="tree" aria-label={t('文件')} className="ft" onKeyDown={onTreeKey}>
-        {rows('', 0)}
-      </div>
+      <>
+        {compare?.error ? (
+          <div className="ft__note ft__note--error" role="alert">
+            <span>{t('对比失败：{error}', { error: compare.error })}</span>
+            <Button size="small" variant="plain" loading={compare.retrying} onClick={compare.reload}>
+              {t('重试')}
+            </Button>
+          </div>
+        ) : null}
+        <div ref={treeRef} role="tree" aria-label={t('文件')} className="ft" onKeyDown={onTreeKey}>
+          {rows('', 0)}
+        </div>
+      </>
     )
 
   return (

@@ -42,9 +42,9 @@ export default {
     'A newer version changed the same files, so your changes were not saved. Discard them and edit again.',
   放弃改动: 'Discard changes',
   继续编辑: 'Keep editing',
-  '放弃未保存的设计系统改动？': 'Discard unsaved design system changes?',
+  '要放弃未保存的设计系统改动吗？': 'Discard unsaved design system changes?',
   '关闭后这些改动会丢失。': 'They are lost when the panel closes.',
-  '套用预设「{name}」？': 'Apply the preset "{name}"?',
+  '要套用预设「{name}」吗？': 'Apply the preset "{name}"?',
   套用预设会覆盖当前主题: 'Applying a preset replaces the current theme',
   'DESIGN.md 与 tokens.css 换成预设的内容，生成一个新版本':
     "DESIGN.md and tokens.css are replaced by the preset's, as a new version",
@@ -53,7 +53,7 @@ export default {
   本群导入: 'Imported to this group',
   '让 {bot} 按它重写设计系统并统一所有页面':
     '{bot} rewrites the design system from it and restyles every page',
-  '让 {bot} 套用「{name}」？': 'Have {bot} apply "{name}"?',
+  '要让 {bot} 套用「{name}」吗？': 'Have {bot} apply "{name}"?',
   'AI 按它重写 DESIGN.md 和 tokens.css，再统一所有页面的视觉':
     'The AI rewrites DESIGN.md and tokens.css from it, then restyles every page',
   '会覆盖当前主题，完成后生成新版本': 'It replaces the current theme as a new version',

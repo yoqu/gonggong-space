@@ -18,7 +18,8 @@ import { ArtifactCardView } from '../src/features/artifacts/ArtifactCard'
 import { resetTeamDesignSystems } from '../src/features/plugins/store'
 import { openTab } from '../src/features/workbench/open'
 import { resetWorks, WorksPage } from '../src/features/works/WorksPage'
-import { mockApi } from './mockApi'
+import { en } from '../src/i18n/en'
+import { apiError, mockApi } from './mockApi'
 
 vi.mock('../src/features/artifacts/ArtifactTab', async (importOriginal) => {
   const { useArtifactPage } = await import('../src/features/artifacts/host')
@@ -272,7 +273,7 @@ describe('作品 page', () => {
     expect(within(grid).getByRole('listitem').textContent).toContain('仅自己可见')
     fireEvent.click(screen.getByRole('radio', { name: '团队共享' }))
     expect(screen.getByText('还没有团队共享的作品')).toBeTruthy()
-    expect(screen.getByText('团队内设为「团队可见」的作品会出现在这里')).toBeTruthy()
+    expect(screen.getByText('团队内可见范围设为「公开」的作品会出现在这里')).toBeTruthy()
   })
 
   it('splits works by type in the sidebar, sorts by creation and shows a list layout', async () => {
@@ -528,7 +529,7 @@ describe('作品 page', () => {
       '设计群',
     ])
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '设计群' }))
-    expect(within(dialog).getByText(/会把作品设为「团队可见」/)).toBeTruthy()
+    expect(within(dialog).getByText(/会把作品设为「公开」/)).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: '发送' }))
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'POST' && c.path === '/artifacts/a1/post')?.body).toEqual({
@@ -864,21 +865,28 @@ describe('新建原型设计系统选择与统一管理页', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/design-systems')).toBe(true),
     )
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }))
 
-    // Edit a team design system.
+    // Edit a team design system: saves with auto-scheme URL, syncs updated fields so 保存 becomes disabled again, and uses 取消.
     fireEvent.click(within(list).getByRole('button', { name: /水岸商业规范/ }))
     const teamDialog = await screen.findByRole('dialog', { name: '水岸商业规范' })
     fireEvent.change(within(teamDialog).getByLabelText('名称'), { target: { value: '水岸规范 2.0' } })
+    fireEvent.change(within(teamDialog).getByLabelText('参考网站'), {
+      target: { value: 'linear.app/design' },
+    })
     fireEvent.click(within(teamDialog).getByRole('button', { name: '保存' }))
     await waitFor(() =>
       expect(
         calls.find((c) => c.method === 'PATCH' && c.path === '/design-systems/tds1')?.body,
       ).toMatchObject({
         title: '水岸规范 2.0',
+        url: 'https://linear.app/design',
       }),
     )
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+    expect((within(teamDialog).getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }))
 
     // Promote a legacy group design system to team-wide.
     fireEvent.click(within(list).getByRole('button', { name: /旧群设计/ }))
@@ -887,5 +895,162 @@ describe('新建原型设计系统选择与统一管理页', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/design-systems/gds1/promote')).toBe(true),
     )
+  })
+
+  it('preserves loaded design systems on reload error, enforces dirty guard & blank title check, and supports multi-team admin + sysadmin edit', async () => {
+    localStorage.setItem('gg.team', 't2')
+    useSession.setState({
+      user: { id: 'u-other', name: '王管理员', role: 'member' } as UserDto,
+      tenancy: {
+        teams: [team({ id: 't1', role: 'member' }), team({ id: 't2', name: '设计团队', role: 'admin' })],
+        singleTeamMode: false,
+        canCreateTeam: false,
+        demoMode: false,
+        pluginsEnabled: true,
+      },
+      status: 'ready',
+    })
+    let failReload = false
+    const calls = mockApi({
+      'GET /works/groups': GROUPS,
+      'GET /works': [],
+      'GET /design-systems': () => {
+        if (failReload) return apiError(500, 'err', '刷新目录失败')
+        return CATALOG
+      },
+    })
+    renderAt('/works?section=design-systems')
+    const list = await screen.findByRole('list', { name: '设计系统列表' })
+
+    // Team admin of active team t2 can edit/delete a design system created by u1.
+    fireEvent.click(within(list).getByRole('button', { name: /水岸商业规范/ }))
+    const dlg = await screen.findByRole('dialog', { name: '水岸商业规范' })
+    expect(within(dlg).getByRole('button', { name: '删除' })).toBeTruthy()
+    const saveBtn = within(dlg).getByRole('button', { name: '保存' }) as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+
+    // Blank title disables 保存 even though dirty; typing another value enables 保存 and triggers discard guard on 取消.
+    fireEvent.change(within(dlg).getByLabelText('名称'), { target: { value: '   ' } })
+    expect(saveBtn.disabled).toBe(true)
+    fireEvent.change(within(dlg).getByLabelText('名称'), { target: { value: '改了未保存' } })
+    expect(saveBtn.disabled).toBe(false)
+    fireEvent.click(screen.getByTestId('dialog-overlay'))
+    expect(screen.getByRole('dialog', { name: '水岸商业规范' })).toBeTruthy()
+    fireEvent.click(within(dlg).getByRole('button', { name: '取消' }))
+    const alert = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(alert).getByRole('button', { name: '放弃更改' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // Triggering reload failure preserves the loaded catalog grid and shows inline refresh error Alert with 重试.
+    failReload = true
+    const { loadTeamDesignSystems } = await import('../src/features/plugins/store')
+    await act(async () => {
+      await loadTeamDesignSystems(true)
+    })
+    expect(await screen.findByText('刷新失败')).toBeTruthy()
+    expect(screen.getByText('刷新目录失败')).toBeTruthy()
+    expect(within(screen.getByRole('list', { name: '设计系统列表' })).getByText('水岸商业规范')).toBeTruthy()
+    failReload = false
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.queryByText('刷新失败')).toBeNull())
+    expect(calls.filter((c) => c.path === '/design-systems').length).toBeGreaterThanOrEqual(3)
+
+    // Sysadmin also gets edit/delete rights even if team role is member.
+    useSession.setState({
+      user: { id: 'u-sys', name: '超管', role: 'sysadmin' } as UserDto,
+      tenancy: {
+        teams: [team({ id: 't1', role: 'member' }), team({ id: 't2', name: '设计团队', role: 'member' })],
+        singleTeamMode: false,
+        canCreateTeam: false,
+        demoMode: false,
+        pluginsEnabled: true,
+      },
+    })
+    fireEvent.click(
+      within(screen.getByRole('list', { name: '设计系统列表' })).getByRole('button', {
+        name: /水岸商业规范/,
+      }),
+    )
+    const sysDlg = await screen.findByRole('dialog', { name: '水岸商业规范' })
+    expect(within(sysDlg).getByRole('button', { name: '删除' })).toBeTruthy()
+  })
+
+  it('uses openTeamOf for ShareDialog teamId, refreshes trashCount on team change and back(), and includes English work keys', async () => {
+    localStorage.setItem('gg.team', 't2')
+    useSession.setState({
+      user: { id: 'u1', name: '姜维川', role: 'member' } as UserDto,
+      tenancy: {
+        teams: [team({ id: 't1' }), team({ id: 't2', name: '设计团队' })],
+        singleTeamMode: false,
+        canCreateTeam: false,
+        demoMode: false,
+        pluginsEnabled: true,
+        workPermission: { role: 'admin', allowedTypes: ['prototype', 'slides', 'site'] },
+      },
+      status: 'ready',
+    })
+    let trashCount = 1
+    const calls = mockApi({
+      'GET /works/groups': GROUPS,
+      'GET /works': [work({ canManage: true })],
+      'GET /works/trash': () =>
+        Array.from({ length: trashCount }, (_, i) => ({
+          ...work({ id: `tr-${i}` }),
+          archivedAt: '2026-11-01T00:00:00Z',
+          archivedBy: 'u1',
+          archivedByName: '姜维川',
+          archivedByAvatar: null,
+        })),
+      'GET /artifacts/a1/share': {
+        enabled: false,
+        url: null,
+        expiresAt: null,
+        version: null,
+        latest: 1,
+        password: null,
+      },
+      'GET /artifacts/a1/members': [],
+      'GET /teams/t2/members': [],
+    })
+    renderAt('/works')
+    await screen.findByText('湖畔露营地预约')
+    expect((await screen.findByRole('button', { name: /^回收站/ })).textContent).toContain('1')
+
+    // Opening ShareDialog fetches members for active team t2, not t1.
+    fireEvent.click(screen.getByRole('button', { name: '分配权限' }))
+    await waitFor(() => expect(calls.some((c) => c.path === '/teams/t2/members')).toBe(true))
+    expect(calls.some((c) => c.path === '/teams/t1/members')).toBe(false)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // Archive confirm uses unified title 要将「{title}」移入回收站吗？
+    fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+    expect(
+      await screen.findByRole('alertdialog', { name: '要将「湖畔露营地预约」移入回收站吗？' }),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    // Entering WorkEditor and returning via back() refreshes trashCount.
+    fireEvent.click(screen.getByRole('button', { name: '打开 湖畔露营地预约' }))
+    await screen.findByTestId('editor')
+    trashCount = 2
+    fireEvent.click(screen.getByRole('button', { name: '返回作品' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^回收站/ }).textContent).toContain('2'))
+
+    // Active team switch updates trashCount.
+    trashCount = 3
+    localStorage.setItem('gg.team', 't1')
+    act(() => {
+      useSession.getState().setTeams((ts) => [...ts])
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: /^回收站/ }).textContent).toContain('3'))
+
+    // English dictionary keys for works and close action.
+    expect(en['关闭#close']).toBe('Close')
+    expect(en.新建).toBe('New')
+    expect(en.来源).toBe('Source')
+    expect(en.布局).toBe('Layout')
+    expect(en['私聊#work']).toBe('Direct chat')
   })
 })

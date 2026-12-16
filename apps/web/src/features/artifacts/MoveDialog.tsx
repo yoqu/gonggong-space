@@ -30,6 +30,7 @@ export function MoveDialog({
   const move = async () => {
     if (!target) return
     setBusy(true)
+    setError('')
     try {
       await moveArtifact(artifact.id, target)
       const name = options.find((o) => o.value === target)?.label ?? ''
@@ -51,11 +52,17 @@ export function MoveDialog({
       open
       title={t('移动「{title}」到群', { title: artifact.title })}
       message={t('版本历史和分享链接都会保留；原群会收到一条移动通知')}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
       closeOnScrim={false}
       actions={[
-        { label: t('取消'), onClick: onClose },
-        { label: t('移动'), variant: 'primary', disabled: !target || busy, onClick: () => void move() },
+        { label: t('取消'), disabled: busy, onClick: onClose },
+        {
+          label: t('移动'),
+          variant: 'primary',
+          loading: busy,
+          disabled: !target || busy,
+          onClick: () => void move(),
+        },
       ]}
     >
       {options.length ? (
@@ -63,11 +70,12 @@ export function MoveDialog({
           label={t('目标群')}
           options={options}
           value={target}
+          disabled={busy}
           onChange={setTarget}
           placeholder={t('选择群')}
         />
       ) : (
-        <p>{t('你没有其他可移入的群')}</p>
+        <Alert variant="info" description={t('你没有其他可移入的群')} />
       )}
       {error ? <Alert variant="error" description={error} /> : null}
     </Dialog>

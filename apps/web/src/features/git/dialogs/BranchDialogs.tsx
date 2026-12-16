@@ -1,7 +1,7 @@
 import { type GitActionInput, type GitLogDto, type GitOperationDto, isGitRefName } from '@gonggong/protocol'
 import { useState } from 'react'
 import { t } from '../../../i18n'
-import { Alert, Checkbox, Dialog, Spinner, TextField } from '../../../ui'
+import { Alert, Checkbox, Dialog, Spinner, TextField, useDiscardGuard } from '../../../ui'
 import { useGitStamp } from '../../diff/useWorkspaceDiff'
 import { type GitTarget, gitBase, gitUrls, shortRev, useGitGet, useGitRefs } from '../api'
 import { gitCommands, useGitDialogs } from '../commands'
@@ -31,10 +31,10 @@ export function CheckoutDialog({ target, rev, detach, onClose }: Props & { rev: 
     <Dialog
       open
       title={t('检出 {ref}', { ref: rev })}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       actions={[
-        { label: t('取消'), onClick: onClose },
+        { label: t('取消'), disabled: busy, onClick: onClose },
         {
           label: label(t('检出')),
           variant: 'primary',
@@ -89,10 +89,10 @@ export function CheckoutProblemDialog({ target, op, onClose }: Props & { op: Git
       title={t('Git 检出问题')}
       message={t('检出 {branch} 会覆盖以下文件的本地改动', { branch: shortRev(op.branch ?? '') })}
       width={520}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       actions={[
-        { label: t('不检出'), onClick: onClose },
+        { label: t('不检出'), disabled: busy, onClick: onClose },
         {
           label: sure ? t('确认强制检出') : t('强制检出'),
           variant: 'destructive',
@@ -149,10 +149,10 @@ export function DivergedDialog({ target, op, onClose }: Props & { op: GitOperati
         behind: op.detail?.behind ?? 0,
       })}
       width={520}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       actions={[
-        { label: t('取消'), onClick: onClose },
+        { label: t('取消'), disabled: busy, onClick: onClose },
         {
           label: sure ? t('确认丢弃本地提交') : t('丢弃本地提交'),
           variant: 'destructive',
@@ -202,10 +202,10 @@ export function BranchInUseDialog({ target, op, onClose }: Props & { op: GitOper
       open
       title={t('分支「{branch}」已被其他工作区占用', { branch: shortRev(branch) })}
       width={460}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       actions={[
-        { label: t('取消'), onClick: onClose },
+        { label: t('取消'), disabled: busy, onClick: onClose },
         {
           label: t('查看工作树'),
           disabled: busy,
@@ -290,8 +290,9 @@ export function NewBranchDialog({ target, from, onClose }: Props & { from: strin
   const status = useRepoStatus(target)
   const stamp = useGitStamp(target.groupId, target.botId)
   const { refs } = useGitRefs(target.groupId, target.botId, target.repo, stamp)
+  const initialStart = from ?? ''
   const [typed, setTyped] = useState<string | null>(null)
-  const [start, setStart] = useState(from ?? '')
+  const [start, setStart] = useState(initialStart)
   const [checkout, setCheckout] = useState(true)
   const [overwrite, setOverwrite] = useState(false)
   const { busy, error, submit } = useGitRun(target, onClose)
@@ -313,50 +314,61 @@ export function NewBranchDialog({ target, from, onClose }: Props & { from: strin
         : existing && (existing.current || existing.name === status?.branch)
           ? t('{name} 是当前分支，不能覆盖', { name: n })
           : null
+  const canSubmit = !busy && !!n && !invalid && (!existing || overwrite)
+  const dirty = (typed !== null && typed !== '') || start !== initialStart || !checkout || overwrite
+  const guard = useDiscardGuard(dirty && !busy, onClose)
+  const create = () =>
+    void submit({
+      action: 'branch-create',
+      name: n,
+      checkout,
+      ...(s && { from: s }),
+      ...(existing && { overwrite: true }),
+    })
   return (
-    <Dialog
-      open
-      title={t('新建分支')}
-      message={from ? t('从 {ref} 新建', { ref: from }) : t('从当前 HEAD 新建')}
-      onClose={onClose}
-      closeOnBackdrop={false}
-      actions={[
-        { label: t('取消'), onClick: onClose },
-        {
-          label: label(t('创建')),
-          variant: 'primary',
-          loading: busy,
-          disabled: busy || !n || !!invalid || (!!existing && !overwrite),
-          onClick: () =>
-            void submit({
-              action: 'branch-create',
-              name: n,
-              checkout,
-              ...(s && { from: s }),
-              ...(existing && { overwrite: true }),
-            }),
-        },
-      ]}
-    >
-      <div className="git-form">
-        <OwnerNote botId={target.botId} />
-        <TextField
-          label={t('新分支名称')}
-          value={name}
-          autoFocus
-          error={invalid ?? undefined}
-          hint={existing ? t('分支 {name} 已存在', { name: n }) : undefined}
-          placeholder="feature/…"
-          onChange={(e) => setTyped(e.target.value)}
-        />
-        {existing && !invalid ? (
-          <Checkbox label={t('覆盖已存在的分支')} checked={overwrite} onChange={setOverwrite} />
-        ) : null}
-        <RefCombo target={target} label={t('起点（留空为当前 HEAD）')} value={start} onChange={setStart} />
-        <Checkbox label={t('创建后检出')} checked={checkout} onChange={setCheckout} />
-        <GitError error={error} />
-      </div>
-    </Dialog>
+    <>
+      <Dialog
+        open
+        title={t('新建分支')}
+        message={from ? t('从 {ref} 新建', { ref: from }) : t('从当前 HEAD 新建')}
+        onClose={busy ? () => {} : guard.requestClose}
+        closeOnBackdrop={false}
+        actions={[
+          { label: t('取消'), disabled: busy, onClick: guard.requestClose },
+          {
+            label: label(t('创建')),
+            variant: 'primary',
+            loading: busy,
+            disabled: !canSubmit,
+            onClick: create,
+          },
+        ]}
+      >
+        <div className="git-form">
+          <OwnerNote botId={target.botId} />
+          <TextField
+            label={t('新分支名称')}
+            value={name}
+            autoFocus
+            error={invalid ?? undefined}
+            hint={existing ? t('分支 {name} 已存在', { name: n }) : undefined}
+            placeholder="feature/…"
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.key === 'Enter' && canSubmit) create()
+            }}
+          />
+          {existing && !invalid ? (
+            <Checkbox label={t('覆盖已存在的分支')} checked={overwrite} onChange={setOverwrite} />
+          ) : null}
+          <RefCombo target={target} label={t('起点（留空为当前 HEAD）')} value={start} onChange={setStart} />
+          <Checkbox label={t('创建后检出')} checked={checkout} onChange={setCheckout} />
+          <GitError error={error} />
+        </div>
+      </Dialog>
+      {guard.dialog}
+    </>
   )
 }
 
@@ -366,36 +378,45 @@ export function RenameBranchDialog({ target, branch, onClose }: Props & { branch
   const label = useActionLabel(target.botId)
   const n = name.trim()
   const invalid = badRefName(n)
+  const canSubmit = !busy && !!n && n !== branch && !invalid
+  const guard = useDiscardGuard(name !== branch && !busy, onClose)
+  const rename = () => void submit({ action: 'branch-rename', branch, name: n })
   return (
-    <Dialog
-      open
-      title={t('重命名分支 {branch}', { branch })}
-      onClose={onClose}
-      closeOnBackdrop={false}
-      actions={[
-        { label: t('取消'), onClick: onClose },
-        {
-          label: label(t('重命名')),
-          variant: 'primary',
-          loading: busy,
-          disabled: busy || !n || n === branch || !!invalid,
-          onClick: () => void submit({ action: 'branch-rename', branch, name: n }),
-        },
-      ]}
-    >
-      <div className="git-form">
-        <OwnerNote botId={target.botId} />
-        <TextField
-          label={t('新名称')}
-          value={name}
-          autoFocus
-          error={invalid ?? undefined}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <p className="git-form__hint">{t('只重命名本地分支；远程分支保持原名，下次推送时以新名称创建')}</p>
-        <GitError error={error} />
-      </div>
-    </Dialog>
+    <>
+      <Dialog
+        open
+        title={t('重命名分支 {branch}', { branch })}
+        onClose={busy ? () => {} : guard.requestClose}
+        closeOnBackdrop={false}
+        actions={[
+          { label: t('取消'), disabled: busy, onClick: guard.requestClose },
+          {
+            label: label(t('重命名')),
+            variant: 'primary',
+            loading: busy,
+            disabled: !canSubmit,
+            onClick: rename,
+          },
+        ]}
+      >
+        <div className="git-form">
+          <OwnerNote botId={target.botId} />
+          <TextField
+            label={t('新名称')}
+            value={name}
+            autoFocus
+            error={invalid ?? undefined}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.key === 'Enter' && canSubmit) rename()
+            }}
+          />
+          <GitError error={error} />
+        </div>
+      </Dialog>
+      {guard.dialog}
+    </>
   )
 }
 
@@ -432,10 +453,10 @@ export function DeleteBranchDialog({ target, branch, onClose }: Props & { branch
       open
       title={t('要删除分支 {branch} 吗？', { branch })}
       width={520}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       actions={[
-        { label: t('取消'), onClick: onClose },
+        { label: t('取消'), disabled: busy, onClick: onClose },
         {
           label: label(unmerged ? t('仍然删除') : t('删除')),
           variant: 'destructive',

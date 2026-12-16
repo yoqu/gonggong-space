@@ -1491,9 +1491,9 @@ describe('G18 artifact menu', () => {
     fireEvent.click(item(menu(), /创建副本/))
     await waitFor(() => expect(useWorkbench.getState().benches.g1?.active).toBe('artifact:a2'))
 
-    fireEvent.click(item(menu(), /删除产物/))
-    const dialog = await screen.findByRole('alertdialog', { name: '删除产物「共读小程序」？' })
-    fireEvent.click(within(dialog).getByRole('button', { name: '删除' }))
+    fireEvent.click(item(menu(), /移入回收站/))
+    const dialog = await screen.findByRole('alertdialog', { name: '要将「共读小程序」移入回收站吗？' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '移入回收站' }))
     await waitFor(() => expect(calls.some((c) => c.path === '/artifacts/a1/archive')).toBe(true))
     await waitFor(() =>
       expect(

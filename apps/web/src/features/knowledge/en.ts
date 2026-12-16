@@ -11,11 +11,9 @@ export default {
     'Write down the facts and conventions every Bot in this group should remember. Bots read them on every run and add to them too.',
   '已达 {max} 条上限，删除不再需要的条目后再新建。':
     'The limit of {max} entries is reached. Delete entries you no longer need first.',
-  '任何成员都可新建和编辑，每次修改都保留版本可回滚；Bot 的修改标有「Bot」。置顶与删除仅群管理员。':
-    'Any member can add and edit entries; every change keeps a version you can roll back to. Changes by Bots are marked "Bot". Only group admins can pin and delete.',
   历史版本: 'History',
   取消置顶: 'Unpin',
-  '删除「{title}」？': 'Delete "{title}"?',
+  '要删除「{title}」吗？': 'Delete "{title}"?',
   '删除后无法恢复。': 'This cannot be undone.',
   '本群 Bot 下一轮起不再读到这条知识': "This group's Bots stop reading it from their next run",
   '已删除「{title}」': 'Deleted "{title}"',
@@ -37,6 +35,7 @@ export default {
   '创建#done': 'Created',
   '编辑#done': 'Edited',
   '回滚#done': 'Rolled back',
+  回滚到此版本: 'Roll back to this version',
   '已回滚到 v{n}': 'Rolled back to v{n}',
   查看方式: 'Show',
   内容: 'Content',

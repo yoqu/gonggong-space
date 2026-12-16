@@ -245,9 +245,6 @@ export default {
     'Tell the AI what to make in the AI chat on the left; it makes the first version',
   '只有创建人、Bot 主人或群管理员能开关分享':
     'Only the creator, the bot owner or a group admin can toggle sharing',
-  只有创建人和已授权成员能打开: 'Only the creator and invited members can open it',
-  '本团队成员都能查看和演示，创建人和协作者可修改':
-    'Team members can view and present; the creator and collaborators can edit',
   还没有页面: 'No pages yet',
   '在下方输入想法，让 Bot 生成第一版':
     'Describe what to build below and the Bot will create the first version',
@@ -255,7 +252,6 @@ export default {
     'Describe what to build in AI chat and the Bot will create the first version',
   生成第一版后可分享: 'Available after the first version is generated',
   生成第一版后可发送到群: 'Available after the first version is generated',
-  删除后将从作品列表中移除: 'Removed from your works list',
   '已授权 {name}': 'Granted access to {name}',
   '已更新 {name} 的权限': 'Updated access for {name}',
   '已移除 {name} 的权限': 'Removed access for {name}',
@@ -271,14 +267,14 @@ export default {
   色板预览: 'Palette preview',
   '在对话中描述需求后，AI 将按当前选定的设计系统生成第一版。':
     'Describe your requirements in chat and AI will generate v1 using this design system.',
-  '套用预设或导入设计系统后，可直接在此微调色板、字体与圆角。':
-    'Apply a preset or import a design system to fine-tune colors, fonts and radii here.',
   只有作品所有者或文档管理员能开关分享: 'Only the work owner or a document admin can toggle sharing',
   '仅所有者、文档管理员和已授权成员能打开': 'Only the owner, document admins and invited members can open it',
   '本群成员默认可只读查看，所有者、文档管理员和协作者可修改':
     'Group members can view by default; the owner, document admins and collaborators can edit',
   '本团队成员都能查看和演示，所有者、文档管理员和协作者可修改':
     'Team members can view and present; the owner, document admins and collaborators can edit',
+  '本团队成员都能只读查看和演示，所有者、文档管理员和协作者可修改':
+    'Members of this team can view and present it read-only; the owner, document admins and collaborators can edit',
   只有作品所有者或文档管理员能修改可见范围: 'Only the work owner or a document admin can change visibility',
   权限与分享: 'Permissions & sharing',
   所有者: 'Owner',
@@ -288,7 +284,14 @@ export default {
   选择新所有者: 'Choose a new owner',
   保留原所有者为协作者: 'Keep previous owner as collaborator',
   确认移交: 'Confirm transfer',
+  '要将所有权移交给 {name} 吗？': 'Transfer ownership to {name}?',
+  移交后你将保留协作者编辑权限: 'You will keep collaborator edit access after the transfer',
+  '移交后你不再保留协作者权限，若作品未公开或你不在其所属群，可能无法继续访问':
+    'You will no longer keep collaborator access and may lose access if the work is not public or you are not in its group',
+  '新所有者可以管理权限、分享链接或再次移交':
+    'The new owner can manage permissions, share links or transfer ownership',
   '已将所有权移交给 {name}': 'Transferred ownership to {name}',
+  分享状态加载失败: "Couldn't load share status",
   关联群: 'Bound group',
   '不关联群（独立作品）': 'No bound group (standalone work)',
   已取消关联群: 'Unbound from group',

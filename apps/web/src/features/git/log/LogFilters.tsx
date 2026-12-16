@@ -530,6 +530,8 @@ export function LogFilters({
   target,
   refs,
   refsError,
+  refsRetrying,
+  onRetryRefs,
   authors,
   repos,
   pane,
@@ -545,6 +547,8 @@ export function LogFilters({
   target: GitTarget
   refs: GitRefsDto | null
   refsError: string | null
+  refsRetrying?: boolean
+  onRetryRefs?: () => void
   /** Authors seen in the log so far, most commits first. */
   authors: () => string[]
   repos: PopUpOption<string>[]
@@ -600,6 +604,8 @@ export function LogFilters({
             target={target}
             refs={refs}
             error={refsError}
+            retrying={refsRetrying}
+            onRetry={onRetryRefs}
             selected={{ all: !!f.all, ref: tab.ref }}
             onFilter={(ref, all) => {
               control.setRef(ref, all)

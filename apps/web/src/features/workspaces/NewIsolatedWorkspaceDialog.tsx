@@ -9,7 +9,16 @@ import { useState } from 'react'
 import { putWorkspaceInstance, useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/api'
-import { Alert, Button, Checkbox, Dialog, Presence, SegmentedControl, TextField } from '../../ui'
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Dialog,
+  Presence,
+  SegmentedControl,
+  TextField,
+  useDiscardGuard,
+} from '../../ui'
 import { botWorkspacesApi } from './api'
 import { DirPicker } from './DirPicker'
 
@@ -44,12 +53,15 @@ export function NewIsolatedWorkspaceDialog({
   const machineSupported = machine ? machine.features.includes('isolatedWorkspace') : true
   const supported = (capabilities?.isolatedWorkspace ?? true) && machineSupported
 
-  const [sourceKind, setSourceKind] = useState<WorkspaceInstanceSourceKind>(
-    initialSource ?? (group.repo ? 'group_repo' : 'local_path'),
-  )
-  const [localPath, setLocalPath] = useState(initialLocalPath ?? bot.defaultWorkspace ?? '')
+  const initialSourceKind: WorkspaceInstanceSourceKind =
+    initialSource ?? (group.repo ? 'group_repo' : 'local_path')
+  const initialPath = initialLocalPath ?? bot.defaultWorkspace ?? ''
+  const initialBase = initialBaseRef ?? group.repo?.branch ?? 'HEAD'
+
+  const [sourceKind, setSourceKind] = useState<WorkspaceInstanceSourceKind>(initialSourceKind)
+  const [localPath, setLocalPath] = useState(initialPath)
   const [pickingDir, setPickingDir] = useState(false)
-  const [baseRef, setBaseRef] = useState(initialBaseRef ?? group.repo?.branch ?? 'HEAD')
+  const [baseRef, setBaseRef] = useState(initialBase)
   const [branch, setBranch] = useState('')
   const [newBranch, setNewBranch] = useState(true)
   const [autoSwitch, setAutoSwitch] = useState(true)
@@ -66,8 +78,17 @@ export function NewIsolatedWorkspaceDialog({
     !busy &&
     !!trimmedBranch &&
     !branchInvalid &&
-    !!trimmedBase &&
+    (!newBranch || !!trimmedBase) &&
     (sourceKind === 'group_repo' ? !!group.repo : !!trimmedPath)
+  const dirty =
+    !!trimmedBranch ||
+    sourceKind !== initialSourceKind ||
+    localPath !== initialPath ||
+    (newBranch && baseRef !== initialBase) ||
+    !newBranch ||
+    !autoSwitch ||
+    !allowNetwork
+  const guard = useDiscardGuard(dirty && !busy, onClose)
 
   const submit = async () => {
     if (!canSubmit) return
@@ -77,7 +98,7 @@ export function NewIsolatedWorkspaceDialog({
       const created = await botWorkspacesApi.create(group.id, bot.id, {
         sourceKind,
         ...(sourceKind === 'local_path' ? { localPath: trimmedPath } : {}),
-        baseRef: trimmedBase,
+        baseRef: newBranch ? trimmedBase : trimmedBase || 'HEAD',
         branch: trimmedBranch,
         newBranch,
         allowNetwork,
@@ -99,10 +120,10 @@ export function NewIsolatedWorkspaceDialog({
         open
         title={t('新建独立工作区')}
         width={460}
-        onClose={onClose}
+        onClose={busy ? () => {} : guard.requestClose}
         closeOnBackdrop={false}
         actions={[
-          { label: t('取消'), disabled: busy, onClick: onClose },
+          { label: t('取消'), disabled: busy, onClick: guard.requestClose },
           {
             label: t('创建'),
             variant: 'primary',
@@ -140,8 +161,8 @@ export function NewIsolatedWorkspaceDialog({
                 placeholder="/Users/..."
                 onChange={(e) => setLocalPath(e.target.value)}
               />
-              <Button size="small" onClick={() => setPickingDir(true)}>
-                {t('选择此目录')}
+              <Button size="small" disabled={busy} onClick={() => setPickingDir(true)}>
+                {t('浏览…')}
               </Button>
             </div>
           ) : null}
@@ -154,21 +175,31 @@ export function NewIsolatedWorkspaceDialog({
             autoFocus
             onChange={(e) => setBranch(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter' && canSubmit) void submit()
             }}
           />
-          <TextField
-            label={t('基于分支或提交')}
-            mono
-            value={baseRef}
-            onChange={(e) => setBaseRef(e.target.value)}
-          />
+          {newBranch ? (
+            <TextField
+              label={t('基于分支或提交')}
+              mono
+              value={baseRef}
+              onChange={(e) => setBaseRef(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                if (e.key === 'Enter' && canSubmit) void submit()
+              }}
+            />
+          ) : null}
           <Checkbox checked={newBranch} onChange={setNewBranch} label={t('创建新分支')} />
           <Checkbox checked={autoSwitch} onChange={setAutoSwitch} label={t('创建完成后自动切换')} />
-          <Checkbox checked={allowNetwork} onChange={setAllowNetwork} label={t('允许子模块联网拉取')} />
+          {hasSubmodules ? (
+            <Checkbox checked={allowNetwork} onChange={setAllowNetwork} label={t('允许子模块联网拉取')} />
+          ) : null}
           {error ? <Alert variant="error" description={error} /> : null}
         </div>
       </Dialog>
+      {guard.dialog}
       <Presence>
         {pickingDir ? (
           <DirPicker

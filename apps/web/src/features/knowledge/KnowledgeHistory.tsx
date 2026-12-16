@@ -88,31 +88,33 @@ export function KnowledgeHistory({
           />
         ) : null}
         {!versions.data && !versions.error ? <Spinner /> : null}
-        <GroupBox>
-          {list.map((v) => (
-            <div key={v.version} className="kb-version">
-              <span className="kb-row__main">
-                <span className="kb-row__title">
-                  {`v${v.version}`}
-                  {v.current ? <Tag tone="green">{t('当前')}</Tag> : null}
+        {list.length > 0 ? (
+          <GroupBox>
+            {list.map((v) => (
+              <div key={v.version} className="kb-version">
+                <span className="kb-row__main">
+                  <span className="kb-row__title">
+                    {`v${v.version}`}
+                    {v.current ? <Tag tone="green">{t('当前')}</Tag> : null}
+                  </span>
+                  <span className="kb-meta">
+                    <span>{ACTION_LABEL[v.action]}</span>
+                    <Author by={v.by} />
+                    <span>{ago(v.at)}</span>
+                  </span>
                 </span>
-                <span className="kb-meta">
-                  <span>{ACTION_LABEL[v.action]}</span>
-                  <Author by={v.by} />
-                  <span>{ago(v.at)}</span>
+                <span className="kb-row__ops">
+                  <Button size="small" onClick={() => setViewing(v.version)}>
+                    {t('查看')}
+                  </Button>
+                  <Button size="small" disabled={v.current || rolling} onClick={() => setConfirming(v)}>
+                    {t('回滚到此版本')}
+                  </Button>
                 </span>
-              </span>
-              <span className="kb-row__ops">
-                <Button size="small" onClick={() => setViewing(v.version)}>
-                  {t('查看')}
-                </Button>
-                <Button size="small" disabled={v.current || rolling} onClick={() => setConfirming(v)}>
-                  {t('回滚到此版本')}
-                </Button>
-              </span>
-            </div>
-          ))}
-        </GroupBox>
+              </div>
+            ))}
+          </GroupBox>
+        ) : null}
         {shown ? (
           <div className="kb-version__view">
             <div className="kb-form__bar">
@@ -162,7 +164,7 @@ export function KnowledgeHistory({
               { label: t('取消'), disabled: rolling, onClick: () => setConfirming(null) },
               {
                 label: t('回滚到此版本'),
-                variant: 'destructive',
+                variant: 'primary',
                 disabled: rolling,
                 loading: rolling,
                 onClick: () => void confirmRollback(),

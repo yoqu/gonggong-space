@@ -41,6 +41,7 @@ export function WorktreeList({
   worktrees,
   error,
   loading,
+  online = true,
   selectedId,
   submoduleBlocked = false,
   onNewIsolated,
@@ -51,6 +52,7 @@ export function WorktreeList({
   worktrees: GitWorktreeDto[] | null
   error: string | null
   loading: boolean
+  online?: boolean
   selectedId: string | null
   submoduleBlocked?: boolean
   onNewIsolated?: () => void
@@ -58,8 +60,18 @@ export function WorktreeList({
   onReload: () => void
 }) {
   const cmd = gitCommands(target)
-  if (error) return <Alert variant="error" description={error} retrying={loading} onRetry={onReload} />
+  const [pruning, setPruning] = useState(false)
+  const prune = async () => {
+    if (pruning) return
+    setPruning(true)
+    try {
+      await cmd.pruneWorktrees()
+    } finally {
+      setPruning(false)
+    }
+  }
   if (!worktrees) {
+    if (error) return <Alert variant="error" description={error} retrying={loading} onRetry={onReload} />
     return (
       <div className="git-refs__note">
         <Spinner size={14} />
@@ -123,13 +135,19 @@ export function WorktreeList({
           {t('新建工作树…')}
         </Button>
         {submoduleBlocked && onNewIsolated ? (
-          <Button size="small" variant="primary" icon="git-branch" onClick={onNewIsolated}>
+          <Button size="small" variant="primary" icon="git-branch" disabled={!online} onClick={onNewIsolated}>
             {t('新建独立工作区…')}
           </Button>
         ) : null}
         <span className="spacer" />
         {hasPrunable ? (
-          <Button size="small" variant="plain" onClick={() => cmd.pruneWorktrees()}>
+          <Button
+            size="small"
+            variant="plain"
+            loading={pruning}
+            disabled={pruning}
+            onClick={() => void prune()}
+          >
             {t('清理失效引用')}
           </Button>
         ) : null}
@@ -138,11 +156,13 @@ export function WorktreeList({
           className="gc-tool"
           aria-label={t('刷新工作树')}
           title={t('刷新工作树')}
+          disabled={loading}
           onClick={onReload}
         >
           <Icon name="arrow-clockwise" size={13} />
         </button>
       </div>
+      {error ? <Alert variant="error" description={error} retrying={loading} onRetry={onReload} /> : null}
       {worktrees.length ? (
         <div className="wt-groups">
           {current.length ? (
@@ -174,7 +194,7 @@ export function WorktreeList({
                 {t('新建工作树…')}
               </Button>
               {submoduleBlocked && onNewIsolated ? (
-                <Button variant="primary" icon="git-branch" onClick={onNewIsolated}>
+                <Button variant="primary" icon="git-branch" disabled={!online} onClick={onNewIsolated}>
                   {t('新建独立工作区…')}
                 </Button>
               ) : null}
@@ -199,7 +219,17 @@ export function WorktreeDetail({
 }) {
   const { owner } = useOwner(target.botId)
   const [switching, setSwitching] = useState(false)
+  const [pruning, setPruning] = useState(false)
   const cmd = gitCommands(target)
+  const prune = async () => {
+    if (pruning) return
+    setPruning(true)
+    try {
+      await cmd.pruneWorktrees()
+    } finally {
+      setPruning(false)
+    }
+  }
 
   if (!worktree) {
     return <EmptyState compact icon="git-fork" title={t('选择一个工作树查看详情')} />
@@ -322,7 +352,7 @@ export function WorktreeDetail({
           </Button>
         ) : null}
         {worktree.prunable ? (
-          <Button size="small" onClick={() => cmd.pruneWorktrees()}>
+          <Button size="small" loading={pruning} disabled={pruning} onClick={() => void prune()}>
             {t('清理失效引用')}
           </Button>
         ) : null}

@@ -106,7 +106,6 @@ export function WorkTrashView({
       ) : null}
       {list.length ? (
         <div className="works__bar">
-          <span className="works__note">{t('仅文档管理员可见，可恢复或彻底删除')}</span>
           <span className="spacer" />
           <SearchField
             className="works__search"
@@ -190,7 +189,7 @@ export function WorkTrashView({
       <Presence>
         {purging ? (
           <ConfirmActionDialog
-            title={t('彻底删除「{title}」？', { title: purging.title })}
+            title={t('要彻底删除「{title}」吗？', { title: purging.title })}
             message={t('彻底删除后将清除所有历史版本与批注记录，无法恢复。')}
             consequences={[]}
             label={t('彻底删除')}

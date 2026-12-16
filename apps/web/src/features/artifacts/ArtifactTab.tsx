@@ -154,6 +154,8 @@ function PrototypeArtifactTab({
   const [renaming, setRenaming] = useState<boolean | null>(null)
   const [archiving, setArchiving] = useState(false)
   const [moving, setMoving] = useState(false)
+  const [duplicating, setDuplicating] = useState(false)
+  const duplicatingRef = useRef(false)
   const manager = useArtifactManager(a?.groupId ?? '', a?.botId, a?.createdBy ?? null, a?.canManage)
   const page = useArtifactPage()
   const leave = useLeaveArtifact(tabKey)
@@ -260,12 +262,21 @@ function PrototypeArtifactTab({
     if (value === PROJECT.archive) return setArchiving(true)
     if (value === PROJECT.move) return setMoving(true)
     if (value === PROJECT.download) return head ? downloadUrl(exportZipUrl(a.id, head)) : undefined
-    if (value === PROJECT.duplicate)
-      await attempt(async () => {
-        const copy = await duplicateArtifact(a.id)
-        toast({ type: 'success', message: t('已创建副本「{title}」', { title: copy.title }) })
-        openArtifact(copy.id, copy.title)
-      })
+    if (value === PROJECT.duplicate) {
+      if (duplicatingRef.current) return
+      duplicatingRef.current = true
+      setDuplicating(true)
+      try {
+        await attempt(async () => {
+          const copy = await duplicateArtifact(a.id)
+          toast({ type: 'success', message: t('已创建副本「{title}」', { title: copy.title }) })
+          openArtifact(copy.id, copy.title)
+        })
+      } finally {
+        duplicatingRef.current = false
+        setDuplicating(false)
+      }
+    }
   }
   const rename = async (next: string | null) => {
     const saved = !next || next === a.title || (await attempt(() => renameArtifact(a.id, next)))
@@ -354,7 +365,7 @@ function PrototypeArtifactTab({
           aria-label={t('产物菜单')}
           items={[
             { label: t('重命名'), value: PROJECT.rename },
-            { label: t('创建副本'), value: PROJECT.duplicate },
+            { label: t('创建副本'), value: PROJECT.duplicate, disabled: duplicating },
             ...(manager ? [{ label: t('移动到群…'), value: PROJECT.move }] : []),
             { label: t('下载 .zip'), value: PROJECT.download, disabled: !head },
             ...(!isSite
@@ -365,7 +376,7 @@ function PrototypeArtifactTab({
                 ]
               : []),
             { separator: true },
-            { label: t('删除产物'), value: PROJECT.archive, destructive: true },
+            { label: t('移入回收站'), value: PROJECT.archive, destructive: true },
           ]}
           onSelect={(v) => void projectAction(v)}
         >
@@ -511,7 +522,7 @@ function PrototypeArtifactTab({
           <Button size="small" variant="plain" onClick={() => setViewing(null)}>
             {t('回到当前版本')}
           </Button>
-          <Button size="small" disabled={busy} onClick={() => void adopt()}>
+          <Button size="small" loading={busy} disabled={busy} onClick={() => void adopt()}>
             {t('设为当前版本')}
           </Button>
         </div>
@@ -646,15 +657,11 @@ function PrototypeArtifactTab({
       <Presence>
         {archiving ? (
           <ConfirmActionDialog
-            title={t('删除产物「{title}」？', { title: a.title })}
-            message={
-              page?.groupKind === 'works' || groupKind !== 'group'
-                ? t('删除后将从作品列表中移除')
-                : t('从群里移除，群成员不再看到它')
-            }
-            consequences={[t('文件和版本保留，可以恢复')]}
-            label={t('删除')}
-            done={t('已删除')}
+            title={t('要将「{title}」移入回收站吗？', { title: a.title })}
+            message={t('移入回收站后将停止公开链接访问，仅文档管理员可在回收站中查看或恢复。')}
+            consequences={[]}
+            label={t('移入回收站')}
+            done={t('已将「{title}」移入回收站', { title: a.title })}
             run={() => archiveArtifact(a.id)}
             onDone={leave}
             onClose={() => setArchiving(false)}
@@ -713,7 +720,12 @@ export function TitleField({
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229)
+        if (
+          e.key === 'Enter' &&
+          !e.nativeEvent.isComposing &&
+          e.keyCode !== 229 &&
+          e.nativeEvent.keyCode !== 229
+        )
           void finish(value.trim() || null)
         else if (e.key === 'Escape') {
           e.stopPropagation()

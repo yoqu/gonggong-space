@@ -1,5 +1,6 @@
 import type { ArtifactDto } from '@gonggong/protocol'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
@@ -294,10 +295,13 @@ describe('design-system panel', () => {
     await waitFor(() => expect(p.getByRole('button', { name: '预设' })).toHaveProperty('disabled', false))
     fireEvent.click(p.getByRole('button', { name: '预设' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /暖色书房/ }))
-    const dialog = screen.getByRole('alertdialog')
+    const dialog = screen.getByRole('alertdialog', { name: '要套用预设「暖色书房」吗？' })
     expect(within(dialog).getByText('套用预设会覆盖当前主题')).toBeTruthy()
     expect(edits(calls)).toHaveLength(0)
-    fireEvent.click(within(dialog).getByRole('button', { name: '套用' }))
+    const applyBtn = within(dialog).getByRole('button', { name: '套用' })
+    expect(applyBtn.className).toContain('ui-btn--primary')
+    expect(applyBtn.className).not.toContain('ui-btn--destructive')
+    fireEvent.click(applyBtn)
     await waitFor(() =>
       expect(edits(calls)).toEqual([
         { baseVersionId: 'v2', ops: [{ kind: 'design-system', id: 'warm-reading' }] },
@@ -327,9 +331,12 @@ describe('design-system panel', () => {
     fireEvent.click(p.getByRole('button', { name: '预设' }))
     expect(screen.getByText('本群导入')).toBeTruthy()
     fireEvent.click(await screen.findByRole('menuitem', { name: /AI Design/ }))
-    const dialog = screen.getByRole('alertdialog')
+    const dialog = screen.getByRole('alertdialog', { name: '要让 设计助手 套用「AI Design」吗？' })
     expect(calls.some((c) => c.method === 'POST' && c.path === '/artifacts/a1/commands')).toBe(false)
-    fireEvent.click(within(dialog).getByRole('button', { name: '交给 AI' }))
+    const handoffBtn = within(dialog).getByRole('button', { name: '交给 AI' })
+    expect(handoffBtn.className).toContain('ui-btn--primary')
+    expect(handoffBtn.className).not.toContain('ui-btn--destructive')
+    fireEvent.click(handoffBtn)
     await waitFor(() =>
       expect(
         calls.find((c) => c.method === 'POST' && c.path === '/artifacts/a1/commands')?.body,
@@ -362,7 +369,7 @@ describe('design-system panel', () => {
     fireEvent.change(within(dialog).getByRole('textbox', { name: /参考网站/ }), {
       target: { value: 'https://ai.example.com' },
     })
-    fireEvent.click(within(dialog).getByRole('button', { name: '继续' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '导入' }))
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'POST' && c.path === '/groups/g1/design-systems')?.body).toEqual({
         url: 'https://ai.example.com',
@@ -411,12 +418,12 @@ describe('design-system panel', () => {
     const p = await openPanel()
     fireEvent.change(value(p, '--color-primary'), { target: { value: '#8C5835' } })
     fireEvent.click(p.getByRole('button', { name: '关闭' }))
-    let dialog = screen.getByRole('alertdialog', { name: '放弃未保存的设计系统改动？' })
+    let dialog = screen.getByRole('alertdialog', { name: '要放弃未保存的设计系统改动吗？' })
     fireEvent.click(within(dialog).getByRole('button', { name: '继续编辑' }))
     expect(screen.getByRole('complementary', { name: '设计系统' })).toBeTruthy()
     // The toolbar toggle and switching panels ask too.
     fireEvent.click(screen.getByRole('button', { name: '收藏' }))
-    dialog = screen.getByRole('alertdialog', { name: '放弃未保存的设计系统改动？' })
+    dialog = screen.getByRole('alertdialog', { name: '要放弃未保存的设计系统改动吗？' })
     fireEvent.click(within(dialog).getByRole('button', { name: '放弃改动' }))
     expect(screen.queryByRole('complementary', { name: '设计系统' })).toBeNull()
     expect(screen.getByRole('complementary', { name: '收藏' })).toBeTruthy()
@@ -537,7 +544,7 @@ describe('design-system panel', () => {
     fireEvent.change(within(dialog).getByRole('textbox', { name: /参考网站/ }), {
       target: { value: 'https://brand.example.com' },
     })
-    fireEvent.click(within(dialog).getByRole('button', { name: '继续' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '导入' }))
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'POST' && c.path === '/design-systems')?.body).toEqual({
         url: 'https://brand.example.com',
@@ -579,5 +586,130 @@ describe('design-system panel', () => {
     await waitFor(() =>
       expect(screen.getByTestId('art-notice').textContent).toBe('已保存到团队设计系统「麓客+ 小程序」'),
     )
+  })
+
+  it('shows a spinner while DESIGN.md loads, spins only the clicked save button, and retries non-conflict save errors', async () => {
+    let releaseMd!: (res: Response) => void
+    let failEdit = true
+    let releaseEdit!: () => void
+    mockApi(
+      routes({
+        'GET /artifacts/a1/files/DESIGN.md?version=v2': () =>
+          new Promise<Response>((r) => {
+            releaseMd = r
+          }),
+        'POST /artifacts/a1/edits': () => {
+          if (failEdit) return apiError(500, 'err', '保存失败')
+          return new Promise<ArtifactDto>((r) => {
+            releaseEdit = () => r(artifact())
+          })
+        },
+      }),
+    )
+    render(<ArtifactTab tab={tab} tabKey="artifact:a1" active />)
+    await screen.findByTestId('art-design-system')
+    fireEvent.click(tool())
+    const panel = screen.getByRole('complementary', { name: '设计系统' })
+    expect(within(panel).getByRole('status', { name: '加载中' })).toBeTruthy()
+    releaseMd(new Response(DESIGN))
+    const p = within(panel)
+    await waitFor(() =>
+      expect(p.getByRole('textbox', { name: '设计系统名称' })).toHaveProperty('value', '麓客+ 小程序'),
+    )
+
+    fireEvent.change(value(p, '--color-primary'), { target: { value: '#8C5835' } })
+    const saveBtn = p.getByRole('button', { name: '保存' })
+    const applyBtn = p.getByRole('button', { name: '保存并让 AI 统一' })
+    fireEvent.click(saveBtn)
+    const alert = await p.findByRole('alert')
+    expect(alert.textContent).toContain('保存失败')
+    failEdit = false
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(saveBtn.getAttribute('aria-busy')).toBe('true'))
+    expect(applyBtn.getAttribute('aria-busy')).toBeNull()
+    releaseEdit()
+    await waitFor(() => expect(saveBtn.getAttribute('aria-busy')).toBeNull())
+  })
+
+  it('guards ManageDesignSystemsButton when dirty, surfaces loadPresets error, and drops post-v1 picker hint', async () => {
+    function Where() {
+      const l = useLocation()
+      return <div data-testid="ds-where">{l.pathname + l.search}</div>
+    }
+    let failPresets = true
+    mockApi(
+      routes({
+        'GET /artifacts/a1/design-systems': () => {
+          if (failPresets) return apiError(500, 'err', '预设加载失败')
+          return [
+            {
+              id: 'warm-reading',
+              title: '暖色书房',
+              description: '米色纸张与焦糖棕',
+              swatches: ['#8C5835', '#F7F1EA'],
+              category: 'app',
+            },
+          ]
+        },
+      }),
+    )
+    render(
+      <MemoryRouter initialEntries={['/g/g1']}>
+        <Routes>
+          <Route
+            path="*"
+            element={
+              <>
+                <ArtifactTab tab={tab} tabKey="artifact:a1" active />
+                <Where />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByTestId('art-design-system')
+    fireEvent.click(tool())
+    const p = within(screen.getByRole('complementary', { name: '设计系统' }))
+    await waitFor(() =>
+      expect(p.getByRole('textbox', { name: '设计系统名称' })).toHaveProperty('value', '麓客+ 小程序'),
+    )
+    const presetAlert = await p.findByRole('alert')
+    expect(presetAlert.textContent).toContain('预设加载失败')
+    failPresets = false
+    fireEvent.click(within(presetAlert).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(p.queryByText('预设加载失败')).toBeNull())
+
+    // Dirty draft guards ManageDesignSystemsButton before navigating away.
+    fireEvent.change(value(p, '--color-primary'), { target: { value: '#8C5835' } })
+    fireEvent.click(p.getByRole('button', { name: '管理' }))
+    const guard = await screen.findByRole('alertdialog', { name: '要放弃未保存的设计系统改动吗？' })
+    fireEvent.click(within(guard).getByRole('button', { name: '继续编辑' }))
+    expect(screen.getByTestId('ds-where').textContent).toBe('/g/g1')
+    fireEvent.click(p.getByRole('button', { name: '管理' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '放弃改动' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('ds-where').textContent).toBe('/works?section=design-systems'),
+    )
+
+    // Post-v1 artifact without tokens.css renders DesignSystemPicker without the redundant post-v1 footer hint.
+    resetArtifacts()
+    mockApi(
+      routes({
+        'GET /artifacts/a1/versions/v2': {
+          ...version(2, { files: [file('screens/home.html')] }),
+          manifest,
+          links: [],
+        },
+      }),
+    )
+    render(
+      <MemoryRouter>
+        <ArtifactTab tab={tab} tabKey="artifact:a1" active />
+      </MemoryRouter>,
+    )
+    const toolBtns = await screen.findAllByRole('button', { name: '设计系统' })
+    fireEvent.click(toolBtns.at(-1)!)
+    expect(screen.queryByText('套用预设或导入设计系统后，可直接在此微调色板、字体与圆角。')).toBeNull()
   })
 })

@@ -8,7 +8,7 @@ import { ArtifactTab } from '../src/features/artifacts/ArtifactTab'
 import { resetArtifacts } from '../src/features/artifacts/store'
 import { realtime } from '../src/lib/realtime'
 import { ORIGIN, versionAt } from './artifactFixtures'
-import { mockApi } from './mockApi'
+import { apiError, mockApi } from './mockApi'
 
 const at = '2026-11-23T02:00:00Z'
 const version = versionAt(at)
@@ -285,5 +285,83 @@ describe('ArtifactShell for hosted sites', () => {
     report(false)
     fireEvent.click(v1())
     expect(await screen.findByTestId('shell-past-banner')).toBeTruthy()
+  })
+
+  it('renames on single click, ignores IME 229, commits on blur, preserves draft on error, guards duplicate, and shows loading on 设为当前版本', async () => {
+    let title = '官网落地页'
+    let failRename = true
+    let resolveDup!: (a: ArtifactDto) => void
+    let resolveRestore!: (a: ArtifactDto) => void
+    const calls = mockApi({
+      'GET /artifacts/site1': () => siteArtifact({ kind: 'site', site: true, title }),
+      'GET /artifacts/site1/versions': [
+        { ...version(1), source: 'host' },
+        { ...version(2), source: 'host' },
+      ],
+      'POST /artifacts/site1/preview': { previewId: 'pv1', origin: ORIGIN, url: '/api/previews/pv1/open' },
+      'GET /artifacts/site1/threads': [],
+      'GET /groups/g1/bots': [bot],
+      'PATCH /artifacts/site1': (body: unknown) => {
+        if (failRename) return apiError(500, 'err', '改名失败')
+        title = (body as { title: string }).title
+        return siteArtifact({ kind: 'site', site: true, title })
+      },
+      'POST /artifacts/site1/duplicate': () =>
+        new Promise<ArtifactDto>((r) => {
+          resolveDup = r
+        }),
+      'POST /artifacts/site1/versions/v1/restore': () =>
+        new Promise<ArtifactDto>((r) => {
+          resolveRestore = r
+        }),
+    })
+
+    render(
+      <ArtifactTab
+        tab={{ kind: 'artifact', artifactId: 'site1', title: '官网落地页' }}
+        tabKey="artifact:site1"
+        active
+      />,
+    )
+    const renameBtn = await screen.findByRole('button', { name: '官网落地页' })
+    expect(renameBtn.title).toBe('点击改名')
+    fireEvent.click(renameBtn)
+    const input = screen.getByRole('textbox', { name: '产物名称' }) as HTMLInputElement
+    fireEvent.change(input, { target: { value: '新官网' } })
+    // IME composition Enter does not submit.
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
+    // Blur commits the typed value; error keeps input open with draft preserved.
+    fireEvent.blur(input)
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1))
+    expect((screen.getByRole('textbox', { name: '产物名称' }) as HTMLInputElement).value).toBe('新官网')
+
+    failRename = false
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '产物名称' }), { key: 'Enter' })
+    expect(await screen.findByRole('button', { name: '新官网' })).toBeTruthy()
+
+    // Double-clicking 创建副本 while in flight sends only one request.
+    fireEvent.click(screen.getByRole('button', { name: '产物菜单' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '创建副本' }))
+    fireEvent.click(screen.getByRole('button', { name: '产物菜单' }))
+    const dupItem = screen.getByRole('menuitem', { name: '创建副本' })
+    fireEvent.click(dupItem)
+    expect(calls.filter((c) => c.path === '/artifacts/site1/duplicate')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '产物菜单' }))
+    await act(async () => resolveDup(siteArtifact({ id: 'site2', title: '新官网（副本）' })))
+
+    // Past version banner 设为当前版本 spins while restoring.
+    fireEvent.click(screen.getByRole('button', { name: '版本' }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /^v1(?!\d)/ }))
+    const banner = await screen.findByTestId('shell-past-banner')
+    const restoreBtn = within(banner).getByRole('button', { name: '设为当前版本' })
+    fireEvent.click(restoreBtn)
+    await waitFor(() => expect(restoreBtn.getAttribute('aria-busy')).toBe('true'))
+    await act(async () => resolveRestore(siteArtifact({ headVersionId: 'v1', title: '新官网' })))
+
+    // Archive menu item and dialog use 移入回收站 / 要将「{title}」移入回收站吗？.
+    fireEvent.click(screen.getByRole('button', { name: '产物菜单' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '移入回收站' }))
+    expect(await screen.findByRole('alertdialog', { name: '要将「新官网」移入回收站吗？' })).toBeTruthy()
   })
 })

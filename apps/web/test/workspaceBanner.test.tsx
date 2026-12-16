@@ -277,7 +277,7 @@ describe('workspace banner', () => {
     fireEvent.click(await screen.findByText('pay'))
     await screen.findByTestId('dirpick-git')
     fireEvent.click(screen.getByText('选择此目录'))
-    expect(await screen.findByText('该目录不是群仓库')).toBeTruthy()
+    expect(await screen.findByText('要使用非群仓库的目录吗？')).toBeTruthy()
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
     fireEvent.click(screen.getByText('仍然使用'))
     await waitFor(() =>

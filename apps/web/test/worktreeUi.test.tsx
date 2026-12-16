@@ -1,5 +1,5 @@
 import type { GitActionDetail, GitWorktreesDto, GroupDto } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tabKey, useWorkbench } from '../src/app/workbench'
@@ -832,5 +832,195 @@ describe('P3 WorkspacePicker local directory derive worktree UI', () => {
         copyEnv: true,
       },
     ])
+  })
+})
+
+describe('Worktree UX polish & guards', () => {
+  const worktreesFixture: GitWorktreesDto = {
+    worktrees: [
+      {
+        id: '/h/wt/g1-claude',
+        path: '/h/wt/g1-claude',
+        head: 'aaaaaaa1111111',
+        branch: 'feat/p2',
+        current: true,
+        main: false,
+        prunable: false,
+        locked: false,
+        origin: 'managed',
+        sameGroup: true,
+        groupId: 'g1',
+        groupName: '研发群',
+        botId: 'b1',
+        botName: '小王的 Claude',
+        running: false,
+        dirtyCount: 0,
+        unpushedCount: 0,
+        ahead: 0,
+        behind: 0,
+        redacted: false,
+      },
+      {
+        id: '/h/wt/stale',
+        path: '/h/wt/stale',
+        head: 'bbbbbbb2222222',
+        branch: 'feat/stale',
+        current: false,
+        main: false,
+        prunable: true,
+        locked: false,
+        origin: 'managed',
+        sameGroup: true,
+        groupId: 'g1',
+        groupName: '研发群',
+        botId: 'b1',
+        botName: '小王的 Claude',
+        running: false,
+        dirtyCount: 0,
+        unpushedCount: 0,
+        ahead: 0,
+        behind: 0,
+        redacted: false,
+      },
+    ],
+  }
+
+  it('keeps worktrees visible on refresh error, locks 刷新工作树 and 清理失效引用, disables 新建独立工作区… offline', async () => {
+    setMe('u1')
+    const wtTab = { kind: 'git' as const, botId: 'b1', view: 'worktree' as const }
+    useWorkbench.setState({
+      groupId: 'g1',
+      open: true,
+      benches: { g1: { tabs: [wtTab], active: tabKey(wtTab), used: {} } },
+    })
+    useWorkspace.setState((s) => ({
+      bots: s.bots.map((b) => ({ ...b, machineId: 'm1', presence: 'offline' as const })),
+      machines: [
+        {
+          id: 'm1',
+          ownerId: 'u1',
+          name: 'MBP',
+          hostname: 'mbp',
+          os: 'macos',
+          arch: 'aarch64',
+          boundAt: '',
+          createdAt: '',
+          online: false,
+          agents: [],
+          daemonVersion: '0.5.0',
+          lastSeenAt: '',
+          features: ['worktree'],
+          system: null,
+        },
+      ],
+      botStates: {
+        g1: {
+          b1: state({
+            git: {
+              branch: 'feat/p2',
+              ahead: 0,
+              behind: 0,
+              dirty: false,
+              workspace: 'managed',
+              backing: 'worktree',
+              repos: [{ path: 'sub', kind: 'submodule', branch: 'main', ahead: 0, behind: 0, dirty: false }],
+            },
+          }),
+        },
+      },
+    }))
+
+    let fail = false
+    let holdRefresh = false
+    let releaseRefresh = () => {}
+    let resolvePrune: (v: unknown) => void = () => {}
+    const calls = mockApi(
+      routes({
+        [`GET ${BASE}/worktrees`]: async () => {
+          if (holdRefresh) await new Promise<void>((r) => (releaseRefresh = r))
+          return fail
+            ? new Response(JSON.stringify({ error: 'err', message: '工作树刷新失败' }), { status: 500 })
+            : worktreesFixture
+        },
+        [`POST ${BASE}/actions`]: () => new Promise((r) => (resolvePrune = r)),
+      }),
+    )
+
+    render(
+      <>
+        <GitTab tab={wtTab} tabKey={tabKey(wtTab)} active />
+        <GitDialogHost />
+      </>,
+    )
+
+    expect(await screen.findByText('feat/stale')).toBeTruthy()
+    expect((screen.getByRole('button', { name: '新建独立工作区…' }) as HTMLButtonElement).disabled).toBe(true)
+
+    // Prune spins and locks against double-click.
+    const pruneBtn = screen.getByRole('button', { name: '清理失效引用' }) as HTMLButtonElement
+    fireEvent.click(pruneBtn)
+    fireEvent.click(pruneBtn)
+    await waitFor(() => expect(pruneBtn.getAttribute('aria-busy')).toBe('true'))
+    expect(actionsCalled(calls)).toHaveLength(1)
+    resolvePrune(done({ action: 'worktree-prune' }))
+    await waitFor(() => expect(pruneBtn.getAttribute('aria-busy')).toBeNull())
+
+    // Refresh failure keeps worktrees visible below Alert.
+    fail = true
+    const reloadBtn = screen.getByRole('button', { name: '刷新工作树' }) as HTMLButtonElement
+    fireEvent.click(reloadBtn)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('工作树刷新失败')
+    expect(screen.getByText('feat/stale')).toBeTruthy()
+    fail = false
+    holdRefresh = true
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(reloadBtn.disabled).toBe(true))
+    releaseRefresh()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('guards NewWorktreeDialog IME/discard/busy and standardizes RemoveWorktreeDialog title + busy lock', async () => {
+    setMe('u1')
+    let finishOp: (v: unknown) => void = () => {}
+    const calls = mockApi(
+      routes({
+        [`POST ${BASE}/actions`]: () => new Promise((r) => (finishOp = r)),
+      }),
+    )
+    render(<GitDialogHost />)
+
+    act(() => gitCommands({ groupId: 'g1', botId: 'b1', repo: null }).newWorktree(null))
+    const newDlg = await screen.findByRole('dialog', { name: '新建工作树' })
+    const branchInput = within(newDlg).getByLabelText('分支名称')
+    fireEvent.change(branchInput, { target: { value: 'feat/wt-guard' } })
+    fireEvent.keyDown(branchInput, { key: 'Enter', isComposing: true })
+    expect(actionsCalled(calls)).toHaveLength(0)
+
+    fireEvent.click(within(newDlg).getByRole('button', { name: '取消' }))
+    const ask = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(ask).getByRole('button', { name: '继续编辑' }))
+
+    fireEvent.keyDown(branchInput, { key: 'Enter' })
+    await waitFor(() =>
+      expect((within(newDlg).getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true),
+    )
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: '新建工作树' })).toBeTruthy()
+    finishOp(done({ action: 'worktree-add' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建工作树' })).toBeNull())
+
+    act(() =>
+      gitCommands({ groupId: 'g1', botId: 'b1', repo: null }).removeWorktree(worktreesFixture.worktrees[1]!),
+    )
+    const rmDlg = await screen.findByRole('dialog', { name: '要移除工作树「feat/stale」吗？' })
+    fireEvent.click(within(rmDlg).getByRole('button', { name: '移除' }))
+    await waitFor(() =>
+      expect((within(rmDlg).getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true),
+    )
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: '要移除工作树「feat/stale」吗？' })).toBeTruthy()
+    finishOp(done({ action: 'worktree-remove' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })

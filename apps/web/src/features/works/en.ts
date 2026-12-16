@@ -11,7 +11,7 @@ export default {
   没有符合条件的作品: 'No matching works',
   '没有找到「{query}」相关作品': 'No works matching "{query}"',
   还没有团队共享的作品: 'No team-shared works yet',
-  '团队内设为「团队可见」的作品会出现在这里': 'Works set to Team visibility in this team appear here',
+  '团队内可见范围设为「公开」的作品会出现在这里': 'Works set to Public visibility in this team appear here',
   你还没有创建作品: "You haven't created any works yet",
   '点右上角「新建」或在群里发起创作，你创建的作品会出现在这里':
     'Click "New" above or start a creation in a group; works you create appear here',
@@ -47,16 +47,14 @@ export default {
   已发送到群: 'Sent to group',
   去群里看看: 'View in group',
   '发送「{title}」到群': 'Send "{title}" to a group',
-  '群里会出现作品卡片，大家可以在群里讨论；编辑仍在作品页进行':
-    "The work's card appears in the group for discussion; editing stays on the work's page.",
   发送到: 'Send to',
   你还没有加入任何群: "You haven't joined any groups yet",
-  '发送到群会把作品设为「团队可见」，团队成员可查看，创建人和已授权协作者可修改':
-    'Sending to a group makes this work visible to the team: team members can view it, while its creator and collaborators can edit it.',
-  '发送到其他群会把作品设为「团队可见」，该群成员可以查看，进作品所在群后才能修改':
-    "Sending to another group makes the work visible to the team: that group's members can view it, and can edit it after joining the group it lives in.",
-  '作品还不是团队可见，只有创建人、Bot 主人或群管理员能发送到其他群':
-    "The work is not visible to the team yet: only its creator, its bot's owner or a group admin can send it to other groups.",
+  '发送到群会把作品设为「公开」，团队成员可查看，所有者、文档管理员和已授权协作者可修改':
+    'Sending to a group makes this work Public: team members can view it, while its owner, document admins and collaborators can edit it.',
+  '发送到其他群会把作品设为「公开」，该群成员可以查看，进作品所在群后才能修改':
+    "Sending to another group makes this work Public: that group's members can view it, and can edit it after joining the group it lives in.",
+  '作品尚未设为公开，只有作品所有者或文档管理员能发送到其他群':
+    'The work is not Public yet: only its owner or a document admin can send it to other groups.',
   '当前团队暂无可用于创作作品的 Bot': 'No Bot is available for works in this team yet',
   创建者: 'Creator',
   产品原型: 'Prototypes',
@@ -148,13 +146,11 @@ export default {
   指定可看: 'Invited viewer',
   项目组成员: 'Project member',
   部门成员: 'Department member',
-  '将「{title}」移入回收站？': 'Move "{title}" to recycle bin?',
+  '要将「{title}」移入回收站吗？': 'Move "{title}" to recycle bin?',
   '移入回收站后将停止公开链接访问，仅文档管理员可在回收站中查看或恢复。':
     'Public share links will be revoked. Only document admins can view or restore it from the recycle bin.',
   移入回收站: 'Move to recycle bin',
   '已将「{title}」移入回收站': 'Moved "{title}" to recycle bin',
-  '仅文档管理员可见，可恢复或彻底删除':
-    'Visible to document admins only; items can be restored or permanently deleted',
   '搜索已删作品、所有者或删除人': 'Search deleted works, owners or deleters',
   搜索回收站: 'Search recycle bin',
   '原所有者：{name}': 'Owner: {name}',
@@ -168,7 +164,11 @@ export default {
   回收站是空的: 'Recycle bin is empty',
   '删除的作品会保留在这里，直到文档管理员恢复或彻底删除':
     'Deleted works stay here until a document admin restores or permanently deletes them',
-  '彻底删除「{title}」？': 'Permanently delete "{title}"?',
+  '要彻底删除「{title}」吗？': 'Permanently delete "{title}"?',
   '彻底删除后将清除所有历史版本与批注记录，无法恢复。':
     'All version history and comments will be permanently erased and cannot be undone.',
+  新建: 'New',
+  来源: 'Source',
+  布局: 'Layout',
+  '私聊#work': 'Direct chat',
 }

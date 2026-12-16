@@ -523,7 +523,7 @@ describe('prototype editor', () => {
     await openEditor()
     fireEvent.click(screen.getByRole('button', { name: '扫码查看' }))
     const dialog = await screen.findByRole('dialog', { name: '扫码查看' })
-    expect(within(dialog).getByText('只有作品所有者或文档管理员能开关分享')).toBeTruthy()
+    expect(await within(dialog).findByText('只有作品所有者或文档管理员能开关分享')).toBeTruthy()
     expect(
       within(dialog).getByRole('button', { name: '开启分享并生成二维码' }).hasAttribute('disabled'),
     ).toBe(true)
@@ -694,7 +694,7 @@ describe('share', () => {
     await screen.findByTitle('首页')
     fireEvent.click(screen.getByRole('button', { name: '分享' }))
     const dialog = await screen.findByRole('dialog', { name: '分享产物' })
-    expect(within(dialog).getByText('未开启，仅上方可见范围内成员可打开')).toBeTruthy()
+    expect(await within(dialog).findByText('未开启，仅上方可见范围内成员可打开')).toBeTruthy()
     expect(dialog.textContent).not.toMatch('关闭后链接立即失效')
     const turnOn = within(dialog).getByRole('button', { name: '开启并复制链接' })
     await waitFor(() => expect(turnOn.hasAttribute('disabled')).toBe(false))
@@ -805,7 +805,7 @@ describe('share', () => {
     await screen.findByTitle('首页')
     fireEvent.click(screen.getByRole('button', { name: '分享' }))
     const dialog = await screen.findByRole('dialog', { name: '分享产物' })
-    expect(within(dialog).getByText('只有作品所有者或文档管理员能开关分享')).toBeTruthy()
+    expect(await within(dialog).findByText('只有作品所有者或文档管理员能开关分享')).toBeTruthy()
     expect(within(dialog).getByRole('switch', { name: '开启分享' }).hasAttribute('disabled')).toBe(true)
     expect(within(dialog).getByRole('button', { name: '开启并复制链接' }).hasAttribute('disabled')).toBe(true)
   })
@@ -869,12 +869,12 @@ describe('visibility', () => {
         .map((r) => r.textContent),
     ).toEqual(['部分人员', '公开'])
     expect(within(scope).getByRole('radio', { name: '部分人员' }).getAttribute('aria-checked')).toBe('true')
-    expect(within(dialog).getByText('仅你本人能打开')).toBeTruthy()
+    expect(within(dialog).getByText('仅所有者、文档管理员和已授权成员能打开')).toBeTruthy()
     fireEvent.click(within(scope).getByRole('radio', { name: '公开' }))
     await waitFor(() =>
       expect(bodies(calls, 'PUT', '/artifacts/a1/visibility')).toEqual([{ visibility: 'team' }]),
     )
-    await within(dialog).findByText('本团队成员都能只读查看和演示，仅你能修改')
+    await within(dialog).findByText('本团队成员都能只读查看和演示，所有者、文档管理员和协作者可修改')
   })
 
   it('is fixed for members who did not create it and do not manage it', async () => {

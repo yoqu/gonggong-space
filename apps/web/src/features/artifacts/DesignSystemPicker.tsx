@@ -17,19 +17,20 @@ import { applyDesignSystem, type DesignSystemPreset } from './designSystem'
 import { editArtifact, setArtifactDesignSystem } from './store'
 import { parseTokens } from './tokens'
 
-export function ManageDesignSystemsButton({ onBefore }: { onBefore?: () => void }) {
+export function ManageDesignSystemsButton({ onBefore }: { onBefore?: (go: () => void) => void }) {
   return useInRouterContext() ? <RouterManageButton onBefore={onBefore} /> : null
 }
 
-function RouterManageButton({ onBefore }: { onBefore?: () => void }) {
+function RouterManageButton({ onBefore }: { onBefore?: (go: () => void) => void }) {
   const navigate = useNavigate()
   return (
     <Button
       size="small"
       variant="plain"
       onClick={() => {
-        onBefore?.()
-        navigate('/works?section=design-systems')
+        const go = () => navigate('/works?section=design-systems')
+        if (onBefore) onBefore(go)
+        else go()
       }}
     >
       {t('管理')}
@@ -50,6 +51,8 @@ export function DesignSystemPicker({
   versionId,
   designSystemId,
   presets,
+  presetsError,
+  onRetryPresets,
   builtinCatalog,
   teamDs,
   groupImported,
@@ -65,6 +68,8 @@ export function DesignSystemPicker({
   versionId: string | null
   designSystemId: string | null
   presets: DesignSystemPreset[]
+  presetsError?: string
+  onRetryPresets?: () => void
   builtinCatalog: BuiltinDesignSystemDto[]
   teamDs: DesignSystemDto[]
   groupImported: GroupDesignSystemDto[]
@@ -159,6 +164,7 @@ export function DesignSystemPicker({
       )}
       <div className="art-panel__body art-dsp__body art-dsp__picker">
         {error ? <Alert variant="error" description={error} /> : null}
+        {presetsError ? <Alert variant="error" description={presetsError} onRetry={onRetryPresets} /> : null}
         {!versionId ? (
           <section className="art-dsp__section">
             <h4 className="art-panel__label">{t('当前选择')}</h4>
@@ -291,13 +297,11 @@ export function DesignSystemPicker({
           </section>
         ) : null}
       </div>
-      <footer className="art-dsp__foot">
-        <p className="art-dsp__hint">
-          {!versionId
-            ? t('在对话中描述需求后，AI 将按当前选定的设计系统生成第一版。')
-            : t('套用预设或导入设计系统后，可直接在此微调色板、字体与圆角。')}
-        </p>
-      </footer>
+      {!versionId ? (
+        <footer className="art-dsp__foot">
+          <p className="art-dsp__hint">{t('在对话中描述需求后，AI 将按当前选定的设计系统生成第一版。')}</p>
+        </footer>
+      ) : null}
 
       {importing ? (
         <ImportDesignDialog
@@ -310,9 +314,10 @@ export function DesignSystemPicker({
 
       {applyPreset && versionId ? (
         <ConfirmActionDialog
-          title={t('套用预设「{name}」？', { name: applyPreset.title })}
+          title={t('要套用预设「{name}」吗？', { name: applyPreset.title })}
           message={t('套用预设会覆盖当前主题')}
           consequences={[t('DESIGN.md 与 tokens.css 换成预设的内容，生成一个新版本'), t('可以用撤销恢复')]}
+          variant="primary"
           label={t('套用')}
           done={t('已套用预设')}
           run={async () => {
@@ -325,9 +330,10 @@ export function DesignSystemPicker({
 
       {applyAi && bot ? (
         <ConfirmActionDialog
-          title={t('让 {bot} 套用「{name}」？', { bot: bot.name, name: applyAi.title })}
+          title={t('要让 {bot} 套用「{name}」吗？', { bot: bot.name, name: applyAi.title })}
           message={t('AI 按它重写 DESIGN.md 和 tokens.css，再统一所有页面的视觉')}
           consequences={[t('会覆盖当前主题，完成后生成新版本'), t('可以用撤销恢复')]}
+          variant="primary"
           label={t('交给 AI')}
           done={t('已交给 AI')}
           run={() => applyDesignSystem(artifactId, bot.id, applyAi.key)}

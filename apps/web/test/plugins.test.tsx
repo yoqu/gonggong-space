@@ -513,6 +513,27 @@ describe('插件 · 创作入口', () => {
     fireEvent.click(within(confirm2).getByRole('button', { name: '放弃内容' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '创作' })).toBeNull())
   })
+
+  it('shows loading spinner on CreationSheet final submit button while request is in flight', async () => {
+    let resolveCreate!: (m: MessageDto) => void
+    mockApi({
+      ...chatRoutes([plugin()]),
+      'POST /groups/g1/creations': () =>
+        new Promise<MessageDto>((r) => {
+          resolveCreate = r
+        }),
+    })
+    renderAt('/g/g1')
+    fireEvent.click(await screen.findByRole('button', { name: '创作' }))
+    const d = within(await screen.findByRole('dialog', { name: '创作' }))
+    fireEvent.click(d.getByRole('button', { name: /内容与参数/ }))
+    fireEvent.change(d.getByLabelText('主标题'), { target: { value: '共工' } })
+    const submitBtn = d.getByRole('button', { name: '交给 设计助手' })
+    fireEvent.click(submitBtn)
+    await waitFor(() => expect(submitBtn.getAttribute('aria-busy')).toBe('true'))
+    await act(async () => resolveCreate(msg({ seq: 2, id: 'm2', body: 'ok', card })))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '创作' })).toBeNull())
+  })
 })
 
 describe('插件 · 输入框式创作（产品原型）', () => {
@@ -676,12 +697,28 @@ describe('插件 · 输入框式创作（产品原型）', () => {
     )
   })
 
-  it('imports a DESIGN.md (pasted or a file), a site or a repository and picks it', async () => {
+  it('imports a DESIGN.md (pasted or a file), a site or a repository, auto-prepends https://, and guards unsaved close', async () => {
     const { calls, d } = await openComposer()
     fireEvent.click(d.getByRole('button', { name: '导入我的设计' }))
-    const dlg = within(await screen.findByRole('dialog', { name: '导入我的设计' }))
-    const go = dlg.getByRole('button', { name: '继续' }) as HTMLButtonElement
+    const dlgNode = await screen.findByRole('dialog', { name: '导入我的设计' })
+    const dlg = within(dlgNode)
+    expect(dlg.queryByText(/DESIGN.md 是描述产品外观的开放格式文档/)).toBeNull()
+    expect(dlg.getByText('参考网站与仓库将在 Bot 创作时读取并提取风格')).toBeTruthy()
+    const go = dlg.getByRole('button', { name: '导入' }) as HTMLButtonElement
     expect(go.disabled).toBe(true)
+
+    // Scrim click does not close; typing triggers discard guard on 取消.
+    fireEvent.change(dlg.getByRole('textbox', { name: '参考网站' }), {
+      target: { value: 'linear.app/design' },
+    })
+    const overlays = document.querySelectorAll('[data-testid="dialog-overlay"]')
+    fireEvent.click(overlays[overlays.length - 1]!)
+    expect(screen.getByRole('dialog', { name: '导入我的设计' })).toBeTruthy()
+    fireEvent.click(dlg.getByRole('button', { name: '取消' }))
+    const discard = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discard).getByRole('button', { name: '继续编辑' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
     const file = new File(['---\nname: 我的品牌\n---\n# 我的品牌'], 'DESIGN.md', { type: 'text/markdown' })
     const upload = dlg.getByRole('group', { name: '上传 DESIGN.md 文件' }).querySelector('input[type=file]')!
     fireEvent.change(upload, { target: { files: [file] } })
@@ -690,9 +727,6 @@ describe('插件 · 输入框式创作（产品原型）', () => {
         '我的品牌',
       ),
     )
-    fireEvent.change(dlg.getByRole('textbox', { name: '参考网站' }), {
-      target: { value: 'https://example.com' },
-    })
     fireEvent.change(dlg.getByRole('textbox', { name: '参考仓库' }), { target: { value: 'acme/ui' } })
     fireEvent.click(go)
     await waitFor(() =>
@@ -701,7 +735,7 @@ describe('插件 · 输入框式创作（产品原型）', () => {
         path: '/groups/g1/design-systems',
         body: {
           designMd: '---\nname: 我的品牌\n---\n# 我的品牌',
-          url: 'https://example.com',
+          url: 'https://linear.app/design',
           repo: 'acme/ui',
         },
       }),

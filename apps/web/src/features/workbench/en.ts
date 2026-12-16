@@ -168,4 +168,5 @@ export default {
   '这次运行的 Agent 没有上报上下文用量': 'The agent did not report context usage for this run',
   还没有工作区: 'No workspace yet',
   '请输入以 http:// 或 https:// 开头的有效网址': 'Enter a valid URL starting with http:// or https://',
+  '对比失败：{error}': 'Compare failed: {error}',
 } satisfies Record<string, string>

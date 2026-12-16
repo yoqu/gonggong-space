@@ -44,10 +44,6 @@ export default {
   产物菜单: 'Artifact menu',
   产物名称: 'Artifact name',
   '下载 .zip': 'Download .zip',
-  删除产物: 'Delete artifact',
-  '删除产物「{title}」？': 'Delete "{title}"?',
-  '从群里移除，群成员不再看到它': 'It leaves the group; members no longer see it.',
-  '文件和版本保留，可以恢复': 'Its files and versions are kept and can be restored',
   '已创建副本「{title}」': 'Created a copy "{title}"',
   '复制为 PNG': 'Copy as PNG',
 }

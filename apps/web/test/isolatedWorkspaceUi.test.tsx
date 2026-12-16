@@ -238,13 +238,14 @@ describe('Isolated workspace Web UI', () => {
     // Remove inactive ready instance (preserves disk files) before switching
     fireEvent.click(
       within(screen.getByTestId('iso-inst-ws-ready')).getByRole('button', {
-        name: '从列表移除（保留磁盘文件）',
+        name: '移出列表',
       }),
     )
     await waitFor(() => expect(called).toContain('remove:ws-ready'))
 
     // Switching with sharedExtraRepos prompts confirmation before sending confirmSharedExtraRepos: true
     fireEvent.click(within(screen.getByTestId('iso-inst-ws-next')).getByRole('button', { name: '切换' }))
+    expect(await screen.findByRole('alertdialog', { name: '要切换到独立工作区吗？' })).toBeTruthy()
     const confirmBtn = await screen.findByRole('button', { name: '确认切换' })
     fireEvent.click(confirmBtn)
     await waitFor(() =>
@@ -256,7 +257,7 @@ describe('Isolated workspace Web UI', () => {
     )
     expect(
       within(screen.getByTestId('iso-inst-ws-next')).queryByRole('button', {
-        name: '从列表移除（保留磁盘文件）',
+        name: '移出列表',
       }),
     ).toBeNull()
   })
@@ -361,8 +362,222 @@ describe('Isolated workspace Web UI', () => {
     })
     render(<BotWorkspaceDialog group={g} bot={bot} onClose={() => {}} />)
     expect(await screen.findAllByText('独立工作区')).not.toHaveLength(0)
+    expect(screen.queryByText('改动从下一轮起生效并开始新会话')).toBeNull()
 
     render(<GitBar group={g} />)
     expect(await screen.findAllByText('独立工作区')).not.toHaveLength(0)
+  })
+
+  it('NewIsolatedWorkspaceDialog uses 浏览…, hides baseRef/allowNetwork conditionally, guards IME Enter and discard/busy close', async () => {
+    const g = { ...group(), repo: null }
+    const bot = { ...useWorkspace.getState().bots[0]!, machineId: 'm1' }
+    let resolveCreate = () => {}
+    let payload: Record<string, unknown> | null = null
+    mockApi({
+      'POST /groups/g1/bots/b1/workspaces': (body: unknown) => {
+        payload = body as Record<string, unknown>
+        return new Promise<Response>((resolve) => {
+          resolveCreate = () =>
+            resolve(new Response(JSON.stringify(inst({ branch: String(payload?.branch), state: 'ready' }))))
+        })
+      },
+    })
+
+    const onClose = vi.fn()
+    render(<NewIsolatedWorkspaceDialog group={g} bot={bot} onClose={onClose} />)
+    expect(screen.getByRole('button', { name: '浏览…' })).toBeTruthy()
+    expect(screen.queryByLabelText('允许子模块联网拉取')).toBeNull()
+    expect(screen.getByLabelText('基于分支或提交')).toBeTruthy()
+
+    // Unchecking newBranch hides baseRef and still permits submit.
+    fireEvent.click(screen.getByRole('checkbox', { name: '创建新分支' }))
+    expect(screen.queryByLabelText('基于分支或提交')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('目录路径'), { target: { value: '/Users/u1/repo' } })
+    const branchInput = screen.getByLabelText('已有分支名称')
+    fireEvent.change(branchInput, { target: { value: 'main' } })
+
+    // IME Enter must not submit.
+    fireEvent.keyDown(branchInput, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(branchInput, { key: 'Enter', keyCode: 229 })
+    expect(payload).toBeNull()
+
+    // Dirty close triggers discard guard.
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    const ask = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(ask).getByRole('button', { name: '继续编辑' }))
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Enter submits and locks cancel + Escape + browse while busy.
+    fireEvent.keyDown(branchInput, { key: 'Enter' })
+    await waitFor(() => expect(payload).not.toBeNull())
+    expect((screen.getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '浏览…' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    resolveCreate()
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  })
+
+  it('IsolatedWorkspaces surfaces list error with retry, isolates per-button loading, supports remove undo and suspended tag tooltip', async () => {
+    setMe('u1')
+    const g = group()
+    const bot = useWorkspace.getState().bots[0]!
+    let listFails = 1
+    let holdRetry = false
+    let releaseList = () => {}
+    let resolveSwitch = () => {}
+    let resolveAction = () => {}
+    const removeBodies: unknown[] = []
+
+    mockApi({
+      'GET /groups/g1/bots/b1/workspaces': async () => {
+        if (holdRetry) await new Promise<void>((r) => (releaseList = r))
+        if (listFails-- > 0) {
+          return new Response(JSON.stringify({ error: 'internal', message: '后端超时' }), { status: 500 })
+        }
+        return dto({
+          activeKind: 'isolated',
+          activeWorkspaceId: 'ws-active',
+          extraDirsSuspended: true,
+          instances: [
+            inst({ id: 'ws-active', branch: 'feat/cur', active: true, removable: false }),
+            inst({ id: 'ws-attn', branch: 'feat/attn', state: 'attention', removable: true }),
+            inst({ id: 'ws-next', branch: 'feat/next', state: 'ready', active: false, removable: true }),
+          ],
+        })
+      },
+      'POST /groups/g1/bots/b1/workspaces/ws-attn/remove': (body: unknown) => {
+        removeBodies.push(body)
+        const req = body as { restore?: boolean }
+        if (req.restore) {
+          return inst({ id: 'ws-attn', branch: 'feat/attn', state: 'attention', removable: true })
+        }
+        return new Response(JSON.stringify(inst({ id: 'ws-attn', branch: 'feat/attn', state: 'removed' })))
+      },
+      'POST /groups/g1/bots/b1/workspaces/ws-attn/retry': () =>
+        new Promise<Response>((resolve) => {
+          resolveAction = () =>
+            resolve(new Response(JSON.stringify(inst({ id: 'ws-attn', state: 'preparing' }))))
+        }),
+      'POST /groups/g1/bots/b1/workspaces/switch': () =>
+        new Promise<Response>((resolve) => {
+          resolveSwitch = () =>
+            resolve(
+              new Response(
+                JSON.stringify(
+                  dto({
+                    activeKind: 'isolated',
+                    activeWorkspaceId: 'ws-next',
+                    instances: [
+                      inst({ id: 'ws-active', branch: 'feat/cur', active: false, removable: true }),
+                      inst({ id: 'ws-next', branch: 'feat/next', active: true, removable: false }),
+                    ],
+                  }),
+                ),
+              ),
+            )
+        }),
+    })
+
+    const { rerender } = render(
+      <>
+        <IsolatedWorkspaces group={g} bot={bot} mine online />
+        <Toaster />
+      </>,
+    )
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('读取独立工作区失败：后端超时')
+    holdRetry = true
+    const retryListBtn = within(alert).getByRole('button', { name: '重试' }) as HTMLButtonElement
+    fireEvent.click(retryListBtn)
+    await waitFor(() => expect(retryListBtn.getAttribute('aria-busy')).toBe('true'))
+    releaseList()
+
+    const tag = await screen.findByText('个人附加目录已暂停')
+    expect(tag.closest('[title]')?.getAttribute('title')).toBe(
+      '切换到独立工作区期间暂不生效，切回原工作区后自动恢复',
+    )
+
+    // Row action spins only clicked button on attention row.
+    const attnRow = within(screen.getByTestId('iso-inst-ws-attn'))
+    const attnRetry = attnRow.getByRole('button', { name: '重试' }) as HTMLButtonElement
+    const attnRemove = attnRow.getByRole('button', { name: '移出列表' }) as HTMLButtonElement
+    fireEvent.click(attnRetry)
+    await waitFor(() => expect(attnRetry.getAttribute('aria-busy')).toBe('true'))
+    expect(attnRemove.getAttribute('aria-busy')).toBeNull()
+    expect(attnRemove.disabled).toBe(true)
+    resolveAction()
+    await waitFor(() => expect(attnRetry.isConnected).toBe(false))
+
+    // Switching spins only the clicked switch button.
+    const switchNext = within(screen.getByTestId('iso-inst-ws-next')).getByRole('button', {
+      name: '切换',
+    }) as HTMLButtonElement
+    const backManaged = screen.getByRole('button', { name: '切回托管工作区' }) as HTMLButtonElement
+    fireEvent.click(switchNext)
+    await waitFor(() => expect(switchNext.getAttribute('aria-busy')).toBe('true'))
+    expect(backManaged.getAttribute('aria-busy')).toBeNull()
+    expect(backManaged.disabled).toBe(true)
+    resolveSwitch()
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('iso-inst-ws-next')).queryByRole('button', { name: '切换' }),
+      ).toBeNull(),
+    )
+
+    // Offline disables remove too.
+    rerender(
+      <>
+        <IsolatedWorkspaces group={g} bot={bot} mine online={false} />
+        <Toaster />
+      </>,
+    )
+    expect(
+      (
+        within(screen.getByTestId('iso-inst-ws-active')).getByRole('button', {
+          name: '移出列表',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true)
+  })
+
+  it('IsolatedWorkspaces shows undo toast on remove and restores instance cleanly', async () => {
+    setMe('u1')
+    const g = group()
+    const bot = useWorkspace.getState().bots[0]!
+    const calls: unknown[] = []
+    mockApi({
+      'GET /groups/g1/bots/b1/workspaces': () =>
+        dto({
+          instances: [inst({ id: 'ws-rem', branch: 'feat/rem', state: 'ready', removable: true })],
+        }),
+      'POST /groups/g1/bots/b1/workspaces/ws-rem/remove': (body: unknown) => {
+        calls.push(body)
+        const req = body as { restore?: boolean }
+        return inst({
+          id: 'ws-rem',
+          branch: 'feat/rem',
+          state: req.restore ? 'ready' : 'removed',
+          removable: true,
+        })
+      },
+    })
+
+    render(
+      <>
+        <IsolatedWorkspaces group={g} bot={bot} mine online />
+        <Toaster />
+      </>,
+    )
+    const row = await screen.findByTestId('iso-inst-ws-rem')
+    fireEvent.click(within(row).getByRole('button', { name: '移出列表' }))
+    await waitFor(() => expect(screen.queryByTestId('iso-inst-ws-rem')).toBeNull())
+    expect(await screen.findByText('已移出列表（磁盘文件已保留）')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }))
+    expect(await screen.findByTestId('iso-inst-ws-rem')).toBeTruthy()
+    expect(calls).toEqual([{ restore: false }, { restore: true }])
   })
 })

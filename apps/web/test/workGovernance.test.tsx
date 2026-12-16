@@ -7,7 +7,7 @@ import {
   type WorkDto,
   type WorkViewerDto,
 } from '@gonggong/protocol'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '../src/app/session'
@@ -148,13 +148,70 @@ describe('管理后台 · 人员管理', () => {
       expect(calls.some((c) => c.method === 'PUT' && c.path === '/admin/work-members/u-r')).toBe(true),
     )
 
-    // Open document-type picker for 陈超管 and save.
+    // Open document-type picker for 陈超管: 保存 starts disabled, enables on change, guards unsaved close.
     fireEvent.click(screen.getByRole('button', { name: '编辑 陈超管 的文档类型权限' }))
-    await screen.findByText('调整「陈超管」的文档类型权限')
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    const dlg = await screen.findByRole('dialog', { name: '调整「陈超管」的文档类型权限' })
+    const saveBtn = within(dlg).getByRole('button', { name: '保存' }) as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+
+    const protoBox = within(dlg).getByRole('checkbox', { name: '产品原型' })
+    fireEvent.click(protoBox)
+    expect(saveBtn.disabled).toBe(false)
+
+    // Scrim click does not close while dirty; Cancel opens DiscardChangesDialog.
+    fireEvent.click(screen.getByTestId('dialog-overlay'))
+    expect(screen.getByRole('dialog', { name: '调整「陈超管」的文档类型权限' })).toBeTruthy()
+    fireEvent.click(within(dlg).getByRole('button', { name: '取消' }))
+    const discardAlert = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discardAlert).getByRole('button', { name: '继续编辑' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    fireEvent.click(saveBtn)
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'PUT' && c.path === '/admin/work-members/u-admin')).toBe(true),
     )
+
+    // Supports concurrent row saves (busyIds Set) and 清除筛选 in filtered empty state.
+    let resolveAdmin!: (v: unknown) => void
+    let resolveReader!: (v: unknown) => void
+    mockApi({
+      'GET /admin/work-members': () => members,
+      'PUT /admin/work-members/u-admin': () =>
+        new Promise((r) => {
+          resolveAdmin = r
+        }),
+      'PUT /admin/work-members/u-r': () =>
+        new Promise((r) => {
+          resolveReader = r
+        }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: '陈超管 的文档角色' }))
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '协作者' }))
+    fireEvent.click(screen.getByRole('button', { name: '赵阅读 的文档角色' }))
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '协作者' }))
+    expect((screen.getByRole('button', { name: '陈超管 的文档角色' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+    expect((screen.getByRole('button', { name: '赵阅读 的文档角色' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+    resolveReader(members[1])
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: '赵阅读 的文档角色' }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    )
+    expect((screen.getByRole('button', { name: '陈超管 的文档角色' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+    resolveAdmin(members[0])
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索姓名、账号或团队' }), {
+      target: { value: '不存在的人' },
+    })
+    expect(screen.getByText('没有匹配的成员')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+    expect(screen.getByText('陈超管')).toBeTruthy()
   })
 })
 
@@ -211,10 +268,15 @@ describe('作品列表归属头像与专属回收站', () => {
     expect(dialog.textContent).toContain('项目组成员')
     fireEvent.click(screen.getByRole('button', { name: '关闭' }))
 
-    // Work admin sees Recycle Bin and can restore a work.
+    // Work admin sees Recycle Bin and can restore a work; toolbar omits redundant helper caption.
     fireEvent.click(await screen.findByRole('button', { name: /^回收站/ }))
     await screen.findByText('旧版汇报')
+    expect(screen.queryByText('仅文档管理员可见，可恢复或彻底删除')).toBeNull()
     expect(screen.getByText('原所有者：李建国')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }))
+    const purgeDialog = await screen.findByRole('alertdialog', { name: '要彻底删除「旧版汇报」吗？' })
+    fireEvent.click(within(purgeDialog).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: '恢复' }))
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/artifacts/w2/unarchive')).toBe(true),

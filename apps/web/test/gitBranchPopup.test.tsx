@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkbench } from '../src/app/workbench'
+import { useWorkspace } from '../src/app/workspace'
 import { GitBar } from '../src/features/chat/GitBar'
 import { useGitDialogs } from '../src/features/git/commands'
 import { GitDialogHost } from '../src/features/git/dialogs/GitDialogHost'
@@ -569,5 +570,37 @@ describe('branch popup of a multi-repo workspace', () => {
     expect(update.disabled).toBe(true)
     expect(del.disabled).toBe(true)
     expect(history.disabled).toBe(false)
+  })
+
+  it('keeps loaded refs visible and offers inline retry when refreshing refs fails', async () => {
+    let refsFail = false
+    mockApi(
+      routes({
+        [`GET ${BASE}/refs`]: () =>
+          refsFail
+            ? new Response(JSON.stringify({ error: 'internal', message: 'refs 读取超时' }), { status: 500 })
+            : REFS,
+      }),
+    )
+    render(<Page />)
+    const pop = await popup()
+    expect(pop.getByTitle('main')).toBeTruthy()
+
+    refsFail = true
+    act(() => {
+      useWorkspace.setState({
+        botStates: {
+          g1: { b1: state({ git: status({ ahead: 9 }) }) },
+        },
+      })
+    })
+    const alert = await pop.findByRole('alert')
+    expect(alert.textContent).toContain('refs 读取超时')
+    expect(pop.getByTitle('main')).toBeTruthy()
+
+    refsFail = false
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(pop.queryByRole('alert')).toBeNull())
+    expect(pop.getByTitle('main')).toBeTruthy()
   })
 })

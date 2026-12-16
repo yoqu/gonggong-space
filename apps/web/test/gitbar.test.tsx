@@ -329,7 +329,7 @@ describe('git status bar', () => {
     expect(fetch).toHaveBeenCalledWith('/api/groups/g1/bot-states', expect.anything())
     expect(b1.textContent).toBe('小王的 Claudefeat/refund-v23未提交')
     expect(within(b1).getByRole('img', { name: '领先 3 个提交' }).querySelector('svg')).toBeTruthy()
-    expect(screen.getByTestId('git-b2').textContent).toBe('老李的 Codexclone 中…')
+    expect(screen.getByTestId('git-b2').textContent).toBe('老李的 Codex克隆中…')
     expect(screen.getByTestId('git-b3').textContent).toBe('阿杰的 Claude工作区创建失败')
     expect(screen.getByText('工作区创建失败').getAttribute('title')).toBe('Permission denied (publickey)')
     expect(screen.getByTestId('git-b4').textContent).toBe('小周的 Codex—')
@@ -834,6 +834,70 @@ describe('context meter', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: '压缩上下文' }))
     await waitFor(() => expect(posted()).toEqual(['/compact 保留接口设计 @小王的 Claude']))
+  })
+
+  it('guards ContextMeter /compact and /new against rapid double-click', async () => {
+    let resolvePost = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/bot-states')) {
+          return new Response(
+            JSON.stringify([state('b1', { git: git(), context: { used: 180_000, size: 200_000 } })]),
+          )
+        }
+        return new Promise<Response>((r) => {
+          resolvePost = () => r(new Response(JSON.stringify({ id: 'm1' })))
+        })
+      }),
+    )
+    render(<GitBar group={group({ botIds: ['b1'] })} />)
+    const meter = await screen.findByRole('button', { name: '小王的 Claude 上下文 180k / 200k' })
+    fireEvent.click(meter)
+    const compactBtn = await screen.findByRole('button', { name: '压缩上下文' })
+    fireEvent.click(compactBtn)
+    fireEvent.click(compactBtn)
+    expect(posted()).toHaveLength(1)
+    resolvePost()
+    await waitFor(() => expect(posted()).toEqual(['/compact @小王的 Claude']))
+
+    fireEvent.click(meter)
+    const newBtn = await screen.findByRole('button', { name: '新会话' })
+    fireEvent.click(newBtn)
+    fireEvent.click(newBtn)
+    expect(posted()).toHaveLength(2)
+    resolvePost()
+  })
+
+  it('shows 正在转为工作树… on bar row while migrating to worktree', async () => {
+    let finishMigrate = () => {}
+    useWorkspace.setState({
+      bots: [
+        { ...bot('b1', '小王的 Claude'), machineId: 'm1', presence: 'online', binding: 'bound' } as BotDto,
+      ],
+    })
+    mockApi({
+      'GET /groups/g1/bot-states': [
+        state('b1', {
+          state: 'ready',
+          workspace: 'managed',
+          git: git({ backing: 'clone' }),
+        }),
+      ],
+      'GET /groups/g1/git/operations': { operations: [] },
+      'POST /groups/g1/bots/b1/migrate-worktree': () =>
+        new Promise<Response>((r) => {
+          finishMigrate = () => r(new Response(JSON.stringify(state('b1'))))
+        }),
+    })
+    render(<GitBar group={group({ botIds: ['b1'] })} />)
+    fireEvent.click(await screen.findByRole('button', { name: '小王的 Claude 的工作区' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /转为工作树/ }))
+    expect(await within(screen.getByTestId('git-b1')).findByText('正在转为工作树…')).toBeTruthy()
+    finishMigrate()
+    await waitFor(() =>
+      expect(within(screen.getByTestId('git-b1')).queryByText('正在转为工作树…')).toBeNull(),
+    )
   })
 })
 

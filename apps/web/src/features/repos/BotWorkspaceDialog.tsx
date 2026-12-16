@@ -120,13 +120,13 @@ export function BotWorkspaceDialog({
       onClose={onClose}
       footer={
         <>
-          <span className="gs-desc">
-            {!mine
-              ? t('仅 Bot 主人 {owner} 可修改', { owner: bot.ownerName })
-              : online
-                ? t('改动从下一轮起生效并开始新会话')
+          {!mine || !online ? (
+            <span className="gs-desc">
+              {!mine
+                ? t('仅 Bot 主人 {owner} 可修改', { owner: bot.ownerName })
                 : t('电脑离线，上线后可更改')}
-          </span>
+            </span>
+          ) : null}
           <span className="spacer" />
           <Button onClick={onClose}>{t('完成')}</Button>
         </>

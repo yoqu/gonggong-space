@@ -5,7 +5,7 @@ import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { ago } from '../../lib/time'
-import { Icon, type IconName, Menu, Popover, SearchField, Spinner, Tag, useEscape } from '../../ui'
+import { Button, Icon, type IconName, Menu, Popover, SearchField, Spinner, Tag, useEscape } from '../../ui'
 import { useGitStamp } from '../diff/useWorkspaceDiff'
 import { openTab } from '../workbench/open'
 import { type GitTarget, refreshGit, refreshGitQuietly, repoStatus, useGitRefs } from './api'
@@ -236,7 +236,12 @@ function RefsPanel({
   }
 }) {
   const stamp = useGitStamp(target.groupId, target.botId)
-  const { refs, error } = useGitRefs(target.groupId, target.botId, target.repo, stamp)
+  const {
+    refs,
+    error,
+    fetching: refsFetching,
+    reload: reloadRefs,
+  } = useGitRefs(target.groupId, target.botId, target.repo, stamp)
   const base = useWorkspace((s) => s.groups.find((g) => g.id === target.groupId)?.repo?.branch ?? null)
   const listId = useId()
   const root = useRef<HTMLDivElement>(null)
@@ -678,7 +683,14 @@ function RefsPanel({
       {/* Scrolling would leave flown-out actions beside another row. */}
       <div id={listId} className="gb__list" onWheel={() => opened && setOpened(null)}>
         {rows.map(row)}
-        {error ? <div className="git-refs__note git-refs__note--error">{error}</div> : null}
+        {error ? (
+          <div className="git-refs__note git-refs__note--error" role="alert">
+            <span>{error}</span>
+            <Button size="small" variant="plain" loading={refsFetching} onClick={reloadRefs}>
+              {t('重试')}
+            </Button>
+          </div>
+        ) : null}
         {!refs && !error ? (
           <div className="git-refs__note">
             <Spinner size={14} />

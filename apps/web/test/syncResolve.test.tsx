@@ -128,8 +128,8 @@ describe('conflict dialog', () => {
     const calls = mockApi({
       'GET /groups/g1/sync/conflicts': [conflict],
       [`GET /groups/g1/sync/conflicts/c1/blobs/${h('c')}`]: new Response('one\ntwo\n'),
-      [`GET /groups/g1/sync/conflicts/c1/blobs/${h('a')}`]: new Response('one mine\ntwo\n'),
-      [`GET /groups/g1/sync/conflicts/c1/blobs/${h('b')}`]: new Response('one\ntwo theirs\n'),
+      [`GET /groups/g1/sync/conflicts/c1/blobs/${h('a')}`]: () => new Response('one mine\ntwo\n'),
+      [`GET /groups/g1/sync/conflicts/c1/blobs/${h('b')}`]: () => new Response('one\ntwo theirs\n'),
     })
     render(<ConflictDialog groupId="g1" botId="b1" botName="Claude" onClose={() => {}} />)
     const row = await screen.findByTestId('conflict-src/a.ts')
@@ -162,6 +162,69 @@ describe('conflict dialog', () => {
     mockApi({ 'GET /groups/g1/sync/conflicts': [] })
     render(<ConflictDialog groupId="g1" botId="b1" botName="Claude" onClose={() => {}} />)
     expect(await screen.findByText('冲突已处理')).toBeTruthy()
+  })
+
+  it('shows Alert with Retry on preview load error and omits redundant static caption', async () => {
+    let fail = true
+    let holdRetry = false
+    let releaseRetry = () => {}
+    mockApi({
+      'GET /groups/g1/sync/conflicts': [conflict],
+      [`GET /groups/g1/sync/conflicts/c1/blobs/${h('c')}`]: async () => {
+        if (holdRetry) await new Promise<void>((r) => (releaseRetry = r))
+        return fail ? new Response('blob missing', { status: 500 }) : new Response('one\ntwo\n')
+      },
+      [`GET /groups/g1/sync/conflicts/c1/blobs/${h('a')}`]: () => new Response('one mine\ntwo\n'),
+      [`GET /groups/g1/sync/conflicts/c1/blobs/${h('b')}`]: () => new Response('one\ntwo theirs\n'),
+    })
+    render(<ConflictDialog groupId="g1" botId="b1" botName="Claude" onClose={() => {}} />)
+    const row = await screen.findByTestId('conflict-src/a.ts')
+    expect(screen.queryByText(/保留我的：以我的内容为准/)).toBeNull()
+
+    fireEvent.click(within(row).getByRole('button', { name: '预览' }))
+    const alert = await within(row).findByRole('alert')
+    fail = false
+    holdRetry = true
+    const retryBtn = within(alert).getByRole('button', { name: '重试' }) as HTMLButtonElement
+    fireEvent.click(retryBtn)
+    await waitFor(() => expect(retryBtn.getAttribute('aria-busy')).toBe('true'))
+    releaseRetry()
+    expect(await within(row).findByText('我的改动（相对 v12）')).toBeTruthy()
+  })
+
+  it('guards unsaved choices with discard prompt and blocks closing while resolve is busy', async () => {
+    let finishResolve = () => {}
+    mockApi({
+      'GET /groups/g1/sync/conflicts': [conflict],
+      'POST /groups/g1/sync/conflicts/c1/resolve': () =>
+        new Promise<Response>((resolve) => {
+          finishResolve = () => resolve(new Response(JSON.stringify({ ok: true })))
+        }),
+    })
+    const onClose = vi.fn()
+    render(<ConflictDialog groupId="g1" botId="b1" botName="Claude" onClose={onClose} />)
+    const text = await screen.findByTestId('conflict-src/a.ts')
+    const bin = screen.getByTestId('conflict-logo.png')
+    fireEvent.click(within(text).getByRole('radio', { name: '保留我的' }))
+
+    // Dirty close prompts discard confirmation.
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    const discardDlg = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discardDlg).getByRole('button', { name: '继续编辑' }))
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Submit locks cancel & Escape while busy.
+    fireEvent.click(within(bin).getByRole('radio', { name: '采用最新' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true),
+    )
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog', { name: '要放弃未保存的更改吗？' })).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+
+    finishResolve()
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 })
 

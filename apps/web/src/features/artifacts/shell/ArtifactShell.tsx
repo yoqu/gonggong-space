@@ -97,7 +97,6 @@ export function ArtifactShell({
 }) {
   const me = useSession((s) => s.user)
   const allBots = useWorkspace((s) => s.bots)
-  const groupKind = useWorkspace((s) => s.groups.find((g) => g.id === a.groupId)?.kind)
   const page = useArtifactPage()
   const manager = useArtifactManager(a.groupId, a.botId, a.createdBy, a.canManage)
   const leave = useLeaveArtifact(tabKey)
@@ -107,7 +106,9 @@ export function ArtifactShell({
   const [sidebar, setSidebar] = useState<SidebarTab>(null)
   const [annotating, setAnnotating] = useState(false)
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
-  const [renaming, setRenaming] = useState(false)
+  const [renaming, setRenaming] = useState<boolean | null>(null)
+  const [duplicating, setDuplicating] = useState(false)
+  const duplicatingRef = useRef(false)
   const [sharing, setSharing] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -147,17 +148,27 @@ export function ArtifactShell({
     if (value === PROJECT.archive) return setArchiving(true)
     if (value === PROJECT.move) return setMoving(true)
     if (value === PROJECT.download) return head ? downloadUrl(exportZipUrl(a.id, head)) : undefined
-    if (value === PROJECT.duplicate)
-      await attempt(async () => {
-        const copy = await duplicateArtifact(a.id)
-        toast({ type: 'success', message: t('已创建副本「{title}」', { title: copy.title }) })
-        openArtifact(copy.id, copy.title)
-      })
+    if (value === PROJECT.duplicate) {
+      if (duplicatingRef.current) return
+      duplicatingRef.current = true
+      setDuplicating(true)
+      try {
+        await attempt(async () => {
+          const copy = await duplicateArtifact(a.id)
+          toast({ type: 'success', message: t('已创建副本「{title}」', { title: copy.title }) })
+          openArtifact(copy.id, copy.title)
+        })
+      } finally {
+        duplicatingRef.current = false
+        setDuplicating(false)
+      }
+    }
   }
 
-  const finishRename = (next: string | null) => {
-    setRenaming(false)
-    if (next && next !== a.title) void attempt(() => renameArtifact(a.id, next))
+  const finishRename = async (next: string | null) => {
+    const saved = !next || next === a.title || (await attempt(() => renameArtifact(a.id, next)))
+    if (saved) setRenaming(false)
+    return saved
   }
 
   // A past version is read-only: leaving the head before the editor saved would drop its last edits.
@@ -298,11 +309,11 @@ export function ArtifactShell({
             aria-label={t('产物菜单')}
             items={[
               { label: t('重命名'), value: PROJECT.rename },
-              { label: t('创建副本'), value: PROJECT.duplicate },
+              { label: t('创建副本'), value: PROJECT.duplicate, disabled: duplicating },
               ...(manager ? [{ label: t('移动到群…'), value: PROJECT.move }] : []),
               { label: t('下载 .zip'), value: PROJECT.download, disabled: !head },
               { separator: true },
-              { label: t('删除产物'), value: PROJECT.archive, destructive: true },
+              { label: t('移入回收站'), value: PROJECT.archive, destructive: true },
             ]}
             onSelect={(v) => void projectAction(v)}
           >
@@ -315,8 +326,20 @@ export function ArtifactShell({
         {renaming ? (
           <ShellTitleField title={a.title} onDone={finishRename} />
         ) : (
-          <h2 className="art-bar__title" title={a.title} onDoubleClick={() => !viewOnly && setRenaming(true)}>
-            {a.title}
+          <h2 className="art-bar__title" title={a.title} data-swap={renaming === false || undefined}>
+            {viewOnly ? (
+              a.title
+            ) : (
+              <button
+                type="button"
+                className="art-bar__title-btn"
+                title={t('点击改名')}
+                onClick={() => setRenaming(true)}
+              >
+                <span>{a.title}</span>
+                <Icon name="pencil" size={12} className="art-bar__title-edit" />
+              </button>
+            )}
           </h2>
         )}
         {orderedVersions.length ? (
@@ -457,7 +480,7 @@ export function ArtifactShell({
             {t('回到当前版本')}
           </Button>
           {!viewOnly ? (
-            <Button size="small" disabled={busy} onClick={() => void doRestore(viewing)}>
+            <Button size="small" loading={busy} disabled={busy} onClick={() => void doRestore(viewing)}>
               {t('设为当前版本')}
             </Button>
           ) : null}
@@ -585,15 +608,11 @@ export function ArtifactShell({
       <Presence>
         {archiving ? (
           <ConfirmActionDialog
-            title={t('删除产物「{title}」？', { title: a.title })}
-            message={
-              page?.groupKind === 'works' || groupKind !== 'group'
-                ? t('删除后将从作品列表中移除')
-                : t('从群里移除，群成员不再看到它')
-            }
-            consequences={[t('文件和版本保留，可以恢复')]}
-            label={t('删除')}
-            done={t('已删除')}
+            title={t('要将「{title}」移入回收站吗？', { title: a.title })}
+            message={t('移入回收站后将停止公开链接访问，仅文档管理员可在回收站中查看或恢复。')}
+            consequences={[]}
+            label={t('移入回收站')}
+            done={t('已将「{title}」移入回收站', { title: a.title })}
             run={() => archiveArtifact(a.id)}
             onDone={leave}
             onClose={() => setArchiving(false)}
@@ -616,13 +635,23 @@ function ShellRunner({ status, name }: { status: RunnerStatus; name: string | un
   )
 }
 
-function ShellTitleField({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+function ShellTitleField({
+  title,
+  onDone,
+}: {
+  title: string
+  onDone: (title: string | null) => Promise<boolean>
+}) {
   const [value, setValue] = useState(title)
+  const [busy, setBusy] = useState(false)
   const done = useRef(false)
-  const finish = (next: string | null) => {
-    if (done.current) return
+  const finish = async (next: string | null) => {
+    if (done.current || busy) return
     done.current = true
-    onDone(next)
+    setBusy(true)
+    const ok = await onDone(next)
+    setBusy(false)
+    if (!ok) done.current = false
   }
   return (
     <input
@@ -630,19 +659,26 @@ function ShellTitleField({ title, onDone }: { title: string; onDone: (title: str
       aria-label={t('产物名称')}
       value={value}
       maxLength={80}
+      disabled={busy}
       // biome-ignore lint/a11y/noAutofocus: opened on purpose by Rename
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229)
-          finish(value.trim() || null)
-        else if (e.key === 'Escape') {
+        if (
+          e.key === 'Enter' &&
+          !e.nativeEvent.isComposing &&
+          e.keyCode !== 229 &&
+          e.nativeEvent.keyCode !== 229
+        )
+          void finish(value.trim() || null)
+        else if (e.key === 'Escape' && !busy) {
           e.stopPropagation()
-          finish(null)
+          done.current = false
+          void finish(null)
         }
       }}
-      onBlur={() => finish(null)}
+      onBlur={() => void finish(value.trim() || null)}
     />
   )
 }

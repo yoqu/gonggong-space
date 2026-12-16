@@ -356,7 +356,7 @@ export function WorkspacePicker({
       {foreign && group.repo ? (
         <AlertDialog
           open
-          title={t('该目录不是群仓库')}
+          title={t('要使用非群仓库的目录吗？')}
           message={t('{bot} 将在 {path} 工作，不再使用群仓库 {repo}。', {
             bot: bot.name,
             path: foreign.path,

@@ -268,6 +268,19 @@ describe('files tab', () => {
     expect(await tree().findByRole('treeitem', { name: /README/ })).toBeTruthy()
   })
 
+  it('retries a failed subfolder listing without wiping the root tree', async () => {
+    openFiles()
+    const src = await screen.findByRole('treeitem', { name: /^src/ })
+    treeFails = 1
+    fireEvent.click(src)
+    expect(await tree().findByText('小王的 Claude 离线，无法读取文件')).toBeTruthy()
+    expect(tree().getByRole('treeitem', { name: /README/ })).toBeTruthy()
+    const rootCallsBefore = calls.filter((c) => c === '/api/groups/g1/bots/b1/files/tree?path=').length
+    fireEvent.click(tree().getByRole('button', { name: '重试' }))
+    expect(await tree().findByRole('treeitem', { name: /main\.ts/ })).toBeTruthy()
+    expect(calls.filter((c) => c === '/api/groups/g1/bots/b1/files/tree?path=')).toHaveLength(rootCallsBefore)
+  })
+
   it('searches the workspace with the @ candidates lookup and opens a hit', async () => {
     openFiles()
     await screen.findByRole('treeitem', { name: /README/ })

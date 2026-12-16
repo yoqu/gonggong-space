@@ -1,5 +1,5 @@
 import type { ContextUsage } from '@gonggong/protocol'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { toastError } from '../../lib/errors'
 import { Button, Popover, TextField } from '../../ui'
@@ -18,20 +18,32 @@ export function ContextMeter({
   context: ContextUsage
 }) {
   const [keep, setKeep] = useState('')
+  const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
   const { level, detail } = contextGauge(context)
-  const send = (command: string) =>
-    postMessage(groupId, {
+  const send = (command: string) => {
+    if (sendingRef.current) return
+    sendingRef.current = true
+    setSending(true)
+    return postMessage(groupId, {
       body: `/${command} @${bot}`,
       clientId: uuid(),
       attachmentIds: [],
       quote: null,
       appendTo: null,
-    }).catch(toastError)
+    })
+      .catch(toastError)
+      .finally(() => {
+        sendingRef.current = false
+        setSending(false)
+      })
+  }
   const compact = (close: () => void) => {
+    if (sendingRef.current) return
     close()
     const text = keep.replace(/\s+/g, ' ').trim()
     setKeep('')
-    send(text ? `compact ${text}` : 'compact')
+    void send(text ? `compact ${text}` : 'compact')
   }
   return (
     <Popover
@@ -62,21 +74,24 @@ export function ContextMeter({
             maxLength={500}
             onChange={(e) => setKeep(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) compact(close)
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.key === 'Enter') compact(close)
             }}
           />
           <div className="ctx-pop__actions">
             <Button
               size="small"
               variant="plain"
+              disabled={sending}
               onClick={() => {
+                if (sendingRef.current) return
                 close()
-                send('new')
+                void send('new')
               }}
             >
               {t('新会话')}
             </Button>
-            <Button size="small" variant="primary" onClick={() => compact(close)}>
+            <Button size="small" variant="primary" disabled={sending} onClick={() => compact(close)}>
               {t('压缩上下文')}
             </Button>
           </div>

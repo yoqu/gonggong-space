@@ -91,9 +91,6 @@ export default {
   群成员都能查看和修改: 'Group members can view and change it',
   '本团队成员都能查看和演示，群成员可修改':
     'Members of this team can view and present it; group members can change it',
-  仅你本人能打开: 'Only you can open it',
-  '本团队成员都能只读查看和演示，仅你能修改':
-    'Members of this team can view and present it read-only; only you can change it',
   '只有创建人、Bot 主人或群管理员能修改可见范围':
     "Only its creator, the Bot's owner or a group admin can change who sees it",
   仅创建人可见: 'Only its creator can open it',

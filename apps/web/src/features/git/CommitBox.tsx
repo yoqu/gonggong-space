@@ -67,7 +67,8 @@ export function CommitBox({
 }) {
   const { owner } = useOwner(target.botId)
   const { draft, update, clear } = useCommitDraft(target)
-  const [busy, setBusy] = useState(false)
+  const [busyMode, setBusyMode] = useState<'commit' | 'push' | null>(null)
+  const busy = busyMode !== null
   const [committed, flashCommitted] = useFlash()
   const message = draft.message ?? ongoing?.message ?? ''
   const amend = draft.amend && !ongoing
@@ -75,7 +76,7 @@ export function CommitBox({
   const ready = !busy && (ongoing ? !conflicts : !!text && (paths.length > 0 || amend))
   const commit = async (push: boolean) => {
     if (!ready) return
-    setBusy(true)
+    setBusyMode(push ? 'push' : 'commit')
     // git takes no partial commit while something is in progress: finishing it commits what it staged.
     const req: GitActionInput = ongoing
       ? { action: 'continue', ...(text && { message: text }) }
@@ -95,7 +96,7 @@ export function CommitBox({
       inTarget(target, req),
       ongoing ? undefined : committed,
     )
-    setBusy(false)
+    setBusyMode(null)
     if (!gitActionTaken(op)) return
     if (op?.status === 'succeeded') flashCommitted()
     if (!ongoing) remember(target.botId, text)
@@ -103,6 +104,7 @@ export function CommitBox({
     if (push && op?.status === 'succeeded') gitCommands(target).push()
   }
   const keyDown = (e: KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return
     e.preventDefault()
     void commit(false)
@@ -213,20 +215,25 @@ export function CommitBox({
                 size="small"
                 variant="primary"
                 icon={
-                  <GitGlyph kind="commit" state={busy ? 'busy' : committed ? 'done' : 'idle'} size={12} />
+                  <GitGlyph
+                    kind="commit"
+                    state={busyMode === 'commit' ? 'busy' : committed ? 'done' : 'idle'}
+                    size={12}
+                  />
                 }
                 liveIcon
-                loading={busy}
+                loading={busyMode === 'commit'}
                 done={committed}
                 disabled={!ready}
                 title={disabledReason}
                 onClick={() => void commit(false)}
               >
-                {busy ? t('提交中…') : committed ? t('已提交') : label}
+                {busyMode === 'commit' ? t('提交中…') : committed ? t('已提交') : label}
               </Button>
               {owner && (!ongoing || ongoing.kind === 'merge') ? (
                 <Button
                   size="small"
+                  loading={busyMode === 'push'}
                   disabled={!ready}
                   title={disabledReason}
                   onClick={() => void commit(true)}

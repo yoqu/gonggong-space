@@ -122,10 +122,42 @@ describe('group knowledge list', () => {
     fireEvent.click(within(r).getByRole('button', { name: '更多' }))
     fireEvent.click(await screen.findByText('删除'))
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    expect(await screen.findByRole('alertdialog', { name: '要删除「发布流程」吗？' })).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: '删除' }))
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'DELETE' && c.path === '/knowledge/k1')).toBe(true),
     )
+  })
+
+  it('shows Alert on knowledge load failure with retrying state and omits static footer unless full', async () => {
+    let fail = true
+    let holdRetry = false
+    let releaseRetry = () => {}
+    mockApi({
+      'GET /groups/g1/knowledge': async () => {
+        if (holdRetry) await new Promise<void>((r) => (releaseRetry = r))
+        return fail ? apiError(500, 'internal', '网络错误') : kb([entry()])
+      },
+    })
+    render(<KnowledgeView groupId="g1" />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('知识库加载失败')
+    expect(alert.textContent).toContain('网络错误')
+    fail = false
+    holdRetry = true
+    const retry = within(alert).getByRole('button', { name: '重试' }) as HTMLButtonElement
+    fireEvent.click(retry)
+    await waitFor(() => expect(retry.getAttribute('aria-busy')).toBe('true'))
+    releaseRetry()
+    expect(await screen.findByText('发布流程')).toBeTruthy()
+    expect(screen.queryByText(/任何成员都可新建和编辑/)).toBeNull()
+  })
+
+  it('shows the footer note only when the knowledge base reaches its entry limit', async () => {
+    const entries = Array.from({ length: 200 }, (_, i) => entry({ id: `k-${i}`, title: `条目 ${i}` }))
+    mockApi({ 'GET /groups/g1/knowledge': kb(entries) })
+    render(<KnowledgeView groupId="g1" />)
+    expect(await screen.findByText(/已达 200 条上限/)).toBeTruthy()
   })
 })
 
@@ -281,7 +313,7 @@ describe('knowledge history', () => {
     const confirm2 = await screen.findByRole('alertdialog', { name: '要回滚到版本 v1 吗？' })
     const okBtn = within(confirm2).getByRole('button', { name: '回滚到此版本' }) as HTMLButtonElement
     const cancelBtn = within(confirm2).getByRole('button', { name: '取消' }) as HTMLButtonElement
-    expect(okBtn.className).toContain('ui-btn--destructive')
+    expect(okBtn.className).toContain('ui-btn--primary')
     fireEvent.click(okBtn)
     await waitFor(() => expect(okBtn.getAttribute('aria-busy')).toBe('true'))
     expect(cancelBtn.disabled).toBe(true)
@@ -296,6 +328,19 @@ describe('knowledge history', () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.path === '/groups/g1/knowledge').length).toBeGreaterThan(listLoadsBefore),
     )
+  })
+
+  it('does not render an empty GroupBox when versions list is empty', async () => {
+    mockApi({
+      'GET /groups/g1/knowledge': kb([entry()]),
+      'GET /knowledge/k1/versions': [],
+    })
+    render(<KnowledgeView groupId="g1" />)
+    fireEvent.click(within(await row('发布流程')).getByRole('button', { name: '更多' }))
+    fireEvent.click(await screen.findByText('历史版本'))
+    const dlg = await screen.findByRole('dialog', { name: '「发布流程」的历史版本' })
+    await waitFor(() => expect(within(dlg).queryByRole('status')).toBeNull())
+    expect(dlg.querySelector('.ui-group')).toBeNull()
   })
 })
 

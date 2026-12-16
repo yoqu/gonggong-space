@@ -6,7 +6,7 @@ import type {
   GitStatus,
   RepoStatus,
 } from '@gonggong/protocol'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { putGitOperation, useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api, errorText } from '../../lib/api'
@@ -120,10 +120,54 @@ export function useGitGet<T>(url: string | null, stamp = '') {
   }
 }
 
+type RefEntry = { reloaders: Set<() => void>; fetching: boolean; listeners: Set<() => void> }
+const refEntries = new Map<string, RefEntry>()
+const refEntryFor = (url: string) => {
+  let e = refEntries.get(url)
+  if (!e) {
+    e = { reloaders: new Set(), fetching: false, listeners: new Set() }
+    refEntries.set(url, e)
+  }
+  return e
+}
+
+export function reloadGitRefs(target: GitTarget) {
+  const e = refEntries.get(gitUrls.refs(gitBase(target.groupId, target.botId), target.repo))
+  if (e) for (const fn of e.reloaders) fn()
+}
+
+export function useRefFetching(target: GitTarget) {
+  const url = gitUrls.refs(gitBase(target.groupId, target.botId), target.repo)
+  return useSyncExternalStore(
+    (cb) => {
+      const e = refEntryFor(url)
+      e.listeners.add(cb)
+      return () => {
+        e.listeners.delete(cb)
+        if (!e.reloaders.size && !e.listeners.size) refEntries.delete(url)
+      }
+    },
+    () => refEntries.get(url)?.fetching ?? false,
+  )
+}
+
 /** Branches, remotes, tags and recent branches of a repo, read again when `stamp` (the git status) changes. */
 export function useGitRefs(groupId: string, botId: string, repo?: string | null, stamp = '') {
-  const { data, error } = useGitGet<GitRefsDto>(gitUrls.refs(gitBase(groupId, botId), repo), stamp)
-  return { refs: data, error }
+  const url = gitUrls.refs(gitBase(groupId, botId), repo)
+  const { data, error, fetching, reload } = useGitGet<GitRefsDto>(url, stamp)
+  useEffect(() => {
+    const e = refEntryFor(url)
+    e.reloaders.add(reload)
+    if (e.fetching !== fetching) {
+      e.fetching = fetching
+      for (const cb of e.listeners) cb()
+    }
+    return () => {
+      e.reloaders.delete(reload)
+      if (!e.reloaders.size && !e.listeners.size) refEntries.delete(url)
+    }
+  }, [url, fetching, reload])
+  return { refs: data, error, fetching, reload }
 }
 
 /** The status line of one repo: the root's, or a sub-repo's from GitStatus.repos; null when it is not a repo. */

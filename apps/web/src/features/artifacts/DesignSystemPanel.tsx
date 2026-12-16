@@ -14,6 +14,7 @@ import {
   MenuButton,
   SegmentedControl,
   Select,
+  Spinner,
   Stepper,
   Tabs,
   Tag,
@@ -132,13 +133,15 @@ export function useDesignSystem(o: {
     [shown],
   )
 
+  const guard = (proceed: () => void) => (isDirty(draft) ? setLeaving(() => proceed) : proceed())
+
   return {
     tokens,
     /** The shown DESIGN.md (the draft's while editing); null when there is none or while it loads. */
     md: shown?.md ?? null,
     dirty,
     /** Runs `proceed` now, or after the member agrees to drop the unsaved changes. */
-    guard: (proceed: () => void) => (isDirty(draft) ? setLeaving(() => proceed) : proceed()),
+    guard,
     panel: (close: () => void, tab: DesignTab, notify: Notify) => (
       <DesignSystemPanel
         key={tab}
@@ -155,13 +158,14 @@ export function useDesignSystem(o: {
         setDraft={setDraft}
         readOnly={o.readOnly}
         bot={bot}
+        onGuard={guard}
         onClose={close}
       />
     ),
     dialog: leaving ? (
       <AlertDialog
         open
-        title={t('放弃未保存的设计系统改动？')}
+        title={t('要放弃未保存的设计系统改动吗？')}
         message={t('关闭后这些改动会丢失。')}
         onClose={() => setLeaving(null)}
         actions={[
@@ -227,6 +231,7 @@ function DesignSystemPanel({
   readOnly,
   bot,
   notify,
+  onGuard,
   onClose,
 }: {
   initialTab: DesignTab
@@ -243,11 +248,14 @@ function DesignSystemPanel({
   bot: { id: string; name: string } | null
   /** Says it saved, over the canvas (where it was done). */
   notify: Notify
+  onGuard: (proceed: () => void) => void
   onClose: () => void
 }) {
   const [tab, setTab] = useState<DesignTab>(initialTab)
   const [expanded, setExpanded] = useState<ColorRole[]>([])
   const [presets, setPresets] = useState<DesignSystemPreset[]>([])
+  const [presetsError, setPresetsError] = useState('')
+  const [presetAttempt, setPresetAttempt] = useState(0)
   const [preset, setPreset] = useState<{ id: string; title: string } | null>(null)
   const imported = useGroupDesignSystems(isWorks ? undefined : groupId)
   const { catalog } = useTeamDesignSystems()
@@ -257,19 +265,28 @@ function DesignSystemPanel({
     title: string
   } | null>(null)
   const [importing, setImporting] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<{ text: string; conflict: boolean } | null>(null)
+  const [busyKind, setBusyKind] = useState<'save' | 'apply' | 'team' | null>(null)
+  const busy = busyKind !== null
+  const [error, setError] = useState<{ text: string; conflict: boolean; retry?: () => void } | null>(null)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: presetAttempt forces a manual retry
   useEffect(() => {
     let live = true
+    setPresetsError('')
     loadPresets(artifactId).then(
-      (list) => live && setPresets(list),
-      () => {},
+      (list) => {
+        if (!live) return
+        setPresets(list)
+        setPresetsError('')
+      },
+      (e) => {
+        if (live) setPresetsError(errorText(e))
+      },
     )
     return () => {
       live = false
     }
-  }, [artifactId])
+  }, [artifactId, presetAttempt])
 
   const header = (title: ReactNode) => (
     <header className="art-panel__head">
@@ -282,7 +299,9 @@ function DesignSystemPanel({
       return (
         <aside className="art-panel art-panel--wide" aria-label={t('设计系统')}>
           {header(<h3>{t('设计系统')}</h3>)}
-          <div className="art-panel__body" />
+          <div className="art-panel__body">
+            <Spinner />
+          </div>
         </aside>
       )
     return (
@@ -294,6 +313,8 @@ function DesignSystemPanel({
         versionId={versionId}
         designSystemId={designSystemId}
         presets={presets}
+        presetsError={presetsError}
+        onRetryPresets={() => setPresetAttempt((n) => n + 1)}
         builtinCatalog={catalog.presets}
         teamDs={teamDs}
         groupImported={imported}
@@ -363,16 +384,18 @@ function DesignSystemPanel({
     })
   }
 
-  const fail = (e: unknown) =>
+  const fail = (e: unknown, retry?: () => void) => {
+    const conflict = e instanceof ApiError && e.status === 409
     setError({
-      text:
-        e instanceof ApiError && e.status === 409
-          ? t('产物已有新版本，和你的改动冲突，改动没有保存。可以放弃改动后重新编辑。')
-          : errorText(e),
-      conflict: e instanceof ApiError && e.status === 409,
+      text: conflict
+        ? t('产物已有新版本，和你的改动冲突，改动没有保存。可以放弃改动后重新编辑。')
+        : errorText(e),
+      conflict,
+      retry: conflict ? undefined : retry,
     })
+  }
   const save = async (andApply: boolean) => {
-    setBusy(true)
+    setBusyKind(andApply ? 'apply' : 'save')
     setError(null)
     const ops = designOps(base, files)
     try {
@@ -385,16 +408,17 @@ function DesignSystemPanel({
         notify(t('已让 {bot} 按设计系统统一所有页面', { bot: bot.name }))
       } else notify(t('设计系统已保存'))
     } catch (e) {
-      fail(e)
+      fail(e, () => void save(andApply))
+    } finally {
+      setBusyKind(null)
     }
-    setBusy(false)
   }
 
   const name = frontMatterName(files.md)
   const fontVars = tk.vars.filter(([k]) => k.startsWith('--font-'))
 
   const saveToTeam = async () => {
-    setBusy(true)
+    setBusyKind('team')
     setError(null)
     try {
       const ds = await createTeamDesignSystem({
@@ -404,9 +428,10 @@ function DesignSystemPanel({
       })
       notify(t('已保存到团队设计系统「{name}」', { name: ds.title }))
     } catch (e) {
-      fail(e)
+      fail(e, () => void saveToTeam())
+    } finally {
+      setBusyKind(null)
     }
-    setBusy(false)
   }
 
   const pickTeamDs = (d: DesignSystemDto) => {
@@ -439,7 +464,7 @@ function DesignSystemPanel({
               update({ files: { ...files, md: setFrontMatter(files.md ?? '', ['name'], e.target.value) } })
             }
           />
-          <ManageDesignSystemsButton />
+          <ManageDesignSystemsButton onBefore={onGuard} />
           <MenuButton
             className="ui-btn ui-btn--plain ui-btn--small"
             aria-label={t('预设')}
@@ -520,6 +545,9 @@ function DesignSystemPanel({
       </div>
       {readOnly ? <p className="art-dsp__note">{t('查看历史版本时只读')}</p> : null}
       <div className="art-panel__body art-dsp__body">
+        {presetsError ? (
+          <Alert variant="error" description={presetsError} onRetry={() => setPresetAttempt((n) => n + 1)} />
+        ) : null}
         {tab === 'theme' ? (
           <>
             <Section
@@ -728,7 +756,12 @@ function DesignSystemPanel({
       </div>
       <footer className="art-dsp__foot">
         {error ? (
-          <Alert variant="error" description={error.text}>
+          <Alert
+            variant="error"
+            description={error.text}
+            onRetry={!error.conflict ? error.retry : undefined}
+            retrying={busy}
+          >
             {error.conflict ? (
               <Button
                 size="small"
@@ -745,12 +778,17 @@ function DesignSystemPanel({
           <Alert variant="warning" description={t('{names} 的值不合法', { names: invalid.join('、') })} />
         ) : null}
         <div className="art-dsp__actions">
-          <Button disabled={locked || !dirty || !!invalid.length} onClick={() => void save(false)}>
+          <Button
+            loading={busyKind === 'save'}
+            disabled={locked || !dirty || !!invalid.length}
+            onClick={() => void save(false)}
+          >
             {t('保存')}
           </Button>
           <Button
             variant="primary"
             icon="sparkle"
+            loading={busyKind === 'apply'}
             disabled={locked || !bot || !!invalid.length}
             title={bot ? t('保存后让 {bot} 按设计系统统一所有页面', { bot: bot.name }) : t('暂无可用 Bot')}
             onClick={() => void save(true)}
@@ -761,9 +799,10 @@ function DesignSystemPanel({
       </footer>
       {preset ? (
         <ConfirmActionDialog
-          title={t('套用预设「{name}」？', { name: preset.title })}
+          title={t('要套用预设「{name}」吗？', { name: preset.title })}
           message={t('套用预设会覆盖当前主题')}
           consequences={[t('DESIGN.md 与 tokens.css 换成预设的内容，生成一个新版本'), t('可以用撤销恢复')]}
+          variant="primary"
           label={t('套用')}
           done={t('已套用预设')}
           run={async () => {
@@ -783,9 +822,10 @@ function DesignSystemPanel({
       ) : null}
       {importedPick && bot ? (
         <ConfirmActionDialog
-          title={t('让 {bot} 套用「{name}」？', { bot: bot.name, name: importedPick.title })}
+          title={t('要让 {bot} 套用「{name}」吗？', { bot: bot.name, name: importedPick.title })}
           message={t('AI 按它重写 DESIGN.md 和 tokens.css，再统一所有页面的视觉')}
           consequences={[t('会覆盖当前主题，完成后生成新版本'), t('可以用撤销恢复')]}
+          variant="primary"
           label={t('交给 AI')}
           done={t('已交给 AI')}
           run={() => applyDesignSystem(artifactId, bot.id, importedPick.key)}

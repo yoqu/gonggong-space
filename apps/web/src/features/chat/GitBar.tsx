@@ -358,18 +358,19 @@ function Item({
   const git = s.git
   const isWorktree = git?.backing === 'worktree'
   const defaultManaged = !group.repo && s.workspace === 'managed'
-  const hint =
-    s.state === 'confirm' ? (
-      <span className="git-bar__hint">{t('待主人确认')}</span>
-    ) : s.state === 'pending' && !git ? (
-      <span className="git-bar__hint">{t('待创建')}</span>
-    ) : s.state === 'cloning' ? (
-      <span className="git-bar__hint">{t('clone 中…')}</span>
-    ) : s.state === 'failed' ? (
-      <span className="git-bar__error" title={s.error ?? undefined}>
-        {t('工作区创建失败')}
-      </span>
-    ) : null
+  const hint = migrating ? (
+    <span className="git-bar__hint">{t('正在转为工作树…')}</span>
+  ) : s.state === 'confirm' ? (
+    <span className="git-bar__hint">{t('待主人确认')}</span>
+  ) : s.state === 'pending' && !git ? (
+    <span className="git-bar__hint">{t('待创建')}</span>
+  ) : s.state === 'cloning' ? (
+    <span className="git-bar__hint">{t('克隆中…')}</span>
+  ) : s.state === 'failed' ? (
+    <span className="git-bar__error" title={s.error ?? undefined}>
+      {t('工作区创建失败')}
+    </span>
+  ) : null
   const presence = bot ? PRESENCE[bot.presence] : null
   const itemLabel = presence ? t('{name}（{status}）', { name, status: presence.label }) : name
   // Uncommitted work first; a clean feature branch shows what it holds against main.

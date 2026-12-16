@@ -83,7 +83,6 @@ export function ArtifactMembers({
   return (
     <div className="art-share__scope art-members">
       <strong>{t('成员权限')}</strong>
-      <small>{t('单独授权团队里的人，不用进群：可看只能查看，可协作能和群成员一样修改')}</small>
       {loaded.error && !members ? (
         <Alert variant="error" title={t('加载失败')} description={loaded.error} onRetry={loaded.reload} />
       ) : loaded.loading && !members ? (

@@ -130,7 +130,7 @@ export function NewWorkDialog({
         actions={
           choice === 'site'
             ? [
-                { label: t('关闭'), onClick: onClose },
+                { label: t('关闭#close'), onClick: onClose },
                 { label: t('去群里试试'), variant: 'primary', onClick: () => navigate('/'), autoFocus: true },
               ]
             : [

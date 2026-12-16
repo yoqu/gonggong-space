@@ -2,7 +2,7 @@ import type { GitBranch, GitRefsDto } from '@gonggong/protocol'
 import { type ReactNode, useState } from 'react'
 import { t } from '../../i18n'
 import { ago } from '../../lib/time'
-import { Icon, SearchField, Spinner } from '../../ui'
+import { Button, Icon, SearchField, Spinner } from '../../ui'
 import './git.css'
 
 const HASH = /^[0-9a-f]{4,40}$/i
@@ -33,6 +33,8 @@ function Counts({ b }: { b: GitBranch }) {
 export function RefList({
   refs,
   error,
+  retrying,
+  onRetry,
   selected,
   onPick,
   commits = false,
@@ -40,6 +42,8 @@ export function RefList({
 }: {
   refs: GitRefsDto | null
   error: string | null
+  retrying?: boolean
+  onRetry?: () => void
   /** Marked instead of the checked-out branch (a picker's value). */
   selected?: string | null
   onPick: (branch: GitBranch | null, name: string) => void
@@ -47,12 +51,23 @@ export function RefList({
   top?: ReactNode
 }) {
   const [query, setQuery] = useState('')
-  if (error) return <div className="git-refs__note git-refs__note--error">{error}</div>
+  const errNote = error ? (
+    <div className="git-refs__note git-refs__note--error" role="alert">
+      <span>{error}</span>
+      {onRetry ? (
+        <Button size="small" variant="plain" loading={retrying} onClick={onRetry}>
+          {t('重试')}
+        </Button>
+      ) : null}
+    </div>
+  ) : null
   if (!refs)
     return (
-      <div className="git-refs__note">
-        <Spinner size={14} />
-      </div>
+      errNote ?? (
+        <div className="git-refs__note">
+          <Spinner size={14} />
+        </div>
+      )
     )
   const q = query.trim().toLowerCase()
   // `origin/HEAD` only points at another remote branch.
@@ -100,6 +115,7 @@ export function RefList({
         onChange={setQuery}
       />
       <div className="git-refs__list">
+        {errNote}
         {top}
         {section('local', t('本地'))}
         {section('remote', t('远程'))}

@@ -5,11 +5,12 @@ import { Alert } from './display'
 import { AlertDialog } from './overlay'
 import { toast } from './toast'
 
-/** Destructive confirmation listing its consequences; a failure stays in the dialog, success toasts `done`. */
+/** Confirmation listing its consequences; a failure stays in the dialog, success toasts `done`. */
 export function ConfirmActionDialog({
   title,
   message,
   consequences,
+  variant = 'destructive',
   label,
   done,
   run,
@@ -17,8 +18,9 @@ export function ConfirmActionDialog({
   onClose,
 }: {
   title: string
-  message: string
+  message?: string
   consequences: string[]
+  variant?: 'destructive' | 'primary'
   label: string
   done: string
   run: () => Promise<unknown>
@@ -48,7 +50,7 @@ export function ConfirmActionDialog({
     <AlertDialog
       open
       title={title}
-      message={message}
+      message={message || undefined}
       detail={
         consequences.length || error ? (
           <>
@@ -66,7 +68,7 @@ export function ConfirmActionDialog({
       onClose={close}
       actions={[
         { label: t('取消'), disabled: busy, onClick: close },
-        { label, variant: 'destructive', disabled: busy, loading: busy, onClick: () => void confirm() },
+        { label, variant, disabled: busy, loading: busy, onClick: () => void confirm() },
       ]}
     />
   )

@@ -30,6 +30,7 @@ import {
   Table,
   Tag,
   toast,
+  useDiscardGuard,
 } from '../../ui'
 import { AdminPage, countLine } from './AdminPage'
 
@@ -65,11 +66,12 @@ export function WorkMembersPage() {
   const { data: rows, error, loading, reload } = useGet<AdminWorkMemberDto[]>('/admin/work-members')
   const [query, setQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all')
-  const [busyId, setBusyId] = useState<string | null>(null)
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set())
   const [editing, setEditing] = useState<AdminWorkMemberDto | null>(null)
+  const isBusy = (id: string) => busyIds.has(id)
 
   async function save(member: AdminWorkMemberDto, role: WorkDocRole, allowedTypes?: WorkType[]) {
-    setBusyId(member.userId)
+    setBusyIds((prev) => new Set(prev).add(member.userId))
     try {
       await api.put<AdminWorkMemberDto>(`/admin/work-members/${member.userId}`, {
         role,
@@ -85,7 +87,11 @@ export function WorkMembersPage() {
       toastError(e)
       return false
     } finally {
-      setBusyId(null)
+      setBusyIds((prev) => {
+        const next = new Set(prev)
+        next.delete(member.userId)
+        return next
+      })
     }
   }
 
@@ -132,6 +138,19 @@ export function WorkMembersPage() {
               compact
               title={q || roleFilter !== 'all' ? t('没有匹配的成员') : t('还没有成员')}
               illustration={q || roleFilter !== 'all' ? <NoResultsArt /> : <NoMembersArt />}
+              action={
+                q || roleFilter !== 'all' ? (
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setQuery('')
+                      setRoleFilter('all')
+                    }}
+                  >
+                    {t('清除筛选')}
+                  </Button>
+                ) : undefined
+              }
             />
           }
           columns={[
@@ -171,7 +190,7 @@ export function WorkMembersPage() {
                     aria-label={t('{name} 的文档角色', { name: m.name })}
                     size="small"
                     value={m.docRole}
-                    disabled={busyId === m.userId}
+                    disabled={isBusy(m.userId)}
                     options={ROLE_OPTIONS}
                     onChange={(next) => {
                       const types =
@@ -185,7 +204,7 @@ export function WorkMembersPage() {
                       className="admin-doc-upgrade"
                       title={t('升级为协作者')}
                       aria-label={t('将 {name} 升级为协作者', { name: m.name })}
-                      disabled={busyId === m.userId}
+                      disabled={isBusy(m.userId)}
                       onClick={() => void save(m, 'collaborator', [...ALL_WORK_TYPES])}
                     >
                       <Icon name="arrow-up" size={12} weight={2} />
@@ -204,7 +223,7 @@ export function WorkMembersPage() {
                   <button
                     type="button"
                     className="admin-doc-chips"
-                    disabled={busyId === m.userId}
+                    disabled={isBusy(m.userId)}
                     aria-label={t('编辑 {name} 的文档类型权限', { name: m.name })}
                     onClick={(e) => {
                       e.stopPropagation()
@@ -244,7 +263,7 @@ export function WorkMembersPage() {
         {editing ? (
           <DocTypesDialog
             member={editing}
-            busy={busyId === editing.userId}
+            busy={isBusy(editing.userId)}
             onClose={() => setEditing(null)}
             onSave={async (types) => {
               if (await save(editing, editing.docRole, types)) setEditing(null)
@@ -269,51 +288,60 @@ function DocTypesDialog({
 }) {
   const [picked, setPicked] = useState<WorkType[]>(member.allowedTypes)
   const allPicked = picked.length === ALL_WORK_TYPES.length
+  const initialSet = new Set(member.allowedTypes)
+  const currentSet = new Set(picked)
+  const dirty = initialSet.size !== currentSet.size || [...currentSet].some((x) => !initialSet.has(x))
+  const guard = useDiscardGuard(dirty && !busy, onClose)
   const toggle = (type: WorkType, checked: boolean) =>
     setPicked((prev) => (checked ? [...new Set([...prev, type])] : prev.filter((x) => x !== type)))
 
   return (
-    <Dialog
-      open
-      width={420}
-      title={t('调整「{name}」的文档类型权限', { name: member.name })}
-      onClose={busy ? () => {} : onClose}
-      actions={[
-        { label: t('取消'), disabled: busy, onClick: onClose },
-        {
-          label: t('保存'),
-          variant: 'primary',
-          loading: busy,
-          onClick: () => void onSave(picked),
-        },
-      ]}
-    >
-      <div className="admin-doc-picker">
-        <div className="admin-doc-picker__head">
-          <span>{t('当前角色：{role}', { role: ROLE_LABEL[member.docRole] })}</span>
-          <Button
-            size="small"
-            variant="plain"
-            disabled={busy}
-            onClick={() => setPicked(allPicked ? [] : [...ALL_WORK_TYPES])}
-          >
-            {allPicked ? t('清空') : t('全选')}
-          </Button>
+    <>
+      <Dialog
+        open
+        width={420}
+        title={t('调整「{name}」的文档类型权限', { name: member.name })}
+        onClose={busy ? () => {} : guard.requestClose}
+        closeOnScrim={false}
+        actions={[
+          { label: t('取消'), disabled: busy, onClick: guard.requestClose },
+          {
+            label: t('保存'),
+            variant: 'primary',
+            loading: busy,
+            disabled: busy || !dirty,
+            onClick: () => void onSave(picked),
+          },
+        ]}
+      >
+        <div className="admin-doc-picker">
+          <div className="admin-doc-picker__head">
+            <span>{t('当前角色：{role}', { role: ROLE_LABEL[member.docRole] })}</span>
+            <Button
+              size="small"
+              variant="plain"
+              disabled={busy}
+              onClick={() => setPicked(allPicked ? [] : [...ALL_WORK_TYPES])}
+            >
+              {allPicked ? t('清空') : t('全选')}
+            </Button>
+          </div>
+          <div className="admin-doc-picker__grid">
+            {DOC_TYPES.map((d) => (
+              <div key={d.value} className="admin-doc-picker__item">
+                <Checkbox
+                  checked={picked.includes(d.value)}
+                  disabled={busy}
+                  onChange={(v) => toggle(d.value, v)}
+                  label={d.label}
+                />
+                <span className={`admin-doc-chip admin-doc-chip--${d.tone}`}>{d.short}</span>
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="admin-doc-picker__grid">
-          {DOC_TYPES.map((d) => (
-            <div key={d.value} className="admin-doc-picker__item">
-              <Checkbox
-                checked={picked.includes(d.value)}
-                disabled={busy}
-                onChange={(v) => toggle(d.value, v)}
-                label={d.label}
-              />
-              <span className={`admin-doc-chip admin-doc-chip--${d.tone}`}>{d.short}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </Dialog>
+      </Dialog>
+      {guard.dialog}
+    </>
   )
 }

@@ -369,6 +369,52 @@ describe('new branch (IDEA)', () => {
     )
     await waitFor(() => expect(toasts()).toContain('已创建分支 feat/fee'))
   })
+
+  it('guards NewBranchDialog & RenameBranchDialog IME Enter, discard prompt, busy close lock, and omits rename hint', async () => {
+    let resolveAction: (v: unknown) => void = () => {}
+    const calls = mockApi(
+      routes({
+        [`POST ${BASE}/actions`]: () => new Promise((r) => (resolveAction = r)),
+      }),
+    )
+    render(<Page />)
+    act(() => cmd().newBranch(null))
+    let d = await dialog('新建分支')
+    const newInput = d.getByRole('textbox', { name: '新分支名称' })
+    fireEvent.change(newInput, { target: { value: 'feat/ime' } })
+    fireEvent.keyDown(newInput, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(newInput, { key: 'Enter', keyCode: 229 })
+    expect(actionsCalled(calls)).toEqual([])
+
+    fireEvent.click(d.getByRole('button', { name: '取消' }))
+    const ask = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(ask).getByRole('button', { name: '继续编辑' }))
+
+    fireEvent.keyDown(newInput, { key: 'Enter' })
+    await waitFor(() =>
+      expect((d.getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true),
+    )
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: '新建分支' })).toBeTruthy()
+    await act(async () => resolveAction(done({ action: 'branch-create', name: 'feat/ime' })))
+    await gone('新建分支')
+
+    act(() => cmd().renameBranch('feat/ime'))
+    d = await dialog('重命名分支 feat/ime')
+    expect(d.queryByText(/只重命名本地分支/)).toBeNull()
+    const renameInput = d.getByRole('textbox', { name: '新名称' })
+    fireEvent.change(renameInput, { target: { value: 'feat/ime-2' } })
+    fireEvent.keyDown(renameInput, { key: 'Enter', isComposing: true })
+    expect(actionsCalled(calls)).toHaveLength(1)
+    fireEvent.keyDown(renameInput, { key: 'Enter' })
+    await waitFor(() =>
+      expect((d.getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true),
+    )
+    await act(async () =>
+      resolveAction(done({ action: 'branch-rename', branch: 'feat/ime', name: 'feat/ime-2' })),
+    )
+    await gone('重命名分支 feat/ime')
+  })
 })
 
 describe('delete branch (IDEA)', () => {

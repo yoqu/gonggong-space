@@ -273,11 +273,14 @@ export function CreationSheet({
         footer={<span className="plg-sheet__count">{`${at + 1} / ${steps.length}`}</span>}
         actions={[
           { label: t('取消'), disabled: busy, onClick: requestClose },
-          ...(at > 0 ? [{ label: t('上一步'), onClick: () => goStep(steps[at - 1] as CreationStep) }] : []),
+          ...(at > 0
+            ? [{ label: t('上一步'), disabled: busy, onClick: () => goStep(steps[at - 1] as CreationStep) }]
+            : []),
           last
             ? {
                 label: !asksBot && bot ? t('交给 {bot}', { bot: bot.name }) : t('交给 AI'),
                 variant: 'primary' as const,
+                loading: busy,
                 disabled: busy || problems.length > 0 || uploads.uploading,
                 onClick: () => void submit(),
               }

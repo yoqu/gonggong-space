@@ -96,7 +96,6 @@ function ShareToChatDialog({
     <Dialog
       open
       title={t('发送「{title}」到群', { title: a.title })}
-      message={t('群里会出现作品卡片，大家可以在群里讨论；编辑仍在作品页进行')}
       onClose={busy ? () => {} : onClose}
       closeOnScrim={false}
       actions={[
@@ -131,9 +130,9 @@ function ShareToChatDialog({
           description={
             manager
               ? standalone
-                ? t('发送到群会把作品设为「团队可见」，团队成员可查看，创建人和已授权协作者可修改')
-                : t('发送到其他群会把作品设为「团队可见」，该群成员可以查看，进作品所在群后才能修改')
-              : t('作品还不是团队可见，只有创建人、Bot 主人或群管理员能发送到其他群')
+                ? t('发送到群会把作品设为「公开」，团队成员可查看，所有者、文档管理员和已授权协作者可修改')
+                : t('发送到其他群会把作品设为「公开」，该群成员可以查看，进作品所在群后才能修改')
+              : t('作品尚未设为公开，只有作品所有者或文档管理员能发送到其他群')
           }
         />
       ) : null}

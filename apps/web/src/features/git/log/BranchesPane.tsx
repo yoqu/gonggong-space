@@ -5,7 +5,7 @@ import { t } from '../../../i18n'
 import { cx } from '../../../lib/cx'
 import { toastError } from '../../../lib/errors'
 import { Button, ContextMenu, Icon, SearchField, Spinner, Tag } from '../../../ui'
-import { type GitTarget, refreshGit } from '../api'
+import { type GitTarget, refreshGit, reloadGitRefs, useRefFetching } from '../api'
 import { actionItems, type PickedRef, refActions, runAction } from '../branchActions'
 import { gitCommands } from '../commands'
 import { type BranchNode, branchTree, loadFavorites, remoteGroups, saveFavorites } from '../refs'
@@ -147,6 +147,8 @@ export function BranchesPane({
   target,
   refs,
   error,
+  retrying,
+  onRetry,
   selected,
   onFilter,
   onLocate,
@@ -156,6 +158,8 @@ export function BranchesPane({
   target: GitTarget
   refs: GitRefsDto | null
   error: string | null
+  retrying?: boolean
+  onRetry?: () => void
   /** The log's ref filter: every branch, or a ref (null = HEAD). */
   selected: { all: boolean; ref: string | null }
   onFilter: (ref: string | null, all: boolean) => void
@@ -164,6 +168,9 @@ export function BranchesPane({
   /** Above the search, e.g. a way back on a phone. */
   header?: ReactNode
 }) {
+  const storeRetrying = useRefFetching(target)
+  const retryLoading = retrying ?? storeRetrying
+  const retry = onRetry ?? (() => reloadGitRefs(target))
   const base = useWorkspace((s) => s.groups.find((g) => g.id === target.groupId)?.repo?.branch ?? null)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map())
@@ -327,7 +334,14 @@ export function BranchesPane({
       }}
     >
       {rows.map(row)}
-      {error ? <div className="glog-note glog-note--error">{error}</div> : null}
+      {error ? (
+        <div className="glog-note glog-note--error" role="alert">
+          <span>{error}</span>
+          <Button size="small" variant="plain" loading={retryLoading} onClick={retry}>
+            {t('重试')}
+          </Button>
+        </div>
+      ) : null}
       {!refs && !error ? (
         <div className="glog-note">
           <Spinner size={14} />

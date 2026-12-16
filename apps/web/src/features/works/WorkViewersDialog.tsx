@@ -36,7 +36,7 @@ export function WorkViewersDialog({
       title={t('可见人员 · {title}', { title: work.title })}
       onClose={onClose}
       actions={[
-        { label: t('关闭'), onClick: onClose },
+        { label: t('关闭#close'), onClick: onClose },
         ...(work.canManage && onManage
           ? [
               {

@@ -1,9 +1,10 @@
 import type { BotDto, BotWorkspacesDto, GroupDto, WorkspaceInstanceDto } from '@gonggong/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { putWorkspaceInstance, setWorkspaceInstances, useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
+import { errorText } from '../../lib/api'
 import { toastError } from '../../lib/errors'
-import { AlertDialog, Button, Presence, Tag } from '../../ui'
+import { Alert, AlertDialog, Button, Presence, Tag, toast } from '../../ui'
 import { botWorkspacesApi } from './api'
 import { NewIsolatedWorkspaceDialog } from './NewIsolatedWorkspaceDialog'
 import './workspaces.css'
@@ -27,26 +28,47 @@ export function IsolatedWorkspaces({
   const wsInstances = useWorkspace((s) => s.workspaceInstances[`${group.id}:${bot.id}`])
   const botState = useWorkspace((s) => s.botStates[group.id]?.[bot.id])
   const [data, setData] = useState<BotWorkspacesDto | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
+  const [listLoading, setListLoading] = useState(true)
+  const [reloadTick, setReloadTick] = useState(0)
   const [creating, setCreating] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const [busyId, setBusyId] = useState<string | null>(null)
-  const [switching, setSwitching] = useState(false)
+  const [busyAction, setBusyAction] = useState<{
+    id: string
+    action: 'cancel' | 'retry' | 'remove'
+  } | null>(null)
+  const [switchTarget, setSwitchTarget] = useState<string | 'managed' | 'cd' | null>(null)
   const [confirmSwitch, setConfirmSwitch] = useState<WorkspaceInstanceDto | null>(null)
+  const targetRef = useRef({ groupId: group.id, botId: bot.id })
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick triggers a manual retry
   useEffect(() => {
     let stale = false
+    const targetChanged = targetRef.current.groupId !== group.id || targetRef.current.botId !== bot.id
+    targetRef.current = { groupId: group.id, botId: bot.id }
+    if (targetChanged) {
+      setData(null)
+      setListError(null)
+    }
+    setListLoading(true)
     botWorkspacesApi
       .list(group.id, bot.id)
       .then((res) => {
         if (stale) return
         setData(res)
+        setListError(null)
         setWorkspaceInstances(group.id, bot.id, res.instances)
       })
-      .catch(() => {})
+      .catch((e) => {
+        if (!stale) setListError(errorText(e))
+      })
+      .finally(() => {
+        if (!stale) setListLoading(false)
+      })
     return () => {
       stale = true
     }
-  }, [group.id, bot.id])
+  }, [group.id, bot.id, reloadTick])
 
   const instances = (wsInstances ?? data?.instances ?? []).filter((x) => x.state !== 'removed')
   const activeId = botState?.activeWorkspaceId ?? data?.activeWorkspaceId ?? null
@@ -55,16 +77,33 @@ export function IsolatedWorkspaces({
   const sharedExtraRepos = data?.sharedExtraRepos ?? []
   const hasSubmodules = botState?.git?.repos.some((r) => r.kind === 'submodule') ?? false
 
-  const runAction = async (id: string, fn: () => Promise<WorkspaceInstanceDto>) => {
-    if (busyId) return
-    setBusyId(id)
+  const runAction = async (
+    id: string,
+    action: 'cancel' | 'retry' | 'remove',
+    fn: () => Promise<WorkspaceInstanceDto>,
+  ) => {
+    if (busyAction) return
+    setBusyAction({ id, action })
     try {
       const updated = await fn()
       putWorkspaceInstance(updated)
+      if (action === 'remove') {
+        toast({
+          type: 'success',
+          message: t('已移出列表（磁盘文件已保留）'),
+          action: {
+            label: t('撤销#undo'),
+            onClick: () =>
+              void runAction(id, 'retry', () =>
+                botWorkspacesApi.remove(group.id, bot.id, id, { restore: true }),
+              ),
+          },
+        })
+      }
     } catch (e) {
       toastError(e)
     } finally {
-      setBusyId((cur) => (cur === id ? null : cur))
+      setBusyAction((cur) => (cur?.id === id && cur.action === action ? null : cur))
     }
   }
 
@@ -73,8 +112,9 @@ export function IsolatedWorkspaces({
     workspaceId: string | null,
     confirmSharedExtraRepos: boolean,
   ) => {
-    if (switching) return
-    setSwitching(true)
+    if (switchTarget !== null) return
+    const key = workspaceId ?? targetKind
+    setSwitchTarget(key)
     try {
       const res = await botWorkspacesApi.switchWorkspace(group.id, bot.id, {
         targetKind,
@@ -95,11 +135,12 @@ export function IsolatedWorkspaces({
     } catch (e) {
       toastError(e)
     } finally {
-      setSwitching(false)
+      setSwitchTarget(null)
     }
   }
 
   const requestSwitch = (inst: WorkspaceInstanceDto) => {
+    if (!data && listLoading) return
     if (sharedExtraRepos.length > 0) {
       setConfirmSwitch(inst)
       return
@@ -107,18 +148,23 @@ export function IsolatedWorkspaces({
     void doSwitch('isolated', inst.id, false)
   }
 
-  if (!data && instances.length === 0 && !mine) return null
+  if (!data && instances.length === 0 && !mine && !listError) return null
 
   return (
     <div className="iso-ws" data-testid={`iso-ws-${bot.id}`}>
       <div className="iso-ws__head">
         <span className="iso-ws__title">{t('独立工作区')}</span>
-        {extraDirsSuspended ? <Tag tone="orange">{t('个人附加目录已暂停')}</Tag> : null}
+        {extraDirsSuspended ? (
+          <span title={t('切换到独立工作区期间暂不生效，切回原工作区后自动恢复')}>
+            <Tag tone="orange">{t('个人附加目录已暂停')}</Tag>
+          </span>
+        ) : null}
         <span className="spacer" />
         {mine && activeId && group.repo ? (
           <Button
             size="small"
-            disabled={!online || switching}
+            disabled={!online || switchTarget !== null}
+            loading={switchTarget === 'managed'}
             onClick={() => void doSwitch('managed', null, false)}
           >
             {t('切回托管工作区')}
@@ -127,7 +173,8 @@ export function IsolatedWorkspaces({
         {mine && activeId && data?.hasSavedCd ? (
           <Button
             size="small"
-            disabled={!online || switching}
+            disabled={!online || switchTarget !== null}
+            loading={switchTarget === 'cd'}
             onClick={() => void doSwitch('cd', null, false)}
           >
             {t('切回原目录')}
@@ -140,11 +187,20 @@ export function IsolatedWorkspaces({
         ) : null}
       </div>
 
+      {listError ? (
+        <Alert
+          variant="error"
+          description={t('读取独立工作区失败：{error}', { error: listError })}
+          retrying={listLoading}
+          onRetry={() => setReloadTick((n) => n + 1)}
+        />
+      ) : null}
+
       {instances.length > 0 ? (
         <ul className="iso-ws__list">
           {instances.map((inst) => {
             const isActive = activeId ? inst.id === activeId : inst.active
-            const isBusy = busyId === inst.id
+            const isBusy = busyAction?.id === inst.id
             const showFailures = !!expanded[inst.id]
             const statusText =
               inst.state === 'preparing' || inst.state === 'verifying'
@@ -192,9 +248,11 @@ export function IsolatedWorkspaces({
                       <Button
                         size="small"
                         disabled={!online || isBusy}
-                        loading={isBusy}
+                        loading={isBusy && busyAction?.action === 'cancel'}
                         onClick={() =>
-                          void runAction(inst.id, () => botWorkspacesApi.cancel(group.id, bot.id, inst.id))
+                          void runAction(inst.id, 'cancel', () =>
+                            botWorkspacesApi.cancel(group.id, bot.id, inst.id),
+                          )
                         }
                       >
                         {t('取消')}
@@ -205,9 +263,9 @@ export function IsolatedWorkspaces({
                         size="small"
                         variant="primary"
                         disabled={!online || isBusy}
-                        loading={isBusy}
+                        loading={isBusy && busyAction?.action === 'retry'}
                         onClick={() =>
-                          void runAction(inst.id, () =>
+                          void runAction(inst.id, 'retry', () =>
                             botWorkspacesApi.retry(group.id, bot.id, inst.id, {
                               allowNetwork: true,
                               requestId: crypto.randomUUID(),
@@ -222,8 +280,8 @@ export function IsolatedWorkspaces({
                       <Button
                         size="small"
                         variant="primary"
-                        disabled={!online || switching}
-                        loading={switching}
+                        disabled={!online || switchTarget !== null}
+                        loading={switchTarget === inst.id}
                         onClick={() => requestSwitch(inst)}
                       >
                         {t('切换')}
@@ -236,15 +294,15 @@ export function IsolatedWorkspaces({
                     inst.state !== 'verifying' ? (
                       <Button
                         size="small"
-                        disabled={isBusy}
-                        loading={isBusy}
+                        disabled={!online || isBusy}
+                        loading={isBusy && busyAction?.action === 'remove'}
                         onClick={() =>
-                          void runAction(inst.id, () =>
+                          void runAction(inst.id, 'remove', () =>
                             botWorkspacesApi.remove(group.id, bot.id, inst.id, { restore: false }),
                           )
                         }
                       >
-                        {t('从列表移除（保留磁盘文件）')}
+                        {t('移出列表#isolated')}
                       </Button>
                     ) : null}
                   </div>
@@ -278,7 +336,7 @@ export function IsolatedWorkspaces({
         {confirmSwitch ? (
           <AlertDialog
             open
-            title={t('切换到独立工作区')}
+            title={t('要切换到独立工作区吗？')}
             message={t('切换到分支 {branch}（将重置会话，并保留群共享附加仓库映射）', {
               branch: confirmSwitch.branch,
             })}
@@ -292,15 +350,19 @@ export function IsolatedWorkspaces({
               </ul>
             }
             onClose={() => {
-              if (!switching) setConfirmSwitch(null)
+              if (switchTarget === null) setConfirmSwitch(null)
             }}
             actions={[
-              { label: t('取消'), disabled: switching, onClick: () => setConfirmSwitch(null) },
+              {
+                label: t('取消'),
+                disabled: switchTarget !== null,
+                onClick: () => setConfirmSwitch(null),
+              },
               {
                 label: t('确认切换#isolated'),
                 variant: 'primary',
-                disabled: switching,
-                loading: switching,
+                disabled: switchTarget !== null,
+                loading: switchTarget === confirmSwitch.id,
                 onClick: () => void doSwitch('isolated', confirmSwitch.id, true),
               },
             ]}

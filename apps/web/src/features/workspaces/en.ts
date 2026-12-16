@@ -1,6 +1,7 @@
 export default {
   取消: 'Cancel',
   选择此目录: 'Choose this folder',
+  '浏览…': 'Browse…',
   上一级: 'Up one level',
   目录路径: 'Folder path',
   磁盘: 'Drive',
@@ -48,7 +49,7 @@ export default {
     'Cloned automatically into its own folder on the computer, isolated from others',
   使用默认工作区: 'Use the default workspace',
   或选择电脑上已有的目录: 'Or choose an existing folder on your computer',
-  该目录不是群仓库: 'This folder is not the group repo',
+  '要使用非群仓库的目录吗？': 'Use a folder outside the group repo?',
   '{bot} 将在 {path} 工作，不再使用群仓库 {repo}。':
     '{bot} will work in {path} instead of the group repo {repo}.',
   '目录 remote：{remote}': 'Folder remote: {remote}',
@@ -89,6 +90,13 @@ export default {
   创建完成后自动切换: 'Switch automatically when ready',
   允许子模块联网拉取: 'Allow network fetches for submodules',
   个人附加目录已暂停: 'Personal extra directories paused',
+  '切换到独立工作区期间暂不生效，切回原工作区后自动恢复':
+    'Temporarily inactive while on an isolated workspace; restores automatically when switching back',
+  '读取独立工作区失败：{error}': 'Failed to load isolated workspaces: {error}',
+  '移出列表#isolated': 'Remove from list',
+  '已移出列表（磁盘文件已保留）': 'Removed from list (disk files kept)',
+  '撤销#undo': 'Undo',
+  '要切换到独立工作区吗？': 'Switch to this isolated workspace?',
   切回托管工作区: 'Switch back to managed workspace',
   切回原目录: 'Switch back to previous folder',
   '校验中 {done}/{total}': 'Verifying {done}/{total}',
@@ -97,8 +105,6 @@ export default {
     '{n} submodule {n:issue|issues} (details visible to Bot owner only)',
   '查看 {n} 个异常子模块': 'View {n} submodule {n:issue|issues}',
   收起异常子模块: 'Hide submodule issues',
-  '从列表移除（保留磁盘文件）': 'Remove from list (keep disk files)',
-  切换到独立工作区: 'Switch to isolated workspace',
   '切换到分支 {branch}（将重置会话，并保留群共享附加仓库映射）':
     'Switch to branch {branch} (starts a new session and keeps group shared extra repo mappings)',
   '确认切换#isolated': 'Confirm switch',

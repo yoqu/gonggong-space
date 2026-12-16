@@ -4,6 +4,7 @@ import { t } from '../../i18n'
 import { attempt } from '../../lib/errors'
 import { ago } from '../../lib/time'
 import {
+  Alert,
   Button,
   ConfirmActionDialog,
   EmptyState,
@@ -92,7 +93,7 @@ export function KnowledgeView({ groupId }: { groupId: string }) {
     const timer = setTimeout(() => setQ(text.trim()), SEARCH_DELAY_MS)
     return () => clearTimeout(timer)
   }, [text])
-  const { data, error, reload } = useKnowledge(groupId, q)
+  const { data, error, loading, reload } = useKnowledge(groupId, q)
   const [open, setOpen] = useState<Open | null>(null)
   const close = () => setOpen(null)
   const full = !q && (data?.entries.length ?? 0) >= KNOWLEDGE_MAX_ENTRIES
@@ -111,12 +112,13 @@ export function KnowledgeView({ groupId }: { groupId: string }) {
         )}
       </div>
       {error ? (
-        <span className="gs-error">
-          {t('知识库加载失败')}
-          <Button size="small" onClick={reload}>
-            {t('重试')}
-          </Button>
-        </span>
+        <Alert
+          variant="error"
+          title={t('知识库加载失败')}
+          description={error}
+          retrying={loading}
+          onRetry={reload}
+        />
       ) : null}
       {data?.entries.length ? (
         <GroupBox>
@@ -141,13 +143,11 @@ export function KnowledgeView({ groupId }: { groupId: string }) {
       ) : error ? null : (
         <Spinner />
       )}
-      <div className="gs-foot">
-        {full
-          ? t('已达 {max} 条上限，删除不再需要的条目后再新建。', { max: KNOWLEDGE_MAX_ENTRIES })
-          : t(
-              '任何成员都可新建和编辑，每次修改都保留版本可回滚；Bot 的修改标有「Bot」。置顶与删除仅群管理员。',
-            )}
-      </div>
+      {full ? (
+        <div className="gs-foot">
+          {t('已达 {max} 条上限，删除不再需要的条目后再新建。', { max: KNOWLEDGE_MAX_ENTRIES })}
+        </div>
+      ) : null}
       <Presence>
         {open?.kind === 'edit' ? (
           <KnowledgeEditor groupId={groupId} entryId={open.entry?.id} onSaved={reload} onClose={close} />
@@ -155,7 +155,7 @@ export function KnowledgeView({ groupId }: { groupId: string }) {
           <KnowledgeHistory entry={open.entry} onChanged={reload} onClose={close} />
         ) : open?.kind === 'delete' ? (
           <ConfirmActionDialog
-            title={t('删除「{title}」？', { title: open.entry.title })}
+            title={t('要删除「{title}」吗？', { title: open.entry.title })}
             message={t('删除后无法恢复。')}
             consequences={[t('本群 Bot 下一轮起不再读到这条知识')]}
             label={t('删除')}

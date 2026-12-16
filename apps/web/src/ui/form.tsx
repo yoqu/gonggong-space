@@ -328,7 +328,7 @@ export function SearchField({
         aria-activedescendant={aria['aria-activedescendant']}
         onChange={(e) => set(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') onSubmit?.(text)
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) onSubmit?.(text)
         }}
       />
       {text ? (

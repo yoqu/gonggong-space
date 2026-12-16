@@ -142,6 +142,61 @@ describe('commit view', () => {
     await waitFor(() => expect(tab.getByRole('button', { name: '提交' })).toBeTruthy(), { timeout: 3000 })
   })
 
+  it('spins 提交并推送… instead of 提交, and ignores ⌘↩ during IME composition', async () => {
+    let finish: (r: unknown) => void = () => {}
+    const calls = mockApi(routes({ [`POST ${BASE}/actions`]: () => new Promise((r) => (finish = r)) }))
+    const tab = await openGit()
+    await tab.findByRole('region', { name: '要提交的文件' })
+    fireEvent.change(box(tab), { target: { value: '修复退款' } })
+
+    fireEvent.keyDown(box(tab), { key: 'Enter', metaKey: true, isComposing: true })
+    fireEvent.keyDown(box(tab), { key: 'Enter', metaKey: true, keyCode: 229 })
+    expect(actionsCalled(calls)).toEqual([])
+
+    const commitBtn = tab.getByRole('button', { name: '提交' }) as HTMLButtonElement
+    const pushBtn = tab.getByRole('button', { name: '提交并推送…' }) as HTMLButtonElement
+    fireEvent.click(pushBtn)
+    await waitFor(() => expect(pushBtn.getAttribute('aria-busy')).toBe('true'))
+    expect(commitBtn.getAttribute('aria-busy')).toBeNull()
+    expect(commitBtn.textContent).toBe('提交')
+    expect(commitBtn.disabled).toBe(true)
+    finish(done({ action: 'commit' }))
+    await waitFor(() => expect(actionsCalled(calls)).toHaveLength(1))
+  })
+
+  it('keeps existing changes visible below error Alert on refresh failure and disables 刷新 while fetching', async () => {
+    let fail = false
+    let hold = false
+    let release = () => {}
+    mockApi(
+      routes({
+        [`GET ${BASE}/changes`]: async () => {
+          if (hold) await new Promise<void>((r) => (release = r))
+          return fail ? apiError(502, 'git_failed', '工作区刷新失败') : CHANGES
+        },
+      }),
+    )
+    const tab = await openGit()
+    await tab.findByRole('button', { name: '修改：src/a.ts' })
+
+    fail = true
+    const reloadBtn = tab.getByRole('button', { name: '刷新' }) as HTMLButtonElement
+    fireEvent.click(reloadBtn)
+    const alert = await tab.findByRole('alert')
+    expect(alert.textContent).toContain('读取改动失败：工作区刷新失败')
+    expect(tab.getByRole('button', { name: '修改：src/a.ts' })).toBeTruthy()
+
+    fail = false
+    hold = true
+    const retryBtn = within(alert).getByRole('button', { name: '重试' }) as HTMLButtonElement
+    fireEvent.click(retryBtn)
+    await waitFor(() => expect(retryBtn.getAttribute('aria-busy')).toBe('true'))
+    expect(reloadBtn.disabled).toBe(true)
+    release()
+    await waitFor(() => expect(tab.queryByRole('alert')).toBeNull())
+    expect(reloadBtn.disabled).toBe(false)
+  })
+
   it('keeps the message when git fails, with its reason', async () => {
     mockApi(
       routes({

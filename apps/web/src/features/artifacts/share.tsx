@@ -5,12 +5,27 @@ import { create } from 'zustand'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { api } from '../../lib/api'
+import { api, errorText } from '../../lib/api'
 import { copyWithToast } from '../../lib/clipboard'
 import { toastError } from '../../lib/errors'
 import { localDate } from '../../lib/time'
 import { useGet } from '../../lib/useGet'
-import { Avatar, Button, Checkbox, Dialog, Icon, SegmentedControl, Select, Switch, toast } from '../../ui'
+import {
+  Alert,
+  Avatar,
+  Button,
+  Checkbox,
+  ConfirmActionDialog,
+  Dialog,
+  Icon,
+  Presence,
+  SegmentedControl,
+  Select,
+  Spinner,
+  Switch,
+  toast,
+  useDiscardGuard,
+} from '../../ui'
 import { isGroupAdmin } from '../groups/GroupNotice'
 import { ArtifactMembers } from './ArtifactMembers'
 import { useArtifactPage } from './host'
@@ -18,23 +33,40 @@ import { moveArtifact, setArtifactVisibility, transferArtifactOwner, useArtifact
 
 // Stitch's Share (capability list §9) on 共工's preview shares: one public link to the artifact's head, read-only.
 
-const useShares = create<Record<string, ArtifactShareDto | undefined>>()(() => ({}))
+interface ShareEntry {
+  share: ArtifactShareDto | null
+  loading: boolean
+  error: string
+}
 
-async function loadShare(artifactId: string) {
+const useShares = create<Record<string, ShareEntry | undefined>>()(() => ({}))
+const inflightShares = new Set<string>()
+
+async function loadShare(artifactId: string, force = false) {
+  if (inflightShares.has(artifactId)) return
+  const cur = useShares.getState()[artifactId]
+  if (!force && cur && (cur.share || cur.error)) return
+  inflightShares.add(artifactId)
+  useShares.setState((s) => ({
+    [artifactId]: {
+      share: s[artifactId]?.share ?? null,
+      loading: true,
+      error: s[artifactId]?.error ?? '',
+    },
+  }))
   try {
-    const s = await api.get<ArtifactShareDto>(`/artifacts/${artifactId}/share`)
-    useShares.setState({ [artifactId]: s })
-  } catch {
-    useShares.setState({
+    const share = await api.get<ArtifactShareDto>(`/artifacts/${artifactId}/share`)
+    useShares.setState({ [artifactId]: { share, loading: false, error: '' } })
+  } catch (e) {
+    useShares.setState((s) => ({
       [artifactId]: {
-        enabled: false,
-        url: null,
-        expiresAt: null,
-        version: null,
-        latest: null,
-        password: null,
+        share: s[artifactId]?.share ?? null,
+        loading: false,
+        error: errorText(e),
       },
-    })
+    }))
+  } finally {
+    inflightShares.delete(artifactId)
   }
 }
 
@@ -44,17 +76,24 @@ async function loadShare(artifactId: string) {
  * or drops it.
  */
 export function useArtifactShare(artifactId: string) {
-  const share = useShares((s) => s[artifactId])
+  const entry = useShares((s) => s[artifactId])
+  const share = entry?.share ?? null
+  const loading = entry ? entry.loading : true
+  const error = entry?.error ?? ''
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    if (!useShares.getState()[artifactId]) void loadShare(artifactId)
+    const cur = useShares.getState()[artifactId]
+    if (!cur || (cur.error && !cur.share)) void loadShare(artifactId, Boolean(cur?.error))
+  }, [artifactId])
+  const reload = useCallback(() => {
+    void loadShare(artifactId, true)
   }, [artifactId])
   const set = useCallback(
     async (enabled: boolean, opts: { follow?: boolean; locked?: boolean } = {}) => {
       setBusy(true)
       try {
         const s = await api.post<ArtifactShareDto>(`/artifacts/${artifactId}/share`, { enabled, ...opts })
-        useShares.setState({ [artifactId]: s })
+        useShares.setState({ [artifactId]: { share: s, loading: false, error: '' } })
         return s
       } catch (e) {
         toastError(e)
@@ -65,11 +104,14 @@ export function useArtifactShare(artifactId: string) {
     },
     [artifactId],
   )
-  return { share: share ?? null, busy, set }
+  return { share, error, loading, reload, busy, set }
 }
 
 /** Tests: forget loaded shares. */
-export const resetShares = () => useShares.setState({}, true)
+export const resetShares = () => {
+  inflightShares.clear()
+  useShares.setState({}, true)
+}
 
 /** Who may turn the link on or off: the server-computed `canManage` (owner or work admin), never in demo mode. */
 export function useShareAccess(
@@ -110,13 +152,13 @@ const VISIBILITY_NOTE: Record<ArtifactVisibility, string> = {
 }
 
 const DM_VISIBILITY_NOTE: Record<'private' | 'team', string> = {
-  private: t('仅你本人能打开'),
-  team: t('本团队成员都能只读查看和演示，仅你能修改'),
+  private: t('仅所有者、文档管理员和已授权成员能打开'),
+  team: t('本团队成员都能只读查看和演示，所有者、文档管理员和协作者可修改'),
 }
 
 const WORKS_VISIBILITY_NOTE: Record<'private' | 'team', string> = {
-  private: t('只有创建人和已授权成员能打开'),
-  team: t('本团队成员都能查看和演示，创建人和协作者可修改'),
+  private: t('仅所有者、文档管理员和已授权成员能打开'),
+  team: t('本团队成员都能查看和演示，所有者、文档管理员和协作者可修改'),
 }
 
 const expiry = (at: string | null) => (at ? t('链接 {date} 到期', { date: localDate(at) }) : '')
@@ -172,7 +214,7 @@ export function ShareDialog({
   onChanged?: () => void
   onClose: () => void
 }) {
-  const { share, busy, set } = useArtifactShare(artifactId)
+  const { share, error: loadError, loading, reload, busy, set } = useArtifactShare(artifactId)
   const detail = useArtifactEntry(artifactId)?.artifact
   const groups = useWorkspace((s) => s.groups)
   const managed = canManage ?? detail?.canManage
@@ -201,6 +243,7 @@ export function ShareDialog({
   const [transferring, setTransferring] = useState(false)
   const [nextOwner, setNextOwner] = useState<string | null>(null)
   const [keepCollaborator, setKeepCollaborator] = useState(true)
+  const [confirmTransfer, setConfirmTransfer] = useState(false)
   const [transferBusy, setTransferBusy] = useState(false)
   const [moveBusy, setMoveBusy] = useState(false)
   const UNBIND = '__standalone__'
@@ -228,6 +271,7 @@ export function ShareDialog({
   const transferOptions = (teamMembersRes.data ?? [])
     .filter((m) => m.userId !== curOwnerId)
     .map((m) => ({ value: m.userId, label: m.name }))
+  const nextOwnerName = teamMembersRes.data?.find((m) => m.userId === nextOwner)?.name ?? ''
 
   const doTransfer = async () => {
     if (!nextOwner) return
@@ -238,15 +282,7 @@ export function ShareDialog({
       setCurOwnerId(updated.createdBy ?? nextOwner)
       setCurOwnerName(pickedMember?.name ?? updated.creatorName ?? null)
       setCurOwnerAvatar(pickedMember?.avatar ?? null)
-      setTransferring(false)
-      setNextOwner(null)
-      toast({
-        type: 'success',
-        message: t('已将所有权移交给 {name}', { name: pickedMember?.name ?? '' }),
-      })
       onChanged?.()
-    } catch (e) {
-      toastError(e)
     } finally {
       setTransferBusy(false)
     }
@@ -305,219 +341,283 @@ export function ShareDialog({
     : dm
       ? DM_VISIBILITY_NOTE[effectiveScope === 'team' ? 'team' : 'private']
       : VISIBILITY_NOTE[scope]
+  const anyBusy = saving || moveBusy || transferBusy || busy
+  const guard = useDiscardGuard(Boolean(groupDirty || transferring) && !anyBusy, onClose)
+  const handleClose = () => {
+    if (!anyBusy) guard.requestClose()
+  }
+
   return (
-    <Dialog open onClose={onClose} title={title ?? t('分享产物')} width={460}>
-      <div className="art-share">
-        {displayOwnerName || canScope ? (
-          <div className="art-share__scope art-owner">
-            <div className="art-owner__row">
-              <div className="art-owner__who">
-                <strong>{t('所有者')}</strong>
-                {displayOwnerName ? (
-                  <span className="art-owner__person">
-                    <Avatar name={displayOwnerName} src={displayOwnerAvatar ?? undefined} size={22} />
-                    <span>{displayOwnerName}</span>
-                  </span>
-                ) : (
-                  <small>{t('未指定所有者')}</small>
-                )}
-              </div>
-              {canScope && !transferring ? (
-                <Button size="small" onClick={() => setTransferring(true)}>
-                  {t('移交所有权')}
-                </Button>
-              ) : null}
-            </div>
-            {canScope && transferring ? (
-              <div className="art-owner__transfer">
-                <Select
-                  label={t('新所有者')}
-                  placeholder={t('选择新所有者')}
-                  options={transferOptions}
-                  value={nextOwner}
-                  disabled={transferBusy || !transferOptions.length}
-                  onChange={setNextOwner}
-                />
-                <Checkbox
-                  checked={keepCollaborator}
-                  disabled={transferBusy}
-                  onChange={setKeepCollaborator}
-                  label={t('保留原所有者为协作者')}
-                />
-                <div className="art-owner__actions">
-                  <Button
-                    size="small"
-                    disabled={transferBusy}
-                    onClick={() => {
-                      setTransferring(false)
-                      setNextOwner(null)
-                    }}
-                  >
-                    {t('取消')}
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="primary"
-                    loading={transferBusy}
-                    disabled={!nextOwner || transferBusy}
-                    onClick={() => void doTransfer()}
-                  >
-                    {t('确认移交')}
-                  </Button>
+    <>
+      <Dialog open onClose={handleClose} closeOnScrim={false} title={title ?? t('分享产物')} width={460}>
+        <div className="art-share">
+          {displayOwnerName || canScope ? (
+            <div className="art-share__scope art-owner">
+              <div className="art-owner__row">
+                <div className="art-owner__who">
+                  <strong>{t('所有者')}</strong>
+                  {displayOwnerName ? (
+                    <span className="art-owner__person">
+                      <Avatar name={displayOwnerName} src={displayOwnerAvatar ?? undefined} size={22} />
+                      <span>{displayOwnerName}</span>
+                    </span>
+                  ) : (
+                    <small>{t('未指定所有者')}</small>
+                  )}
                 </div>
+                {canScope && !transferring ? (
+                  <Button size="small" onClick={() => setTransferring(true)}>
+                    {t('移交所有权')}
+                  </Button>
+                ) : null}
               </div>
-            ) : null}
-          </div>
-        ) : null}
-        {canScope && !dm ? (
-          <div className="art-share__scope">
-            <strong>{t('关联群')}</strong>
-            <div className="art-members__add">
-              <Select
-                label={t('关联群')}
-                options={groupOptions}
-                value={pickedGroup}
-                disabled={moveBusy}
-                onChange={(v) => v && setPickedGroup(v)}
-              />
-              {groupDirty ? (
-                <Button size="small" variant="primary" loading={moveBusy} onClick={() => void doMove()}>
-                  {t('应用')}
-                </Button>
+              {canScope && transferring ? (
+                <div className="art-owner__transfer">
+                  {teamMembersRes.error ? (
+                    <Alert
+                      variant="error"
+                      description={teamMembersRes.error}
+                      retrying={teamMembersRes.loading}
+                      onRetry={teamMembersRes.reload}
+                    />
+                  ) : null}
+                  <Select
+                    label={t('新所有者')}
+                    placeholder={t('选择新所有者')}
+                    options={transferOptions}
+                    value={nextOwner}
+                    disabled={transferBusy || !transferOptions.length}
+                    onChange={setNextOwner}
+                  />
+                  <Checkbox
+                    checked={keepCollaborator}
+                    disabled={transferBusy}
+                    onChange={setKeepCollaborator}
+                    label={t('保留原所有者为协作者')}
+                  />
+                  <div className="art-owner__actions">
+                    <Button
+                      size="small"
+                      disabled={transferBusy}
+                      onClick={() => {
+                        setTransferring(false)
+                        setNextOwner(null)
+                      }}
+                    >
+                      {t('取消')}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="primary"
+                      loading={transferBusy}
+                      disabled={!nextOwner || transferBusy}
+                      onClick={() => setConfirmTransfer(true)}
+                    >
+                      {t('确认移交')}
+                    </Button>
+                  </div>
+                </div>
               ) : null}
-            </div>
-          </div>
-        ) : null}
-        <div className="art-share__scope">
-          <strong>{t('可见范围')}</strong>
-          <SegmentedControl<ArtifactVisibility>
-            aria-label={t('可见范围')}
-            size="small"
-            value={effectiveScope}
-            onChange={(v) => void changeScope(v)}
-            items={scopeItems}
-          />
-          <small>{canScope ? scopeNote : t('只有作品所有者或文档管理员能修改可见范围')}</small>
-        </div>
-        <ArtifactMembers
-          artifactId={artifactId}
-          teamId={resolvedTeamId}
-          createdBy={curOwnerId}
-          canManage={canScope}
-        />
-        <div className="art-share__row">
-          <div>
-            <strong>{t('开启分享')}</strong>
-            <small>{on ? t('任何拿到链接的人都能查看') : t('未开启，仅上方可见范围内成员可打开')}</small>
-          </div>
-          <Switch
-            aria-label={t('开启分享')}
-            checked={on}
-            disabled={!share || busy || !!denied}
-            onChange={(v) => void set(v)}
-          />
-        </div>
-        {denied ? (
-          <p className="art-share__denied" role="note">
-            <Icon name="lock" size={13} />
-            {denied}
-          </p>
-        ) : null}
-        {on && share?.latest ? (
-          <div className="art-share__scope">
-            <strong>{t('链接内容')}</strong>
-            <SegmentedControl<'pin' | 'follow'>
-              aria-label={t('链接内容')}
-              size="small"
-              value={share.version ? 'pin' : 'follow'}
-              onChange={(v) => void set(true, { follow: v === 'follow' })}
-              items={[
-                {
-                  value: 'pin',
-                  label: t('锁定 v{n}', { n: share.version ?? share.latest }),
-                  disabled: busy || !!denied,
-                },
-                { value: 'follow', label: t('始终最新'), disabled: busy || !!denied },
-              ]}
-            />
-            {share.version && share.version < share.latest ? (
-              <div className="art-share__stale">
-                <small>{t('已有更新的 v{n}，对方仍看到 v{m}', { n: share.latest, m: share.version })}</small>
-                <Button
-                  size="small"
-                  disabled={busy || !!denied}
-                  onClick={() => void set(true, { follow: false })}
-                >
-                  {t('更新到 v{n}', { n: share.latest })}
-                </Button>
-              </div>
-            ) : (
-              <small>
-                {share.version
-                  ? t('Bot 再修改，对方看到的内容也不变')
-                  : t('Bot 修改后，对方看到的内容随之更新')}
-              </small>
-            )}
-          </div>
-        ) : null}
-        <div className="art-share__lock">
-          <div className="art-share__row">
-            <div>
-              <strong>{t('密码访问')}</strong>
-              <small>{locked ? t('打开链接后需输入 4 位数字密码') : t('开启后自动生成 4 位数字密码')}</small>
-            </div>
-            <Switch
-              aria-label={t('密码访问')}
-              checked={locked}
-              disabled={!share || busy || !!denied}
-              onChange={(v) => (on ? void set(true, { locked: v }) : setLockFirst(v))}
-            />
-          </div>
-          {on && share?.password ? (
-            <div className="art-share__password">
-              <Password value={share.password} />
-              <Button
-                size="small"
-                variant="plain"
-                icon="arrow-clockwise"
-                disabled={busy || !!denied}
-                onClick={() => void set(true, { locked: true })}
-              >
-                {t('换一个')}
-              </Button>
             </div>
           ) : null}
-        </div>
-        {on && share?.url ? (
-          <div className="art-share__link">
-            <code title={share.url}>{share.url}</code>
-            <small>{expiry(share.expiresAt)}</small>
+          {canScope && !dm ? (
+            <div className="art-share__scope">
+              <strong>{t('关联群')}</strong>
+              <div className="art-members__add">
+                <Select
+                  label={t('关联群')}
+                  options={groupOptions}
+                  value={pickedGroup}
+                  disabled={moveBusy}
+                  onChange={(v) => v && setPickedGroup(v)}
+                />
+                {groupDirty ? (
+                  <Button size="small" variant="primary" loading={moveBusy} onClick={() => void doMove()}>
+                    {t('应用')}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+          <div className="art-share__scope">
+            <strong>{t('可见范围')}</strong>
+            <SegmentedControl<ArtifactVisibility>
+              aria-label={t('可见范围')}
+              size="small"
+              value={effectiveScope}
+              onChange={(v) => void changeScope(v)}
+              items={scopeItems}
+            />
+            <small>{canScope ? scopeNote : t('只有作品所有者或文档管理员能修改可见范围')}</small>
           </div>
+          <ArtifactMembers
+            artifactId={artifactId}
+            teamId={resolvedTeamId}
+            createdBy={curOwnerId}
+            canManage={canScope}
+          />
+          {!share && !loadError ? (
+            <Spinner />
+          ) : loadError && !share ? (
+            <Alert
+              variant="error"
+              title={t('分享状态加载失败')}
+              description={loadError}
+              retrying={loading}
+              onRetry={reload}
+            />
+          ) : (
+            <>
+              <div className="art-share__row">
+                <div>
+                  <strong>{t('开启分享')}</strong>
+                  <small>
+                    {on ? t('任何拿到链接的人都能查看') : t('未开启，仅上方可见范围内成员可打开')}
+                  </small>
+                </div>
+                <Switch
+                  aria-label={t('开启分享')}
+                  checked={on}
+                  disabled={!share || !!denied}
+                  loading={busy}
+                  onChange={(v) => void set(v)}
+                />
+              </div>
+              {denied ? (
+                <p className="art-share__denied" role="note">
+                  <Icon name="lock" size={13} />
+                  {denied}
+                </p>
+              ) : null}
+              {on && share?.latest ? (
+                <div className="art-share__scope">
+                  <strong>{t('链接内容')}</strong>
+                  <SegmentedControl<'pin' | 'follow'>
+                    aria-label={t('链接内容')}
+                    size="small"
+                    value={share.version ? 'pin' : 'follow'}
+                    onChange={(v) => void set(true, { follow: v === 'follow' })}
+                    items={[
+                      {
+                        value: 'pin',
+                        label: t('锁定 v{n}', { n: share.version ?? share.latest }),
+                        disabled: busy || !!denied,
+                      },
+                      { value: 'follow', label: t('始终最新'), disabled: busy || !!denied },
+                    ]}
+                  />
+                  {share.version && share.version < share.latest ? (
+                    <div className="art-share__stale">
+                      <small>
+                        {t('已有更新的 v{n}，对方仍看到 v{m}', { n: share.latest, m: share.version })}
+                      </small>
+                      <Button
+                        size="small"
+                        loading={busy}
+                        disabled={busy || !!denied}
+                        onClick={() => void set(true, { follow: false })}
+                      >
+                        {t('更新到 v{n}', { n: share.latest })}
+                      </Button>
+                    </div>
+                  ) : (
+                    <small>
+                      {share.version
+                        ? t('Bot 再修改，对方看到的内容也不变')
+                        : t('Bot 修改后，对方看到的内容随之更新')}
+                    </small>
+                  )}
+                </div>
+              ) : null}
+              <div className="art-share__lock">
+                <div className="art-share__row">
+                  <div>
+                    <strong>{t('密码访问')}</strong>
+                    <small>
+                      {locked ? t('打开链接后需输入 4 位数字密码') : t('开启后自动生成 4 位数字密码')}
+                    </small>
+                  </div>
+                  <Switch
+                    aria-label={t('密码访问')}
+                    checked={locked}
+                    disabled={!share || busy || !!denied}
+                    onChange={(v) => (on ? void set(true, { locked: v }) : setLockFirst(v))}
+                  />
+                </div>
+                {on && share?.password ? (
+                  <div className="art-share__password">
+                    <Password value={share.password} />
+                    <Button
+                      size="small"
+                      variant="plain"
+                      icon="arrow-clockwise"
+                      loading={busy}
+                      disabled={busy || !!denied}
+                      onClick={() => void set(true, { locked: true })}
+                    >
+                      {t('换一个')}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+              {on && share?.url ? (
+                <div className="art-share__link">
+                  <code title={share.url}>{share.url}</code>
+                  <small>{expiry(share.expiresAt)}</small>
+                </div>
+              ) : null}
+              {on ? (
+                <Button
+                  variant="primary"
+                  icon="link"
+                  disabled={!share?.url}
+                  onClick={() =>
+                    share?.url &&
+                    void copyWithToast(shareText(share.url, share.password), copiedToast(share.password))
+                  }
+                >
+                  {share?.password ? t('复制链接和密码') : t('复制链接')}
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  icon="link"
+                  loading={busy}
+                  disabled={!share || busy || !!denied}
+                  onClick={() => void turnOn()}
+                >
+                  {lockFirst ? t('开启并复制链接和密码') : t('开启并复制链接')}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </Dialog>
+      <Presence>
+        {confirmTransfer && nextOwner ? (
+          <ConfirmActionDialog
+            title={t('要将所有权移交给 {name} 吗？', { name: nextOwnerName })}
+            consequences={[
+              keepCollaborator
+                ? t('移交后你将保留协作者编辑权限')
+                : t('移交后你不再保留协作者权限，若作品未公开或你不在其所属群，可能无法继续访问'),
+              t('新所有者可以管理权限、分享链接或再次移交'),
+            ]}
+            variant={keepCollaborator ? 'primary' : 'destructive'}
+            label={t('确认移交')}
+            done={t('已将所有权移交给 {name}', { name: nextOwnerName })}
+            run={doTransfer}
+            onDone={() => {
+              setConfirmTransfer(false)
+              setTransferring(false)
+              setNextOwner(null)
+            }}
+            onClose={() => setConfirmTransfer(false)}
+          />
         ) : null}
-        {on ? (
-          <Button
-            variant="primary"
-            icon="link"
-            disabled={!share?.url}
-            onClick={() =>
-              share?.url &&
-              void copyWithToast(shareText(share.url, share.password), copiedToast(share.password))
-            }
-          >
-            {share?.password ? t('复制链接和密码') : t('复制链接')}
-          </Button>
-        ) : (
-          <Button
-            variant="primary"
-            icon="link"
-            disabled={!share || busy || !!denied}
-            onClick={() => void turnOn()}
-          >
-            {lockFirst ? t('开启并复制链接和密码') : t('开启并复制链接')}
-          </Button>
-        )}
-      </div>
-    </Dialog>
+      </Presence>
+      {guard.dialog}
+    </>
   )
 }
 
@@ -539,7 +639,7 @@ export function QrDialog({
   screen?: string
   onClose: () => void
 }) {
-  const { share, busy, set } = useArtifactShare(artifactId)
+  const { share, error: loadError, loading, reload, busy, set } = useArtifactShare(artifactId)
   const detail = useArtifactEntry(artifactId)?.artifact
   const denied = useShareAccess(
     groupId,
@@ -549,8 +649,20 @@ export function QrDialog({
   )
   const url = share?.enabled && share.url ? screenLink(share.url, screen) : null
   return (
-    <Dialog open onClose={onClose} title={t('扫码查看')} width={340}>
-      {url ? (
+    <Dialog open onClose={busy ? () => {} : onClose} closeOnScrim={!busy} title={t('扫码查看')} width={340}>
+      {!share && !loadError ? (
+        <div className="art-qr art-qr--off">
+          <Spinner />
+        </div>
+      ) : loadError && !share ? (
+        <Alert
+          variant="error"
+          title={t('分享状态加载失败')}
+          description={loadError}
+          retrying={loading}
+          onRetry={reload}
+        />
+      ) : url ? (
         <div className="art-qr">
           <div className="art-qr__code" data-testid="art-qr">
             <QRCodeSVG value={url} size={196} marginSize={2} />
@@ -584,6 +696,7 @@ export function QrDialog({
           <Button
             variant="primary"
             size="small"
+            loading={busy}
             disabled={!share || busy || !!denied}
             onClick={() => void set(true)}
           >

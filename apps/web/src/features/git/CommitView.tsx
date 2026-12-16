@@ -50,6 +50,7 @@ export function CommitView({
   target,
   data,
   error,
+  loading,
   selected,
   hasSubRepos,
   onSelect,
@@ -58,6 +59,7 @@ export function CommitView({
   target: GitTarget
   data: GitChangesDto | null
   error: string | null
+  loading?: boolean
   selected: string | null
   hasSubRepos?: boolean
   onSelect: (c: TreeChange) => void
@@ -189,7 +191,7 @@ export function CommitView({
   return (
     <div className="gc">
       <div className="gc-bar" role="toolbar" aria-label={t('更改')}>
-        <ToolIcon icon="arrow-clockwise" label={t('刷新')} onClick={onReload} />
+        <ToolIcon icon="arrow-clockwise" label={t('刷新')} disabled={loading} onClick={onReload} />
         <ToolIcon
           icon="undo"
           label={t('回滚所选文件…')}
@@ -219,11 +221,19 @@ export function CommitView({
       {data?.limited ? <Alert description={t('客户端版本较旧，部分功能需升级')} /> : null}
       <div className="gc-tree">
         {error ? (
-          <Alert variant="error" description={t('读取改动失败：{error}', { error })} onRetry={onReload} />
-        ) : !data ? (
-          <div className="git-refs__note">
-            <Spinner size={14} />
-          </div>
+          <Alert
+            variant="error"
+            description={t('读取改动失败：{error}', { error })}
+            retrying={loading}
+            onRetry={onReload}
+          />
+        ) : null}
+        {!data ? (
+          error ? null : (
+            <div className="git-refs__note">
+              <Spinner size={14} />
+            </div>
+          )
         ) : all.length || data.conflicts.length ? (
           <ChangeTree
             groups={groups}

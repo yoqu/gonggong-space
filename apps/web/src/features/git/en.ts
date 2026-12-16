@@ -133,8 +133,6 @@ export default {
   变基到: 'Onto',
   '只在没有分叉时更新，分叉时拒绝': 'Updates only when there is no divergence',
   '只贮藏选中的 {n} 个文件': 'Stash only the {n} {n:file|files} selected',
-  '只重命名本地分支；远程分支保持原名，下次推送时以新名称创建':
-    'Renames the local branch only; the remote branch keeps its name, and the next push creates the new one',
   '合并…': 'Merge…',
   合并冲突: 'Merge conflicts',
   '合并到 {branch}': 'Merge into {branch}',
@@ -496,6 +494,7 @@ export default {
   新建工作树: 'New worktree',
   '新建工作树…': 'New worktree…',
   移除工作树: 'Remove worktree',
+  '要移除工作树「{name}」吗？': 'Remove worktree "{name}"?',
   '移除工作树…': 'Remove worktree…',
   清理工作树: 'Prune worktrees',
   已创建工作树: 'Worktree created',

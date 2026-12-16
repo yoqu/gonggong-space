@@ -19,6 +19,7 @@ import type { LogTab } from '../../git/log/query'
 import { Split } from '../../git/Split'
 import { StashView, stashDiff } from '../../git/StashView'
 import { WorktreeDetail, WorktreeList } from '../../git/WorktreeView'
+import { botOnline } from '../../repos/BotWorkspaceDialog'
 import { NewIsolatedWorkspaceDialog } from '../../workspaces/NewIsolatedWorkspaceDialog'
 import { openFileAt, openTab } from '../open'
 import type { TabMeta, TabProps } from '../types'
@@ -157,6 +158,7 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
     hasSubmodules || (!!machine && !machine.features.includes('worktreeSubmoduleGuard'))
   const ownerWithMachine =
     !!group && group.mode === 'partition' && !!bot && bot.ownerId === me && !!bot.machineId
+  const online = (machine ? machine.online : true) && (!bot || botOnline(bot))
 
   const left: ReactNode =
     view === 'commit' ? (
@@ -164,6 +166,7 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
         target={target}
         data={data}
         error={changes.error}
+        loading={changes.fetching}
         selected={picked?.path ?? null}
         hasSubRepos={git.repos.length > 0}
         onSelect={select}
@@ -179,6 +182,7 @@ export function GitTab({ tab, tabKey, active }: TabProps<'git'>) {
           worktrees={wtList}
           error={worktrees.error}
           loading={worktrees.fetching}
+          online={online}
           selectedId={pickedWt?.id ?? null}
           submoduleBlocked={submoduleBlocked}
           onNewIsolated={ownerWithMachine ? () => setCreatingIsolated(true) : undefined}

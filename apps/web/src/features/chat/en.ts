@@ -109,7 +109,7 @@ export default {
   压缩上下文: 'Compact context',
   本机目录: 'Local folder',
   待创建: 'Pending',
-  'clone 中…': 'Cloning…',
+  '克隆中…': 'Cloning…',
   工作区创建失败: 'Workspace setup failed',
   '落后 {n} 个提交': '{n} {n:commit|commits} behind',
   '领先 {n} 个提交': '{n} {n:commit|commits} ahead',

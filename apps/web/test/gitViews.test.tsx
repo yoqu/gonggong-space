@@ -62,10 +62,14 @@ let calls: string[]
 let compareFails = 0
 /** Holds compare answers back until it settles. */
 let compareGate: Promise<void> | null = null
+let refsFails = 0
+let rootUncommitted = false
 beforeEach(() => {
   calls = []
   compareFails = 0
   compareGate = null
+  refsFails = 0
+  rootUncommitted = false
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -76,6 +80,10 @@ beforeEach(() => {
       const base = '/api/groups/g1/bots/b1'
       switch (u.pathname) {
         case `${base}/git/refs`:
+          if (refsFails-- > 0)
+            return new Response(JSON.stringify({ error: 'internal', message: '分支读取失败' }), {
+              status: 500,
+            })
           return json(REFS)
         case `${base}/git/log`:
           if (q('ref') === 'main') return json({ commits: [commit(7)], hasMore: false })
@@ -119,7 +127,11 @@ beforeEach(() => {
           const path = q('path') ?? ''
           const entries =
             path === ''
-              ? [entry('src', { dir: true }), entry('README.md'), entry('LICENSE')]
+              ? [
+                  entry('src', { dir: true, uncommitted: rootUncommitted }),
+                  entry('README.md'),
+                  entry('LICENSE'),
+                ]
               : [entry('new.ts')]
           return json({ path, entries, truncated: false })
         }
@@ -400,5 +412,82 @@ describe('files tab versions', () => {
     expect(await files.findByText('feat/x:LICENSE')).toBeTruthy()
     expect(files.queryByRole('radio', { name: '差异' })).toBeNull()
     expect(files.queryByTestId('git-diff')).toBeNull()
+  })
+
+  it('shows compare error alert with retry above the full tree and preserves UncommittedMark', async () => {
+    rootUncommitted = true
+    compareFails = 1
+    open({ kind: 'files', botId: 'b1', dir: '', selected: null, base: 'main', changedOnly: false })
+    const files = within(screen.getByTestId('files:b1'))
+    const alert = await files.findByRole('alert')
+    expect(alert.textContent).toContain('对比失败：电脑离线')
+    const tree = files.getByRole('tree', { name: '文件' })
+    expect(alert.compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(within(tree).getByRole('treeitem', { name: /^src/ })).getByTitle('未提交')).toBeTruthy()
+
+    let release = () => {}
+    compareGate = new Promise((r) => {
+      release = r
+    })
+    const retry = within(alert).getByRole('button', { name: '重试' }) as HTMLButtonElement
+    fireEvent.click(retry)
+    await waitFor(() => expect(retry.disabled).toBe(true))
+    expect(retry.getAttribute('aria-busy')).toBe('true')
+    release()
+    await waitFor(() => expect(files.queryByRole('alert')).toBeNull())
+    expect(within(within(tree).getByRole('treeitem', { name: /^src/ })).getByTitle('有变化')).toBeTruthy()
+  })
+
+  it('offers inline retry in RefList when loading refs fails', async () => {
+    refsFails = 1
+    open({ kind: 'files', botId: 'b1', dir: '', selected: null })
+    const files = within(screen.getByTestId('files:b1'))
+    await files.findByRole('treeitem', { name: /README/ })
+    fireEvent.click(files.getByRole('button', { name: '版本' }))
+    const pop = within(await screen.findByRole('dialog', { name: '版本' }))
+    expect(await pop.findByText('分支读取失败')).toBeTruthy()
+    fireEvent.click(pop.getByRole('button', { name: '重试' }))
+    expect(await pop.findByRole('button', { name: /^main/ })).toBeTruthy()
+  })
+})
+
+describe('BranchesPane refs reload failure', () => {
+  it('keeps previously loaded refs visible and shows inline retry when refresh fails', async () => {
+    open({ kind: 'git-log', botId: 'b1', ref: null, commit: null })
+    const tab = within(screen.getByTestId('git-log:b1'))
+    const branches = within(tab.getByRole('region', { name: '分支' }))
+    expect(await branches.findByRole('button', { name: 'main' })).toBeTruthy()
+
+    refsFails = 1
+    act(() => {
+      useWorkspace.setState({
+        botStates: {
+          g1: {
+            b1: {
+              botId: 'b1',
+              workspace: 'managed',
+              path: '/w/b1',
+              state: 'ready',
+              git: { branch: 'feat/x', ahead: 1, behind: 0, dirty: false, workspace: 'managed', repos: [] },
+              error: null,
+              reason: null,
+              tier: null,
+              model: null,
+              effort: null,
+              context: null,
+              extraDirs: [],
+              repoPaths: {},
+            },
+          },
+        },
+      })
+    })
+
+    const alert = await branches.findByRole('alert')
+    expect(alert.textContent).toContain('分支读取失败')
+    expect(branches.getByRole('button', { name: 'main' })).toBeTruthy()
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(branches.queryByRole('alert')).toBeNull())
+    expect(branches.getByRole('button', { name: 'main' })).toBeTruthy()
   })
 })

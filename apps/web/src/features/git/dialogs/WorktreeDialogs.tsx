@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { t } from '../../../i18n'
 import { api } from '../../../lib/api'
 import { toastError } from '../../../lib/errors'
-import { Alert, Checkbox, Dialog, TextField } from '../../../ui'
+import { Alert, Checkbox, Dialog, TextField, useDiscardGuard } from '../../../ui'
 import type { GitTarget } from '../api'
 import { useOwner } from '../owner'
 import { badRefName, GitError, OwnerNote, RefCombo, useActionLabel, useGitRun, useRepoStatus } from './common'
@@ -16,17 +16,22 @@ interface Props {
 export function NewWorktreeDialog({ target, from, onClose }: Props & { from: string | null }) {
   const status = useRepoStatus(target)
   const { owner } = useOwner(target.botId)
+  const initialStart = from ?? status?.branch ?? ''
+  const initialSwitchAfter = owner && !target.repo
   const [branch, setBranch] = useState('')
-  const [start, setStart] = useState(from ?? status?.branch ?? '')
+  const [start, setStart] = useState(initialStart)
   const [newBranch, setNewBranch] = useState(true)
   const [detach, setDetach] = useState(false)
-  const [switchAfter, setSwitchAfter] = useState(owner && !target.repo)
+  const [switchAfter, setSwitchAfter] = useState(initialSwitchAfter)
   const { busy, error, submit } = useGitRun(target, onClose)
   const label = useActionLabel(target.botId)
 
   const trimmed = branch.trim()
   const nameErr = !detach && newBranch ? badRefName(trimmed) : null
   const canSubmit = !busy && (detach || (!!trimmed && !nameErr))
+  const dirty =
+    !!trimmed || start !== initialStart || !newBranch || detach || switchAfter !== initialSwitchAfter
+  const guard = useDiscardGuard(dirty && !busy, onClose)
 
   const create = () =>
     void submit(
@@ -50,47 +55,62 @@ export function NewWorktreeDialog({ target, from, onClose }: Props & { from: str
     )
 
   return (
-    <Dialog
-      open
-      title={t('新建工作树')}
-      width={460}
-      onClose={onClose}
-      closeOnBackdrop={false}
-      actions={[
-        { label: t('取消'), onClick: onClose },
-        {
-          label: label(t('创建')),
-          variant: 'primary',
-          loading: busy,
-          disabled: !canSubmit,
-          onClick: create,
-        },
-      ]}
-    >
-      <div className="git-form">
-        <OwnerNote botId={target.botId} />
-        {!detach ? (
-          <TextField
-            label={t('分支名称')}
-            value={branch}
-            placeholder={newBranch ? 'feat/my-task' : t('已有分支名称')}
-            error={nameErr ?? undefined}
-            autoFocus
-            onChange={(e) => setBranch(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && canSubmit && create()}
-          />
-        ) : null}
-        {detach || newBranch ? (
-          <RefCombo target={target} label={t('起点（留空为当前 HEAD）')} value={start} onChange={setStart} />
-        ) : null}
-        {!detach ? <Checkbox checked={newBranch} onChange={setNewBranch} label={t('创建新分支')} /> : null}
-        <Checkbox checked={detach} onChange={setDetach} label={t('游离 HEAD#title')} />
-        {owner && !target.repo ? (
-          <Checkbox checked={switchAfter} onChange={setSwitchAfter} label={t('创建后切换 Bot 到此工作树')} />
-        ) : null}
-        <GitError error={error} />
-      </div>
-    </Dialog>
+    <>
+      <Dialog
+        open
+        title={t('新建工作树')}
+        width={460}
+        onClose={busy ? () => {} : guard.requestClose}
+        closeOnBackdrop={false}
+        actions={[
+          { label: t('取消'), disabled: busy, onClick: guard.requestClose },
+          {
+            label: label(t('创建')),
+            variant: 'primary',
+            loading: busy,
+            disabled: !canSubmit,
+            onClick: create,
+          },
+        ]}
+      >
+        <div className="git-form">
+          <OwnerNote botId={target.botId} />
+          {!detach ? (
+            <TextField
+              label={t('分支名称')}
+              value={branch}
+              placeholder={newBranch ? 'feat/my-task' : t('已有分支名称')}
+              error={nameErr ?? undefined}
+              autoFocus
+              onChange={(e) => setBranch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                if (e.key === 'Enter' && canSubmit) create()
+              }}
+            />
+          ) : null}
+          {detach || newBranch ? (
+            <RefCombo
+              target={target}
+              label={t('起点（留空为当前 HEAD）')}
+              value={start}
+              onChange={setStart}
+            />
+          ) : null}
+          {!detach ? <Checkbox checked={newBranch} onChange={setNewBranch} label={t('创建新分支')} /> : null}
+          <Checkbox checked={detach} onChange={setDetach} label={t('游离 HEAD#title')} />
+          {owner && !target.repo ? (
+            <Checkbox
+              checked={switchAfter}
+              onChange={setSwitchAfter}
+              label={t('创建后切换 Bot 到此工作树')}
+            />
+          ) : null}
+          <GitError error={error} />
+        </div>
+      </Dialog>
+      {guard.dialog}
+    </>
   )
 }
 
@@ -105,13 +125,13 @@ export function RemoveWorktreeDialog({ target, worktree, onClose }: Props & { wo
   return (
     <Dialog
       open
-      title={t('移除工作树')}
+      title={t('要移除工作树「{name}」吗？', { name: label })}
       message={t('将移除工作树「{name}」及其目录', { name: label })}
       width={460}
-      onClose={onClose}
+      onClose={busy ? () => {} : onClose}
       closeOnBackdrop={false}
       actions={[
-        { label: t('取消'), onClick: onClose },
+        { label: t('取消'), disabled: busy, onClick: onClose },
         {
           label: hasRisk ? t('强制移除') : t('移除'),
           variant: 'destructive',

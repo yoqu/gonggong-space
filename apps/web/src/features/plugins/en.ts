@@ -129,10 +129,9 @@ export default {
   '{name} 已开始创作': '{name} started it',
   '{name} 选了不用': '{name} dismissed it',
   '展开（共 {n} 行）': 'Show all ({n} {n:line|lines})',
-  'DESIGN.md 是描述产品外观的开放格式文档。导入后保存到本群，之后的创作都能选用。':
-    "DESIGN.md is an open format describing your product's look and feel. Imports are saved to this group for later creations too.",
-  'DESIGN.md 是描述产品外观的开放格式文档。导入后保存到团队设计系统，团队成员都能复用。':
-    "DESIGN.md is an open format describing your product's look and feel. Saved to team design systems for everyone to reuse.",
+  '导入后保存到本群，之后的创作都能选用。': 'Imports are saved to this group for later creations too.',
+  '导入后保存到团队设计系统，团队成员都能复用。': 'Saved to team design systems for everyone to reuse.',
+  导入: 'Import',
   '名称（可选）': 'Name (optional)',
   '留空时自动从 DESIGN.md、网站或仓库名提取': 'Auto-extracted from DESIGN.md, site or repository if blank',
   团队设计系统: 'Team design systems',
@@ -165,8 +164,8 @@ export default {
   '社区食堂点餐小程序：今日菜单、下单取餐、会员积分':
     "Community canteen ordering: today's menu, order and pick up, member points",
   '粘贴 DESIGN.md': 'Paste DESIGN.md',
-  '网站和仓库由 Bot 在每次创作时提取配色、字体和组件风格。':
-    'For a site or repository, the bot extracts colors, fonts and component styles at each creation.',
+  '参考网站与仓库将在 Bot 创作时读取并提取风格':
+    'Bots read the reference site and repository during creation to extract styles.',
   自动选择: 'Auto',
   '跑步 App：今日计划、实时跑步、月度报告': "Running app: today's plan, live run, monthly report",
   '选择 Bot': 'Choose a Bot',

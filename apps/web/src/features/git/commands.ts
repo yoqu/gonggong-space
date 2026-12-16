@@ -135,7 +135,7 @@ export function gitCommands(target: GitTarget) {
     newBranch: (from: string | null = null) => show({ kind: 'branch-create', from }),
     newWorktree: (from: string | null = null) => show({ kind: 'worktree-add', from }),
     removeWorktree: (worktree: GitWorktreeDto) => show({ kind: 'worktree-remove', worktree }),
-    pruneWorktrees: () => void run({ action: 'worktree-prune' }),
+    pruneWorktrees: () => run({ action: 'worktree-prune' }),
     openWorktrees: () => {
       const { groupId, benches } = useWorkbench.getState()
       const tabs = groupId ? (benches[groupId]?.tabs ?? []) : []

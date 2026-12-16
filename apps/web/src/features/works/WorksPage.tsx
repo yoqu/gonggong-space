@@ -37,7 +37,7 @@ import { useArtifactBots } from '../artifacts/CanvasBotPicker'
 import { ShareDialog } from '../artifacts/share'
 import { archiveArtifact, useArtifactPreview } from '../artifacts/store'
 import { channelsApi } from '../groups/sections'
-import { otherTeam, switchTeam } from '../teams/store'
+import { openTeamOf, otherTeam, switchTeam } from '../teams/store'
 import { TeamSwitcher } from '../teams/TeamSwitcher'
 import { DesignSystemsView } from './DesignSystemsView'
 import { type NewChoice, NewWorkDialog, useNewWork } from './NewWork'
@@ -132,7 +132,7 @@ const STANDALONE = '__works__'
 const isSharedDm = (w: WorkDto) => w.groupKind === 'dm' && w.access === 'view'
 const isStandalone = (w: WorkDto) => w.groupKind === 'works'
 const sourceKey = (w: WorkDto) => (isStandalone(w) ? STANDALONE : isSharedDm(w) ? SHARED_DM : w.groupId)
-const sourceTitle = (w: WorkDto) => (isStandalone(w) ? '' : isSharedDm(w) ? t('私聊') : w.groupTitle)
+const sourceTitle = (w: WorkDto) => (isStandalone(w) ? '' : isSharedDm(w) ? t('私聊#work') : w.groupTitle)
 const sourceLabel = (w: WorkDto) =>
   isStandalone(w) ? t('独立作品') : isSharedDm(w) ? t('来自私聊') : w.groupTitle
 const cardVisibility = (w: WorkDto): ArtifactVisibility =>
@@ -182,7 +182,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   const workPerm = useSession((s) => s.tenancy?.workPermission)
   const isWorkAdmin = workPerm?.role === 'admin' && workPerm.allowedTypes.length > 0
   const canCreate = !workPerm || (workPerm.role !== 'reader' && workPerm.allowedTypes.length > 0)
-  const activeTeamId = useSession((s) => s.tenancy?.teams[0]?.id)
+  const activeTeamId = useSession((s) => openTeamOf(s.tenancy?.teams ?? [])?.id)
   const { list, error } = useWorks()
   const [scope, setScope] = useState<Scope>('all')
   const [group, setGroup] = useState('all')
@@ -221,27 +221,34 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
     void loadWorks()
     if (useWorks.getState().groups === null) void loadWorkGroups()
   }, [])
+  const loadTrashCount = useCallback(
+    (alive?: () => boolean) => {
+      if (!isWorkAdmin) {
+        setTrashCount(0)
+        return
+      }
+      api.get<TrashWorkDto[]>('/works/trash').then(
+        (rows) => (!alive || alive()) && setTrashCount(rows.length),
+        () => {},
+      )
+    },
+    [isWorkAdmin],
+  )
   useEffect(() => {
-    if (!isWorkAdmin) {
-      setTrashCount(0)
-      return
-    }
     let live = true
-    api.get<TrashWorkDto[]>('/works/trash').then(
-      (rows) => live && setTrashCount(rows.length),
-      () => {},
-    )
+    if (activeTeamId !== undefined || isWorkAdmin) loadTrashCount(() => live)
     return () => {
       live = false
     }
-  }, [isWorkAdmin])
+  }, [activeTeamId, isWorkAdmin, loadTrashCount])
 
   const viewing = artifactId ? list?.find((w) => w.id === artifactId) : undefined
   const checkingForeign = useForeignWork(artifactId, list !== null && !viewing)
   const back = useCallback(() => {
     navigate('/works')
     void loadWorks()
-  }, [navigate])
+    loadTrashCount()
+  }, [navigate, loadTrashCount])
   if (artifactId)
     return viewing?.access === 'edit' ? (
       <WorkEditor key={viewing.id} work={viewing} onBack={back} />
@@ -544,7 +551,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                       filtered
                         ? undefined
                         : scope === 'team'
-                          ? t('团队内设为「团队可见」的作品会出现在这里')
+                          ? t('团队内可见范围设为「公开」的作品会出现在这里')
                           : scope === 'mine'
                             ? t('点右上角「新建」或在群里发起创作，你创建的作品会出现在这里')
                             : sectionEmpty?.description
@@ -610,7 +617,7 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
       <Presence>
         {deleting ? (
           <ConfirmActionDialog
-            title={t('将「{title}」移入回收站？', { title: deleting.title })}
+            title={t('要将「{title}」移入回收站吗？', { title: deleting.title })}
             message={t('移入回收站后将停止公开链接访问，仅文档管理员可在回收站中查看或恢复。')}
             consequences={[]}
             label={t('移入回收站')}

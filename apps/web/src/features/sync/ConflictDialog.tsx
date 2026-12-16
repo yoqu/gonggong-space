@@ -1,10 +1,11 @@
 import type { SyncConflictDto, SyncDecision } from '@gonggong/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { errorText } from '../../lib/api'
 import { toastError } from '../../lib/errors'
 import {
+  Alert,
   Button,
   ConfirmActionDialog,
   Dialog,
@@ -14,6 +15,7 @@ import {
   SegmentedControl,
   Spinner,
   toast,
+  useDiscardGuard,
 } from '../../ui'
 import { DiffView } from '../diff/DiffParts'
 import { lineDiff } from './diff'
@@ -29,24 +31,50 @@ const canMerge = (f: File) => !f.binary && !!f.mineHash && !!f.theirsHash
 function Preview({ groupId, c, f }: { groupId: string; c: SyncConflictDto; f: File }) {
   const [sides, setSides] = useState<[string, string, string] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [attempt, setAttempt] = useState(0)
+  const targetRef = useRef({ groupId, conflictId: c.id, file: f })
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt triggers a manual retry
   useEffect(() => {
     let cancelled = false
+    const targetChanged =
+      targetRef.current.groupId !== groupId ||
+      targetRef.current.conflictId !== c.id ||
+      targetRef.current.file !== f
+    targetRef.current = { groupId, conflictId: c.id, file: f }
     setSides(null)
-    setError(null)
+    if (targetChanged) setError(null)
+    setLoading(true)
     const text = (hash: string | null) => (hash ? syncApi.text(groupId, c.id, hash) : Promise.resolve(''))
-    Promise.all([text(f.baseHash), text(f.mineHash), text(f.theirsHash)]).then(
-      (res) => {
-        if (!cancelled) setSides(res)
-      },
-      (e) => {
-        if (!cancelled) setError(errorText(e))
-      },
-    )
+    Promise.all([text(f.baseHash), text(f.mineHash), text(f.theirsHash)])
+      .then(
+        (res) => {
+          if (!cancelled) {
+            setError(null)
+            setSides(res)
+          }
+        },
+        (e) => {
+          if (!cancelled) setError(errorText(e))
+        },
+      )
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
     return () => {
       cancelled = true
     }
-  }, [groupId, c.id, f])
-  if (error) return <div className="sync-muted">{error}</div>
+  }, [groupId, c.id, f, attempt])
+  if (error) {
+    return (
+      <Alert
+        variant="error"
+        description={error}
+        retrying={loading}
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
+    )
+  }
   if (!sides) return <Spinner />
   const [base, mine, theirs] = sides
   const view = (title: string, to: string) => (
@@ -137,6 +165,7 @@ export function ConflictDialog({
   const [choices, setChoices] = useState<Record<string, Choice>>({})
   const [busy, setBusy] = useState(false)
   const [discard, setDiscard] = useState(false)
+  const guard = useDiscardGuard(Object.keys(choices).length > 0 && !busy, onClose)
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt triggers a manual retry
   useEffect(() => {
     let cancelled = false
@@ -181,95 +210,97 @@ export function ConflictDialog({
   }
 
   return (
-    <Dialog
-      open
-      width={720}
-      title={t('处理 {bot} 的同步冲突', { bot: botName })}
-      message={
-        conflict
-          ? t('基于 v{base} 的改动与 v{head} 冲突：{n} 个文件', {
-              base: conflict.versionBase,
-              head: conflict.headVersion,
-              n: files.length,
-            })
-          : undefined
-      }
-      onClose={onClose}
-      closeOnBackdrop={false}
-      footer={
-        conflict ? (
-          <Button variant="destructive" disabled={busy} onClick={() => setDiscard(true)}>
-            {t('整版丢弃')}
-          </Button>
-        ) : undefined
-      }
-      actions={
-        conflict
-          ? [
-              { label: t('取消'), onClick: onClose },
-              {
-                label: t('提交#submit'),
-                variant: 'primary',
-                loading: busy,
-                disabled: !decided || busy,
-                onClick: () => void submit(),
-              },
-            ]
-          : undefined
-      }
-    >
-      {loadError ? (
-        <EmptyState
-          title={t('读取冲突失败')}
-          description={loadError}
-          action={
-            <Button size="small" onClick={() => setAttempt((n) => n + 1)}>
-              {t('重试')}
+    <>
+      <Dialog
+        open
+        width={720}
+        title={t('处理 {bot} 的同步冲突', { bot: botName })}
+        message={
+          conflict
+            ? t('基于 v{base} 的改动与 v{head} 冲突：{n} 个文件', {
+                base: conflict.versionBase,
+                head: conflict.headVersion,
+                n: files.length,
+              })
+            : undefined
+        }
+        onClose={busy ? () => {} : guard.requestClose}
+        closeOnBackdrop={false}
+        footer={
+          conflict ? (
+            <Button variant="destructive" disabled={busy} onClick={() => setDiscard(true)}>
+              {t('整版丢弃')}
             </Button>
-          }
-        />
-      ) : conflict === undefined ? (
-        <Spinner />
-      ) : conflict === null ? (
-        <EmptyState title={t('冲突已处理')} />
-      ) : (
-        <div className="sync-conflict">
-          <GroupBox>
-            {files.map((f) => (
-              <FileRow
-                key={f.path}
-                groupId={groupId}
-                c={conflict}
-                f={f}
-                choice={choices[f.path]}
-                onChoice={(choice) => setChoices((s) => ({ ...s, [f.path]: choice }))}
-              />
-            ))}
-          </GroupBox>
-          {merging ? (
-            <span className="sync-muted">
-              {t('选「交给 Bot 合并」的文件会写入冲突标记，由 {bot} 发起一轮合并，结束后自动提交', {
-                bot: botName,
-              })}
-            </span>
-          ) : null}
-          <span className="sync-muted">{t('保留我的：以我的内容为准；采用最新：放弃我对该文件的改动')}</span>
-        </div>
-      )}
-      <Presence>
-        {discard && conflict ? (
-          <ConfirmActionDialog
-            title={t('要整版丢弃 {bot} 的改动吗？', { bot: botName })}
-            message={t('{bot} 这次的改动将全部放弃，工作区回到最新版本。', { bot: botName })}
-            consequences={[t('被放弃的文件会先备份到本机'), t('备份可在本机桌面端的「工作区」页找到')]}
-            label={t('整版丢弃')}
-            done={t('已丢弃冲突改动')}
-            run={() => syncApi.discard(groupId, conflict.id)}
-            onDone={onClose}
-            onClose={() => setDiscard(false)}
+          ) : undefined
+        }
+        actions={
+          conflict
+            ? [
+                { label: t('取消'), disabled: busy, onClick: guard.requestClose },
+                {
+                  label: t('提交#submit'),
+                  variant: 'primary',
+                  loading: busy,
+                  disabled: !decided || busy,
+                  onClick: () => void submit(),
+                },
+              ]
+            : undefined
+        }
+      >
+        {loadError ? (
+          <EmptyState
+            title={t('读取冲突失败')}
+            description={loadError}
+            action={
+              <Button size="small" onClick={() => setAttempt((n) => n + 1)}>
+                {t('重试')}
+              </Button>
+            }
           />
-        ) : null}
-      </Presence>
-    </Dialog>
+        ) : conflict === undefined ? (
+          <Spinner />
+        ) : conflict === null ? (
+          <EmptyState title={t('冲突已处理')} />
+        ) : (
+          <div className="sync-conflict">
+            <GroupBox>
+              {files.map((f) => (
+                <FileRow
+                  key={f.path}
+                  groupId={groupId}
+                  c={conflict}
+                  f={f}
+                  choice={choices[f.path]}
+                  onChoice={(choice) => setChoices((s) => ({ ...s, [f.path]: choice }))}
+                />
+              ))}
+            </GroupBox>
+            {merging ? (
+              <span className="sync-muted">
+                {t('选「交给 Bot 合并」的文件会写入冲突标记，由 {bot} 发起一轮合并，结束后自动提交', {
+                  bot: botName,
+                })}
+              </span>
+            ) : null}
+          </div>
+        )}
+        <Presence>
+          {discard && conflict ? (
+            <ConfirmActionDialog
+              title={t('要整版丢弃 {bot} 的改动吗？', { bot: botName })}
+              message={t('{bot} 这次的改动将全部放弃，工作区回到最新版本。', { bot: botName })}
+              consequences={[t('被放弃的文件会先备份到本机'), t('备份可在本机桌面端的「工作区」页找到')]}
+              label={t('整版丢弃')}
+              done={t('已丢弃冲突改动')}
+              run={() => syncApi.discard(groupId, conflict.id)}
+              onDone={onClose}
+              onClose={() => setDiscard(false)}
+            />
+          ) : null}
+        </Presence>
+      </Dialog>
+      {guard.dialog}
+    </>
   )
 }

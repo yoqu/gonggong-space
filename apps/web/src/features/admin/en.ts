@@ -307,4 +307,5 @@ export default {
   '当前角色：{role}': 'Current role: {role}',
   清空: 'Clear',
   全选: 'Select all',
+  清除筛选: 'Clear filters',
 }
