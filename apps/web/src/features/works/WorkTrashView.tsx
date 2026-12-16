@@ -36,9 +36,11 @@ const coverOf = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(
 
 /** 作品 · 回收站 (work admins only): view deleted works, restore, or permanently delete. */
 export function WorkTrashView({
+  className,
   onRestored,
   onCountChange,
 }: {
+  className?: string
   onRestored: () => void
   onCountChange?: (n: number) => void
 }) {
@@ -97,7 +99,7 @@ export function WorkTrashView({
 
   if (error && !list) {
     return (
-      <div className="works__pane">
+      <div className={cx('works__pane', className)}>
         <div className="works__center">
           <EmptyState
             icon="warning"
@@ -115,7 +117,7 @@ export function WorkTrashView({
 
   if (!visibleList) {
     return (
-      <div className="works__pane">
+      <div className={cx('works__pane', className)}>
         <div className="works__center">
           <Spinner />
         </div>
@@ -124,7 +126,7 @@ export function WorkTrashView({
   }
 
   return (
-    <div className="works__pane">
+    <div className={cx('works__pane', className)}>
       {error ? (
         <div className="works__bar">
           <Alert variant="error" title={t('刷新失败')} description={error} onRetry={reload} />

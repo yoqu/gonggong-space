@@ -328,9 +328,8 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   if (all.length > 0 && section !== 'design-systems' && section !== 'trash') hadGridRef.current = true
   const viewKey = `${section}|${layout}`
   if (prevViewRef.current !== null && prevViewRef.current !== viewKey) {
+    // Latch after first switch so subsequent background data refreshes never cancel an active fade.
     viewSwappedRef.current = true
-  } else {
-    viewSwappedRef.current = false
   }
   prevViewRef.current = viewKey
   const shown = all
@@ -443,16 +442,17 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
             ]}
           />
           {section === 'design-systems' ? (
-            <div
+            <DesignSystemsView
               key="design-systems"
-              className={viewSwappedRef.current ? 'works__pane ui-fade-swap' : 'works__pane'}
-            >
-              <DesignSystemsView />
-            </div>
+              className={viewSwappedRef.current ? 'ui-fade-swap' : undefined}
+            />
           ) : section === 'trash' ? (
-            <div key="trash" className={viewSwappedRef.current ? 'works__pane ui-fade-swap' : 'works__pane'}>
-              <WorkTrashView onRestored={() => void loadWorks()} onCountChange={setTrashCount} />
-            </div>
+            <WorkTrashView
+              key="trash"
+              className={viewSwappedRef.current ? 'ui-fade-swap' : undefined}
+              onRestored={() => void loadWorks()}
+              onCountChange={setTrashCount}
+            />
           ) : !list.length ? (
             <div className="works__pane">
               <div className="works__center">

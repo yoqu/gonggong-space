@@ -36,7 +36,8 @@ export function useListGlide<T extends HTMLElement = HTMLElement>(
     before.current = null
   } else if (seen.current !== order) {
     seen.current = order
-    before.current = list.current ? rowTops(list.current, row) : null
+    // Skip DOM geometry reads completely when reduced motion is active.
+    before.current = list.current && !reducedMotion() ? rowTops(list.current, row) : null
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per new order, after it commits
   useLayoutEffect(() => {
@@ -47,18 +48,22 @@ export function useListGlide<T extends HTMLElement = HTMLElement>(
     const timing = motionTiming('--spring-smooth')
     if (!timing) return
     const rows = [...root.querySelectorAll<HTMLElement>(row)]
-    // The old places were read mid-glide (where rows showed); the new ones must be read without it, then glide on.
+    // Separate cancel -> batch geometry reads -> batch WAAPI writes to prevent layout thrashing on large lists.
     for (const el of rows) for (const a of el.getAnimations?.() ?? []) if (a.id === GLIDE) a.cancel()
     const box = view ? root.closest(view)?.getBoundingClientRect() : undefined
     const top = root.getBoundingClientRect().top
+    const moves: { el: HTMLElement; dy: number }[] = []
     for (const el of rows) {
       const from = was.get(el.dataset.id)
+      if (from === undefined || !el.animate) continue
       const r = el.getBoundingClientRect()
-      const dy = from === undefined ? 0 : from - (r.top - top)
-      if (!dy || !el.animate) continue
+      const dy = from - (r.top - top)
+      if (!dy) continue
       const shown = (y: number) => !box || (y + r.height > box.top && y < box.bottom)
-      if (shown(r.top) || shown(r.top + dy))
-        el.animate([{ translate: `0 ${dy}px` }, { translate: '0 0' }], { ...timing, id: GLIDE })
+      if (shown(r.top) || shown(r.top + dy)) moves.push({ el, dy })
+    }
+    for (const { el, dy } of moves) {
+      el.animate([{ translate: `0 ${dy}px` }, { translate: '0 0' }], { ...timing, id: GLIDE })
     }
   }, [order])
   return list

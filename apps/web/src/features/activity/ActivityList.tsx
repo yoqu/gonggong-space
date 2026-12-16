@@ -624,6 +624,8 @@ function NoteRow({
       data-id={n.id}
       data-new={arrived || undefined}
       data-urgent={awaitsAction(n) || dueReminder || undefined}
+      aria-hidden={leaving || undefined}
+      inert={leaving}
       className={cx('notif__row', leaving && 'ui-leaving')}
     >
       <div className="notif__row-inner">

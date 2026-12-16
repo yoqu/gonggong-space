@@ -58,7 +58,7 @@ function useIsTeamAdmin() {
 const matchQuery = (q: string, title: string, desc?: string | null, extra?: string | null) =>
   !q || `${title} ${desc ?? ''} ${extra ?? ''}`.toLowerCase().includes(q)
 
-export function DesignSystemsView() {
+export function DesignSystemsView({ className }: { className?: string } = {}) {
   const { catalog, loaded, loading, error, reload } = useTeamDesignSystems()
   const user = useSession((s) => s.user)
   const me = user?.id
@@ -109,7 +109,7 @@ export function DesignSystemsView() {
   ]
 
   return (
-    <div className="works__pane">
+    <div className={cx('works__pane', className)}>
       <div className="works__bar">
         <SegmentedControl<Filter>
           aria-label={t('筛选设计系统')}

@@ -27,6 +27,7 @@ import { ContextWindow } from '../src/features/runs/ContextWindow'
 import { DesignSystemsView } from '../src/features/works/DesignSystemsView'
 import { WorkTrashView } from '../src/features/works/WorkTrashView'
 import { realtime } from '../src/lib/realtime'
+import { useListGlide } from '../src/ui/glide'
 import { ORIGIN, versionAt } from './artifactFixtures'
 import { mockApi } from './mockApi'
 
@@ -204,6 +205,7 @@ describe('nightly motion 2026-12-17: CSS contract & tokens across recent slices'
     )
     expect(ds).toMatch(/prefers-reduced-motion: reduce[\s\S]*\.ds-card:hover \{[\s\S]*transform: none;/)
     expect(ds).toContain('.ds-card:has(:focus-visible)')
+    expect(ruleOf(read('features/works/works.css'), '.works__pane')).toContain('min-height: 0')
 
     const ctx = read('features/runs/context-window.css')
     expect(ctx).not.toContain('flex-grow')
@@ -499,8 +501,10 @@ describe('nightly motion 2026-12-17: behavioral transitions', () => {
         return { id: 'w1', archivedAt: null }
       },
     })
-    render(<WorkTrashView onRestored={() => {}} />)
+    render(<WorkTrashView className="ui-fade-swap" onRestored={() => {}} />)
     await screen.findByText('旧原型')
+    expect(document.querySelector('.works__pane.ui-fade-swap')).toBeTruthy()
+    expect(document.querySelector('.works__pane .works__pane')).toBeNull()
 
     vi.useFakeTimers()
     await act(async () => {
@@ -536,5 +540,41 @@ describe('nightly motion 2026-12-17: behavioral transitions', () => {
     expect(meters[0]?.style.transform).toBe('scaleX(1)')
     // Tiny non-zero item stays visible (>= 0.025 floor).
     expect(meters[1]?.style.transform).toBe('scaleX(0.025)')
+  })
+
+  it('useListGlide skips DOM geometry reads when prefers-reduced-motion is reduce', () => {
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    function Probe({ order }: { order: string }) {
+      const ref = useListGlide<HTMLUListElement>(order, '[data-id]', undefined, 'tab')
+      return (
+        <ul ref={ref}>
+          {order.split(',').map((id) => (
+            <li key={id} data-id={id}>
+              {id}
+            </li>
+          ))}
+        </ul>
+      )
+    }
+    try {
+      const { rerender } = render(<Probe order="a,b" />)
+      rectSpy.mockClear()
+      rerender(<Probe order="b,a" />)
+      expect(rectSpy).not.toHaveBeenCalled()
+    } finally {
+      rectSpy.mockRestore()
+      window.matchMedia = origMatchMedia
+    }
   })
 })

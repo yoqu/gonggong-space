@@ -340,9 +340,8 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const modeSwappedRef = useRef(false)
   if (prevPersonalRef.current !== isPersonal) {
     prevPersonalRef.current = isPersonal
+    // Latch after first mode switch so background store updates never abort the sidebar fade mid-flight.
     modeSwappedRef.current = true
-  } else {
-    modeSwappedRef.current = false
   }
   const prevActivityRef = useRef(activity)
   const activitySwappedRef = useRef(false)
