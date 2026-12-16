@@ -395,3 +395,36 @@ it('keeps unbind confirm disabled when preview fails and allows retrying preview
     ),
   )
 })
+
+it('keeps unbind confirm disabled when backend resolves with unknown daemonState', async () => {
+  m.unbindPreview
+    .mockResolvedValueOnce({
+      daemonState: 'unknown',
+      runningOrigin: null,
+      externalServiceInstalled: false,
+      workload: null,
+      managedWorkspacesCount: 2,
+    })
+    .mockResolvedValueOnce({
+      daemonState: 'running',
+      runningOrigin: 'desktopManaged',
+      externalServiceInstalled: false,
+      workload: null,
+      managedWorkspacesCount: 2,
+    })
+  render(<SettingsPage go={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '解除绑定…' }))
+
+  const dialog = await screen.findByRole('alertdialog')
+  await waitFor(() => expect(dialog.textContent).toContain('无法读取当前后台连接与工作区状态'))
+  expect((within(dialog).getByRole('button', { name: '解除绑定' }) as HTMLButtonElement).disabled).toBe(true)
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(m.unbindPreview).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(dialog.textContent).toContain('2 个托管工作区'))
+  await waitFor(() =>
+    expect((within(dialog).getByRole('button', { name: '解除绑定' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  )
+})

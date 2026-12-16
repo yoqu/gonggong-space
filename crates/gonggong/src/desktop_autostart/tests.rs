@@ -209,6 +209,8 @@ fn mode_tx_reconciles_incomplete_switch_and_rollback_restores_previous_registrat
             prev_auto_connect: Some(true),
             target_keep_alive: false,
             target_auto_connect: Some(true),
+            update_keep_alive: true,
+            update_auto_connect: false,
             stage: TxStage::OsApplied,
         },
     )
@@ -353,4 +355,24 @@ fn adopt_external_service_aborts_when_service_status_query_fails() {
         "must not uninstall external service when status query fails: {:?}",
         *r.calls.borrow()
     );
+}
+
+#[test]
+fn sub_option_commit_preserves_concurrent_keep_alive_master_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let r = FakeRunner::default();
+    set_keep_alive_and_autostart(&s, true, Some(false), &r).unwrap();
+
+    let prep = prepare_mode_switch_fields(&s, None, Some(true), &r).unwrap();
+    // Simulate a master toggle setting keep_alive_on_quit = false concurrently.
+    Settings::update(&s.home, |st| {
+        st.keep_alive_on_quit = false;
+        Ok(())
+    })
+    .unwrap();
+
+    let outcome = commit_mode_switch(&s, &prep).unwrap();
+    assert!(!outcome.settings.keep_alive_on_quit, "auto_connect commit must NOT clobber keep_alive_on_quit");
+    assert_eq!(outcome.settings.auto_connect_at_login, Some(true));
 }

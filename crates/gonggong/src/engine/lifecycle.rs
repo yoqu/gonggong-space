@@ -57,10 +57,10 @@ impl Engine {
         StartingServiceGuard(Arc::clone(&self.0))
     }
 
-    /// Counts preparing/queued/active runs, live terminals, starting/running hosted services, and open previews.
+    /// Counts preparing/queued/active runs, in-flight/live terminals, starting/running hosted services, and open previews.
     pub fn workload_summary(&self) -> WorkloadSummary {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let terminals = self.0.terminals.live().len();
+        let terminals = self.0.terminals.active_count();
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let terminals = 0;
 
@@ -101,6 +101,8 @@ impl Engine {
         abort_confirm_budget: Duration,
     ) -> bool {
         self.0.shutting_down.store(true, Ordering::Release);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.0.terminals.close();
         self.0.services.close();
         self.0.tunnel.send_replace(false);
         crate::tunnel::set_allowed(&self.0.previews, HashMap::new());
@@ -165,7 +167,8 @@ impl Engine {
 
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
-            tokio::join!(self.0.terminals.terminate_all(), self.0.services.stop_all());
+            let (pty_clean, ()) = tokio::join!(self.0.terminals.terminate_all(), self.0.services.stop_all());
+            clean &= pty_clean;
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {

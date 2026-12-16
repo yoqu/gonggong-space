@@ -95,3 +95,125 @@ async fn acquire_upgrade_lease_fails_closed_when_bound_daemon_not_running() {
     // Forced manual restart when daemon is genuinely down still succeeds.
     host.acquire_upgrade_lease(60_000, false).await.unwrap();
 }
+
+#[tokio::test]
+async fn inspect_daemon_for_unbind_distinguishes_stopped_starting_unsafe_and_ready() {
+    use gonggong::control::server::{ControlServer, ControlServerConfig};
+
+    let home = tempfile::tempdir().unwrap();
+    let host = Host::new(home.path().to_path_buf(), Arc::new(|_| {}));
+
+    // Case 1: genuinely stopped & unlocked -> Ok(None).
+    assert!(host.inspect_daemon_for_unbind().await.unwrap().is_none());
+
+    // Case 2: daemon.lock held with no discovery file -> Err (StartingOrUnreachable).
+    let lock = Lock::acquire(home.path()).unwrap();
+    assert!(host.inspect_daemon_for_unbind().await.is_err());
+
+    // Case 3: ControlServer bound but still in ServerPhase::Starting -> Err.
+    let server = ControlServer::bind(
+        home.path(),
+        ControlServerConfig {
+            origin: DaemonOrigin::DesktopManaged,
+            install_id: Some("app-1".into()),
+            initial_mode: RuntimeMode::KeepAlive,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(host.inspect_daemon_for_unbind().await.is_err());
+
+    // Case 4: Attached Ready daemon -> Ok(Some(state)).
+    let cfg = Config {
+        server: "http://127.0.0.1:1".into(),
+        token: "mt_1".into(),
+        machine_id: "m1".into(),
+        owner_name: "Tester".into(),
+        tls_trust: None,
+    };
+    cfg.save_to(home.path()).unwrap();
+    let daemon = Arc::new(
+        gonggong::daemon::Daemon::start_with_lock(
+            lock,
+            gonggong::daemon::Options {
+                home: home.path().to_path_buf(),
+                config: cfg,
+                adapter_cmd: None,
+                self_upgrade: false,
+                attach_gate: Some(server.attach_gate()),
+                candidate_verify: false,
+            },
+        )
+        .unwrap(),
+    );
+    server.attach_daemon(daemon.clone());
+    let state = host.inspect_daemon_for_unbind().await.unwrap().expect("Ready state");
+    assert_eq!(state.origin, DaemonOrigin::DesktopManaged);
+
+    // Case 5 (Unix): unsafe 0o644 permissions on control.json -> Err (must NOT collapse to Ok(None)).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let disc_path = gonggong::control::discovery_path(home.path());
+        std::fs::set_permissions(&disc_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(host.inspect_daemon_for_unbind().await.is_err());
+        std::fs::set_permissions(&disc_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    daemon.shutdown_handle().request();
+    let _ = daemon.wait_shared().await;
+    drop(server);
+    assert!(host.inspect_daemon_for_unbind().await.unwrap().is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn explicit_unbind_defers_workspace_wipe_while_unclean_pid_alive_then_sweeps() {
+    use gonggong::revoke::UncleanShutdown;
+    use gonggong::supervisor::UnbindIntent;
+
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let ws_file = h.join("workspaces/g1/b1/keep.txt");
+    std::fs::create_dir_all(ws_file.parent().unwrap()).unwrap();
+    std::fs::write(&ws_file, "work").unwrap();
+    let cfg = Config {
+        server: "http://127.0.0.1:1".into(),
+        token: "mt_unbind".into(),
+        machine_id: "m1".into(),
+        owner_name: "Tester".into(),
+        tls_trust: None,
+    };
+    cfg.save_to(h).unwrap();
+
+    // Simulate an unclean worker PID that already timed out shutdown and released daemon.lock,
+    // leaving a lingering OS process recorded in unclean-shutdown.json.
+    let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    UncleanShutdown::record_for_pid(h, child.id(), vec![]).unwrap();
+
+    let host = Host::new(h.to_path_buf(), Arc::new(|_| {}));
+    let target_hash = host.prepare_unbind(false).unwrap();
+    assert!(host.inspect_daemon_for_unbind().await.is_err(), "live unclean PID must also block idle preview");
+
+    // Override finalize_unbind wait? Instead verify via check_settled + short finalize test:
+    // Actually finalize_unbind polls 5s when unsettled; let's kill child ONLY after verifying sweep_if_unbound!
+    // First test sweep_if_unbound directly with live child (fast, 0ms) & after finalize_unbind waits 5s?
+    // Even better: let's spawn finalize_unbind, assert it rejects with Deferred error while child lives!
+    let err = host.finalize_unbind(false, target_hash).await.unwrap_err();
+    assert!(err.contains("后台进程尚未退出") || err.contains("has not exited"), "{err}");
+    assert!(Config::load_from(h).unwrap().is_none(), "credentials must be removed even on deferred cleanup");
+    assert!(ws_file.is_file(), "workspaces MUST NOT be wiped while unclean worker PID is alive");
+    assert!(UnbindIntent::exists(h), "unbind-intent must remain for deferred sweep");
+    assert!(UncleanShutdown::path(h).is_file(), "unclean-shutdown marker must remain");
+
+    UnbindIntent::sweep_if_unbound(h);
+    assert!(ws_file.is_file(), "sweep_if_unbound must NOT wipe while unclean worker PID is alive");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    UnbindIntent::sweep_if_unbound(h);
+    assert!(!ws_file.exists(), "sweep_if_unbound must wipe once unclean worker PID has exited");
+    assert!(!UnbindIntent::exists(h));
+    assert!(!UncleanShutdown::path(h).exists());
+}

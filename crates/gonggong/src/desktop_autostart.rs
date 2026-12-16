@@ -116,6 +116,10 @@ pub enum TxStage {
     Committed,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModeTx {
@@ -123,6 +127,10 @@ pub struct ModeTx {
     pub prev_auto_connect: Option<bool>,
     pub target_keep_alive: bool,
     pub target_auto_connect: Option<bool>,
+    #[serde(default = "default_true")]
+    pub update_keep_alive: bool,
+    #[serde(default = "default_true")]
+    pub update_auto_connect: bool,
     pub stage: TxStage,
 }
 
@@ -633,23 +641,30 @@ pub struct PreparedModeSwitch {
     pub settings: Settings,
 }
 
-pub fn prepare_mode_switch(
+pub fn prepare_mode_switch_fields(
     spec: &DesktopSpec,
-    keep_alive: bool,
+    keep_alive: Option<bool>,
     auto_connect: Option<bool>,
     run: &dyn Runner,
 ) -> Result<PreparedModeSwitch> {
     let _lock = file_lock(&spec.home, "settings.lock")?;
     let settings = Settings::load(&spec.home)?;
+    let prev_keep = settings.keep_alive_on_quit;
+    let prev_auto = settings.auto_connect_at_login;
+    let next_keep = keep_alive.unwrap_or(prev_keep);
+    let next_auto = auto_connect.or(prev_auto);
+    let mut tx = ModeTx {
+        prev_keep_alive: prev_keep,
+        prev_auto_connect: prev_auto,
+        target_keep_alive: next_keep,
+        target_auto_connect: next_auto,
+        update_keep_alive: keep_alive.is_some(),
+        update_auto_connect: auto_connect.is_some(),
+        stage: TxStage::Pending,
+    };
     if external_service_installed(spec) {
         return Ok(PreparedModeSwitch {
-            tx: ModeTx {
-                prev_keep_alive: settings.keep_alive_on_quit,
-                prev_auto_connect: settings.auto_connect_at_login,
-                target_keep_alive: keep_alive,
-                target_auto_connect: auto_connect.or(settings.auto_connect_at_login),
-                stage: TxStage::Pending,
-            },
+            tx,
             install_id: install_id_for(spec, &settings),
             registration_error: None,
             external_service_detected: true,
@@ -657,19 +672,9 @@ pub fn prepare_mode_switch(
         });
     }
     let id = install_id_for(spec, &settings);
-    let prev_keep = settings.keep_alive_on_quit;
-    let prev_auto = settings.auto_connect_at_login;
-    let next_auto = auto_connect.or(prev_auto);
-    let mut tx = ModeTx {
-        prev_keep_alive: prev_keep,
-        prev_auto_connect: prev_auto,
-        target_keep_alive: keep_alive,
-        target_auto_connect: next_auto,
-        stage: TxStage::Pending,
-    };
     write_mode_tx(&spec.home, &tx)?;
 
-    let desired_os = keep_alive && next_auto.unwrap_or(false);
+    let desired_os = next_keep && next_auto.unwrap_or(false);
     let prev_os = prev_keep && prev_auto.unwrap_or(false);
     let registration_error = match apply_headless_autostart(spec, desired_os, run) {
         Ok(()) => {
@@ -691,6 +696,15 @@ pub fn prepare_mode_switch(
     })
 }
 
+pub fn prepare_mode_switch(
+    spec: &DesktopSpec,
+    keep_alive: bool,
+    auto_connect: Option<bool>,
+    run: &dyn Runner,
+) -> Result<PreparedModeSwitch> {
+    prepare_mode_switch_fields(spec, Some(keep_alive), auto_connect, run)
+}
+
 pub fn commit_mode_switch(spec: &DesktopSpec, prep: &PreparedModeSwitch) -> Result<MigrationOutcome> {
     if prep.external_service_detected {
         return Ok(MigrationOutcome {
@@ -704,12 +718,16 @@ pub fn commit_mode_switch(spec: &DesktopSpec, prep: &PreparedModeSwitch) -> Resu
     if settings.install_id.is_none() {
         settings.install_id = Some(prep.install_id.clone());
     }
-    settings.keep_alive_on_quit = prep.tx.target_keep_alive;
-    settings.auto_connect_at_login = prep.tx.target_auto_connect;
+    if prep.tx.update_keep_alive {
+        settings.keep_alive_on_quit = prep.tx.target_keep_alive;
+    }
+    if prep.tx.update_auto_connect {
+        settings.auto_connect_at_login = prep.tx.target_auto_connect;
+    }
     settings.autostart_pending_verify = false;
     settings.autostart_migration_version = settings.autostart_migration_version.max(1);
     settings.save(&spec.home)?;
-    if prep.tx.target_keep_alive && prep.tx.target_auto_connect.unwrap_or(false) && prep.registration_error.is_none() {
+    if settings.effective_auto_connect() && prep.registration_error.is_none() {
         let _ = write_registration_record(spec, &prep.install_id);
     }
     clear_mode_tx(&spec.home);
@@ -725,8 +743,12 @@ pub fn rollback_mode_switch(spec: &DesktopSpec, tx: &ModeTx, run: &dyn Runner) -
     let prev_os = tx.prev_keep_alive && tx.prev_auto_connect.unwrap_or(false);
     apply_headless_autostart(spec, prev_os, run)?;
     let mut settings = Settings::load(&spec.home)?;
-    settings.keep_alive_on_quit = tx.prev_keep_alive;
-    settings.auto_connect_at_login = tx.prev_auto_connect;
+    if tx.update_keep_alive {
+        settings.keep_alive_on_quit = tx.prev_keep_alive;
+    }
+    if tx.update_auto_connect {
+        settings.auto_connect_at_login = tx.prev_auto_connect;
+    }
     settings.save(&spec.home)?;
     clear_mode_tx(&spec.home);
     Ok(settings)
@@ -755,6 +777,8 @@ pub fn rollback_mode_change(
             prev_auto_connect,
             target_keep_alive: prev_keep_alive,
             target_auto_connect: prev_auto_connect,
+            update_keep_alive: true,
+            update_auto_connect: true,
             stage: TxStage::OsApplied,
         },
         run,

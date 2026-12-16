@@ -13,7 +13,7 @@ use gonggong::service::{Handler, IntakeGate, Outbox};
 use gonggong::status::{Conn, WorkloadSummary};
 use gonggong::supervisor::{EXIT_LOCK_HELD, EXIT_VERSION_SWITCH, UNINSTALL_BUSY_EXIT, UnbindIntent};
 use gonggong::tunnel::{Frame, FrameType};
-use gonggong::protocol::{TunnelOpen, TunnelTarget};
+use gonggong::protocol::{TerminalOpen, TunnelOpen, TunnelTarget};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
 use hyper::service::service_fn;
@@ -1360,4 +1360,328 @@ async fn engine_shutdown_waits_for_tracked_workspace_tasks_before_returning() {
         finished.is_file(),
         "Engine::shutdown() must wait for tracked SessionFork background task before returning"
     );
+}
+
+#[tokio::test]
+async fn paused_preview_close_does_not_reopen_after_resume_or_drop_workload() {
+    let home = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let port = start_mock_server(ws_state.clone()).await;
+    let preview_a = start_preview_http_server().await;
+    let preview_b = start_preview_http_server().await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+    let child = spawn_gg(
+        home.path(),
+        &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion"],
+    );
+    let mut client = connect_control(home.path()).await;
+    let _sub = ControlClient::connect(home.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws_state.ws_connects.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Case 1: pause -> PreviewsSync([A]) -> PreviewsSync([]) -> resume: closed A stays closed and workload == 0.
+    let _ = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    send_ws(
+        &ws_state,
+        &ServerToDaemon::PreviewsSync { previews: vec![PreviewPort { id: "pv-a".into(), port: preview_a }] },
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while client.get_state().await.unwrap().workload.previews != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    send_ws(&ws_state, &ServerToDaemon::PreviewsSync { previews: vec![] }).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while client.get_state().await.unwrap().workload.previews != 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("closing all previews while paused must clear workload.previews");
+
+    client.cancel_companion_quit("app-1".into()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(
+        client.get_state().await.unwrap().workload.previews,
+        0,
+        "stale PreviewsSync([pv-a]) must not reopen on resume"
+    );
+
+    // Case 2: active [pv-a, pv-b] -> pause -> PreviewsSync([pv-b]) drops workload immediately to 1.
+    send_ws(
+        &ws_state,
+        &ServerToDaemon::PreviewsSync {
+            previews: vec![
+                PreviewPort { id: "pv-a".into(), port: preview_a },
+                PreviewPort { id: "pv-b".into(), port: preview_b },
+            ],
+        },
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while client.get_state().await.unwrap().workload.previews != 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let _ = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    send_ws(
+        &ws_state,
+        &ServerToDaemon::PreviewsSync { previews: vec![PreviewPort { id: "pv-b".into(), port: preview_b }] },
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while client.get_state().await.unwrap().workload.previews != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("closing pv-a while paused must shrink live+pending preview count to 1");
+
+    client.cancel_companion_quit("app-1".into()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(client.get_state().await.unwrap().workload.previews, 1);
+
+    client.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+    assert_eq!(wait_exit(child).await, 0);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test]
+async fn in_flight_terminal_spawn_blocks_idle_checks_and_is_reaped_on_shutdown_and_revoke() {
+    use gonggong::control::DaemonOrigin;
+    use gonggong::control::RuntimeMode;
+    use gonggong::control::server::{ControlServer, ControlServerConfig};
+    use gonggong::daemon::{Daemon, Options};
+    use gonggong::protocol::TerminalOpenAction;
+    use gonggong::terminal::TerminalError;
+
+    let work = tempfile::tempdir().unwrap();
+    let sample_open = |sid: &str| TerminalOpen {
+        action: TerminalOpenAction::Create,
+        session_id: sid.into(),
+        group_id: "g1".into(),
+        bot_id: "b1".into(),
+        workspace: WorkspaceSpec { cd_path: Some(work.path().to_string_lossy().into_owned()), ..Default::default() },
+        cols: 80,
+        rows: 24,
+        after: 0,
+        cwd: None,
+    };
+
+    // Part A: In-flight PTY after Session::spawn() (before sessions.insert) blocks upgrade lease & quit,
+    // rejects new paused terminal creates, waits inside shutdown until terminated, and reaps the OS PTY tree.
+    let home = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+    let cfg = Config::load_from(home.path()).unwrap().unwrap();
+    let lock = Lock::acquire(home.path()).unwrap();
+    let server = ControlServer::bind(
+        home.path(),
+        ControlServerConfig {
+            origin: DaemonOrigin::DesktopManaged,
+            install_id: Some("app-1".into()),
+            initial_mode: RuntimeMode::Companion,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let daemon = Arc::new(
+        Daemon::start_with_lock(
+            lock,
+            Options {
+                home: home.path().to_path_buf(),
+                config: cfg,
+                adapter_cmd: None,
+                self_upgrade: false,
+                attach_gate: Some(server.attach_gate()),
+                candidate_verify: false,
+            },
+        )
+        .unwrap(),
+    );
+    server.attach_daemon(daemon.clone());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws_state.ws_connects.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let manager = daemon.engine().terminals();
+    let spawned_pid = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    {
+        let spawned_pid = Arc::clone(&spawned_pid);
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        manager.set_post_spawn_hook(move |pid| async move {
+            spawned_pid.store(pid as usize, Ordering::SeqCst);
+            entered.notify_waiters();
+            release.notified().await;
+        });
+    }
+    let m1 = manager.clone();
+    let o1 = sample_open("s-flight-1");
+    let open_task = tokio::spawn(async move { m1.open(o1).await });
+    tokio::time::timeout(Duration::from_secs(5), entered.notified()).await.unwrap();
+    let pid = spawned_pid.load(Ordering::SeqCst) as u32;
+    assert_ne!(pid, 0);
+
+    let mut client = connect_control(home.path()).await;
+    let err_lease = client
+        .acquire_upgrade_lease("app-1".into(), 15_000, Some("ctrl-1".into()), true)
+        .await
+        .unwrap_err();
+    assert_eq!(err_lease.code(), Some(ControlErrorCode::WorkloadChanged));
+
+    let prep = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    assert_eq!(prep.workload.terminals, 1, "in-flight PTY spawn must count in workload.terminals");
+    let err_quit = client
+        .confirm_companion_quit(
+            "app-1".into(),
+            prep.instance_id.clone(),
+            Some(prep.prepare_token.clone()),
+            false,
+            Some(prep.workload.clone()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err_quit.code(), Some(ControlErrorCode::WorkloadChanged));
+
+    // Paused IntakeGate must immediately refuse new TerminalOpenAction::Create without blocking on open_lock.
+    let paused_res = manager.open(sample_open("s-paused-reject")).await;
+    assert!(matches!(paused_res, Err(TerminalError::ShuttingDown)));
+
+    // Forced shutdown must wait for the in-flight PTY termination before daemon exits.
+    client
+        .confirm_companion_quit(
+            "app-1".into(),
+            prep.instance_id,
+            Some(prep.prepare_token),
+            true,
+            Some(prep.workload),
+        )
+        .await
+        .unwrap();
+    let mut exited = daemon.subscribe_exit();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(!*exited.borrow(), "daemon must not finish shutdown before in-flight PTY is killed");
+
+    release.notify_waiters();
+    assert!(matches!(open_task.await.unwrap(), Err(TerminalError::ShuttingDown)));
+    tokio::time::timeout(Duration::from_secs(5), exited.wait_for(|done| *done)).await.unwrap();
+    daemon.wait_shared().await;
+    assert!(manager.live().is_empty());
+
+    let reaped = tokio::time::timeout(Duration::from_millis(600), async {
+        loop {
+            if unsafe { libc::kill(pid as i32, 0) } != 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(reaped.is_ok(), "spawned PTY root pid {pid} must be killed and reaped");
+    drop(server);
+
+    // Part B: Server RejectReason::Revoked during in-flight PTY spawn must kill PTY BEFORE wiping workspaces.
+    let home2 = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home2.path().join("workspaces/g1/b1")).unwrap();
+    std::fs::write(home2.path().join("workspaces/g1/b1/keep.txt"), "ok").unwrap();
+    let ws2 = MockWsState::default();
+    let port2 = start_mock_server(ws2.clone()).await;
+    write_config(home2.path(), &format!("http://127.0.0.1:{port2}"));
+    let cfg2 = Config::load_from(home2.path()).unwrap().unwrap();
+    let daemon2 = Arc::new(
+        Daemon::start(Options {
+            home: home2.path().to_path_buf(),
+            config: cfg2,
+            adapter_cmd: None,
+            self_upgrade: false,
+            attach_gate: None,
+            candidate_verify: false,
+        })
+        .unwrap(),
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws2.ws_connects.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let manager2 = daemon2.engine().terminals();
+    let spawned_pid2 = Arc::new(AtomicUsize::new(0));
+    let entered2 = Arc::new(Notify::new());
+    let release2 = Arc::new(Notify::new());
+    {
+        let spawned_pid2 = Arc::clone(&spawned_pid2);
+        let entered2 = Arc::clone(&entered2);
+        let release2 = Arc::clone(&release2);
+        manager2.set_post_spawn_hook(move |pid| async move {
+            spawned_pid2.store(pid as usize, Ordering::SeqCst);
+            entered2.notify_waiters();
+            release2.notified().await;
+        });
+    }
+    let m2 = manager2.clone();
+    let o2 = sample_open("s-flight-rev");
+    let open_task2 = tokio::spawn(async move { m2.open(o2).await });
+    tokio::time::timeout(Duration::from_secs(5), entered2.notified()).await.unwrap();
+    let pid2 = spawned_pid2.load(Ordering::SeqCst) as u32;
+
+    ws2.reject_next_revoked.store(true, Ordering::SeqCst);
+    ws2.drop_ws.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws2.ws_connects.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(
+        home2.path().join("workspaces/g1/b1/keep.txt").exists(),
+        "workspaces MUST NOT be wiped while in-flight PTY spawn is still un-killed"
+    );
+
+    release2.notify_waiters();
+    assert!(matches!(open_task2.await.unwrap(), Err(TerminalError::ShuttingDown)));
+    let stopped = daemon2.wait_shared().await.expect("revoked exit");
+    assert!(!stopped.wiped.is_empty());
+    assert!(!home2.path().join("workspaces/g1/b1/keep.txt").exists());
+    let reaped2 = tokio::time::timeout(Duration::from_millis(600), async {
+        loop {
+            if unsafe { libc::kill(pid2 as i32, 0) } != 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(reaped2.is_ok(), "revoked in-flight PTY pid {pid2} must be killed and reaped");
 }

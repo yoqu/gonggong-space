@@ -447,11 +447,9 @@ impl<H: Handler> Service<H> {
             loop {
                 if !needs_reconcile
                     && let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
-                    && rx.is_empty()
-                    && backlog.is_idle_for_switch()
-                    && !intake.has_pending()
-                    && !intake.is_paused()
-                    && self.handler.is_completely_idle()
+                    && intake.try_commit_switch(|| {
+                        rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
+                    })
                 {
                     return drain::ServiceExit::VersionSwitch(switch.commit_handoff(
                         self.upgrader.as_ref(),
@@ -521,11 +519,9 @@ impl<H: Handler> Service<H> {
         *needs_reconcile = true;
         match drain::close_drain(ws, &self.handler, outbox, intake, Duration::from_secs(2)).await {
             drain::DrainResult::ReadyToSwitch
-                if rx.is_empty()
-                    && backlog.is_idle_for_switch()
-                    && !intake.has_pending()
-                    && !intake.is_paused()
-                    && self.handler.is_completely_idle() =>
+                if intake.try_commit_switch(|| {
+                    rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
+                }) =>
             {
                 Some(SessionEnd::VersionSwitch(switch.commit_handoff(self.upgrader.as_ref(), explicit, target, false)))
             }

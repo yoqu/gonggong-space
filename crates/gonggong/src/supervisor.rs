@@ -87,11 +87,16 @@ impl UnbindIntent {
         let Ok(_lock) = Lock::acquire(home) else {
             return;
         };
+        if !revoke::UncleanShutdown::check_settled(home).unwrap_or(false) {
+            tracing::info!("deferring unbind workspace sweep until previous unclean daemon process exits");
+            return;
+        }
         let Ok(Some(intent)) = Self::load(home) else {
             return;
         };
         match Config::load_from(home) {
             Ok(None) => {
+                crate::hosted::Services::new(home).sweep_orphans(&_lock);
                 revoke::wipe(home);
                 let _ = LastFatal::clear(home);
                 Self::clear(home);
@@ -100,6 +105,7 @@ impl UnbindIntent {
                 let current_hash = crate::config::token_hash(&cfg.token);
                 if intent.target_token_hash.as_deref() == Some(current_hash.as_str()) {
                     let _ = Config::remove_from(home);
+                    crate::hosted::Services::new(home).sweep_orphans(&_lock);
                     revoke::wipe(home);
                     let _ = LastFatal::clear(home);
                 } else {

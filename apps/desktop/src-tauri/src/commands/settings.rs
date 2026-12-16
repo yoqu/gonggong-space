@@ -6,9 +6,10 @@ use gonggong::autostart::System;
 use gonggong::config::{Mirror, Settings};
 use gonggong::control::RuntimeMode;
 use gonggong::desktop_autostart::{
-    DesktopSpec, LegacyAutostart, LegacyProbe, adopt_external_service as adopt_ext_service, autostart_available,
-    commit_mode_switch, external_service_installed, migrate_or_apply_on_startup, prepare_mode_switch,
-    rollback_external_service_adoption, rollback_mode_switch,
+    DesktopSpec, LegacyAutostart, LegacyProbe, autostart_available, commit_mode_switch,
+    complete_external_service_adoption, external_service_installed, migrate_or_apply_on_startup,
+    prepare_external_service_adoption, prepare_mode_switch_fields, restore_prepared_external_service,
+    rollback_mode_switch, uninstall_external_os_service,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -178,7 +179,7 @@ pub async fn set_launch_at_login(on: bool, app: AppHandle, host: State<'_, Host>
 pub async fn switch_mode_with_commit<R, F>(
     host: &Host,
     spec: &DesktopSpec,
-    keep_alive: bool,
+    keep_alive: Option<bool>,
     auto_connect: Option<bool>,
     runner: &R,
     commit_fn: F,
@@ -188,7 +189,7 @@ where
     F: FnOnce(&DesktopSpec, &gonggong::desktop_autostart::PreparedModeSwitch) -> anyhow::Result<gonggong::desktop_autostart::MigrationOutcome> + Send,
 {
     let _mode_guard = host.mode_lock.lock().await;
-    let prep = prepare_mode_switch(spec, keep_alive, auto_connect, runner).map_err(|e| e.to_string())?;
+    let prep = prepare_mode_switch_fields(spec, keep_alive, auto_connect, runner).map_err(|e| e.to_string())?;
     if auto_connect.is_some()
         && let Some(err) = prep.registration_error
     {
@@ -200,15 +201,16 @@ where
         return Err(err);
     }
     let prev_mode = if prep.tx.prev_keep_alive { RuntimeMode::KeepAlive } else { RuntimeMode::Companion };
-    let target_mode = if keep_alive { RuntimeMode::KeepAlive } else { RuntimeMode::Companion };
     if !prep.external_service_detected
-        && auto_connect.is_none()
-        && let Err(e) = host.set_runtime_mode(target_mode).await
+        && let Some(ka) = keep_alive
     {
-        if let Err(rb_err) = rollback_mode_switch(spec, &prep.tx, runner) {
-            set_last_reg_error(Some(rb_err.to_string()));
+        let target_mode = if ka { RuntimeMode::KeepAlive } else { RuntimeMode::Companion };
+        if let Err(e) = host.set_runtime_mode(target_mode).await {
+            if let Err(rb_err) = rollback_mode_switch(spec, &prep.tx, runner) {
+                set_last_reg_error(Some(rb_err.to_string()));
+            }
+            return Err(e);
         }
-        return Err(e);
     }
     match commit_fn(spec, &prep) {
         Ok(outcome) => {
@@ -218,7 +220,7 @@ where
         Err(commit_err) => {
             let mut rb_errs = Vec::new();
             if !prep.external_service_detected
-                && keep_alive != prep.tx.prev_keep_alive
+                && keep_alive.is_some_and(|ka| ka != prep.tx.prev_keep_alive)
                 && let Err(ipc_err) = host.set_runtime_mode(prev_mode).await
             {
                 rb_errs.push(ipc_err);
@@ -241,7 +243,7 @@ where
 #[tauri::command]
 pub async fn set_keep_alive_on_quit(on: bool, app: AppHandle, host: State<'_, Host>) -> Result<()> {
     let spec = desktop_spec()?;
-    let res = switch_mode_with_commit(&host, &spec, on, None, &System, commit_mode_switch).await;
+    let res = switch_mode_with_commit(&host, &spec, Some(on), None, &System, commit_mode_switch).await;
     refresh_tray_quit(&app);
     res.map(|_| ())
 }
@@ -249,17 +251,14 @@ pub async fn set_keep_alive_on_quit(on: bool, app: AppHandle, host: State<'_, Ho
 #[tauri::command]
 pub async fn set_auto_connect_at_login(on: bool, app: AppHandle, host: State<'_, Host>) -> Result<()> {
     let spec = desktop_spec()?;
-    let current = {
-        let _mode_guard = host.mode_lock.lock().await;
-        Settings::load(&host.home).map_err(|e| e.to_string())?
-    };
-    let res = switch_mode_with_commit(&host, &spec, current.keep_alive_on_quit, Some(on), &System, commit_mode_switch).await;
+    let res = switch_mode_with_commit(&host, &spec, None, Some(on), &System, commit_mode_switch).await;
     refresh_tray_quit(&app);
     res.map(|_| ())
 }
 
 #[tauri::command]
-pub async fn retry_autostart_registration(app: AppHandle) -> Result<()> {
+pub async fn retry_autostart_registration(app: AppHandle, host: State<'_, Host>) -> Result<()> {
+    let _mode_guard = host.mode_lock.lock().await;
     let spec = desktop_spec()?;
     let bound = gonggong::config::Config::load().ok().flatten().is_some();
     let legacy = TauriLegacyAutostart(&app);
@@ -272,33 +271,92 @@ pub async fn retry_autostart_registration(app: AppHandle) -> Result<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub async fn adopt_external_service(app: AppHandle, host: State<'_, Host>) -> Result<()> {
+pub async fn adopt_external_service_with_hook<R, H, Fut>(
+    host: &Host,
+    spec: &DesktopSpec,
+    runner: &R,
+    after_probe: H,
+) -> Result<Option<String>>
+where
+    R: gonggong::autostart::Runner + Sync,
+    H: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    use gonggong::control::client::{ConnectError, ControlClient, RpcError};
+    use gonggong::control::{ControlErrorCode, ServerPhase};
+
     let _mode_guard = host.mode_lock.lock().await;
-    let expected_instance_id = match gonggong::control::client::ControlClient::connect(&host.home).await {
+    let prepared = prepare_external_service_adoption(spec, runner).map_err(|e| e.to_string())?;
+
+    let (was_daemon_running, mut held_lock) = match ControlClient::connect(&host.home).await {
         Ok(mut client) => {
             let st = client.get_state().await.map_err(|e| e.to_string())?;
+            if st.phase != ServerPhase::Ready {
+                return Err(tr!("后台客户端未就绪，暂无法确认空闲状态").to_string());
+            }
             if !st.workload.is_idle() {
                 return Err(tr!("后台仍有任务或终端运行中，请空闲后再接管外部服务").to_string());
             }
-            Some(st.instance_id)
+            drop(client);
+            after_probe().await;
+            let mut verify = ControlClient::connect(&host.home)
+                .await
+                .map_err(|_| tr!("后台进程状态已变化，请确认后重试").to_string())?;
+            verify
+                .shutdown_for_unbind_checked(true, Some(host.install_id()), true, Some(st.instance_id))
+                .await
+                .map_err(|e| match e {
+                    RpcError::Remote { code: ControlErrorCode::WorkloadChanged, .. } => {
+                        tr!("后台仍有任务或终端运行中，请空闲后再接管外部服务").to_string()
+                    }
+                    RpcError::Remote { code: ControlErrorCode::WrongInstance, .. } => {
+                        tr!("后台进程状态已变化，请确认后重试").to_string()
+                    }
+                    other => other.to_string(),
+                })?;
+            (true, None)
         }
-        Err(gonggong::control::client::ConnectError::NotRunning) => {
-            if gonggong::lock::Lock::acquire(&host.home).is_err() {
-                return Err(tr!("后台进程正在运行且暂不可达，请稍后重试接管").to_string());
+        Err(ConnectError::NotRunning) => {
+            after_probe().await;
+            let lock = gonggong::lock::Lock::acquire(&host.home)
+                .map_err(|_| tr!("后台进程正在运行且暂不可达，请稍后重试接管").to_string())?;
+            if gonggong::control::discovery_path(&host.home).exists()
+                && ControlClient::connect(&host.home).await.is_ok()
+            {
+                return Err(tr!("后台进程状态已变化，请确认后重试").to_string());
             }
-            None
+            (false, Some(lock))
         }
         Err(e) => return Err(e.to_string()),
     };
-    let prev = Settings::load(&host.home).map_err(|e| e.to_string())?;
-    let spec = desktop_spec()?;
-    let outcome = adopt_ext_service(&spec, &System).map_err(|e| e.to_string())?;
-    if let Err(e) = host.unbind_stop_only_checked(true, true, expected_instance_id).await {
-        let _ = rollback_external_service_adoption(&spec, prev.keep_alive_on_quit, prev.auto_connect_at_login, &System);
-        return Err(e);
+
+    uninstall_external_os_service(spec, &prepared, was_daemon_running, runner).map_err(|e| e.to_string())?;
+
+    if held_lock.is_none() {
+        for _ in 0..60 {
+            if let Ok(lock) = gonggong::lock::Lock::acquire(&host.home) {
+                held_lock = Some(lock);
+                break;
+            }
+            gonggong::async_rt::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if held_lock.is_none() {
+            let _ = restore_prepared_external_service(spec, &prepared, true, runner);
+            return Err(tr!("原外部后台进程尚未退出，已恢复原服务，请稍后重试").to_string());
+        }
     }
-    set_last_reg_error(outcome.registration_error);
+
+    let outcome = complete_external_service_adoption(spec, &prepared, was_daemon_running, runner)
+        .map_err(|e| e.to_string())?;
+    drop(held_lock);
+    Ok(outcome.registration_error)
+}
+
+#[tauri::command]
+pub async fn adopt_external_service(app: AppHandle, host: State<'_, Host>) -> Result<()> {
+    let spec = desktop_spec()?;
+    let reg_err = adopt_external_service_with_hook(&host, &spec, &System, || async {}).await?;
+    set_last_reg_error(reg_err);
     host.ensure_started();
     refresh_tray_quit(&app);
     Ok(())
@@ -307,6 +365,7 @@ pub async fn adopt_external_service(app: AppHandle, host: State<'_, Host>) -> Re
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnbindPreviewDto {
+    daemon_state: &'static str,
     running_origin: Option<gonggong::control::DaemonOrigin>,
     external_service_installed: bool,
     workload: Option<gonggong::status::WorkloadSummary>,
@@ -315,15 +374,12 @@ pub struct UnbindPreviewDto {
 
 #[tauri::command]
 pub async fn unbind_preview(host: State<'_, Host>) -> Result<UnbindPreviewDto> {
-    let state = host.daemon_state().await;
+    let state = host.inspect_daemon_for_unbind().await?;
     let spec = desktop_spec().ok();
     let ext = spec.as_ref().is_some_and(external_service_installed);
-    let count = std::fs::read_dir(host.home.join("workspaces"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .count();
+    let count = host.count_managed_workspaces()?;
     Ok(UnbindPreviewDto {
+        daemon_state: if state.is_some() { "running" } else { "notRunning" },
         running_origin: state.as_ref().map(|s| s.origin),
         external_service_installed: ext,
         workload: state.map(|s| s.workload),
@@ -402,169 +458,6 @@ pub async fn unbind(app: AppHandle, host: State<'_, Host>, allow_external: Optio
     res
 }
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use gonggong::async_rt as tokio;
-        use std::collections::BTreeMap;
-
-    #[test]
-    fn custom_mirrors_need_http_urls() {
-        let home = tempfile::tempdir().unwrap();
-        let custom = |registry: &str| Mirror::Custom { registry: registry.into(), node: "https://n.test/node/".into() };
-        assert!(save_mirror(home.path(), custom("registry.test")).is_err());
-        assert!(save_mirror(home.path(), custom("ftp://r.test")).is_err());
-        assert_eq!(Settings::load(home.path()).unwrap().mirror, Mirror::Npmmirror);
-        save_mirror(home.path(), custom(" https://r.test/ ")).unwrap();
-        assert_eq!(Settings::load(home.path()).unwrap().mirror, custom("https://r.test/"));
-        save_mirror(home.path(), Mirror::Official).unwrap();
-        let settings = Settings::load(home.path()).unwrap();
-        assert_eq!((settings.mirror, settings.auto_upgrade), (Mirror::Official, true), "other settings kept");
-    }
-
-    #[test]
-    fn env_needs_valid_names() {
-        let home = tempfile::tempdir().unwrap();
-        let env = |k: &str| BTreeMap::from([(k.to_string(), "1".to_string())]);
-        assert!(save_env(home.path(), env("1BAD")).is_err());
-        assert!(save_env(home.path(), env("A-B")).is_err());
-        save_env(home.path(), env("GOOD_1")).unwrap();
-        let settings = Settings::load(home.path()).unwrap();
-        assert_eq!((settings.env, settings.auto_upgrade), (env("GOOD_1"), true), "other settings kept");
-    }
-
-    #[test]
-    fn dock_preference_is_saved_in_local_settings() {
-        let home = tempfile::tempdir().unwrap();
-        save_hide_dock_on_close(home.path(), true).unwrap();
-        let settings = Settings::load(home.path()).unwrap();
-        assert!(settings.hide_dock_on_close);
-        assert!(settings.auto_upgrade, "other settings kept");
-        save_hide_dock_on_close(home.path(), false).unwrap();
-        assert!(!Settings::load(home.path()).unwrap().hide_dock_on_close);
-    }
-
-    #[tokio::test]
-    async fn set_keep_alive_commit_failure_rolls_back_runtime_mode_and_os_autostart() {
-        use gonggong::autostart::{Output, Runner};
-        use gonggong::config::Config;
-        use gonggong::control::client::ControlClient;
-        use gonggong::control::server::{ControlServer, ControlServerConfig};
-        use gonggong::control::DaemonOrigin;
-        use gonggong::daemon::{Daemon, Options};
-        use gonggong::desktop_autostart::{Platform, mode_tx_path};
-        use gonggong::lock::Lock;
-        use std::sync::Arc;
-        use tokio::net::TcpListener;
-
-        struct MockRunner {
-            fail_disable: bool,
-        }
-        impl Runner for MockRunner {
-            fn run(&self, _program: &str, args: &[&str]) -> std::io::Result<Output> {
-                if self.fail_disable && (args.contains(&"bootout") || args.contains(&"disable")) {
-                    return Ok(Output { ok: false, stdout: String::new(), stderr: "os rollback denied".into() });
-                }
-                Ok(Output { ok: true, stdout: String::new(), stderr: String::new() })
-            }
-        }
-
-        let home = tempfile::tempdir().unwrap();
-        let user_home = tempfile::tempdir().unwrap();
-        let install_id = "app-1".to_string();
-        Settings::update(home.path(), |s| {
-            s.install_id = Some(install_id.clone());
-            s.keep_alive_on_quit = false;
-            s.auto_connect_at_login = Some(true);
-            s.autostart_migration_version = 1;
-            Ok(())
-        })
-        .unwrap();
-        Config {
-            server: "http://127.0.0.1:1".into(),
-            token: "mt_1".into(),
-            machine_id: "m1".into(),
-            owner_name: "Tester".into(),
-            tls_trust: None,
-        }
-        .save_to(home.path())
-        .unwrap();
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let lock = Lock::acquire(home.path()).unwrap();
-        let server = ControlServer::bind(
-            home.path(),
-            ControlServerConfig {
-                origin: DaemonOrigin::DesktopManaged,
-                install_id: Some(install_id.clone()),
-                initial_mode: RuntimeMode::Companion,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        let daemon = Arc::new(
-            Daemon::start_with_lock(
-                lock,
-                Options {
-                    home: home.path().to_path_buf(),
-                    config: Config::load_from(home.path()).unwrap().unwrap(),
-                    adapter_cmd: None,
-                    self_upgrade: false,
-                    attach_gate: None,
-                    candidate_verify: false,
-                },
-            )
-            .unwrap(),
-        );
-        server.attach_daemon(daemon.clone());
-
-        let host = Host::new(home.path().to_path_buf(), Arc::new(|_| {}));
-        let spec = DesktopSpec {
-            platform: Platform::Macos,
-            home: home.path().to_path_buf(),
-            user_home: user_home.path().to_path_buf(),
-            desktop_exe: home.path().join("App"),
-            path: "/usr/bin:/bin".into(),
-            gonggong_home: None,
-            uid: 501,
-        };
-
-        // Case A: commit fails -> daemon RuntimeMode reverts to Companion, OS plist removed, Settings stays false.
-        let runner_ok = MockRunner { fail_disable: false };
-        let err = switch_mode_with_commit(&host, &spec, true, None, &runner_ok, |_, _| {
-            anyhow::bail!("simulated settings save failure")
-        })
-        .await
-        .unwrap_err();
-        assert!(err.contains("simulated settings save failure"), "{err}");
-
-        let st = ControlClient::connect(home.path()).await.unwrap().get_state().await.unwrap();
-        assert_eq!(st.runtime_mode, RuntimeMode::Companion, "runtime_mode must roll back to Companion");
-        assert!(!spec.desktop_plist_path().exists(), "OS autostart plist must roll back");
-        assert!(!Settings::load(home.path()).unwrap().keep_alive_on_quit);
-        assert!(!mode_tx_path(home.path()).exists());
-
-        // Case B: commit fails AND OS rollback fails -> mode-tx.json remains persisted & diagnostic recorded.
-        let spec_linux = DesktopSpec { platform: Platform::Linux, ..spec.clone() };
-        let unit_dir = spec_linux.desktop_unit_path();
-        std::fs::create_dir_all(&unit_dir).unwrap();
-        std::fs::write(unit_dir.join("locked"), b"x").unwrap();
-        let runner_fail = MockRunner { fail_disable: true };
-        set_last_reg_error(None);
-        let err2 = switch_mode_with_commit(&host, &spec_linux, true, None, &runner_fail, |_, _| {
-            anyhow::bail!("simulated commit fail 2")
-        })
-        .await
-        .unwrap_err();
-        assert!(err2.contains("simulated commit fail 2"), "{err2}");
-        assert!(mode_tx_path(home.path()).is_file(), "mode-tx.json must remain when OS rollback fails");
-        assert!(last_reg_error().is_some(), "rollback failure diagnostic must be recorded");
-        set_last_reg_error(None);
-
-        daemon.shutdown_handle().request();
-        drop(server);
-        drop(listener);
-    }
-}
+#[cfg(test)]
+#[path = "settings/tests.rs"]
+mod tests;

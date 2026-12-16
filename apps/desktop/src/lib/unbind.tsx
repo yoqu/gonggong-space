@@ -39,7 +39,12 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
     void ipc.unbindPreview().then(
       (info) => {
         if (reqSeq.current === seq) {
-          setPreview(info)
+          if (info.daemonState === 'unknown') {
+            setPreview(null)
+            setPreviewError(t('无法读取当前后台连接与工作区状态，请重试'))
+          } else {
+            setPreview(info)
+          }
           setPreviewLoading(false)
         }
       },

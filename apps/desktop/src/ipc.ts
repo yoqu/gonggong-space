@@ -261,6 +261,7 @@ export interface QuitConfirmPayload {
 }
 
 export interface UnbindPreview {
+  daemonState?: 'running' | 'notRunning' | 'unknown'
   runningOrigin: DaemonOrigin | null
   externalServiceInstalled: boolean
   workload: QuitWorkload | null

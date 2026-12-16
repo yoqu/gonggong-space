@@ -49,6 +49,8 @@ const EN: &[(&str, &str)] = &[
     ("后台进程状态已变化，请确认后重试", "Background daemon state changed; confirm and retry"),
     ("后台进程正在运行且暂不可达，请稍后重试接管", "Background daemon is running and unreachable; retry service takeover shortly"),
     ("写入配置失败且回滚未完成（{err}）", "Failed to save settings and rollback remained incomplete ({err})"),
+    ("无法读取托管工作区目录：{e}", "Cannot read managed workspaces directory: {e}"),
+    ("原外部后台进程尚未退出，已恢复原服务，请稍后重试", "External background daemon has not exited yet; restored previous service, retry shortly"),
 ];
 
 pub fn text(zh: &'static str) -> &'static str {

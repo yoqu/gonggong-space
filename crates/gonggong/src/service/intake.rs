@@ -24,11 +24,41 @@ struct IntakeState {
 pub struct IntakeGate {
     state: Arc<Mutex<IntakeState>>,
     notify: Arc<Notify>,
+    previews: Arc<Mutex<Option<crate::tunnel::Allow>>>,
 }
 
 impl IntakeGate {
+    pub fn set_previews_allow(&self, allow: crate::tunnel::Allow) {
+        *self.previews.lock().unwrap() = Some(allow);
+    }
+
     fn is_paused_locked(s: &IntakeState) -> bool {
         s.quit_paused || s.lease_paused || s.candidate_paused || s.manual_paused
+    }
+
+    /// Gates non-WS live admission (e.g. PTY terminal spawns) under `IntakeGate.state` before `TerminalManager.lifecycle`.
+    pub fn try_begin_live_work<T, E>(
+        &self,
+        paused_err: impl FnOnce() -> E,
+        enter: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let s = self.state.lock().unwrap();
+        if Self::is_paused_locked(&s) || s.shutting_down {
+            return Err(paused_err());
+        }
+        enter()
+    }
+
+    /// Atomically verifies idle state + open gate before committing a version switch handoff.
+    pub fn try_commit_switch(&self, is_idle: impl FnOnce() -> bool) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.shutting_down || Self::is_paused_locked(&s) || !s.pending.is_empty() || !is_idle() {
+            return false;
+        }
+        s.shutting_down = true;
+        s.manual_paused = true;
+        s.active_prepare_token = None;
+        true
     }
 
     pub fn pause(&self) {
@@ -129,15 +159,24 @@ impl IntakeGate {
 
     pub fn add_pending_counts(&self, w: &mut WorkloadSummary) {
         let s = self.state.lock().unwrap();
-        Self::add_pending_counts_locked(&s, w);
+        self.add_pending_counts_locked(&s, w);
     }
 
-    fn add_pending_counts_locked(s: &IntakeState, w: &mut WorkloadSummary) {
+    fn add_pending_counts_locked(&self, s: &IntakeState, w: &mut WorkloadSummary) {
+        let allow = self.previews.lock().unwrap().clone();
         for m in &s.pending {
             match m {
                 ServerToDaemon::RunStart(_) => w.runs += 1,
                 ServerToDaemon::ServiceRestart { .. } | ServerToDaemon::SiteHost(_) => w.services += 1,
-                ServerToDaemon::PreviewsSync { previews } => w.previews += previews.len(),
+                ServerToDaemon::PreviewsSync { previews } => {
+                    w.previews += match allow.as_ref() {
+                        Some(map) => {
+                            let guard = map.read().unwrap();
+                            previews.iter().filter(|p| guard.get(&p.id) != Some(&p.port)).count()
+                        }
+                        None => previews.len(),
+                    };
+                }
                 _ => {}
             }
         }
@@ -155,7 +194,7 @@ impl IntakeGate {
         let token = format!("{instance_id}:{}", s.prepare_seq);
         s.active_prepare_token = Some(token.clone());
         let mut w = engine_workload();
-        Self::add_pending_counts_locked(&s, &mut w);
+        self.add_pending_counts_locked(&s, &mut w);
         (token, w)
     }
 
@@ -178,7 +217,7 @@ impl IntakeGate {
             ));
         }
         let mut w = engine_workload();
-        Self::add_pending_counts_locked(&s, &mut w);
+        self.add_pending_counts_locked(&s, &mut w);
         if (!force_if_busy && !w.is_idle())
             || seen.is_some_and(|prev| {
                 w.runs > prev.runs
@@ -204,7 +243,7 @@ impl IntakeGate {
         let mut s = self.state.lock().unwrap();
         if require_idle {
             let mut w = engine_workload();
-            Self::add_pending_counts_locked(&s, &mut w);
+            self.add_pending_counts_locked(&s, &mut w);
             if !w.is_idle() {
                 return Err(w);
             }
@@ -223,7 +262,7 @@ impl IntakeGate {
         let mut s = self.state.lock().unwrap();
         if require_idle {
             let mut w = engine_workload();
-            Self::add_pending_counts_locked(&s, &mut w);
+            self.add_pending_counts_locked(&s, &mut w);
             if !w.is_idle() {
                 return Err(w);
             }
@@ -243,6 +282,29 @@ impl IntakeGate {
             return;
         }
         if Self::is_paused_locked(&s) {
+            if let ServerToDaemon::PreviewsSync { previews } = msg {
+                // Keep only the latest preview snapshot; revoke closed previews immediately even while paused.
+                s.pending.retain(|queued| !matches!(queued, ServerToDaemon::PreviewsSync { .. }));
+                if previews.is_empty() {
+                    dispatch(ServerToDaemon::PreviewsSync { previews });
+                    return;
+                }
+                let allow_opt = self.previews.lock().unwrap().clone();
+                if let Some(allow) = allow_opt {
+                    let latest: std::collections::HashMap<&str, u16> =
+                        previews.iter().map(|p| (p.id.as_str(), p.port)).collect();
+                    let mut map = allow.write().unwrap();
+                    map.retain(|id, port| latest.get(id.as_str()) == Some(port));
+                    let has_new = previews.iter().any(|p| map.get(&p.id) != Some(&p.port));
+                    drop(map);
+                    if has_new {
+                        s.pending.push_back(ServerToDaemon::PreviewsSync { previews });
+                    }
+                } else {
+                    s.pending.push_back(ServerToDaemon::PreviewsSync { previews });
+                }
+                return;
+            }
             if Self::should_defer_locked(&s, &msg) {
                 if let ServerToDaemon::RunStart(run) = &msg
                     && s.pending
@@ -440,5 +502,65 @@ mod tests {
             combined,
             vec!["r-active".to_string(), "r-eng".to_string(), "r-fin".to_string(), "r-pending".to_string()]
         );
+    }
+
+    #[test]
+    fn previews_sync_while_paused_drops_stale_pending_when_closed_or_narrowed() {
+        use crate::protocol::PreviewPort;
+
+        let gate = IntakeGate::default();
+        let mut dispatched = Vec::new();
+        let allow = crate::tunnel::Allow::default();
+
+        // Case 1: pause -> [A] -> [] -> resume: closed A must NOT be reopened on resume.
+        gate.pause();
+        gate.dispatch_or_defer(
+            ServerToDaemon::PreviewsSync { previews: vec![PreviewPort { id: "a".into(), port: 3001 }] },
+            |m| dispatched.push(m),
+        );
+        gate.dispatch_or_defer(ServerToDaemon::PreviewsSync { previews: vec![] }, |m| dispatched.push(m));
+        let mut w = WorkloadSummary::default();
+        gate.add_pending_counts(&mut w);
+        assert_eq!(w.previews, 0, "closing all previews while paused must clear pending preview count");
+
+        dispatched.clear();
+        gate.resume();
+        gate.drain_ready(|m| dispatched.push(m));
+        assert!(
+            dispatched.is_empty(),
+            "stale PreviewsSync([a]) must be evicted when PreviewsSync([]) arrived while paused: {dispatched:?}"
+        );
+
+        // Case 2: [A, B] -> [B] while paused keeps only latest snapshot [B].
+        let _ = allow;
+        gate.pause();
+        gate.dispatch_or_defer(
+            ServerToDaemon::PreviewsSync {
+                previews: vec![
+                    PreviewPort { id: "a".into(), port: 3001 },
+                    PreviewPort { id: "b".into(), port: 3002 },
+                ],
+            },
+            |_| {},
+        );
+        gate.dispatch_or_defer(
+            ServerToDaemon::PreviewsSync { previews: vec![PreviewPort { id: "b".into(), port: 3002 }] },
+            |_| {},
+        );
+        let mut w2 = WorkloadSummary::default();
+        gate.add_pending_counts(&mut w2);
+        assert_eq!(w2.previews, 1, "only latest preview snapshot [B] should count toward workload");
+
+        let mut after = Vec::new();
+        gate.resume();
+        gate.drain_ready(|m| after.push(m));
+        assert_eq!(after.len(), 1, "only latest snapshot must be drained: {after:?}");
+        match &after[0] {
+            ServerToDaemon::PreviewsSync { previews } => {
+                assert_eq!(previews.len(), 1);
+                assert_eq!(previews[0].id, "b");
+            }
+            other => panic!("expected PreviewsSync, got {other:?}"),
+        }
     }
 }

@@ -2,6 +2,99 @@
 
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UncleanShutdown {
+    pub pid: u32,
+    pub process_start_time: Option<u64>,
+    #[serde(default)]
+    pub lingering_sids: Vec<u32>,
+    pub recorded_at_ms: u64,
+}
+
+impl UncleanShutdown {
+    pub fn path(home: &Path) -> PathBuf {
+        home.join("unclean-shutdown.json")
+    }
+
+    /// Persists the PID and any un-reaped terminal session IDs of an unclean worker shutdown while holding `daemon.lock`.
+    pub fn record_for_pid(home: &Path, pid: u32, lingering_sids: Vec<u32>) -> anyhow::Result<()> {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+        std::fs::create_dir_all(home)?;
+        let spid = Pid::from_u32(pid);
+        let mut system = System::new();
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[spid]), true, ProcessRefreshKind::nothing());
+        let process_start_time = system.process(spid).map(|p| p.start_time());
+        let recorded_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let record = Self { pid, process_start_time, lingering_sids, recorded_at_ms };
+        let path = Self::path(home);
+        let tmp = home.join(format!(".unclean-shutdown.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&record)?)?;
+        std::fs::rename(&tmp, &path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+        Ok(())
+    }
+
+    pub fn record_current_process(home: &Path, lingering_sids: Vec<u32>) -> anyhow::Result<()> {
+        Self::record_for_pid(home, std::process::id(), lingering_sids)
+    }
+
+    pub fn clear(home: &Path) {
+        let _ = std::fs::remove_file(Self::path(home));
+    }
+
+    /// Returns `true` only once no prior unclean worker PID or lingering PTY session remains alive.
+    pub fn check_settled(home: &Path) -> anyhow::Result<bool> {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+
+        let path = Self::path(home);
+        if !path.exists() {
+            return Ok(true);
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            tracing::warn!("deferring destructive cleanup because unclean-shutdown.json could not be read");
+            return Ok(false);
+        };
+        let Ok(marker) = serde_json::from_slice::<Self>(&bytes) else {
+            tracing::warn!("deferring destructive cleanup because unclean-shutdown.json could not be parsed");
+            return Ok(false);
+        };
+        if marker.pid == std::process::id() {
+            return Ok(false);
+        }
+        let mut system = System::new();
+        let pid = Pid::from_u32(marker.pid);
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::nothing());
+        if let Some(proc) = system.process(pid)
+            && !matches!(proc.status(), ProcessStatus::Zombie | ProcessStatus::Dead)
+            && marker.process_start_time.is_none_or(|ts| proc.start_time() == ts)
+        {
+            return Ok(false);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if !marker.lingering_sids.is_empty() {
+            system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+            let any_sid_alive = system.processes().values().any(|proc| {
+                if matches!(proc.status(), ProcessStatus::Zombie | ProcessStatus::Dead) {
+                    return false;
+                }
+                let sid = unsafe { libc::getsid(proc.pid().as_u32() as i32) };
+                sid > 0 && marker.lingering_sids.contains(&(sid as u32))
+            });
+            if any_sid_alive {
+                return Ok(false);
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+        Ok(true)
+    }
+}
+
 /// Removes every managed workspace (in `<home>/workspaces` and the named layout's root) and the saved machine token,
 /// returning what was removed. /cd directories live elsewhere and symlinks are removed, never followed;
 /// `<home>/backups` is kept.
@@ -114,8 +207,10 @@ pub fn finalize_revocation(
         return Vec::new();
     }
 
-    let lock = if clean_shutdown { crate::lock::Lock::acquire(home).ok() } else { None };
+    let settled = clean_shutdown && UncleanShutdown::check_settled(home).unwrap_or(false);
+    let lock = if settled { crate::lock::Lock::acquire(home).ok() } else { None };
     let wiped = if let Some(_daemon_lock) = lock {
+        crate::hosted::Services::new(home).sweep_orphans(&_daemon_lock);
         let wiped = wipe(home);
         crate::supervisor::UnbindIntent::clear(home);
         wiped
@@ -292,5 +387,28 @@ mod tests {
         crate::supervisor::UnbindIntent::sweep_if_unbound(h);
         assert!(!ws.join("keep.txt").exists());
         assert!(!crate::supervisor::UnbindIntent::exists(h));
+    }
+
+    #[test]
+    fn unclean_shutdown_marker_blocks_settle_while_pid_alive_and_clears_after_exit() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        assert!(UncleanShutdown::check_settled(h).unwrap());
+
+        UncleanShutdown::record_current_process(h, vec![12345]).unwrap();
+        assert!(UncleanShutdown::path(h).is_file());
+        assert!(!UncleanShutdown::check_settled(h).unwrap(), "same PID must not settle");
+
+        #[cfg(unix)]
+        {
+            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            UncleanShutdown::record_for_pid(h, child.id(), vec![]).unwrap();
+            assert!(!UncleanShutdown::check_settled(h).unwrap(), "live recorded PID must block cleanup");
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(UncleanShutdown::check_settled(h).unwrap(), "dead recorded PID must settle and remove marker");
+            assert!(!UncleanShutdown::path(h).exists());
+        }
+        UncleanShutdown::clear(h);
     }
 }

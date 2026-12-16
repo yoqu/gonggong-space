@@ -133,6 +133,13 @@ impl Daemon {
                 services.sweep_orphans(lock_ref);
             }
         }
+        let intake = IntakeGate::default();
+        if opts.candidate_verify {
+            intake.set_candidate_paused(true);
+        }
+        intake.set_previews_allow(engine.previews());
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        engine.terminals().set_intake_gate(intake.clone());
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let tunnel = crate::tunnel::run(
             opts.config.clone(),
@@ -169,10 +176,6 @@ impl Daemon {
         };
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (exited_tx, exited_rx) = watch::channel(false);
-        let intake = IntakeGate::default();
-        if opts.candidate_verify {
-            intake.set_candidate_paused(true);
-        }
         let (candidate_approved, mut candidate_approved_rx) = watch::channel(!opts.candidate_verify);
         let candidate_failed = Arc::new(AtomicBool::new(false));
         let candidate_approve_timeout = std::env::var("GONGGONG_CANDIDATE_APPROVE_TIMEOUT_MS")
@@ -239,6 +242,17 @@ impl Daemon {
             background.iter().for_each(JoinHandle::abort);
             // Stop active runs, PTYs, previews, tracked tasks and hosted services before releasing daemon.lock.
             let clean_shutdown = bg_engine.shutdown().await;
+            if !clean_shutdown {
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                let lingering = bg_engine.terminals().lingering_sids();
+                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+                let lingering = Vec::new();
+                if let Err(e) = crate::revoke::UncleanShutdown::record_current_process(&home, lingering) {
+                    tracing::warn!("cannot persist unclean-shutdown.json: {e:#}");
+                }
+            } else {
+                crate::revoke::UncleanShutdown::clear(&home);
+            }
             // Release daemon.lock and App Nap guard BEFORE acquiring bind.lock inside revocation/fatal persistence,
             // preserving the global `bind.lock -> daemon.lock` acquisition order.
             *task_lock.lock().unwrap() = None;
