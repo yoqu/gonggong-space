@@ -18,7 +18,7 @@ pub async fn login(app: AppHandle, host: State<'_, Host>, server: String, code: 
     let (config, _) = gonggong::bind::login(&server, &code, machine, trust).await.map_err(|e| format!("{e:#}"))?;
     {
         let _bind = gonggong::config::bind_lock(&host.home).map_err(|e| e.to_string())?;
-        config.save().map_err(|e| e.to_string())?;
+        config.save_to(&host.home).map_err(|e| e.to_string())?;
         gonggong::supervisor::SupervisorPaused::clear(&host.home);
         gonggong::supervisor::UnbindIntent::clear(&host.home);
         let _ = gonggong::config::LastFatal::clear(&host.home);

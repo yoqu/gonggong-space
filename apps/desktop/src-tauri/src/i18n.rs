@@ -43,6 +43,12 @@ const EN: &[(&str, &str)] = &[
     ("运行中的后台进程不属于当前安装包，已保留", "Running background daemon belongs to another installation; left untouched"),
     ("后台进程尚未释放文件锁，请稍后重试清理", "Background daemon has not released file lock yet; retry cleanup shortly"),
     ("后台进程正在运行且暂不可达，无法安全清理", "Background daemon is running and unreachable; cannot safely clean up"),
+    ("后台仍有任务或终端运行中，暂不自动更新", "Tasks or terminals are still running; deferring automatic update"),
+    ("后台客户端未就绪，暂无法确认空闲状态", "Background client is not ready; cannot confirm idle state yet"),
+    ("后台进程正在运行且暂不可达，无法安全停止", "Background daemon is running and unreachable; cannot safely stop"),
+    ("后台进程状态已变化，请确认后重试", "Background daemon state changed; confirm and retry"),
+    ("后台进程正在运行且暂不可达，请稍后重试接管", "Background daemon is running and unreachable; retry service takeover shortly"),
+    ("写入配置失败且回滚未完成（{err}）", "Failed to save settings and rollback remained incomplete ({err})"),
 ];
 
 pub fn text(zh: &'static str) -> &'static str {

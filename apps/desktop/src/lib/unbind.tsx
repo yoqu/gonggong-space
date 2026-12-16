@@ -14,6 +14,7 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
   const [previewLoading, setPreviewLoading] = useState(false)
   const [unbinding, setUnbinding] = useState(false)
   const [error, setError] = useState('')
+  const [previewError, setPreviewError] = useState('')
   const [preview, setPreview] = useState<UnbindPreview | null>(null)
   const reqSeq = useRef(0)
 
@@ -23,8 +24,32 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
       setConfirming(false)
       setPreviewLoading(false)
       setError('')
+      setPreviewError('')
       setPreview(null)
     }
+  }
+
+  const loadPreview = () => {
+    const seq = ++reqSeq.current
+    setError('')
+    setPreviewError('')
+    setPreview(null)
+    setPreviewLoading(true)
+    setConfirming(true)
+    void ipc.unbindPreview().then(
+      (info) => {
+        if (reqSeq.current === seq) {
+          setPreview(info)
+          setPreviewLoading(false)
+        }
+      },
+      () => {
+        if (reqSeq.current === seq) {
+          setPreviewError(t('无法读取当前后台连接与工作区状态，请重试'))
+          setPreviewLoading(false)
+        }
+      },
+    )
   }
 
   const externalDaemon =
@@ -34,7 +59,7 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
   const activeWorkload = preview?.workload && workloadTotal(preview.workload) > 0 ? preview.workload : null
 
   const confirm = async () => {
-    if (unbinding || previewLoading) return
+    if (unbinding || previewLoading || !preview) return
     setUnbinding(true)
     setError('')
     try {
@@ -50,6 +75,8 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
 
   const detail = error ? (
     <Alert variant="error" description={error} />
+  ) : previewError ? (
+    <Alert variant="error" description={previewError} />
   ) : preview ? (
     <>
       {preview.managedWorkspacesCount > 0 ? (
@@ -91,10 +118,13 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
       detail={detail}
       actions={[
         { label: t('取消'), disabled: unbinding, onClick: close },
+        ...(previewError
+          ? [{ label: t('重试'), disabled: unbinding || previewLoading, onClick: loadPreview }]
+          : []),
         {
           label: purpose === 'rebind' ? t('清除并重新绑定') : t('解除绑定'),
           variant: 'destructive',
-          disabled: unbinding || previewLoading,
+          disabled: unbinding || previewLoading || !preview,
           loading: unbinding || previewLoading,
           onClick: () => void confirm(),
         },
@@ -102,26 +132,7 @@ export function useUnbind(purpose: 'unbind' | 'rebind' = 'unbind') {
     />
   )
   return {
-    request: () => {
-      const seq = ++reqSeq.current
-      setError('')
-      setPreview(null)
-      setPreviewLoading(true)
-      setConfirming(true)
-      void ipc.unbindPreview().then(
-        (info) => {
-          if (reqSeq.current === seq) {
-            setPreview(info)
-            setPreviewLoading(false)
-          }
-        },
-        () => {
-          if (reqSeq.current === seq) {
-            setPreviewLoading(false)
-          }
-        },
-      )
-    },
+    request: loadPreview,
     dialog,
   }
 }

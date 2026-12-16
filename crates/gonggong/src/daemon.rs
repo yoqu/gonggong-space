@@ -16,6 +16,7 @@ use crate::upgrade::{GithubSource, Upgrader};
 use futures_util::StreamExt;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, watch};
@@ -38,6 +39,10 @@ pub struct Options {
     /// Replace and re-exec the running executable when the server (or, without a server build, GitHub) offers a newer
     /// build. Only the `gonggong` CLI does this; the desktop app is upgraded as an app bundle.
     pub self_upgrade: bool,
+    /// Optional startup barrier released once `ControlServer::attach_daemon` has applied pre-attach shutdown state.
+    pub attach_gate: Option<watch::Receiver<bool>>,
+    /// Require supervisor candidate approval via IPC before opening business run intake / dialing server WS.
+    pub candidate_verify: bool,
 }
 
 pub struct Stopped {
@@ -71,6 +76,8 @@ pub struct Daemon {
     lock: Arc<Mutex<Option<Lock>>>,
     switch: DesktopSwitch,
     version_switch: Arc<Mutex<Option<HandoffTarget>>>,
+    candidate_approved: watch::Sender<bool>,
+    candidate_failed: Arc<AtomicBool>,
 }
 
 impl Daemon {
@@ -149,6 +156,8 @@ impl Daemon {
         {
             background.push(tokio::spawn(up.clone().watch_github(source)));
         }
+        let bound_token_hash = crate::config::token_hash(&opts.config.token);
+        let attach_gate = opts.attach_gate;
         let service = Service {
             config: opts.config,
             machine: machine_info(),
@@ -161,15 +170,27 @@ impl Daemon {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (exited_tx, exited_rx) = watch::channel(false);
         let intake = IntakeGate::default();
+        if opts.candidate_verify {
+            intake.set_candidate_paused(true);
+        }
+        let (candidate_approved, mut candidate_approved_rx) = watch::channel(!opts.candidate_verify);
+        let candidate_failed = Arc::new(AtomicBool::new(false));
+        let candidate_approve_timeout = std::env::var("GONGGONG_CANDIDATE_APPROVE_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_secs(15));
         let report_notify = Arc::new(Notify::new());
         let bg_aborts: Vec<AbortHandle> = background.iter().map(JoinHandle::abort_handle).collect();
         let (home, m, bg_engine) = (opts.home.clone(), monitor.clone(), engine.clone());
         let (task_intake, task_report) = (intake.clone(), report_notify.clone());
         let (task_lock, task_nap) = (lock.clone(), nap.clone());
         let (task_switch, task_version_switch) = (switch.clone(), Arc::clone(&version_switch));
+        let task_candidate_failed = Arc::clone(&candidate_failed);
+        let candidate_verify = opts.candidate_verify;
         let task = tokio::spawn(async move {
-            // Complete startup turn-pin sweep and git version probe BEFORE connecting so live turns cannot race,
-            // while remaining responsive to immediate shutdown requests (e.g. companion grace or uninstall).
+            // Complete startup turn-pin sweep, git version probe, and control attach gate BEFORE connecting so live turns
+            // and pre-attach unbind/uninstall shutdown requests cannot race.
             let mut boot_shutdown = shutdown_rx.clone();
             let cancelled_at_boot = tokio::select! {
                 biased;
@@ -183,43 +204,83 @@ impl Daemon {
                 _ = async {
                     crate::janitor::sweep_all_turn_pins(&home).await;
                     let _ = crate::git::supports_worktree().await;
+                    if let Some(mut gate) = attach_gate {
+                        let _ = gate.wait_for(|ready| *ready).await;
+                    }
                 } => false,
             };
+            let cancelled_at_boot = cancelled_at_boot || *boot_shutdown.borrow();
             let exit = if cancelled_at_boot {
                 ServiceExit::Shutdown
+            } else if candidate_verify && !*candidate_approved_rx.borrow_and_update() {
+                let approved = tokio::select! {
+                    biased;
+                    _ = async {
+                        while !*boot_shutdown.borrow_and_update() {
+                            if boot_shutdown.changed().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                        }
+                    } => None,
+                    res = tokio::time::timeout(candidate_approve_timeout, candidate_approved_rx.wait_for(|ok| *ok)) => {
+                        Some(res.is_ok())
+                    }
+                };
+                match approved {
+                    None => ServiceExit::Shutdown,
+                    Some(false) => ServiceExit::CandidateVerifyFailed,
+                    Some(true) => {
+                        service.run_with_desktop_controls(shutdown_rx, task_intake, task_report, task_switch).await
+                    }
+                }
             } else {
                 service.run_with_desktop_controls(shutdown_rx, task_intake, task_report, task_switch).await
             };
             background.iter().for_each(JoinHandle::abort);
-            // Stop active runs, PTYs, previews and hosted services before any revocation wipe or exit.
-            bg_engine.shutdown().await;
+            // Stop active runs, PTYs, previews, tracked tasks and hosted services before releasing daemon.lock.
+            let clean_shutdown = bg_engine.shutdown().await;
+            // Release daemon.lock and App Nap guard BEFORE acquiring bind.lock inside revocation/fatal persistence,
+            // preserving the global `bind.lock -> daemon.lock` acquisition order.
+            *task_lock.lock().unwrap() = None;
+            *task_nap.lock().unwrap() = None;
             let result = match exit {
                 ServiceExit::Shutdown => None,
+                ServiceExit::CandidateVerifyFailed => {
+                    task_candidate_failed.store(true, Ordering::Release);
+                    None
+                }
                 ServiceExit::VersionSwitch(handoff) => {
                     *task_version_switch.lock().unwrap() = Some(handoff);
                     None
                 }
                 ServiceExit::Fatal(fatal) => {
                     let Fatal::Rejected { reason, message, server } = &fatal;
-                    let wiped = if *reason == RejectReason::Revoked { crate::revoke::wipe(&home) } else { vec![] };
-                    let record = crate::config::LastFatal {
-                        reason: *reason,
-                        message: message.clone(),
-                        server: server.clone(),
-                        version: crate::upgrade::CURRENT.into(),
-                        at_ms: now_ms(),
-                        wiped: wiped.iter().map(|p| p.display().to_string()).collect(),
+                    let wiped = if *reason == RejectReason::Revoked {
+                        crate::revoke::finalize_revocation(
+                            &home,
+                            &bound_token_hash,
+                            clean_shutdown,
+                            message,
+                            server,
+                            crate::upgrade::CURRENT,
+                            now_ms(),
+                        )
+                    } else {
+                        let record = crate::config::LastFatal {
+                            reason: *reason,
+                            message: message.clone(),
+                            server: server.clone(),
+                            version: crate::upgrade::CURRENT.into(),
+                            at_ms: now_ms(),
+                            wiped: vec![],
+                        };
+                        crate::revoke::record_fatal_if_current(&home, &bound_token_hash, &record);
+                        vec![]
                     };
-                    if let Err(e) = record.save(&home) {
-                        tracing::warn!("cannot save last-fatal.json: {e:#}");
-                    }
                     m.rejected(*reason, message.clone(), &wiped);
                     Some(Stopped { fatal, wiped })
                 }
             };
-            // Release daemon.lock and App Nap guard immediately once the worker finishes shutting down.
-            *task_lock.lock().unwrap() = None;
-            *task_nap.lock().unwrap() = None;
             let _ = exited_tx.send(true);
             result
         });
@@ -239,7 +300,17 @@ impl Daemon {
             lock,
             switch,
             version_switch,
+            candidate_approved,
+            candidate_failed,
         })
+    }
+
+    pub fn approve_candidate(&self) {
+        let _ = self.candidate_approved.send(true);
+    }
+
+    pub fn candidate_verification_failed(&self) -> bool {
+        self.candidate_failed.load(Ordering::Acquire)
     }
 
     pub fn request_version_switch(&self, target_version: String) -> Result<(), String> {

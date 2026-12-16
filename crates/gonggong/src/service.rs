@@ -1,5 +1,9 @@
 #[path = "service/drain.rs"]
 pub mod drain;
+#[path = "service/intake.rs"]
+mod intake;
+
+pub use intake::{IntakeGate, collect_hello_active_runs};
 
 use crate::config::Config;
 use crate::protocol::{
@@ -10,7 +14,7 @@ use crate::tls::Ws;
 use crate::upgrade::{self, Upgrader};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, watch};
@@ -317,197 +321,6 @@ impl Backlog {
     }
 }
 
-/// Suspends accepting new server-dispatched workload while keeping heartbeats and cancellations responsive.
-#[derive(Default)]
-struct IntakeState {
-    paused: bool,
-    shutting_down: bool,
-    prepare_seq: u64,
-    active_prepare_token: Option<String>,
-    pending: VecDeque<ServerToDaemon>,
-}
-
-#[derive(Clone, Default)]
-pub struct IntakeGate {
-    state: Arc<Mutex<IntakeState>>,
-    notify: Arc<Notify>,
-}
-
-impl IntakeGate {
-    pub fn pause(&self) {
-        self.state.lock().unwrap().paused = true;
-    }
-
-    pub fn resume(&self) {
-        {
-            let mut s = self.state.lock().unwrap();
-            s.paused = false;
-            s.active_prepare_token = None;
-        }
-        self.notify.notify_one();
-    }
-
-    pub fn resume_if_token(&self, token: &str) -> bool {
-        let resumed = {
-            let mut s = self.state.lock().unwrap();
-            if s.active_prepare_token.as_deref() == Some(token) {
-                s.paused = false;
-                s.active_prepare_token = None;
-                true
-            } else {
-                false
-            }
-        };
-        if resumed {
-            self.notify.notify_one();
-        }
-        resumed
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.state.lock().unwrap().paused
-    }
-
-    pub fn is_shutting_down(&self) -> bool {
-        self.state.lock().unwrap().shutting_down
-    }
-
-    pub fn has_pending(&self) -> bool {
-        !self.state.lock().unwrap().pending.is_empty()
-    }
-
-    pub fn notified(&self) -> tokio::sync::futures::Notified<'_> {
-        self.notify.notified()
-    }
-
-    pub fn add_pending_counts(&self, w: &mut crate::status::WorkloadSummary) {
-        let s = self.state.lock().unwrap();
-        Self::add_pending_counts_locked(&s, w);
-    }
-
-    fn add_pending_counts_locked(s: &IntakeState, w: &mut crate::status::WorkloadSummary) {
-        for m in &s.pending {
-            match m {
-                ServerToDaemon::RunStart(_) => w.runs += 1,
-                ServerToDaemon::ServiceRestart { .. } | ServerToDaemon::SiteHost(_) => w.services += 1,
-                ServerToDaemon::PreviewsSync { previews } => w.previews += previews.len(),
-                _ => {}
-            }
-        }
-    }
-
-    /// Atomically pauses intake, issues a single-use prepare token, and samples full engine + pending workload.
-    pub fn prepare_quit(
-        &self,
-        instance_id: &str,
-        engine_workload: impl FnOnce() -> crate::status::WorkloadSummary,
-    ) -> (String, crate::status::WorkloadSummary) {
-        let mut s = self.state.lock().unwrap();
-        s.paused = true;
-        s.prepare_seq += 1;
-        let token = format!("{instance_id}:{}", s.prepare_seq);
-        s.active_prepare_token = Some(token.clone());
-        let mut w = engine_workload();
-        Self::add_pending_counts_locked(&s, &mut w);
-        (token, w)
-    }
-
-    /// Atomically validates the prepare token, rechecks workload against `seen`, and arms shutdown under lock.
-    pub fn confirm_quit(
-        &self,
-        prepare_token: Option<&str>,
-        force_if_busy: bool,
-        seen: Option<&crate::status::WorkloadSummary>,
-        engine_workload: impl FnOnce() -> crate::status::WorkloadSummary,
-        on_approve: impl FnOnce(),
-    ) -> Result<(), (crate::control::ControlErrorCode, crate::status::WorkloadSummary, &'static str)> {
-        let mut s = self.state.lock().unwrap();
-        let valid_token = prepare_token.is_some_and(|t| s.active_prepare_token.as_deref() == Some(t));
-        if !s.paused || !valid_token {
-            return Err((
-                crate::control::ControlErrorCode::InvalidState,
-                crate::status::WorkloadSummary::default(),
-                "quit confirmation token is missing or expired",
-            ));
-        }
-        let mut w = engine_workload();
-        Self::add_pending_counts_locked(&s, &mut w);
-        if (!force_if_busy && !w.is_idle())
-            || seen.is_some_and(|prev| {
-                w.runs > prev.runs
-                    || w.terminals > prev.terminals
-                    || w.services > prev.services
-                    || w.previews > prev.previews
-            })
-        {
-            return Err((crate::control::ControlErrorCode::WorkloadChanged, w, ""));
-        }
-        s.active_prepare_token = None;
-        s.shutting_down = true;
-        on_approve();
-        Ok(())
-    }
-
-    /// Synchronously executes `dispatch(msg)` or defers `msg` into FIFO `pending` while holding `IntakeGate` lock,
-    /// ensuring intake checks and engine workload registration cannot interleave with quit verification.
-    pub fn dispatch_or_defer(&self, msg: ServerToDaemon, dispatch: impl FnOnce(ServerToDaemon)) {
-        let mut s = self.state.lock().unwrap();
-        if s.shutting_down {
-            return;
-        }
-        if s.paused && Self::should_defer_locked(&s, &msg) {
-            s.pending.push_back(msg);
-            return;
-        }
-        dispatch(msg);
-    }
-
-    pub fn drain_ready(&self, mut dispatch: impl FnMut(ServerToDaemon)) {
-        let mut s = self.state.lock().unwrap();
-        if s.paused || s.shutting_down {
-            return;
-        }
-        while let Some(msg) = s.pending.pop_front() {
-            dispatch(msg);
-        }
-    }
-
-    fn should_defer_locked(s: &IntakeState, msg: &ServerToDaemon) -> bool {
-        if is_intake_work(msg) {
-            return true;
-        }
-        msg_run_id(msg).is_some_and(|id| {
-            s.pending.iter().any(|queued| matches!(queued, ServerToDaemon::RunStart(run) if run.run_id == id))
-        })
-    }
-}
-
-fn msg_run_id(msg: &ServerToDaemon) -> Option<&str> {
-    match msg {
-        ServerToDaemon::RunStart(run) => Some(&run.run_id),
-        ServerToDaemon::RunCancel { run_id }
-        | ServerToDaemon::RunAppend { run_id, .. }
-        | ServerToDaemon::RunTier { run_id, .. }
-        | ServerToDaemon::ApprovalDecision { run_id, .. }
-        | ServerToDaemon::QuestionAnswer { run_id, .. }
-        | ServerToDaemon::TaskStop { run_id, .. }
-        | ServerToDaemon::RunDiscard { run_id } => Some(run_id),
-        _ => None,
-    }
-}
-
-fn is_intake_work(msg: &ServerToDaemon) -> bool {
-    match msg {
-        ServerToDaemon::RunStart(_)
-        | ServerToDaemon::ServiceRestart { .. }
-        | ServerToDaemon::SiteHost(_)
-        | ServerToDaemon::WorkspaceInstanceCreate(_)
-        | ServerToDaemon::WorkspaceInstanceRetry(_) => true,
-        ServerToDaemon::PreviewsSync { previews } => !previews.is_empty(),
-        _ => false,
-    }
-}
-
 pub struct Service<H: Handler> {
     pub config: Config,
     pub machine: MachineInfo,
@@ -525,6 +338,7 @@ enum SessionEnd {
     Rejected(Fatal),
     Shutdown,
     VersionSwitch(crate::desktop_bin::HandoffTarget),
+    CandidateVerifyFailed,
 }
 
 async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
@@ -556,7 +370,9 @@ impl<H: Handler> Service<H> {
     ) -> Option<Fatal> {
         match self.run_with_desktop_controls(shutdown, intake, report_notify, drain::DesktopSwitch::disabled()).await {
             drain::ServiceExit::Fatal(fatal) => Some(fatal),
-            drain::ServiceExit::Shutdown | drain::ServiceExit::VersionSwitch(_) => None,
+            drain::ServiceExit::Shutdown
+            | drain::ServiceExit::VersionSwitch(_)
+            | drain::ServiceExit::CandidateVerifyFailed => None,
         }
     }
 
@@ -608,6 +424,7 @@ impl<H: Handler> Service<H> {
                 Ok(SessionEnd::Rejected(fatal)) => return drain::ServiceExit::Fatal(fatal),
                 Ok(SessionEnd::Shutdown) => return drain::ServiceExit::Shutdown,
                 Ok(SessionEnd::VersionSwitch(handoff)) => return drain::ServiceExit::VersionSwitch(handoff),
+                Ok(SessionEnd::CandidateVerifyFailed) => return drain::ServiceExit::CandidateVerifyFailed,
                 Ok(SessionEnd::Dropped) => {
                     needs_reconcile = true;
                     backoff = Duration::from_secs(1);
@@ -740,8 +557,8 @@ impl<H: Handler> Service<H> {
         }
         // Each connection reports what it saw at hello, then only later changes.
         let mut agents = self.agents.clone();
-        let mut active_runs = self.handler.active_runs();
-        active_runs.extend(backlog.finished_runs());
+        let active_runs =
+            collect_hello_active_runs(self.handler.active_runs(), backlog.finished_runs(), intake.pending_run_ids());
         // Ensure git worktree capability is probed asynchronously before building Hello.features.
         let _ = crate::git::supports_worktree().await;
         let hello = DaemonToServer::Hello {
@@ -774,8 +591,16 @@ impl<H: Handler> Service<H> {
             ServerToDaemon::Welcome { heartbeat_sec, machine_id, upgrade, tunnel, release } => {
                 tracing::info!(machine_id, "connected");
                 *needs_reconcile = false;
+                if let Err(e) = switch.on_welcome() {
+                    if intake.is_candidate_paused() {
+                        tracing::error!("candidate verification failed committing version after Welcome: {e:#}");
+                        let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                        return Ok(SessionEnd::CandidateVerifyFailed);
+                    }
+                    tracing::warn!("cannot commit desktop-bin verified state after Welcome: {e:#}");
+                }
+                intake.set_candidate_paused(false);
                 self.monitor.online(heartbeat_sec);
-                switch.on_welcome();
                 self.handler.connected(tunnel);
                 self.handler.report(outbox);
                 if let Some(up) = &self.upgrader {

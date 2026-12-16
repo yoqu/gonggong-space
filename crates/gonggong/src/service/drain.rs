@@ -25,6 +25,7 @@ pub enum ServiceExit {
     Fatal(Fatal),
     Shutdown,
     VersionSwitch(HandoffTarget),
+    CandidateVerifyFailed,
 }
 
 #[derive(Clone, Default)]
@@ -55,6 +56,9 @@ impl DesktopSwitch {
         let Some(ref home) = self.home else {
             return Err("version switching is only available in desktop-managed mode".into());
         };
+        if desktop_bin::is_version_disallowed(home, &target_version).map_err(|e| format!("{e:#}"))? {
+            return Err(format!("target desktop binary {target_version} is refused or protocol-rejected"));
+        }
         let path = desktop_bin::checked_bin_path(home, &target_version).map_err(|e| format!("{e:#}"))?;
         if !path.is_file() || desktop_bin::is_stub_binary(&path) {
             return Err(format!("target desktop binary {target_version} is missing or stub at {}", path.display()));
@@ -95,14 +99,12 @@ impl DesktopSwitch {
         handoff
     }
 
-    pub fn on_welcome(&self) {
-        let Some(ref home) = self.home else { return };
+    pub fn on_welcome(&self) -> anyhow::Result<()> {
+        let Some(ref home) = self.home else { return Ok(()) };
         if let Err(e) = LastFatal::clear(home) {
             tracing::warn!("cannot clear last-fatal.json after Welcome: {e:#}");
         }
-        if let Err(e) = desktop_bin::commit_verified(home, CURRENT) {
-            tracing::warn!("cannot commit desktop-bin verified state after Welcome: {e:#}");
-        }
+        desktop_bin::commit_verified(home, CURRENT)
     }
 
     pub async fn try_protocol_upgrade(

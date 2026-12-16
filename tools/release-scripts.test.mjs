@@ -355,3 +355,24 @@ fi
   assert.match(cargoCalls, /--target aarch64-apple-darwin/)
   assert.match(cargoCalls, /--target x86_64-apple-darwin/)
 })
+
+test('NSIS preuninstall hook handles silent failures and atomic non-force idle cleanup', () => {
+  const nsh = readFileSync(join(process.cwd(), 'apps/desktop/src-tauri/nsis/installer-hooks.nsh'), 'utf8')
+  const silentIdx = nsh.search(/\$\{If\} \$\{Silent\}/)
+  assert.ok(silentIdx >= 0, 'NSIS hook must branch explicitly on Silent mode')
+  assert.match(
+    nsh,
+    /SetErrorLevel \$0/,
+    'NSIS silent failure must propagate non-zero exit code via SetErrorLevel',
+  )
+  assert.match(
+    nsh.slice(silentIdx),
+    /SetErrorLevel \$0[\s\S]*?Abort/,
+    'NSIS silent uninstall must abort when cleanup fails',
+  )
+  assert.match(
+    nsh,
+    /nsExec::Exec '"\$INSTDIR\\gg\.exe" desktop-uninstall-cleanup'/,
+    'interactive uninstall must run atomic non-force cleanup before falling back to busy prompt',
+  )
+})

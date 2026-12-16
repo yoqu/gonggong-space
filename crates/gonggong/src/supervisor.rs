@@ -1,12 +1,12 @@
 //! Watchdog supervisor (`gg supervise`) and uninstall cleanup (`gg desktop-uninstall-cleanup`).
 
 use crate::config::{Config, LastFatal, Settings, file_lock};
-use crate::control::client::ControlClient;
-use crate::control::{DaemonOrigin, ServerPhase};
+use crate::control::client::{ControlClient, RpcError};
+use crate::control::{ControlErrorCode, DaemonOrigin, ServerPhase};
 use crate::desktop_autostart::{DesktopSpec, apply_headless_autostart};
 use crate::desktop_bin::{
-    self, HandoffTarget, SwitchStage, active_binary, bin_path, is_protocol_rejected, is_version_committed,
-    load_state, mark_verifying, quarantine_and_rollback, take_handoff,
+    self, HandoffTarget, SwitchStage, active_binary, is_version_committed, is_version_disallowed, load_state,
+    prepare_candidate_exec, quarantine_and_rollback, take_handoff,
 };
 use crate::lock::Lock;
 use crate::protocol::RejectReason;
@@ -259,16 +259,17 @@ pub async fn run_supervisor_with_lock(cfg: SuperviseConfig, _lock_file: std::fs:
             return Ok(0);
         }
 
-        let (version, bin, is_candidate, candidate_protocol_reject) = if let Some(ref handoff) = pending_handoff {
-            let p = bin_path(&cfg.home, &handoff.target_version);
-            if p.is_file() {
-                let _ = mark_verifying(&cfg.home, &handoff.target_version);
-                (handoff.target_version.clone(), p, true, handoff.protocol_reject)
-            } else {
-                let Some((v, p)) = resolve_worker_bin(&cfg) else {
-                    return Ok(finish_no_worker_bin(&cfg, handoff.protocol_reject, &handoff.target_version));
-                };
-                (v, p, false, handoff.protocol_reject)
+        let (version, bin, is_candidate, candidate_protocol_reject) = if let Some(handoff) = pending_handoff.take() {
+            match prepare_candidate_exec(&cfg.home, &handoff.target_version) {
+                Ok(p) => (handoff.target_version, p, true, handoff.protocol_reject),
+                Err(e) => {
+                    tracing::warn!("candidate binary verification failed for {}: {e:#}", handoff.target_version);
+                    let fallback = quarantine_and_rollback(&cfg.home, &handoff.target_version)?;
+                    if fallback.is_none() && (handoff.protocol_reject || has_protocol_rejects(&cfg.home)) {
+                        return Ok(write_protocol_reject_fatal(&cfg, &handoff.target_version));
+                    }
+                    continue;
+                }
             }
         } else {
             let Some((v, p)) = resolve_worker_bin(&cfg) else {
@@ -453,17 +454,17 @@ fn resolve_worker_bin(cfg: &SuperviseConfig) -> Option<(String, PathBuf)> {
         return Some(pair);
     }
     if let Some(pair) = &cfg.worker_bin_override {
-        return (!is_protocol_rejected(&cfg.home, &pair.0)).then(|| pair.clone());
+        return (!is_version_disallowed(&cfg.home, &pair.0).unwrap_or(true)).then(|| pair.clone());
     }
     if let Some(p) = std::env::var_os("GONGGONG_GG_BIN").map(PathBuf::from)
         && p.is_file()
         && !desktop_bin::is_stub_binary(&p)
-        && !is_protocol_rejected(&cfg.home, crate::upgrade::CURRENT)
+        && !is_version_disallowed(&cfg.home, crate::upgrade::CURRENT).unwrap_or(true)
     {
         return Some((crate::upgrade::CURRENT.into(), p));
     }
     if let Ok(exe) = std::env::current_exe()
-        && !is_protocol_rejected(&cfg.home, crate::upgrade::CURRENT)
+        && !is_version_disallowed(&cfg.home, crate::upgrade::CURRENT).unwrap_or(true)
     {
         return Some((crate::upgrade::CURRENT.into(), exe));
     }
@@ -502,7 +503,17 @@ async fn wait_candidate_ipc(
                 ));
             }
             if state.phase == ServerPhase::Ready {
-                return CandidateWait::Verified;
+                match client
+                    .approve_candidate(expected_install_id.to_string(), expected_version.to_string())
+                    .await
+                {
+                    Ok(()) => return CandidateWait::Verified,
+                    Err(RpcError::Remote {
+                        code: ControlErrorCode::WrongInstance | ControlErrorCode::UnauthorizedOrigin,
+                        message,
+                    }) => return CandidateWait::Mismatch(message),
+                    Err(_) => {}
+                }
             }
         }
         tokio::time::sleep(Duration::from_millis(80)).await;
@@ -530,6 +541,17 @@ pub async fn uninstall_cleanup(home: &Path, desktop_exe: PathBuf, check_busy: bo
 pub async fn uninstall_cleanup_with_runner(
     home: &Path,
     desktop_exe: PathBuf,
+    check_busy: bool,
+    force: bool,
+    runner: &dyn crate::autostart::Runner,
+) -> Result<i32> {
+    let spec = DesktopSpec::current(desktop_exe);
+    uninstall_cleanup_with_spec(home, &spec, check_busy, force, runner).await
+}
+
+pub(crate) async fn uninstall_cleanup_with_spec(
+    home: &Path,
+    spec: &DesktopSpec,
     check_busy: bool,
     force: bool,
     runner: &dyn crate::autostart::Runner,
@@ -567,21 +589,27 @@ pub async fn uninstall_cleanup_with_runner(
                 );
                 return Ok(if check_busy && !force { 0 } else { 1 });
             }
-            if check_busy {
-                match client.get_state().await {
-                    Ok(st) if st.workload.is_idle() => {}
-                    Ok(_) | Err(_) => return Ok(UNINSTALL_BUSY_EXIT),
-                }
+            let st = match client.get_state().await {
+                Ok(st) => st,
+                Err(_) => return Ok(if force && !check_busy { 1 } else { UNINSTALL_BUSY_EXIT }),
+            };
+            if check_busy && !force {
+                return Ok(if st.workload.is_idle() { 0 } else { UNINSTALL_BUSY_EXIT });
             }
-            if force {
-                if client.shutdown_for_unbind(false, meta.install_id).await.is_err() {
-                    return Ok(1);
+            match client
+                .shutdown_for_unbind_checked(false, meta.install_id, !force, Some(st.instance_id))
+                .await
+            {
+                Ok(()) => {}
+                Err(RpcError::Remote { code: ControlErrorCode::WorkloadChanged, .. }) if !force => {
+                    return Ok(UNINSTALL_BUSY_EXIT);
                 }
-                wait_lock_release(home, Duration::from_secs(6)).await;
-                if Lock::acquire(home).is_err() {
-                    tracing::warn!("desktop daemon failed to release daemon.lock before uninstall cleanup");
-                    return Ok(1);
-                }
+                Err(_) => return Ok(1),
+            }
+            wait_lock_release(home, Duration::from_secs(6)).await;
+            if Lock::acquire(home).is_err() {
+                tracing::warn!("desktop daemon failed to release daemon.lock before uninstall cleanup");
+                return Ok(1);
             }
         }
     } else if Lock::acquire(home).is_err() {
@@ -591,9 +619,11 @@ pub async fn uninstall_cleanup_with_runner(
     if check_busy && !force {
         return Ok(0);
     }
-    let spec = DesktopSpec::current(desktop_exe);
-    if !std::env::var_os("GONGGONG_NO_OS_AUTOSTART").is_some_and(|v| v == "1") {
-        let _ = apply_headless_autostart(&spec, false, runner);
+    if !std::env::var_os("GONGGONG_NO_OS_AUTOSTART").is_some_and(|v| v == "1")
+        && let Err(e) = apply_headless_autostart(spec, false, runner)
+    {
+        tracing::error!("failed to remove desktop autostart during uninstall cleanup: {e:#}");
+        return Ok(1);
     }
     let bin_root = desktop_bin::root(home);
     if bin_root.exists()

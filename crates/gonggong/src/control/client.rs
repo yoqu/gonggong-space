@@ -417,11 +417,35 @@ impl ControlClient {
         self.expect_ok(ControlRequest::RequestVersionSwitch { install_id, target_version }).await
     }
 
+    pub async fn approve_candidate(
+        &mut self,
+        install_id: String,
+        expected_version: String,
+    ) -> Result<(), RpcError> {
+        self.expect_ok(ControlRequest::ApproveCandidate { install_id, expected_version }).await
+    }
+
     pub async fn shutdown_for_unbind(
         &mut self,
         allow_external: bool,
         install_id: Option<String>,
     ) -> Result<(), RpcError> {
-        self.expect_ok(ControlRequest::ShutdownForUnbind { allow_external, install_id }).await
+        self.shutdown_for_unbind_checked(allow_external, install_id, false, None).await
+    }
+
+    pub async fn shutdown_for_unbind_checked(
+        &mut self,
+        allow_external: bool,
+        install_id: Option<String>,
+        require_idle: bool,
+        expected_instance_id: Option<String>,
+    ) -> Result<(), RpcError> {
+        self.expect_ok(ControlRequest::ShutdownForUnbind {
+            allow_external,
+            install_id,
+            require_idle,
+            expected_instance_id,
+        })
+        .await
     }
 }

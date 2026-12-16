@@ -55,6 +55,94 @@ pub fn wipe(home: &Path) -> Vec<PathBuf> {
     removed
 }
 
+/// Saves `LastFatal` only if the current binding on disk still belongs to `bound_token_hash` (or is absent).
+/// Must be called after `daemon.lock` is released so global lock order stays `bind.lock -> daemon.lock`.
+pub fn record_fatal_if_current(home: &Path, bound_token_hash: &str, record: &crate::config::LastFatal) {
+    let Ok(_bind) = crate::config::bind_lock(home) else {
+        return;
+    };
+    let current = match crate::config::Config::load_from(home) {
+        Ok(Some(cfg)) => crate::config::token_hash(&cfg.token) == bound_token_hash,
+        Ok(None) => true,
+        Err(e) => {
+            tracing::warn!("skipping last-fatal write because config.json could not be parsed: {e:#}");
+            false
+        }
+    };
+    if current && let Err(e) = record.save(home) {
+        tracing::warn!("cannot save last-fatal.json: {e:#}");
+    }
+}
+
+/// Handles server `Revoked` after releasing `daemon.lock`: preserves data if a newer login superseded this
+/// daemon's token or `config.json` is unreadable, and defers directory wipe if stragglers remain or lock is busy.
+pub fn finalize_revocation(
+    home: &Path,
+    revoked_token_hash: &str,
+    clean_shutdown: bool,
+    message: &str,
+    server: &str,
+    version: &str,
+    at_ms: u64,
+) -> Vec<PathBuf> {
+    let Ok(_bind) = crate::config::bind_lock(home) else {
+        tracing::warn!("cannot acquire bind.lock during revocation cleanup; preserving home");
+        return Vec::new();
+    };
+    match crate::config::Config::load_from(home) {
+        Ok(Some(cfg)) if crate::config::token_hash(&cfg.token) != revoked_token_hash => {
+            tracing::info!("preserving superseded binding and workspaces after stale daemon revocation");
+            if let Ok(Some(intent)) = crate::supervisor::UnbindIntent::load(home)
+                && intent.target_token_hash.as_deref() == Some(revoked_token_hash)
+            {
+                crate::supervisor::UnbindIntent::clear(home);
+            }
+            return Vec::new();
+        }
+        Err(e) => {
+            tracing::warn!("preserving home after revocation because config.json could not be parsed: {e:#}");
+            return Vec::new();
+        }
+        Ok(Some(_)) | Ok(None) => {}
+    }
+
+    if let Ok(Some(intent)) = crate::supervisor::UnbindIntent::load(home)
+        && intent.target_token_hash.is_some()
+        && intent.target_token_hash.as_deref() != Some(revoked_token_hash)
+    {
+        tracing::info!("preserving home after revocation due to unbind-intent for another binding");
+        return Vec::new();
+    }
+
+    let lock = if clean_shutdown { crate::lock::Lock::acquire(home).ok() } else { None };
+    let wiped = if let Some(_daemon_lock) = lock {
+        let wiped = wipe(home);
+        crate::supervisor::UnbindIntent::clear(home);
+        wiped
+    } else {
+        let _ = crate::config::Config::remove_if_token_matches(home, revoked_token_hash);
+        if let Err(e) =
+            crate::supervisor::UnbindIntent::write_for_token(home, true, Some(revoked_token_hash.to_string()))
+        {
+            tracing::warn!("cannot persist deferred unbind-intent after revocation: {e:#}");
+        }
+        Vec::new()
+    };
+
+    let record = crate::config::LastFatal {
+        reason: crate::protocol::RejectReason::Revoked,
+        message: message.to_string(),
+        server: server.to_string(),
+        version: version.to_string(),
+        at_ms,
+        wiped: wiped.iter().map(|p| p.display().to_string()).collect(),
+    };
+    if let Err(e) = record.save(home) {
+        tracing::warn!("cannot save last-fatal.json: {e:#}");
+    }
+    wiped
+}
+
 fn collect_local_wt_commondirs(local_wt: &Path) -> std::collections::BTreeSet<PathBuf> {
     let mut dirs = std::collections::BTreeSet::new();
     let Ok(buckets) = std::fs::read_dir(local_wt) else {
@@ -164,5 +252,45 @@ mod tests {
         assert!(!home.join("local-wt").exists());
         let list_after = run(&repo, &["worktree", "list", "--porcelain"]);
         assert!(!list_after.contains("feat/wt1"), "stale worktree entry left behind:\n{list_after}");
+    }
+
+    #[test]
+    fn finalize_revocation_preserves_corrupt_config_and_defers_unclean_shutdown() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let ws = h.join("workspaces/g1/b1");
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(ws.join("keep.txt"), "data").unwrap();
+
+        // Corrupt config.json must fail closed and preserve data.
+        fs::write(h.join("config.json"), "{corrupt").unwrap();
+        let wiped = finalize_revocation(h, "hash-a", true, "revoked", "https://gg.example", "0.1.0", 1);
+        assert!(wiped.is_empty());
+        assert!(ws.join("keep.txt").exists());
+        assert!(crate::config::LastFatal::load(h).unwrap().is_none());
+
+        // Valid matching config with unclean shutdown removes config and defers wipe via UnbindIntent.
+        let cfg = crate::config::Config {
+            server: "https://gg.example".into(),
+            token: "mt_a".into(),
+            machine_id: "m1".into(),
+            owner_name: "Tester".into(),
+            tls_trust: None,
+        };
+        cfg.save_to(h).unwrap();
+        let hash_a = crate::config::token_hash(&cfg.token);
+        let wiped = finalize_revocation(h, &hash_a, false, "revoked", "https://gg.example", "0.1.0", 2);
+        assert!(wiped.is_empty());
+        assert!(ws.join("keep.txt").exists(), "unclean shutdown must defer wipe");
+        assert!(crate::config::Config::load_from(h).unwrap().is_none(), "credentials must still be cleared");
+        assert_eq!(
+            crate::supervisor::UnbindIntent::load(h).unwrap().and_then(|i| i.target_token_hash).as_deref(),
+            Some(hash_a.as_str())
+        );
+
+        // Clean sweep afterwards completes deferred wipe.
+        crate::supervisor::UnbindIntent::sweep_if_unbound(h);
+        assert!(!ws.join("keep.txt").exists());
+        assert!(!crate::supervisor::UnbindIntent::exists(h));
     }
 }

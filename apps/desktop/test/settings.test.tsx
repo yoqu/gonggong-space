@@ -370,3 +370,28 @@ it('gates unbind confirmation until preview finishes and shows workspace count a
   expect(dialog.textContent).toContain('3 个托管工作区')
   expect(dialog.textContent).toContain('1 个任务 · 1 个托管服务')
 })
+
+it('keeps unbind confirm disabled when preview fails and allows retrying preview', async () => {
+  m.unbindPreview.mockRejectedValueOnce(new Error('ipc down')).mockResolvedValueOnce({
+    runningOrigin: 'desktopManaged',
+    externalServiceInstalled: false,
+    workload: null,
+    managedWorkspacesCount: 1,
+  })
+  render(<SettingsPage go={() => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '解除绑定…' }))
+
+  const dialog = await screen.findByRole('alertdialog')
+  await waitFor(() => expect(dialog.textContent).toContain('无法读取当前后台连接与工作区状态'))
+  const confirm = within(dialog).getByRole('button', { name: '解除绑定' }) as HTMLButtonElement
+  expect(confirm.disabled).toBe(true)
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(m.unbindPreview).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(dialog.textContent).toContain('1 个托管工作区'))
+  await waitFor(() =>
+    expect((within(dialog).getByRole('button', { name: '解除绑定' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  )
+})

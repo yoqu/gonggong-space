@@ -332,3 +332,25 @@ fn two_phase_mode_switch_keeps_tx_until_committed_and_preserves_concurrent_setti
     assert!(!s.desktop_plist_path().exists());
     assert!(!mode_tx_path(&s.home).exists());
 }
+
+#[test]
+fn adopt_external_service_aborts_when_service_status_query_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let ext_plist = s.external_plist_path();
+    std::fs::create_dir_all(ext_plist.parent().unwrap()).unwrap();
+    std::fs::write(&ext_plist, "<plist>external</plist>").unwrap();
+
+    let r = FakeRunner::default();
+    *r.fail_prefix.borrow_mut() = Some(("launchctl print".into(), "Could not find domain".into()));
+    assert!(
+        adopt_external_service(&s, &r).is_err(),
+        "adoption must abort when external OS service query fails"
+    );
+    assert!(ext_plist.is_file(), "external plist must remain untouched");
+    assert!(
+        !r.calls.borrow().iter().any(|c| c.contains("bootout")),
+        "must not uninstall external service when status query fails: {:?}",
+        *r.calls.borrow()
+    );
+}

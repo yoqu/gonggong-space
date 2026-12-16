@@ -9,12 +9,12 @@ use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, BufWriter};
 use tokio::process::Command;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 mod win_job;
 
 pub const MAX_PER_BOT: usize = 5;
@@ -54,11 +54,25 @@ pub struct Services(Arc<Inner>);
 
 struct Inner {
     pids: PathBuf,
-    job: Option<win_job::Job>,
+    job: Result<win_job::Job, String>,
     closed: AtomicBool,
+    starting: AtomicUsize,
+    starting_done: Notify,
     list: Mutex<Vec<Hosted>>,
     /// Ended ones (stopped or exited), until their (group, bot, name) starts again: the server may still restart them.
     ended: Mutex<VecDeque<Hosted>>,
+    #[cfg(test)]
+    post_spawn_hook: Mutex<Option<Box<dyn FnOnce() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>>>,
+}
+
+struct StartFlightGuard(Arc<Inner>);
+
+impl Drop for StartFlightGuard {
+    fn drop(&mut self) {
+        if self.0.starting.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.0.starting_done.notify_waiters();
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -107,15 +121,46 @@ impl Hosted {
 impl Services {
     pub fn new(home: &Path) -> Self {
         let pids = home.join("services.pids");
-        let job = match win_job::Job::new() {
-            Ok(job) => Some(job),
-            Err(e) => {
-                tracing::warn!("cannot create job object for hosted services: {e:#}");
-                None
-            }
+        let job = win_job::Job::new().map_err(|e| {
+            tracing::warn!("cannot create job object for hosted services: {e:#}");
+            format!("{e:#}")
+        });
+        let inner = Inner {
+            pids,
+            job,
+            closed: AtomicBool::new(false),
+            starting: AtomicUsize::new(0),
+            starting_done: Notify::new(),
+            list: Mutex::default(),
+            ended: Mutex::default(),
+            #[cfg(test)]
+            post_spawn_hook: Mutex::default(),
         };
-        let inner = Inner { pids, job, closed: AtomicBool::new(false), list: Mutex::default(), ended: Mutex::default() };
         Services(Arc::new(inner))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_job_error_for_test(home: &Path, err: &str) -> Self {
+        let inner = Inner {
+            pids: home.join("services.pids"),
+            job: Err(err.into()),
+            closed: AtomicBool::new(false),
+            starting: AtomicUsize::new(0),
+            starting_done: Notify::new(),
+            list: Mutex::default(),
+            ended: Mutex::default(),
+            post_spawn_hook: Mutex::default(),
+        };
+        Services(Arc::new(inner))
+    }
+
+    #[cfg(test)]
+    fn set_post_spawn_hook<F, Fut>(&self, f: F)
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        *self.0.post_spawn_hook.lock().unwrap() = Some(Box::new(move || Box::pin(f())));
     }
 
     /// Reaps orphaned hosted service process groups recorded by a previous locked daemon whose start times match.
@@ -157,7 +202,17 @@ impl Services {
     }
 
     pub fn close(&self) {
+        let _list = self.0.list.lock().unwrap();
         self.0.closed.store(true, Ordering::Release);
+    }
+
+    fn begin_start(&self) -> Result<StartFlightGuard, String> {
+        let _list = self.0.list.lock().unwrap();
+        if self.0.closed.load(Ordering::Acquire) {
+            return Err("服务正在关闭".into());
+        }
+        self.0.starting.fetch_add(1, Ordering::AcqRel);
+        Ok(StartFlightGuard(Arc::clone(&self.0)))
     }
 
     /// A name taken by this (group, bot) is restarted: the old one is ended first; then the per-bot limit applies.
@@ -184,6 +239,7 @@ impl Services {
 
     /// Serves `dir` (relative to the workspace) on a loopback port; returns the port.
     pub async fn start_static(&self, scope: Scope, name: &str, dir: &str) -> Result<u16, String> {
+        let _flight = self.begin_start()?;
         let root = inside(&scope.root, dir)?;
         self.make_room(&scope, name).await?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("无法监听端口：{e}"))?;
@@ -211,11 +267,14 @@ impl Services {
         {
             let mut list = self.0.list.lock().unwrap();
             if self.0.closed.load(Ordering::Acquire) {
+                drop(list);
                 task.abort();
+                let _ = task.await;
                 return Err("服务正在关闭".into());
             }
             list.push(hosted);
         }
+        drop(_flight);
         let (out, inner) = (scope.out, self.0.clone());
         tokio::spawn(async move {
             let _ = task.await;
@@ -232,6 +291,8 @@ impl Services {
     }
 
     pub async fn start(&self, scope: Scope, args: StartArgs) -> Result<String, String> {
+        let _flight = self.begin_start()?;
+        let job = self.0.job.as_ref().map_err(|e| format!("无法创建托管服务作业对象：{e}"))?;
         let dir = inside(&scope.root, args.cwd.as_deref().unwrap_or(""))?;
         self.make_room(&scope, &args.name).await?;
         // Otherwise readiness would pass on someone else's server while ours fails to bind.
@@ -245,14 +306,16 @@ impl Services {
         let log_path = log_dir.join(format!("{}.log", args.name));
         let log_file = tokio::fs::File::create(&log_path).await.map_err(|e| format!("无法写入日志：{e}"))?;
 
-        let mut cmd = shell(&args.command, self.0.job.is_some());
+        if self.0.closed.load(Ordering::Acquire) {
+            return Err("服务正在关闭".into());
+        }
+        let mut cmd = shell(&args.command, true);
         cmd.current_dir(&dir).envs(&args.env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let spawned = cmd.spawn().map_err(|e| format!("启动失败：{e}"));
         let (mut child, pid) = spawned.and_then(|c| c.id().map(|pid| (c, pid)).ok_or("启动失败：进程已退出".into()))?;
-        if let Some(job) = &self.0.job
-            && let Err(e) = job.assign_and_resume(&child)
-        {
+        if let Err(e) = job.assign_and_resume(&child) {
             let _ = child.start_kill();
+            kill_group_async(pid, true).await;
             let _ = child.wait().await;
             return Err(format!("无法将托管服务绑定到作业对象：{e:#}"));
         }
@@ -286,18 +349,35 @@ impl Services {
         });
         let started = Instant::now();
         let hosted = Hosted { info: info.clone(), origin, stop, logs, started, exited: exited.clone() };
+        #[cfg(test)]
+        {
+            let hook = self.0.post_spawn_hook.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook().await;
+            }
+        }
         // Listed before its exit is watched: the watcher retires it from the list.
         {
             let mut list = self.0.list.lock().unwrap();
             if self.0.closed.load(Ordering::Acquire) {
-                let _ = child.start_kill();
                 drop(list);
-                let _ = child.wait().await;
+                kill_group_async(pid, false).await;
+                if tokio::time::timeout(Duration::from_millis(500), child.wait()).await.is_err() {
+                    kill_group_async(pid, true).await;
+                    let _ = child.wait().await;
+                }
+                // Reap any child that escaped or ignored SIGTERM while leader exited.
+                kill_group_async(pid, true).await;
+                for p in pumps {
+                    p.abort();
+                    let _ = p.await;
+                }
                 return Err("服务正在关闭".into());
             }
             list.push(hosted.clone());
         }
         self.0.save_pids();
+        drop(_flight);
         {
             let (info, out, inner) = (info.clone(), scope.out.clone(), self.0.clone());
             tokio::spawn(async move {
@@ -427,9 +507,18 @@ impl Services {
         futures_util::future::join_all(inside.into_iter().map(|h| self.end(h))).await;
     }
 
-    /// Daemon shutdown: services never outlive it.
+    /// Daemon shutdown: waits for in-flight starts and stops every live service so none outlives the daemon.
     pub async fn stop_all(&self) {
         self.close();
+        loop {
+            let notified = self.0.starting_done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.0.starting.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            notified.await;
+        }
         let all: Vec<Hosted> = self.0.list.lock().unwrap().clone();
         futures_util::future::join_all(all.into_iter().map(|h| self.end(h))).await;
     }
@@ -741,69 +830,4 @@ async fn kill_group_async(pid: u32, force: bool) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn lines_are_cut_at_the_cap_and_lose_their_endings() {
-        let long = "x".repeat(LINE_MAX + 100);
-        let input = format!("a\r\n{long}\nb");
-        let mut reader = BufReader::with_capacity(1000, input.as_bytes());
-        let mut buf = Vec::new();
-        let mut got = vec![];
-        while read_line(&mut reader, &mut buf).await.unwrap() {
-            got.push(String::from_utf8(buf.clone()).unwrap());
-        }
-        assert_eq!(got, ["a".to_string(), "x".repeat(LINE_MAX), "b".to_string()]);
-    }
-
-    #[tokio::test]
-    async fn the_log_file_rotates_past_its_cap() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("web.log");
-        let (tx, rx) = mpsc::channel(8);
-        let writer = tokio::spawn(write_log(rx, path.clone(), tokio::fs::File::create(&path).await.unwrap()));
-        let line = "y".repeat(1 << 20);
-        for _ in 0..4 {
-            tx.send(line.clone()).await.unwrap();
-        }
-        tx.send("last".into()).await.unwrap();
-        drop(tx);
-        writer.await.unwrap();
-        assert_eq!(std::fs::metadata(path.with_extension("log.1")).unwrap().len(), 4 * ((1 << 20) + 1));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "last\n");
-    }
-
-    #[test]
-    fn sweep_orphans_skips_recycled_pid_with_mismatched_start_time() {
-        let home = tempfile::tempdir().unwrap();
-        #[cfg(unix)]
-        let mut child = {
-            use std::os::unix::process::CommandExt;
-            let mut cmd = crate::proc::command("sh");
-            cmd.arg("-c").arg("sleep 30").process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            cmd.spawn().unwrap()
-        };
-        #[cfg(windows)]
-        let mut child = crate::proc::command("cmd")
-            .args(["/C", "timeout /t 30 >nul"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        std::fs::write(home.path().join("services.pids"), format!("{pid}:999999999999\n")).unwrap();
-
-        let services = Services::new(home.path());
-        let lock = crate::lock::Lock::acquire(home.path()).unwrap();
-        services.sweep_orphans(&lock);
-
-        assert!(!home.path().join("services.pids").exists(), "services.pids must be removed after sweep");
-        assert!(child.try_wait().unwrap().is_none(), "recycled PID with mismatched start time must not be killed");
-        #[cfg(unix)]
-        kill_group(pid, true);
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
+mod tests;

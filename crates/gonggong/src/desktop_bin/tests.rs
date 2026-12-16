@@ -120,3 +120,23 @@ fn rejects_invalid_and_traversal_versions_and_does_not_follow_symlinks() {
         assert!(outside2.join("keep.txt").is_file(), "gc must never recurse into symlink target");
     }
 }
+
+#[test]
+fn prepare_candidate_exec_and_commit_verified_reject_disallowed_and_mismatch() {
+    let home = tempfile::tempdir().unwrap();
+    stage_verified_bytes(home.path(), "0.4.39", b"v39", None).unwrap();
+    commit_verified(home.path(), "0.4.39").unwrap();
+    stage_verified_bytes(home.path(), "0.4.40", b"v40", None).unwrap();
+
+    // Candidate 0.4.40 fails commit_verified if wrong binary version (e.g. 0.4.39) tries to commit.
+    let path = prepare_candidate_exec(home.path(), "0.4.40").unwrap();
+    assert!(path.is_file());
+    assert!(commit_verified(home.path(), "0.4.39").is_err(), "mismatched version must fail commit_verified");
+    assert_eq!(load_state(home.path()).unwrap().current_version.as_deref(), Some("0.4.39"));
+
+    // Quarantining 0.4.40 moves it to refused_versions and prepare_candidate_exec must reject even if binary restored.
+    quarantine_and_rollback(home.path(), "0.4.40").unwrap();
+    stage_verified_bytes(home.path(), "0.4.40", b"v40-repacked", None).unwrap();
+    assert!(prepare_candidate_exec(home.path(), "0.4.40").is_err());
+    assert!(is_version_disallowed(home.path(), "0.4.40").unwrap());
+}

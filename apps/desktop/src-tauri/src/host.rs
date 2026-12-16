@@ -220,10 +220,25 @@ impl Host {
                         .acquire_upgrade_lease(install_id, ttl_ms, Some(self.controller_id.clone()), require_idle)
                         .await
                         .map_err(|e| e.to_string())?;
+                } else if require_idle {
+                    let st = client.get_state().await.map_err(|e| e.to_string())?;
+                    if !st.workload.is_idle() {
+                        return Err(tr!("后台仍有任务或终端运行中，暂不自动更新").to_string());
+                    }
                 }
                 Ok(())
             }
-            Err(ConnectError::NotRunning) => Ok(()),
+            Err(ConnectError::NotRunning) => {
+                if !require_idle {
+                    return Ok(());
+                }
+                let bound = Config::load_from(&self.home).map_or(true, |c| c.is_some());
+                let lock_held = Lock::acquire(&self.home).is_err();
+                if bound || lock_held {
+                    return Err(tr!("后台客户端未就绪，暂无法确认空闲状态").to_string());
+                }
+                Ok(())
+            }
             Err(e) => Err(e.to_string()),
         }
     }
@@ -378,14 +393,54 @@ impl Host {
     }
 
     pub async fn unbind_stop_only(&self, allow_external: bool) -> Result<(), String> {
+        self.unbind_stop_only_checked(allow_external, false, None).await
+    }
+
+    pub async fn unbind_stop_only_checked(
+        &self,
+        allow_external: bool,
+        require_idle: bool,
+        expected_instance_id: Option<String>,
+    ) -> Result<(), String> {
         let install_id = self.install_id();
-        if let Ok(mut client) = ControlClient::connect(&self.home).await {
-            client
-                .shutdown_for_unbind(allow_external, Some(install_id))
-                .await
-                .map_err(|e| e.to_string())?;
+        let mut last_err = None;
+        for attempt in 0..5 {
+            match ControlClient::connect(&self.home).await {
+                Ok(mut client) => {
+                    return client
+                        .shutdown_for_unbind_checked(
+                            allow_external,
+                            Some(install_id),
+                            require_idle,
+                            expected_instance_id,
+                        )
+                        .await
+                        .map_err(|e| e.to_string());
+                }
+                Err(ConnectError::NotRunning) => {
+                    if Lock::acquire(&self.home).is_err() {
+                        if attempt < 4 {
+                            tokio::time::sleep(Duration::from_millis(60)).await;
+                            continue;
+                        }
+                        return Err(tr!("后台进程正在运行且暂不可达，无法安全停止").to_string());
+                    }
+                    if expected_instance_id.is_some() {
+                        return Err(tr!("后台进程状态已变化，请确认后重试").to_string());
+                    }
+                    return Ok(());
+                }
+                Err(e) => {
+                    last_err = Some(e.to_string());
+                    if attempt < 4 && Lock::acquire(&self.home).is_err() {
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                        continue;
+                    }
+                    break;
+                }
+            }
         }
-        Ok(())
+        Err(last_err.unwrap_or_else(|| tr!("后台进程正在运行且暂不可达，无法安全停止").to_string()))
     }
 
     pub async fn stop_matching_desktop(&self, install_id: &str, force: bool) -> Result<(), String> {
@@ -399,18 +454,26 @@ impl Host {
                     if meta.install_id.as_deref() != Some(install_id) {
                         return Err(tr!("运行中的后台进程不属于当前安装包，已保留").to_string());
                     }
-                    if !force {
-                        match client.get_state().await {
-                            Ok(st) if st.workload.is_idle() => {}
-                            Ok(_) | Err(_) => {
-                                return Err(tr!("后台仍有任务或终端运行中，请确认后再清理").to_string());
-                            }
-                        }
+                    let st = client.get_state().await.map_err(|_| {
+                        tr!("后台仍有任务或终端运行中，请确认后再清理").to_string()
+                    })?;
+                    if !force && !st.workload.is_idle() {
+                        return Err(tr!("后台仍有任务或终端运行中，请确认后再清理").to_string());
                     }
                     client
-                        .shutdown_for_unbind(false, Some(install_id.to_string()))
+                        .shutdown_for_unbind_checked(
+                            false,
+                            Some(install_id.to_string()),
+                            !force,
+                            Some(st.instance_id),
+                        )
                         .await
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| match e {
+                            RpcError::Remote { code: ControlErrorCode::WorkloadChanged, .. } => {
+                                tr!("后台仍有任务或终端运行中，请确认后再清理").to_string()
+                            }
+                            other => other.to_string(),
+                        })?;
                     for _ in 0..30 {
                         if Lock::acquire(&self.home).is_ok() {
                             return Ok(());
@@ -550,12 +613,14 @@ async fn driver_loop(host: Arc<HostInner>) {
                     state.origin == DaemonOrigin::DesktopManaged && state.install_id.as_deref() == Some(&install_id);
                 let _ = client.reload_providers().await;
                 if claim {
+                    let _mode_guard = host.mode_lock.lock().await;
                     let mode = if gonggong::config::Settings::load(&host.home).is_ok_and(|s| !s.keep_alive_on_quit) {
                         RuntimeMode::Companion
                     } else {
                         RuntimeMode::KeepAlive
                     };
                     let _ = client.set_runtime_mode(install_id.clone(), mode).await;
+                    drop(_mode_guard);
                     if let Ok((_, true)) = stage_bundled_sidecar(&host.home)
                         && gonggong::upgrade::is_newer(gonggong::upgrade::CURRENT, &state.version)
                     {
@@ -565,7 +630,9 @@ async fn driver_loop(host: Arc<HostInner>) {
                     } else if let Ok(bin_state) = gonggong::desktop_bin::load_state(&host.home)
                         && let Some(cur) = bin_state.current_version
                         && gonggong::upgrade::is_newer(&cur, &state.version)
-                        && gonggong::desktop_bin::bin_path(&host.home, &cur).is_file()
+                        && !gonggong::desktop_bin::is_version_disallowed(&host.home, &cur).unwrap_or(true)
+                        && gonggong::desktop_bin::checked_bin_path(&host.home, &cur)
+                            .is_ok_and(|p| p.is_file() && !gonggong::desktop_bin::is_stub_binary(&p))
                     {
                         let _ = client.request_version_switch(install_id.clone(), cur).await;
                     }
@@ -811,79 +878,5 @@ fn paused_circuit_breaker_message(home: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use gonggong::desktop_bin::{BinState, SwitchStage, bin_path, save_state};
-    use gonggong::supervisor::{SuperviseConfig, run_supervisor};
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn host_blocks_respawn_while_supervisor_circuit_breaker_paused() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let home = tempfile::tempdir().unwrap();
-        let cfg = Config {
-            server: "http://127.0.0.1:1".into(),
-            token: "mt_1".into(),
-            machine_id: "m1".into(),
-            owner_name: "Tester".into(),
-            tls_trust: None,
-        };
-        std::fs::write(home.path().join("config.json"), serde_json::to_vec(&cfg).unwrap()).unwrap();
-
-        let count_file = home.path().join("spawns");
-        let cur = gonggong::upgrade::CURRENT;
-        let worker = bin_path(home.path(), cur);
-        std::fs::create_dir_all(worker.parent().unwrap()).unwrap();
-        std::fs::write(&worker, format!("#!/bin/sh\necho x >> '{}'\nexit 2\n", count_file.display())).unwrap();
-        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
-        save_state(
-            home.path(),
-            &BinState {
-                current_version: Some(cur.into()),
-                stage: Some(SwitchStage::Committed),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        let mut scfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
-        scfg.backoffs = vec![Duration::from_millis(2)];
-        scfg.circuit_window = Duration::from_secs(60);
-        scfg.max_failures = 5;
-        assert_eq!(run_supervisor(scfg).await.unwrap(), 2);
-        assert_eq!(std::fs::read_to_string(&count_file).unwrap().lines().count(), 5);
-
-        let snaps = Arc::new(Mutex::new(Vec::new()));
-        let snaps_cb = Arc::clone(&snaps);
-        let host = Host::new(
-            home.path().to_path_buf(),
-            Arc::new(move |s| snaps_cb.lock().unwrap().push(s)),
-        );
-        let loop_handle = tokio::spawn(driver_loop(Arc::clone(&host.0)));
-
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if matches!(host.snapshot(), Snapshot::Blocked { .. }) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("host must publish Snapshot::Blocked when supervisor pause is active");
-
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        assert_eq!(
-            std::fs::read_to_string(&count_file).unwrap().lines().count(),
-            5,
-            "host driver_loop must NOT spawn gg while circuit breaker is paused"
-        );
-        host.start().unwrap();
-        assert!(
-            !gonggong::supervisor::paused_path(home.path()).exists(),
-            "manual Host::start retry must clear persistent circuit breaker pause"
-        );
-        loop_handle.abort();
-    }
-}
+#[path = "host/tests.rs"]
+mod tests;

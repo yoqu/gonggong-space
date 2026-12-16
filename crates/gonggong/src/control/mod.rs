@@ -575,10 +575,18 @@ pub enum ControlRequest {
         install_id: String,
         target_version: String,
     },
+    ApproveCandidate {
+        install_id: String,
+        expected_version: String,
+    },
     ShutdownForUnbind {
         allow_external: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         install_id: Option<String>,
+        #[serde(default)]
+        require_idle: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_instance_id: Option<String>,
     },
 }
 

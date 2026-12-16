@@ -9,7 +9,7 @@ impl Engine {
     pub(super) fn handle_git_worktrees(&self, req: GitWorktrees, out: &Outbox) {
         let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
         let (home, out) = (self.0.config.home.clone(), out.clone());
-        tokio::spawn(async move {
+        self.0.spawn_tracked(async move {
             let worktrees = async {
                 let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
                 git_ops::worktrees(Some(&home), &repo).await
@@ -62,7 +62,7 @@ impl Engine {
             None
         };
         let (inner, out) = (self.0.clone(), out.clone());
-        tokio::spawn(async move {
+        self.0.spawn_tracked(async move {
             // The run holds the workspace root; the action works in the chosen repo of it.
             let result = match repo_in(&dir, &req.workspace, req.repo.as_deref()) {
                 Ok(repo) => git_write::act_with(&repo, &req, &inner.config.home, inner.workspaces.store()).await,

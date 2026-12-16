@@ -1,13 +1,15 @@
 use futures_util::{SinkExt, StreamExt};
 use gonggong::config::{Config, LastFatal};
 use gonggong::control::client::ControlClient;
-use gonggong::control::ControlErrorCode;
+use gonggong::control::{ControlErrorCode, ServerPhase};
 use gonggong::desktop_bin::{self, BinState, SwitchStage, load_state, save_state};
+use gonggong::engine::{Continuation, Engine, EngineConfig};
 use gonggong::lock::Lock;
 use gonggong::protocol::{
-    AgentKind, Approval, ContextMessage, DaemonToServer, PreviewPort, RejectReason, RunBot, RunPrompt, RunStart,
-    ServerToDaemon, Tier, UpgradeInfo, WorkspaceSpec,
+    AgentKind, Approval, ContextMessage, DaemonToServer, PreviewPort, RejectReason, RunBot, RunOutcome, RunPrompt,
+    RunStart, ServerToDaemon, Tier, UpgradeInfo, WorkspaceSpec,
 };
+use gonggong::service::{Handler, IntakeGate, Outbox};
 use gonggong::status::{Conn, WorkloadSummary};
 use gonggong::supervisor::{EXIT_LOCK_HELD, EXIT_VERSION_SWITCH, UNINSTALL_BUSY_EXIT, UnbindIntent};
 use gonggong::tunnel::{Frame, FrameType};
@@ -176,14 +178,21 @@ struct MockWsState {
     ws_connects: Arc<AtomicUsize>,
     tunnel_connects: Arc<AtomicUsize>,
     run_done: Arc<Mutex<HashMap<String, String>>>,
+    run_done_counts: Arc<Mutex<HashMap<String, usize>>>,
     run_notify: Arc<Notify>,
     ws_outbound: Arc<Mutex<Option<mpsc::UnboundedSender<Message>>>>,
+    drop_ws: Arc<Notify>,
+    live_runs: Arc<Mutex<Vec<String>>>,
+    interrupted_by_reconcile: Arc<Mutex<Vec<String>>>,
+    hello_active_runs_history: Arc<Mutex<Vec<Vec<String>>>>,
     tunnel_ws: Arc<Mutex<Option<mpsc::UnboundedSender<Message>>>>,
     tunnel_in: Arc<Mutex<Vec<Frame>>>,
     tunnel_notify: Arc<Notify>,
     inject_on_close: Arc<Mutex<Option<ServerToDaemon>>>,
     drop_raw_on_close: Arc<AtomicBool>,
     reject_first_protocol: Arc<Mutex<Option<UpgradeInfo>>>,
+    reject_next_revoked: Arc<AtomicBool>,
+    auto_send_on_welcome: Arc<Mutex<Option<ServerToDaemon>>>,
     download_bytes: Arc<Mutex<Vec<u8>>>,
 }
 
@@ -336,7 +345,27 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                 };
                 let Ok(mut ws) = tokio_tungstenite::accept_async(wrapped).await else { return };
                 let Some(Ok(Message::Text(hello_txt))) = ws.next().await else { return };
-                let _hello: serde_json::Value = serde_json::from_str(&hello_txt).unwrap();
+                let hello: serde_json::Value = serde_json::from_str(&hello_txt).unwrap();
+                let active_runs: Vec<String> = hello
+                    .get("activeRuns")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                {
+                    let mut live = st.live_runs.lock().unwrap();
+                    let mut interrupted = st.interrupted_by_reconcile.lock().unwrap();
+                    let mut kept = Vec::new();
+                    for id in live.drain(..) {
+                        if active_runs.contains(&id) {
+                            kept.push(id);
+                        } else {
+                            interrupted.push(id);
+                        }
+                    }
+                    *live = kept;
+                }
+                st.hello_active_runs_history.lock().unwrap().push(active_runs);
+                st.run_notify.notify_waiters();
 
                 let reject = st.reject_first_protocol.lock().unwrap().take();
                 if let Some(info) = reject {
@@ -345,6 +374,16 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                         "reason": "protocol",
                         "message": "upgrade required",
                         "upgrade": info,
+                    });
+                    let _ = ws.send(Message::text(rej.to_string())).await;
+                    let _ = ws.close(None).await;
+                    return;
+                }
+                if st.reject_next_revoked.swap(false, Ordering::SeqCst) {
+                    let rej = serde_json::json!({
+                        "t": "reject",
+                        "reason": "revoked",
+                        "message": "machine token revoked",
                     });
                     let _ = ws.send(Message::text(rej.to_string())).await;
                     let _ = ws.close(None).await;
@@ -360,14 +399,25 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                 });
                 ws.send(Message::text(welcome.to_string())).await.unwrap();
                 armed.store(true, Ordering::Release);
+                let auto_msg = st.auto_send_on_welcome.lock().unwrap().take();
+                if let Some(msg) = auto_msg {
+                    let _ = ws.send(Message::text(serde_json::to_string(&msg).unwrap())).await;
+                }
 
                 let (tx, mut out_rx) = mpsc::unbounded_channel();
                 *st.ws_outbound.lock().unwrap() = Some(tx);
                 st.run_notify.notify_waiters();
 
                 let (mut sink, mut rx) = ws.split();
+                let drop_notified = st.drop_ws.notified();
+                tokio::pin!(drop_notified);
                 loop {
                     tokio::select! {
+                        _ = &mut drop_notified => {
+                            drop(sink);
+                            drop(rx);
+                            return;
+                        }
                         Some(m) = out_rx.recv() => {
                             if sink.send(m).await.is_err() { break; }
                         }
@@ -381,7 +431,9 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                             Some(Ok(Message::Text(t))) => {
                                 if let Ok(DaemonToServer::RunDone(done)) = serde_json::from_str::<DaemonToServer>(&t) {
                                     let outcome = format!("{:?}", done.outcome);
-                                    st.run_done.lock().unwrap().insert(done.run_id, outcome);
+                                    st.live_runs.lock().unwrap().retain(|id| id != &done.run_id);
+                                    st.run_done.lock().unwrap().insert(done.run_id.clone(), outcome);
+                                    *st.run_done_counts.lock().unwrap().entry(done.run_id).or_insert(0) += 1;
                                     st.run_notify.notify_waiters();
                                 }
                             }
@@ -704,6 +756,14 @@ async fn candidate_welcome_commits_and_protocol_reject_triggers_desktop_bin_hand
     );
     let mut client = connect_control(home.path()).await;
     tokio::time::timeout(Duration::from_secs(5), async {
+        while client.get_state().await.unwrap().phase != ServerPhase::Ready {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    client.approve_candidate("app-2".into(), gonggong::upgrade::CURRENT.into()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if load_state(home.path()).unwrap().stage == Some(SwitchStage::Committed) {
                 break;
@@ -918,5 +978,386 @@ async fn drop_raw_on_close_aborts_version_switch_until_welcome_reconciles() {
         ws_state.ws_connects.load(Ordering::SeqCst) >= 2,
         "raw TCP EOF without WebSocket Close echo must abort switch and reconnect with Welcome reconciliation before switching (connects={})",
         ws_state.ws_connects.load(Ordering::SeqCst)
+    );
+}
+
+#[tokio::test]
+async fn resume_before_drain_with_immediate_cancel_never_spawns_agent() {
+    let home = tempfile::tempdir().unwrap();
+    let user_home = tempfile::tempdir().unwrap();
+    let spy_marker = home.path().join("agent-spawned.txt");
+    let spy_script = home.path().join("spy-agent.js");
+    let real_mock = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/mock-agent/agent.js");
+    std::fs::write(
+        &spy_script,
+        format!(
+            "const fs = require('fs'); fs.appendFileSync({:?}, 'spawned\\n'); require({:?});\n",
+            spy_marker.display().to_string(),
+            real_mock.display().to_string(),
+        ),
+    )
+    .unwrap();
+
+    let engine = Engine::new(EngineConfig {
+        home: home.path().to_path_buf(),
+        user_home: user_home.path().to_path_buf(),
+        adapter_cmd: Some(format!("node {}", spy_script.display())),
+        idle: Duration::from_secs(60),
+        reap: Duration::from_secs(60),
+        cancel_grace: Duration::from_millis(500),
+        continuation: Continuation::default(),
+        api: None,
+    });
+    let (outbox, mut rx) = Outbox::channel();
+    let intake = IntakeGate::default();
+    intake.pause();
+
+    intake.dispatch_or_defer(
+        ServerToDaemon::RunStart(Box::new(sample_run("r-order", "mock:delay 150 mock:say leaked"))),
+        |m| engine.handle(m, &outbox),
+    );
+    intake.resume();
+    // Simulate WS RunCancel winning biased select! before drain_ready() runs.
+    intake.dispatch_or_defer(ServerToDaemon::RunCancel { run_id: "r-order".into() }, |m| {
+        engine.handle(m, &outbox)
+    });
+    intake.drain_ready(|m| engine.handle(m, &outbox));
+
+    let done = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match rx.recv().await {
+                Some(DaemonToServer::RunDone(d)) if d.run_id == "r-order" => return d,
+                Some(_) => continue,
+                None => panic!("outbox closed before RunDone"),
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for RunDone");
+
+    assert_eq!(done.outcome, RunOutcome::Interrupted, "cancel arriving right after resume must interrupt r-order");
+    assert!(
+        !spy_marker.exists(),
+        "agent must NEVER spawn when RunCancel wins the race after resume"
+    );
+    assert!(engine.shutdown().await);
+}
+
+#[tokio::test]
+async fn paused_run_survives_ws_reconnect_server_reconcile_and_runs_once_after_cancel_quit() {
+    let home = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+    let agent_cmd = mock_agent_cmd();
+    let child = spawn_gg(
+        home.path(),
+        &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd],
+    );
+    let mut client = connect_control(home.path()).await;
+    let mut sub = ControlClient::connect(home.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    while !matches!(sub.initial().1.as_ref().map(|s| &s.conn), Some(Conn::Online { .. })) {
+        let Ok((_, st)) = sub.next().await.unwrap() else { break };
+        if matches!(st.conn, Conn::Online { .. }) {
+            break;
+        }
+    }
+
+    let _ = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    ws_state.live_runs.lock().unwrap().push("r-reconcile".into());
+    send_ws(&ws_state, &ServerToDaemon::RunStart(Box::new(sample_run("r-reconcile", "mock:say survivor")))).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(ws_state.run_done.lock().unwrap().get("r-reconcile").is_none());
+
+    // Drop the active WS connection while paused so daemon reconnects and sends a fresh Hello.
+    ws_state.drop_ws.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            if ws_state.hello_active_runs_history.lock().unwrap().len() >= 2 {
+                break;
+            }
+            ws_state.run_notify.notified().await;
+        }
+    })
+    .await
+    .expect("timed out waiting for reconnect Hello");
+
+    let second_hello = ws_state.hello_active_runs_history.lock().unwrap()[1].clone();
+    assert!(
+        second_hello.iter().any(|id| id == "r-reconcile"),
+        "reconnect Hello.activeRuns must include pending r-reconcile, got {second_hello:?}"
+    );
+    assert!(
+        ws_state.interrupted_by_reconcile.lock().unwrap().is_empty(),
+        "server reconcile must NOT mark pending r-reconcile interrupted"
+    );
+
+    client.cancel_companion_quit("app-1".into()).await.unwrap();
+    assert_eq!(wait_run_done(&ws_state, "r-reconcile").await, "Completed");
+    assert_eq!(ws_state.run_done_counts.lock().unwrap().get("r-reconcile").copied(), Some(1));
+
+    client.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+    assert_eq!(wait_exit(child).await, 0);
+}
+
+#[tokio::test]
+async fn old_daemon_revoked_after_relogin_preserves_new_binding_and_workspaces() {
+    let home = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let port = start_mock_server(ws_state.clone()).await;
+    let server_url = format!("http://127.0.0.1:{port}");
+    write_config(home.path(), &server_url);
+
+    let child = spawn_gg(home.path(), &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "persistent"]);
+    let mut sub = ControlClient::connect(home.path())
+        .await;
+    while sub.is_err() {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        sub = ControlClient::connect(home.path()).await;
+    }
+    let mut stream = sub
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    while !matches!(stream.initial().1.as_ref().map(|s| &s.conn), Some(Conn::Online { .. })) {
+        let Ok((_, st)) = stream.next().await.unwrap() else { break };
+        if matches!(st.conn, Conn::Online { .. }) {
+            break;
+        }
+    }
+
+    // Re-login under bind.lock with a new token and create a new workspace while old daemon holds daemon.lock.
+    {
+        let _bind = gonggong::config::bind_lock(home.path()).unwrap();
+        let new_cfg = Config {
+            server: server_url,
+            token: "mt_new_gen2".into(),
+            machine_id: "m1".into(),
+            owner_name: "王磊".into(),
+            tls_trust: None,
+        };
+        std::fs::write(home.path().join("config.json"), serde_json::to_vec(&new_cfg).unwrap()).unwrap();
+        let keep_dir = home.path().join("workspaces/new_ws");
+        std::fs::create_dir_all(&keep_dir).unwrap();
+        std::fs::write(keep_dir.join("keep.txt"), "new-binding-data").unwrap();
+    }
+
+    ws_state.reject_next_revoked.store(true, Ordering::SeqCst);
+    ws_state.drop_ws.notify_waiters();
+    assert_eq!(wait_exit(child).await, gonggong::supervisor::EXIT_AUTH_REJECTED);
+
+    assert_eq!(
+        Config::load_from(home.path()).unwrap().map(|c| c.token).as_deref(),
+        Some("mt_new_gen2"),
+        "stale daemon revocation MUST NOT delete new binding config.json"
+    );
+    assert!(
+        home.path().join("workspaces/new_ws/keep.txt").exists(),
+        "stale daemon revocation MUST NOT wipe workspaces belonging to new binding"
+    );
+    assert!(
+        LastFatal::load(home.path()).unwrap().is_none(),
+        "stale daemon revocation MUST NOT poison last-fatal.json for the new binding"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn candidate_with_mismatched_identity_never_commits_version_or_accepts_runs() {
+    use gonggong::supervisor::{SuperviseConfig, run_supervisor};
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let agent_cmd = mock_agent_cmd();
+    let mut bad_run = sample_run("r-bad-cand", "mock:say leaked");
+    bad_run.workspace.cd_path = Some(home.path().to_string_lossy().into_owned());
+    *ws_state.auto_send_on_welcome.lock().unwrap() = Some(ServerToDaemon::RunStart(Box::new(bad_run)));
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+    // Part A: An unapproved --candidate-verify worker (expected candidate "99.9.9", actual CURRENT)
+    // MUST NOT connect WS, overwrite current.json ("0.0.1"), or execute incoming runs even while alive.
+    save_state(
+        home.path(),
+        &BinState {
+            current_version: Some("0.0.1".into()),
+            candidate_version: Some("99.9.9".into()),
+            stage: Some(SwitchStage::Verifying),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut direct = Command::new(gg_bin());
+    direct
+        .args([
+            "run",
+            "--origin",
+            "desktop",
+            "--install-id",
+            "app-1",
+            "--mode",
+            "persistent",
+            "--candidate-verify",
+            "--adapter-cmd",
+            &agent_cmd,
+        ])
+        .env("GONGGONG_HOME", home.path())
+        .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_CANDIDATE_APPROVE_TIMEOUT_MS", "350")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let direct_child = direct.spawn().unwrap();
+    // Try approving with the mismatched candidate version "99.9.9": must be rejected with WrongInstance, and exit non-zero!
+    if let Ok(mut c) = tokio::time::timeout(Duration::from_secs(3), connect_control(home.path())).await {
+        let _ = c.approve_candidate("app-1".into(), "99.9.9".into()).await;
+    }
+    let direct_code = wait_exit(direct_child).await;
+    assert_ne!(direct_code, 0, "unapproved --candidate-verify worker must exit non-zero");
+    assert_eq!(
+        load_state(home.path()).unwrap().current_version.as_deref(),
+        Some("0.0.1"),
+        "unapproved candidate MUST NOT overwrite current.json"
+    );
+    assert_eq!(
+        ws_state.ws_connects.load(Ordering::SeqCst),
+        0,
+        "unapproved candidate MUST NEVER connect to server WS or accept runs"
+    );
+    assert!(
+        ws_state.run_done.lock().unwrap().is_empty(),
+        "unapproved candidate MUST NEVER run tasks"
+    );
+
+    // Part B: Stage fallback previous binary (0.0.1 script) and mismatched candidate (gg_bin at 99.9.9) under supervisor.
+    let fallback_ran = home.path().join("fallback-0.0.1.ran");
+    let v1 = desktop_bin::bin_path(home.path(), "0.0.1");
+    std::fs::create_dir_all(v1.parent().unwrap()).unwrap();
+    std::fs::write(&v1, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", fallback_ran.display())).unwrap();
+    std::fs::set_permissions(&v1, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let wrong_cand = desktop_bin::bin_path(home.path(), "99.9.9");
+    std::fs::create_dir_all(wrong_cand.parent().unwrap()).unwrap();
+    std::fs::copy(gg_bin(), &wrong_cand).unwrap();
+
+    save_state(
+        home.path(),
+        &BinState {
+            current_version: Some("0.0.1".into()),
+            stage: Some(SwitchStage::Committed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    desktop_bin::write_handoff(
+        home.path(),
+        &desktop_bin::HandoffTarget {
+            target_version: "99.9.9".into(),
+            protocol_reject: false,
+            rejected_version: None,
+        },
+    )
+    .unwrap();
+
+    let mut cfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
+    cfg.adapter_cmd = Some(agent_cmd);
+    cfg.candidate_timeout = Duration::from_secs(5);
+    cfg.lock_release_timeout = Duration::from_secs(5);
+    cfg.backoffs = vec![Duration::from_millis(5)];
+
+    let code = tokio::time::timeout(Duration::from_secs(10), run_supervisor(cfg))
+        .await
+        .expect("supervisor must finish rollback cleanly")
+        .unwrap();
+    assert_eq!(code, 0);
+
+    let st = load_state(home.path()).unwrap();
+    assert_eq!(
+        st.current_version.as_deref(),
+        Some("0.0.1"),
+        "mismatched candidate MUST NOT overwrite committed version in current.json: {st:?}"
+    );
+    assert!(
+        st.refused_versions.contains(&"99.9.9".to_string()),
+        "mismatched candidate must be quarantined: {st:?}"
+    );
+    assert_eq!(
+        ws_state.ws_connects.load(Ordering::SeqCst),
+        0,
+        "unapproved mismatched candidate must NEVER connect to server WS or accept runs"
+    );
+    assert!(
+        ws_state.run_done.lock().unwrap().is_empty(),
+        "unapproved mismatched candidate must NEVER run tasks"
+    );
+    assert!(fallback_ran.is_file(), "supervisor must roll back to verified 0.0.1");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn engine_shutdown_waits_for_tracked_workspace_tasks_before_returning() {
+    use gonggong::protocol::SessionFork;
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let started = home.path().join("fork-started");
+    let finished = home.path().join("fork-finished");
+    let spy = home.path().join("fork-spy.sh");
+    std::fs::write(
+        &spy,
+        format!(
+            "#!/bin/sh\nprintf ok > '{}'\nsleep 0.25\nprintf ok > '{}'\nexit 0\n",
+            started.display(),
+            finished.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&spy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let engine = Engine::new(EngineConfig {
+        home: home.path().to_path_buf(),
+        user_home: home.path().to_path_buf(),
+        adapter_cmd: Some(spy.to_string_lossy().into_owned()),
+        idle: Duration::from_secs(60),
+        reap: Duration::from_secs(60),
+        cancel_grace: Duration::from_secs(2),
+        continuation: Continuation::default(),
+        api: None,
+    });
+    let (outbox, _rx) = Outbox::channel();
+
+    engine.handle(
+        ServerToDaemon::SessionFork(SessionFork {
+            request_id: "req-fork-track".into(),
+            agent: AgentKind::Claude,
+            group_id: "g1".into(),
+            bot_id: "b1".into(),
+            workspace: WorkspaceSpec {
+                cd_path: Some(home.path().to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+            session_id: "s1".into(),
+        }),
+        &outbox,
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline && !started.is_file() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(started.is_file(), "SessionFork background task should start");
+
+    assert!(engine.shutdown().await, "engine shutdown should finish tracked SessionFork cleanly");
+    assert!(
+        finished.is_file(),
+        "Engine::shutdown() must wait for tracked SessionFork background task before returning"
     );
 }

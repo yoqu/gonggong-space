@@ -25,6 +25,8 @@ fn options(home: &Path, port: u16) -> Options {
         },
         adapter_cmd: None,
         self_upgrade: false,
+        attach_gate: None,
+        candidate_verify: false,
     }
 }
 
@@ -561,5 +563,223 @@ async fn acquire_upgrade_lease_with_require_idle_rejects_active_service_or_previ
         .await
         .unwrap_err();
     assert_eq!(err.code(), Some(ControlErrorCode::WorkloadChanged));
+    daemon.shutdown_handle().request();
+}
+
+#[tokio::test]
+async fn same_owner_reconnect_and_disconnect_preserves_upgrade_lease_natural_expiry() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let lock = Lock::acquire(home.path()).unwrap();
+
+    let server = ControlServer::bind(
+        home.path(),
+        ControlServerConfig {
+            origin: DaemonOrigin::DesktopManaged,
+            install_id: Some("app-1".into()),
+            companion_grace: Duration::from_millis(60),
+            initial_mode: RuntimeMode::Companion,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let daemon = Arc::new(Daemon::start_with_lock(lock, options(home.path(), port)).unwrap());
+    server.attach_daemon(daemon.clone());
+
+    let _sub1 = ControlClient::connect(home.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, Some("gui-1".into()))
+        .await
+        .unwrap();
+    let mut client = ControlClient::connect(home.path()).await.unwrap();
+    client
+        .acquire_upgrade_lease("app-1".into(), 260, Some("gui-1".into()), true)
+        .await
+        .unwrap();
+
+    // Same controller owner reconnects before natural lease expiry, then disconnects cleanly.
+    let sub2 = ControlClient::connect(home.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, Some("gui-1".into()))
+        .await
+        .unwrap();
+    drop(_sub1);
+    drop(sub2);
+    drop(client);
+
+    // At +120ms (> 60ms grace, < 260ms lease): worker must STILL be alive.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        ControlClient::connect(home.path()).await.is_ok(),
+        "upgrade lease must keep worker alive past companion grace after same-owner reconnect"
+    );
+
+    // After natural 260ms lease expires, worker MUST shut down automatically and release daemon.lock.
+    let mut exited = false;
+    for _ in 0..40 {
+        if Lock::acquire(home.path()).is_ok() {
+            exited = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(exited, "upgrade lease natural expiry must shut down worker even after same-owner reconnect");
+}
+
+#[tokio::test]
+async fn shutdown_for_unbind_during_starting_prevents_ws_connect_and_releases_lock() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    for mode in [RuntimeMode::KeepAlive, RuntimeMode::Companion] {
+        let home = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let ws_accepts = Arc::new(AtomicUsize::new(0));
+        let ws_accepts_bg = Arc::clone(&ws_accepts);
+        let accept_task = tokio::spawn(async move {
+            while let Ok((s, _)) = listener.accept().await {
+                ws_accepts_bg.fetch_add(1, Ordering::SeqCst);
+                drop(s);
+            }
+        });
+
+        let server = ControlServer::bind(
+            home.path(),
+            ControlServerConfig {
+                origin: DaemonOrigin::DesktopManaged,
+                install_id: Some("app-1".into()),
+                initial_mode: mode,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mut opts = options(home.path(), port);
+        opts.attach_gate = Some(server.attach_gate());
+        let lock = Lock::acquire(home.path()).unwrap();
+        let daemon = Arc::new(Daemon::start_with_lock(lock, opts).unwrap());
+
+        // Request shutdown while server is still in Starting (before attach_daemon).
+        let mut client = ControlClient::connect(home.path()).await.unwrap();
+        assert_eq!(client.get_state().await.unwrap().phase, ServerPhase::Starting);
+        client.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+        // A concurrent controller claim or mode switch must NOT cancel unbind shutdown.
+        let sub = ControlClient::connect(home.path())
+            .await
+            .unwrap()
+            .subscribe_status(Some("app-1".into()), true, Some("gui-1".into()))
+            .await
+            .unwrap();
+
+        server.attach_daemon(daemon.clone());
+        let stopped = tokio::time::timeout(Duration::from_secs(5), daemon.wait_shared())
+            .await
+            .expect("daemon must exit promptly after pre-attach ShutdownForUnbind");
+        assert!(stopped.is_none());
+        assert_eq!(
+            ws_accepts.load(Ordering::SeqCst),
+            0,
+            "daemon must NEVER connect to WS after ShutdownForUnbind during Starting (mode={mode:?})"
+        );
+        assert!(
+            Lock::acquire(home.path()).is_ok(),
+            "daemon.lock must be released after pre-attach ShutdownForUnbind (mode={mode:?})"
+        );
+        drop(sub);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while home.path().join("control.json").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("discovery file must be removed once exited");
+        accept_task.abort();
+    }
+}
+
+#[tokio::test]
+async fn concurrent_prepare_companion_quit_always_keeps_recovery_timer_for_latest_token() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let lock = Lock::acquire(home.path()).unwrap();
+
+    let server = ControlServer::bind(
+        home.path(),
+        ControlServerConfig {
+            origin: DaemonOrigin::DesktopManaged,
+            install_id: Some("app-1".into()),
+            initial_mode: RuntimeMode::Companion,
+            companion_grace: Duration::from_secs(30),
+            prepare_timeout: Duration::from_millis(180),
+        },
+    )
+    .await
+    .unwrap();
+    let daemon = Arc::new(Daemon::start_with_lock(lock, options(home.path(), port)).unwrap());
+    server.attach_daemon(daemon.clone());
+
+    let mut clients = Vec::new();
+    for _ in 0..8 {
+        clients.push(ControlClient::connect(home.path()).await.unwrap());
+    }
+    let results = futures_util::future::join_all(
+        clients.iter_mut().map(|c| c.prepare_companion_quit("app-1".into())),
+    )
+    .await;
+    assert!(results.iter().all(|r| r.is_ok()));
+    assert!(daemon.intake_gate().is_paused());
+
+    // Without confirming, the latest prepare timer MUST resume intake after 180ms.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while daemon.intake_gate().is_paused() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("latest concurrent PrepareCompanionQuit timer must resume intake after prepare_timeout");
+    daemon.shutdown_handle().request();
+}
+
+#[tokio::test]
+async fn acquire_upgrade_lease_require_idle_pauses_intake_atomically_until_cleared() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let lock = Lock::acquire(home.path()).unwrap();
+
+    let server = ControlServer::bind(
+        home.path(),
+        ControlServerConfig {
+            origin: DaemonOrigin::DesktopManaged,
+            install_id: Some("app-1".into()),
+            initial_mode: RuntimeMode::KeepAlive,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let daemon = Arc::new(Daemon::start_with_lock(lock, options(home.path(), port)).unwrap());
+    server.attach_daemon(daemon.clone());
+
+    let mut client = ControlClient::connect(home.path()).await.unwrap();
+    client
+        .acquire_upgrade_lease("app-1".into(), 5_000, Some("gui-1".into()), true)
+        .await
+        .unwrap();
+    assert!(
+        daemon.intake_gate().is_paused(),
+        "acquire_upgrade_lease must hold intake paused so concurrent RunStart defers until install decision"
+    );
+
+    client.cancel_upgrade_lease("app-1".into()).await.unwrap();
+    assert!(
+        !daemon.intake_gate().is_paused(),
+        "cancel_upgrade_lease must resume paused intake"
+    );
     daemon.shutdown_handle().request();
 }

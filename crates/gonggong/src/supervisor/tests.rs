@@ -197,6 +197,8 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
                 config: Config::load_from(home.path()).unwrap().unwrap(),
                 adapter_cmd: None,
                 self_upgrade: false,
+                attach_gate: None,
+                candidate_verify: false,
             },
         )
         .unwrap(),
@@ -235,6 +237,8 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
                 config: Config::load_from(home_cli.path()).unwrap().unwrap(),
                 adapter_cmd: None,
                 self_upgrade: false,
+                attach_gate: None,
+                candidate_verify: false,
             },
         )
         .unwrap(),
@@ -468,6 +472,8 @@ async fn candidate_verification_requires_ready_phase_and_ignores_post_commit_cra
                 config: Config { server: format!("http://127.0.0.1:{port_a2}"), ..Config::load_from(home_a2.path()).unwrap().unwrap() },
                 adapter_cmd: None,
                 self_upgrade: false,
+                attach_gate: None,
+                candidate_verify: false,
             },
         )
         .unwrap(),
@@ -613,6 +619,8 @@ async fn uninstall_cleanup_refuses_missing_install_id_and_fails_closed_when_lock
                 config: Config::load_from(home1.path()).unwrap().unwrap(),
                 adapter_cmd: None,
                 self_upgrade: false,
+                attach_gate: None,
+                candidate_verify: false,
             },
         )
         .unwrap(),
@@ -649,4 +657,161 @@ async fn uninstall_cleanup_refuses_missing_install_id_and_fails_closed_when_lock
         .unwrap();
     assert_ne!(force_locked, 0, "force cleanup must fail when daemon.lock stays held");
     assert!(desktop_bin::root(home2.path()).is_dir(), "desktop-bin must not be deleted while lock is still held");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn supervisor_rejects_symlink_and_disallowed_candidate_at_exec_boundary() {
+    let home = tempfile::tempdir().unwrap();
+    write_config(home.path(), "http://127.0.0.1:1");
+    let v1 = bin_path(home.path(), "0.4.39");
+    let outside_dir = home.path().join("outside-evil");
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    let evil_marker = home.path().join("evil-ran");
+    let evil_bin = outside_dir.join("evil-gg");
+    write_script(&evil_bin, &format!("touch '{}'\nexit 0", evil_marker.display()));
+
+    let good_marker = home.path().join("good-ran");
+    write_script(&v1, &format!("touch '{}'\nexit 0", good_marker.display()));
+
+    // Subcase 1: symlinked binary inside desktop-bin/0.4.40/gg must NEVER be executed.
+    let v_sym_dir = desktop_bin::root(home.path()).join("0.4.40");
+    std::fs::create_dir_all(&v_sym_dir).unwrap();
+    std::os::unix::fs::symlink(&evil_bin, bin_path(home.path(), "0.4.40")).unwrap();
+    save_state(
+        home.path(),
+        &BinState {
+            current_version: Some("0.4.39".into()),
+            stage: Some(SwitchStage::Committed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    desktop_bin::write_handoff(
+        home.path(),
+        &HandoffTarget { target_version: "0.4.40".into(), protocol_reject: false, rejected_version: None },
+    )
+    .unwrap();
+
+    let mut cfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
+    cfg.candidate_timeout = Duration::from_millis(400);
+    cfg.backoffs = vec![Duration::from_millis(2)];
+    let code = run_supervisor(cfg.clone()).await.unwrap();
+    assert_eq!(code, 0);
+    assert!(!evil_marker.exists(), "supervisor must NEVER execute symlinked candidate binary");
+    assert!(good_marker.is_file(), "fallback current binary must run when candidate exec check rejects");
+
+    // Subcase 2: DesktopSwitch::request must refuse versions already in refused_versions or protocol_rejected_versions.
+    let staged_refused = desktop_bin::stage_verified_bytes(home.path(), "0.4.41", b"real-bytes", None).unwrap();
+    assert!(staged_refused.is_file());
+    save_state(
+        home.path(),
+        &BinState {
+            current_version: Some("0.4.39".into()),
+            stage: Some(SwitchStage::Committed),
+            refused_versions: vec!["0.4.41".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let sw = crate::service::drain::DesktopSwitch::enabled(home.path().to_path_buf());
+    assert!(
+        sw.request("0.4.41".into()).is_err(),
+        "DesktopSwitch::request must refuse disallowed version"
+    );
+}
+
+#[tokio::test]
+async fn uninstall_cleanup_fails_when_autostart_removal_fails_and_checks_idle_atomically() {
+    // Subcase A: atomic non-force cleanup (check_busy=false, force=false) against busy vs idle DesktopManaged daemon.
+    let home = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+    std::fs::create_dir_all(bin_path(home.path(), "0.4.39").parent().unwrap()).unwrap();
+    std::fs::write(bin_path(home.path(), "0.4.39"), b"bin").unwrap();
+    Settings::update(home.path(), |s| {
+        s.install_id = Some("app-1".into());
+        Ok(())
+    })
+    .unwrap();
+    let lock = Lock::acquire(home.path()).unwrap();
+    let srv = ControlServer::bind(
+        home.path(),
+        ControlServerConfig {
+            origin: DaemonOrigin::DesktopManaged,
+            install_id: Some("app-1".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let daemon = Arc::new(
+        Daemon::start_with_lock(
+            lock,
+            Options {
+                home: home.path().to_path_buf(),
+                config: Config::load_from(home.path()).unwrap().unwrap(),
+                adapter_cmd: None,
+                self_upgrade: false,
+                attach_gate: None,
+                candidate_verify: false,
+            },
+        )
+        .unwrap(),
+    );
+    srv.attach_daemon(daemon.clone());
+    crate::tunnel::set_allowed(&daemon.engine().previews(), std::collections::HashMap::from([("p1".into(), 9000)]));
+
+    let runner = NoopRunner;
+    let busy = uninstall_cleanup_with_runner(home.path(), home.path().join("App"), false, false, &runner)
+        .await
+        .unwrap();
+    assert_eq!(
+        busy,
+        UNINSTALL_BUSY_EXIT,
+        "non-force uninstall cleanup must return UNINSTALL_BUSY_EXIT atomically when daemon is busy"
+    );
+    assert!(Lock::acquire(home.path()).is_err(), "busy daemon must stay running");
+    assert!(desktop_bin::root(home.path()).is_dir(), "desktop-bin must remain when busy");
+
+    // Clear workload -> non-force uninstall cleanup stops daemon atomically and cleans up.
+    crate::tunnel::set_allowed(&daemon.engine().previews(), std::collections::HashMap::new());
+    let ok = uninstall_cleanup_with_runner(home.path(), home.path().join("App"), false, false, &runner)
+        .await
+        .unwrap();
+    assert_eq!(ok, 0);
+    assert!(Lock::acquire(home.path()).is_ok());
+    assert!(!desktop_bin::root(home.path()).exists());
+    drop(srv);
+
+    // Subcase B: autostart removal failure must return non-zero (fail closed).
+    let home_fail = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        struct FailEnvRunner;
+        impl Runner for FailEnvRunner {
+            fn run(&self, _p: &str, _a: &[&str]) -> std::io::Result<Output> {
+                Ok(Output { ok: false, stdout: String::new(), stderr: "denied".into() })
+            }
+        }
+        let user_home = tempfile::tempdir().unwrap();
+        let spec_fail = DesktopSpec {
+            platform: crate::desktop_autostart::Platform::Linux,
+            home: home_fail.path().to_path_buf(),
+            user_home: user_home.path().to_path_buf(),
+            desktop_exe: home_fail.path().join("App"),
+            path: "/usr/bin:/bin".into(),
+            gonggong_home: None,
+            uid: 1000,
+        };
+        let unit = spec_fail.desktop_unit_path();
+        std::fs::create_dir_all(&unit).unwrap();
+        std::fs::write(unit.join("nested"), b"x").unwrap();
+        assert_eq!(
+            uninstall_cleanup_with_spec(home_fail.path(), &spec_fail, false, true, &FailEnvRunner).await.unwrap(),
+            1,
+            "uninstall cleanup must return exit code 1 when removing autostart fails"
+        );
+    }
 }

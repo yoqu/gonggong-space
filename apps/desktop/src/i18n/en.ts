@@ -372,4 +372,7 @@ export const en = {
   '将一并清理 {n} 个托管工作区。': '{n} managed {n:workspace|workspaces} will be cleared.',
   '当前仍有 {summary} 正在运行，确认解除绑定将一并停止后台服务。':
     'Active work is running ({summary}). Confirming unbind will stop the background service.',
+  '无法读取当前后台连接与工作区状态，请重试':
+    'Could not load current background connection and workspace status. Try again.',
+  重试: 'Retry',
 } satisfies Record<string, string>

@@ -33,7 +33,7 @@ use anyhow::{Context, bail};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -101,6 +101,8 @@ pub(crate) struct Inner {
     pub(crate) preparing: Mutex<HashSet<String>>,
     pub(crate) cancelled_preparing: Mutex<HashSet<String>>,
     pub(crate) preparing_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
+    pub(crate) bg_tasks: Mutex<HashMap<u64, JoinHandle<()>>>,
+    pub(crate) next_bg_id: AtomicU64,
     pub(crate) shutting_down: AtomicBool,
     pub(crate) starting_services: AtomicUsize,
     pub(crate) services: Services,
@@ -167,6 +169,8 @@ impl Engine {
             preparing: Mutex::default(),
             cancelled_preparing: Mutex::default(),
             preparing_tasks: Mutex::default(),
+            bg_tasks: Mutex::default(),
+            next_bg_id: AtomicU64::new(0),
             shutting_down: AtomicBool::new(false),
             starting_services: AtomicUsize::new(0),
             services,
@@ -270,10 +274,14 @@ impl Handler for Engine {
                     tracing::warn!("run.start for {} ignored: it is already running here", start.run_id);
                     return;
                 }
+                let mut tasks = self.0.preparing_tasks.lock().unwrap();
+                if self.0.shutting_down.load(Ordering::Acquire) {
+                    return;
+                }
                 let run_id = start.run_id.clone();
                 self.0.preparing.lock().unwrap().insert(run_id.clone());
                 let handle = tokio::spawn(self.0.clone().start(*start, out.clone()));
-                self.0.preparing_tasks.lock().unwrap().insert(run_id, handle);
+                tasks.insert(run_id, handle);
             }
             ServerToDaemon::RunCancel { run_id } => {
                 // Keep lock order `actors -> preparing -> cancelled_preparing` in sync with `Inner::start`.
@@ -307,19 +315,19 @@ impl Handler for Engine {
             // Never block the handler; per-(group, bot) ordering is kept by Workspaces' locks.
             ServerToDaemon::WorkspaceEnsure(req) => {
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move { inner.workspaces.ensure(req, &out).await });
+                self.0.spawn_tracked(async move { inner.workspaces.ensure(req, &out).await });
             }
             ServerToDaemon::WorkspaceRepair(req) => {
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move { inner.workspaces.handle_repair(req, &out).await });
+                self.0.spawn_tracked(async move { inner.workspaces.handle_repair(req, &out).await });
             }
             ServerToDaemon::WorkspaceMigrate(req) => {
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move { inner.workspaces.handle_migrate(req, &inner.services, &out).await });
+                self.0.spawn_tracked(async move { inner.workspaces.handle_migrate(req, &inner.services, &out).await });
             }
             ServerToDaemon::WorkspaceCd(req) => {
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move { inner.workspaces.cd(req, &out).await });
+                self.0.spawn_tracked(async move { inner.workspaces.cd(req, &out).await });
             }
             msg @ (ServerToDaemon::WorkspaceInstanceCreate(_)
             | ServerToDaemon::WorkspaceInstanceRetry(_)
@@ -333,7 +341,7 @@ impl Handler for Engine {
             ServerToDaemon::RunDiscard { run_id } => {
                 let sessions: Vec<_> = self.0.actors.lock().unwrap().values().map(|a| a.shared.clone()).collect();
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let mut result =
                         Err(t!("找不到这一轮的改动快照（客户端已重启、已丢弃过或该 Bot 已开始新一轮）").to_string());
                     for shared in sessions {
@@ -365,13 +373,13 @@ impl Handler for Engine {
             }
             ServerToDaemon::DirList { request_id, path, hidden } => {
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     out.send(DaemonToServer::DirResult(workspace::browse(request_id, path, hidden).await))
                 });
             }
             ServerToDaemon::DirCreate { request_id, parent, name } => {
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let made = tokio::task::spawn_blocking(move || workspace::create_dir(parent, &name)).await;
                     let (path, error) = match made.map_err(|e| e.to_string()).and_then(|r| r) {
                         Ok(path) => (Some(path), None),
@@ -383,7 +391,7 @@ impl Handler for Engine {
             ServerToDaemon::LogsGet { request_id, level, limit } => {
                 let (home, out) = (self.0.config.home.clone(), out.clone());
                 let token = self.0.config.api.as_ref().map(|c| c.token.clone()).unwrap_or_default();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let read = tokio::task::spawn_blocking(move || crate::logs::for_web(&home, level, limit, &token));
                     let (lines, error) = match read.await {
                         Ok(lines) => (lines, None),
@@ -394,7 +402,7 @@ impl Handler for Engine {
             }
             ServerToDaemon::WorkspacesList { request_id } => {
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let (entries, disk, error) = match inner.workspaces.list_for_web(inner.config.api.clone()).await {
                         Ok((entries, disk)) => (entries, disk, None),
                         Err(e) => (vec![], None, Some(e)),
@@ -404,7 +412,7 @@ impl Handler for Engine {
             }
             ServerToDaemon::WorkspaceDelete { request_id, group_id, bot_id, path } => {
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let row = (group_id, bot_id, path);
                     let error =
                         inner.workspaces.delete_for_web(inner.config.api.clone(), &inner.services, row).await.err();
@@ -413,7 +421,7 @@ impl Handler for Engine {
             }
             ServerToDaemon::WorkspaceGc { request_id, group_id, bot_id, path } => {
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let row = (group_id, bot_id, path);
                     let (before, after, error) = match inner.workspaces.gc_for_web(inner.config.api.clone(), row).await
                     {
@@ -425,26 +433,26 @@ impl Handler for Engine {
             }
             ServerToDaemon::AppsList { request_id } => {
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     out.send(DaemonToServer::AppsListResult { request_id, apps: crate::open_apps::available().await })
                 });
             }
             ServerToDaemon::WorkspaceOpen(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let error = crate::open_apps::open(&req.app, &dir).await.err();
                     out.send(DaemonToServer::WorkspaceOpenResult { request_id: req.request_id, error });
                 });
             }
             ServerToDaemon::RepoFind(req) => {
                 let (shared, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move { out.send(DaemonToServer::RepoFound(shared.workspaces.find(req).await)) });
+                self.0.spawn_tracked(async move { out.send(DaemonToServer::RepoFound(shared.workspaces.find(req).await)) });
             }
             ServerToDaemon::FilesList(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let (entries, error) = match inner.listings.list(&dir, &req.query, req.limit as usize).await {
                         Ok(entries) => (entries, None),
                         Err(e) => (vec![], Some(e)),
@@ -455,7 +463,7 @@ impl Handler for Engine {
             ServerToDaemon::FilesTree(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let (entries, truncated, error) = match explorer::tree(&dir, &req.path, req.show_ignored).await {
                         Ok((entries, truncated)) => (entries, truncated, None),
                         Err(e) => (vec![], false, Some(e)),
@@ -466,7 +474,7 @@ impl Handler for Engine {
             ServerToDaemon::FilesRead(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let request_id = req.request_id;
                     out.send(match explorer::read(&dir, &req.path, req.max_bytes).await {
                         Ok(r) => DaemonToServer::FilesReadResult {
@@ -491,7 +499,7 @@ impl Handler for Engine {
             ServerToDaemon::FilesFind(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let (paths, error) = match files::find(&dir, &req.name, req.limit as usize).await {
                         Ok(paths) => (paths, None),
                         Err(e) => (vec![], Some(e)),
@@ -502,7 +510,7 @@ impl Handler for Engine {
             ServerToDaemon::GitRefs(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let refs = match repo_in(&dir, &req.workspace, req.repo.as_deref()) {
                         Ok(repo) => git_ops::refs(&repo).await,
                         Err(e) => Err(e),
@@ -531,7 +539,7 @@ impl Handler for Engine {
             ServerToDaemon::GitLog(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let log = async {
                         let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
                         git_ops::log(&repo, req.r#ref.as_deref(), req.skip, req.limit, req.filter.as_ref()).await
@@ -546,7 +554,7 @@ impl Handler for Engine {
             ServerToDaemon::GitShow(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let show = async {
                         let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
                         git_ops::show(&repo, &req.commit).await
@@ -579,12 +587,12 @@ impl Handler for Engine {
             ServerToDaemon::GitChanges(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move { out.send(inner.git_reads.handle_changes(&dir, req).await) });
+                self.0.spawn_tracked(async move { out.send(inner.git_reads.handle_changes(&dir, req).await) });
             }
             ServerToDaemon::GitBlame(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let blame = async {
                         let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
                         git_ops::blame(&repo, req.r#ref.as_deref(), &req.path).await
@@ -599,7 +607,7 @@ impl Handler for Engine {
             ServerToDaemon::GitStashes(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let (home, out) = (self.0.config.home.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let stashes = async {
                         let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
                         git_ops::stashes_in(Some(&home), &repo).await
@@ -615,7 +623,7 @@ impl Handler for Engine {
             ServerToDaemon::GitConflict(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let conflict = async {
                         let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
                         git_ops::conflict(&repo, &req.path, req.max_bytes).await
@@ -646,7 +654,7 @@ impl Handler for Engine {
             ServerToDaemon::GitTree(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let tree = async {
                         let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
                         git_ops::tree(&repo, req.r#ref.as_deref(), &req.path).await
@@ -661,7 +669,7 @@ impl Handler for Engine {
             ServerToDaemon::GitRead(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let out = out.clone();
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let read = async {
                         let repo = repo_in(&dir, &req.workspace, req.repo.as_deref())?;
                         git_ops::read(&repo, req.r#ref.as_deref(), &req.path, req.max_bytes).await
@@ -690,17 +698,17 @@ impl Handler for Engine {
             ServerToDaemon::GitCompare(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move { out.send(inner.git_reads.handle_compare(&dir, req).await) });
+                self.0.spawn_tracked(async move { out.send(inner.git_reads.handle_compare(&dir, req).await) });
             }
             ServerToDaemon::GitDiff(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move { out.send(inner.git_reads.handle_diff(&dir, req).await) });
+                self.0.spawn_tracked(async move { out.send(inner.git_reads.handle_diff(&dir, req).await) });
             }
             ServerToDaemon::GitRefresh(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let extras: Vec<PathBuf> = req.workspace.extra_dirs.iter().map(PathBuf::from).collect();
                     let error = match req.fetch {
                         true => git_ops::fetch(&dir, &extras).await.err(),
@@ -726,7 +734,7 @@ impl Handler for Engine {
                 let ours = |a: &&Actor| req.run_id.as_ref().is_some_and(|r| a.shared.runs().contains(r));
                 let shared = self.0.actors.lock().unwrap().values().find(ours).map(|a| a.shared.clone());
                 let (inner, out) = (self.0.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let key = format!("{}|{extras:?}|{:?}|{:?}", dir.display(), req.scope, req.run_id);
                     let (slots, d, run_id) = (inner.diff_slots.clone(), dir.clone(), req.run_id.clone());
                     // The server stops waiting by then; dropping the work kills its git processes and frees the slot.
@@ -764,7 +772,7 @@ impl Handler for Engine {
             ServerToDaemon::SessionFork(req) => {
                 let dir = self.0.workspaces.dir(&req.group_id, &req.bot_id, &req.workspace);
                 let (engine, out) = (self.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let (session_id, error) = match engine.fork_session(req.agent, &dir, &req.session_id).await {
                         Ok(id) => (Some(id), None),
                         Err(e) => (None, Some(e)),
@@ -774,7 +782,7 @@ impl Handler for Engine {
             }
             ServerToDaemon::RepoProbe(req) => {
                 let out = out.clone();
-                tokio::spawn(async move { out.send(DaemonToServer::RepoProbeResult(repo::probe(req).await)) });
+                self.0.spawn_tracked(async move { out.send(DaemonToServer::RepoProbeResult(repo::probe(req).await)) });
             }
             ServerToDaemon::Welcome { .. } | ServerToDaemon::Reject { .. } => {}
             ServerToDaemon::SyncResult { submit_id, result, .. } => self.0.replicas.on_result(&submit_id, result),
@@ -788,12 +796,12 @@ impl Handler for Engine {
             }
             ServerToDaemon::ServiceStop { service_id } => {
                 let services = self.0.services.clone();
-                tokio::spawn(async move { services.stop_id(&service_id).await });
+                self.0.spawn_tracked(async move { services.stop_id(&service_id).await });
             }
             ServerToDaemon::ServiceRestart { request_id, service_id } => {
                 let guard = self.starting_service_guard();
                 let (services, out) = (self.0.services.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let _guard = guard;
                     let error = services.restart_id(&service_id, &out).await.err();
                     out.send(DaemonToServer::ServiceRestartResult { request_id, error });
@@ -812,7 +820,7 @@ impl Handler for Engine {
             ServerToDaemon::SiteHost(r) => crate::artifacts::site_host(&self.0.config, &self.0.services, r, out),
             ServerToDaemon::ArtifactSnapshot { artifact_id, version_id, plugin } => {
                 let (Some(api), home) = (self.0.config.api.clone(), self.0.config.home.clone()) else { return };
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let shot = match crate::artifacts::Artifacts::new(&api, &home) {
                         Ok(a) => {
                             let kit = plugin.as_deref().and_then(|p| crate::artifacts::installed_kit(&home, p));
@@ -836,7 +844,7 @@ impl Handler for Engine {
             ServerToDaemon::CcSwitchRead { request_id } => self.0.manage.ccswitch_read(request_id, out),
             ServerToDaemon::AgentsReprobe { request_id, kind } => {
                 let (this, out) = (self.clone(), out.clone());
-                tokio::spawn(async move {
+                self.0.spawn_tracked(async move {
                     let error = this.reprobe(kind).await.err().map(|e| format!("{e:#}"));
                     out.send(DaemonToServer::AgentsReprobeResult { request_id, ok: error.is_none(), error });
                 });
@@ -997,7 +1005,8 @@ impl Inner {
         let Some(api) = self.config.api.clone().filter(|_| !list.is_empty()) else {
             return apply_all(&self, &run_id);
         };
-        tokio::spawn(async move {
+        let this = Arc::clone(&self);
+        this.spawn_tracked(async move {
             let cwd = self.actors.lock().unwrap().values().find_map(|a| a.shared.cwd(&run_id));
             if let Some(cwd) = cwd
                 && let Err(e) = attachments::fetch(&api, &cwd, &list).await

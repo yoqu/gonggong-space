@@ -124,6 +124,31 @@ fn remove_version_dir_safe(home: &Path, version: &str) -> Result<()> {
     }
 }
 
+pub fn is_version_disallowed(home: &Path, version: &str) -> Result<bool> {
+    validate_version(version)?;
+    let _lock = file_lock(home, "desktop-bin.lock")?;
+    let state = load_state(home)?;
+    Ok(version_disallowed(&state, version))
+}
+
+/// Validates the candidate binary path (no symlinks/stub/disallowed version) and persists Verifying state.
+pub fn prepare_candidate_exec(home: &Path, candidate: &str) -> Result<PathBuf> {
+    validate_version(candidate)?;
+    let _lock = file_lock(home, "desktop-bin.lock")?;
+    let path = checked_bin_path(home, candidate)?;
+    if !path.is_file() || is_stub_binary(&path) {
+        bail!("candidate desktop binary {candidate} missing or stub at {}", path.display());
+    }
+    let mut state = load_state(home)?;
+    if version_disallowed(&state, candidate) {
+        bail!("candidate desktop binary {candidate} is disallowed");
+    }
+    state.candidate_version = Some(candidate.to_string());
+    state.stage = Some(SwitchStage::Verifying);
+    save_state(home, &state)?;
+    Ok(path)
+}
+
 pub fn bin_path(home: &Path, version: &str) -> PathBuf {
     root(home).join(version).join(format!("gg{}", std::env::consts::EXE_SUFFIX))
 }
@@ -210,14 +235,14 @@ pub fn stage_bundled(home: &Path, bundled_sidecar: &Path, bundled_version: &str)
         bail!("bundled gg sidecar missing or stub: {}", bundled_sidecar.display());
     }
     let mut state = load_state(home)?;
-    if state.refused_versions.iter().any(|v| v == bundled_version) {
+    if version_disallowed(&state, bundled_version) {
         if let Some(cur) = &state.current_version
             && let Ok(p) = checked_bin_path(home, cur)
             && p.is_file()
         {
             return Ok((p, false));
         }
-        bail!("bundled gg version {bundled_version} is quarantined in refused_versions");
+        bail!("bundled gg version {bundled_version} is quarantined or protocol-rejected");
     }
     if let Some(cur) = &state.current_version
         && !is_newer(bundled_version, cur)
@@ -281,6 +306,14 @@ pub fn commit_verified(home: &Path, running_version: &str) -> Result<()> {
     validate_version(running_version)?;
     let _lock = file_lock(home, "desktop-bin.lock")?;
     let mut state = load_state(home)?;
+    if state.stage == Some(SwitchStage::Verifying)
+        && state.candidate_version.as_deref().is_some_and(|cand| cand != running_version)
+    {
+        bail!(
+            "refusing to commit running version {running_version} while verifying {:?}",
+            state.candidate_version
+        );
+    }
     if state.current_version.as_deref() == Some(running_version)
         && state.candidate_version.is_none()
         && state.stage == Some(SwitchStage::Committed)

@@ -24,6 +24,8 @@ fn options(home: &Path, port: u16) -> Options {
         },
         adapter_cmd: None,
         self_upgrade: false,
+        attach_gate: None,
+        candidate_verify: false,
     }
 }
 
@@ -71,11 +73,12 @@ async fn reports_connection_heartbeat_latency_reconnects_and_wipes_on_revoke() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join("workspaces/g1/b1/_empty")).unwrap();
     std::fs::create_dir_all(home.path().join("backups/g1")).unwrap();
-    std::fs::write(home.path().join("config.json"), "{}").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    let opts = options(home.path(), port);
+    opts.config.save_to(home.path()).unwrap();
 
-    let daemon = Daemon::start(options(home.path(), port)).unwrap();
+    let daemon = Daemon::start(opts).unwrap();
     let mut rx = daemon.subscribe();
     assert!(matches!(daemon.status().conn, Conn::Connecting | Conn::Offline { .. }));
     let again = Daemon::start(options(home.path(), port)).err().expect("a second daemon on the same home must refuse");
@@ -124,10 +127,11 @@ async fn reports_connection_heartbeat_latency_reconnects_and_wipes_on_revoke() {
 async fn a_protocol_reject_stops_without_wiping() {
     let home = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join("config.json"), "{}").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let daemon = Daemon::start(options(home.path(), port)).unwrap();
+    let opts = options(home.path(), port);
+    opts.config.save_to(home.path()).unwrap();
+    let daemon = Daemon::start(opts).unwrap();
     let (out, _) = gonggong::service::Outbox::channel();
     std::fs::write(root.path().join("index.html"), "ok").unwrap();
     let site_port = daemon
@@ -170,11 +174,12 @@ async fn revoked_reject_stops_hosted_services_and_terminals_before_wiping() {
     let home = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join("workspaces/g1/b1/_empty")).unwrap();
-    std::fs::write(home.path().join("config.json"), "{}").unwrap();
     std::fs::write(root.path().join("index.html"), "hi").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let daemon = Daemon::start(options(home.path(), port)).unwrap();
+    let opts = options(home.path(), port);
+    opts.config.save_to(home.path()).unwrap();
+    let daemon = Daemon::start(opts).unwrap();
     let (out, _) = gonggong::service::Outbox::channel();
     let site_port = daemon
         .engine()

@@ -104,10 +104,6 @@ pub fn unbound_hint() -> String {
 }
 
 impl Config {
-    fn path() -> PathBuf {
-        home().join("config.json")
-    }
-
     pub fn load() -> Result<Option<Config>> {
         Self::load_from(&home())
     }
@@ -124,11 +120,32 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = Self::path();
-        std::fs::create_dir_all(path.parent().unwrap())?;
-        std::fs::write(&path, serde_json::to_vec_pretty(self)?)?;
+        self.save_to(&home())
+    }
+
+    pub fn save_to(&self, home_dir: &Path) -> Result<()> {
+        std::fs::create_dir_all(home_dir)?;
+        let path = home_dir.join("config.json");
+        let bytes = serde_json::to_vec_pretty(self)?;
+        let tmp = home_dir.join(format!("config.{}.tmp", uuid::Uuid::new_v4()));
+        {
+            use std::io::Write;
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+        }
+        std::fs::rename(&tmp, &path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
         restrict_permissions(&path)?;
-        LastFatal::clear(&home())
+        LastFatal::clear(home_dir)
     }
 
     pub fn remove() -> Result<()> {
@@ -139,6 +156,16 @@ impl Config {
         match std::fs::remove_file(home_dir.join("config.json")) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
+        }
+    }
+
+    pub fn remove_if_token_matches(home_dir: &Path, expected_token_hash: &str) -> Result<bool> {
+        match Self::load_from(home_dir)? {
+            Some(cfg) if token_hash(&cfg.token) == expected_token_hash => {
+                Self::remove_from(home_dir)?;
+                Ok(true)
+            }
+            _ => Ok(false),
         }
     }
 }
@@ -423,5 +450,25 @@ mod tests {
         })
         .unwrap();
         assert!(restored.effective_auto_connect(), "turning master back on restores child preference");
+    }
+
+    #[test]
+    fn config_save_to_writes_atomically_with_private_permissions() {
+        let home = tempfile::tempdir().unwrap();
+        let cfg = super::Config {
+            server: "https://gg.example".into(),
+            token: "mt_atomic".into(),
+            machine_id: "m1".into(),
+            owner_name: "Tester".into(),
+            tls_trust: None,
+        };
+        cfg.save_to(home.path()).unwrap();
+        assert_eq!(super::Config::load_from(home.path()).unwrap(), Some(cfg));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(home.path().join("config.json")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
     }
 }
