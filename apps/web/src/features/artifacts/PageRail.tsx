@@ -136,6 +136,8 @@ export function PageRail({
   readOnly,
   canEdit,
   narrow = false,
+  chatDetached = false,
+  onDetachChat,
   refreshKey,
   onEdit,
   onClose,
@@ -152,6 +154,9 @@ export function PageRail({
   canEdit: boolean
   /** Narrow drawer over the canvas: caps width, omits edge resize, closes on Escape. */
   narrow?: boolean
+  /** When true, AI chat is detached into a floating window on the canvas and pages take 100% of the rail. */
+  chatDetached?: boolean
+  onDetachChat?: () => void
   refreshKey: string
   onEdit: (ops: ArtifactEditOp[]) => Promise<unknown>
   onClose: () => void
@@ -207,6 +212,24 @@ export function PageRail({
     )
   }
 
+  const dragOutChat = (e: PointerEvent<HTMLDivElement>) => {
+    if (!onDetachChat || narrow || (e.target as HTMLElement).closest('button')) return
+    const x0 = e.clientX
+    let detached = false
+    drag(
+      e,
+      (ev) => {
+        if (!detached && ev.clientX - x0 >= 32) {
+          detached = true
+          onDetachChat()
+        }
+      },
+      () => {},
+    )
+  }
+
+  const showDockedChat = canEdit && !chatDetached
+
   return (
     <aside
       className="art-rail"
@@ -227,7 +250,7 @@ export function PageRail({
           onPointerDown={resizeWidth}
         />
       )}
-      <section className="art-rail__pages" style={{ flexBasis: canEdit ? `${split * 100}%` : '100%' }}>
+      <section className="art-rail__pages" style={{ flexBasis: showDockedChat ? `${split * 100}%` : '100%' }}>
         <Pages
           artifactId={artifactId}
           manifest={manifest}
@@ -239,7 +262,7 @@ export function PageRail({
           onPicked={onPicked}
         />
       </section>
-      {canEdit ? (
+      {showDockedChat ? (
         <>
           {/* biome-ignore lint/a11y/useSemanticElements: a draggable splitter, not a static rule */}
           <div
@@ -251,19 +274,36 @@ export function PageRail({
             onPointerDown={resize}
           />
           <section className="art-rail__log">
-            <div className="art-rail__tabs" role="tablist">
-              {LOG_TABS.map((k) => (
+            <div
+              className={cx('art-rail__loghead', onDetachChat && !narrow && 'is-draggable')}
+              data-testid="art-rail-chat-head"
+              onPointerDown={dragOutChat}
+            >
+              <div className="art-rail__tabs" role="tablist">
+                {LOG_TABS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    role="tab"
+                    aria-selected={log === k}
+                    className={cx('art-rail__tab', log === k && 'is-current')}
+                    onClick={() => pickLog(k)}
+                  >
+                    {k === 'chat' ? t('AI 对话') : t('命令记录')}
+                  </button>
+                ))}
+              </div>
+              {onDetachChat && !narrow ? (
                 <button
-                  key={k}
                   type="button"
-                  role="tab"
-                  aria-selected={log === k}
-                  className={cx('art-rail__tab', log === k && 'is-current')}
-                  onClick={() => pickLog(k)}
+                  className="art-rail__icon"
+                  aria-label={t('拖出到画布独立显示')}
+                  title={t('拖出到画布独立显示')}
+                  onClick={onDetachChat}
                 >
-                  {k === 'chat' ? t('AI 对话') : t('命令记录')}
+                  <Icon name="external" size={13} />
                 </button>
-              ))}
+              ) : null}
             </div>
             {log === 'chat' ? (
               <CanvasChat artifactId={artifactId} groupId={groupId} />

@@ -33,7 +33,10 @@ export async function artifactChatRoot(ctx: Ctx, a: Pick<Artifact, 'id' | 'group
         groupId: a.groupId,
         kind: 'event',
         // Read by the agent as the start of the conversation.
-        body: `画布 AI 对话：产物「${a.title}」`,
+        body: [
+          `画布 AI 对话：产物「${a.title}」`,
+          '回复面向非技术产品与业务同事：请用通俗易懂的自然语言简要说明你对需求的理解以及具体做了哪些页面、文案或交互调整，不要贴代码、不要列文件名/路径/CSS 变量/技术术语，也不要附技术「依据」。',
+        ].join('\n'),
         meta: { mentions: [], artifactChat: a.id } satisfies MessageMeta,
         threadRootId: id,
       })

@@ -199,7 +199,7 @@ const summaryLine = (c: MessageCanvas) =>
     .join(' › ')
 
 const RULES =
-  '新增、删除屏幕时同步更新 gg-artifact.json；遵守产物所属插件 SKILL.md 的约定（颜色、圆角、字号只用令牌，不引入外部资源，不改 index.html 和 _gg/）。'
+  '新增、删除屏幕时同步更新 gg-artifact.json；遵守产物所属插件 SKILL.md 的约定（颜色、圆角、字号只用令牌，不引入外部资源，不改 index.html 和 _gg/）。回复时用通俗易懂的自然语言简要说明做了哪些页面或交互调整，不要贴代码、文件名、路径或技术术语。'
 
 /** One instruction per platform command (§ Stitch Generate menu), for the selection that follows it. */
 function commandInstruction(

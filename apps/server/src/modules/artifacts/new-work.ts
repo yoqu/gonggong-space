@@ -173,6 +173,7 @@ export async function newWork(ctx: Ctx, me: { id: string }, teamId: string, req:
         `画布 AI 对话：产物「${a.title}」`,
         instructions(m, card, design, { dir: a.dir }, l1),
         '要做什么以本对话里用户的消息为准；第一版做完后按对话继续修改。',
+        '回复面向非技术产品与业务同事：请用通俗易懂的自然语言简要说明你对需求的理解以及具体做了哪些页面、文案或交互调整，不要贴代码、不要列文件名/路径/CSS 变量/技术术语，也不要附技术「依据」。',
       ].join('\n'),
       meta: { mentions: [], artifactChat: a.id },
       threadRootId: id,

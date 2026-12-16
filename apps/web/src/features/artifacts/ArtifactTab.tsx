@@ -25,6 +25,7 @@ import { CanvasComposer } from './CanvasChat'
 import { useFrontCanvasChat } from './chatRoot'
 import { useDesignSystem } from './DesignSystemPanel'
 import { exportZipUrl } from './ExportPanel'
+import { FloatingCanvasChat, useFloatingChat } from './FloatingCanvasChat'
 import { useArtifactPage, useLeaveArtifact } from './host'
 import { IssuesButton } from './IssuesButton'
 import { MoveDialog } from './MoveDialog'
@@ -243,6 +244,7 @@ function PrototypeArtifactTab({
   }
 
   const rail = useRail()
+  const floatingChat = useFloatingChat()
   // The narrow drawer slips back out before it goes; the wide rail gives the canvas its room at once.
   const drawer = usePresence(rail.open && rail.narrow, { timeout: 150 })
   const firstIn = useFirstArrival(head)
@@ -586,6 +588,8 @@ function PrototypeArtifactTab({
               readOnly={readOnly || !head}
               canEdit={a.access !== 'view'}
               narrow={rail.narrow}
+              chatDetached={floatingChat.open && !rail.narrow}
+              onDetachChat={floatingChat.detach}
               refreshKey={`${head ?? ''}|${a.running ? 1 : 0}`}
               onEdit={(ops) => (head ? editArtifact(tab.artifactId, head, ops) : Promise.resolve())}
               onClose={() => rail.setOpen(false)}
@@ -594,55 +598,65 @@ function PrototypeArtifactTab({
             />
           ) : null}
           <div className="art-stage" data-first-version={firstIn || undefined}>
-            {!head && (a.running || a.queued) ? (
-              <Generating />
-            ) : previewError ? (
-              <EmptyState
-                icon="warning"
-                title={t('打不开产物预览')}
-                description={previewError}
-                action={
-                  <Button size="small" onClick={retryPreview}>
-                    {t('重试')}
-                  </Button>
-                }
-              />
-            ) : (
-              <Canvas
-                artifactId={a.id}
-                groupId={a.groupId}
-                botId={a.botId}
-                title={a.title}
-                manifest={shownManifest}
-                tokens={design.tokens}
-                links={detail?.id === shown ? (detail.links ?? []) : []}
-                favourites={a.favorites ?? []}
-                preview={preview}
-                versionKey={shown ?? ''}
-                readOnly={readOnly}
-                undo={undo}
-                redo={redo}
-                onEdit={(ops) =>
-                  headRef.current ? editArtifact(tab.artifactId, headRef.current, ops) : Promise.resolve()
-                }
-                onFavourites={(ids) => void attempt(() => setFavorites(tab.artifactId, ids))}
-                onPresent={present}
-                readFile={(file) => readArtifactFile(tab.artifactId, file, shown ?? base)}
-                fileUrl={(file) => artifactFileUrl(tab.artifactId, file, shown ?? base)}
-                screenThumbs={detail?.id === shown ? (detail.screenThumbs ?? []) : []}
-                changedScreens={detail?.id === shown ? (detail.changedScreens ?? []) : []}
-                files={detail?.id === shown ? detail.files : null}
-                dir={a.dir}
-                designMd={design.md}
-                designPanel={design.panel}
-                guardDesign={design.guard}
-                request={request}
-                onRequestHandled={() => setRequest((r) => r && { ...r, handled: true })}
-                onPrototypeAsked={() => {
-                  awaitProto.current = a.running ? 'running' : 'asked'
-                }}
-              />
-            )}
+            <div className="art-stage__canvas" ref={floatingChat.stageRef}>
+              {!head && (a.running || a.queued) ? (
+                <Generating />
+              ) : previewError ? (
+                <EmptyState
+                  icon="warning"
+                  title={t('打不开产物预览')}
+                  description={previewError}
+                  action={
+                    <Button size="small" onClick={retryPreview}>
+                      {t('重试')}
+                    </Button>
+                  }
+                />
+              ) : (
+                <Canvas
+                  artifactId={a.id}
+                  groupId={a.groupId}
+                  botId={a.botId}
+                  title={a.title}
+                  manifest={shownManifest}
+                  tokens={design.tokens}
+                  links={detail?.id === shown ? (detail.links ?? []) : []}
+                  favourites={a.favorites ?? []}
+                  preview={preview}
+                  versionKey={shown ?? ''}
+                  readOnly={readOnly}
+                  undo={undo}
+                  redo={redo}
+                  onEdit={(ops) =>
+                    headRef.current ? editArtifact(tab.artifactId, headRef.current, ops) : Promise.resolve()
+                  }
+                  onFavourites={(ids) => void attempt(() => setFavorites(tab.artifactId, ids))}
+                  onPresent={present}
+                  readFile={(file) => readArtifactFile(tab.artifactId, file, shown ?? base)}
+                  fileUrl={(file) => artifactFileUrl(tab.artifactId, file, shown ?? base)}
+                  screenThumbs={detail?.id === shown ? (detail.screenThumbs ?? []) : []}
+                  changedScreens={detail?.id === shown ? (detail.changedScreens ?? []) : []}
+                  files={detail?.id === shown ? detail.files : null}
+                  dir={a.dir}
+                  designMd={design.md}
+                  designPanel={design.panel}
+                  guardDesign={design.guard}
+                  request={request}
+                  onRequestHandled={() => setRequest((r) => r && { ...r, handled: true })}
+                  onPrototypeAsked={() => {
+                    awaitProto.current = a.running ? 'running' : 'asked'
+                  }}
+                />
+              )}
+              {a.access !== 'view' && floatingChat.open && !rail.narrow ? (
+                <FloatingCanvasChat
+                  artifactId={a.id}
+                  groupId={a.groupId}
+                  refreshKey={`${head ?? ''}|${a.running ? 1 : 0}`}
+                  state={floatingChat}
+                />
+              ) : null}
+            </div>
             {chatRoot ? (
               <CanvasComposer
                 groupId={a.groupId}
