@@ -1,9 +1,9 @@
 import { LOGO_PATHS } from '../../../ui/brand'
 import { hasRig } from '../../bots/agentFigures'
-import { type Actor, type ActorSpec, actorBox, drawRig, type Pose } from './actor'
+import { type Actor, type ActorSpec, actorBox, type Pose, paintGhostRig, paintRig, stepRig } from './actor'
 import { approach, descend, drawSummon, retreat, type Summon } from './entrance'
 import { drawFaded } from './fade'
-import { drawFigure, drawGhostFigure, type Face, type FigurePose } from './figure'
+import { drawFigure, type Face, type FigurePose } from './figure'
 import { LOOKS, perchHands, stageIdleMotion } from './looks'
 import { type Spring, snap, spring, step, TUNE } from './spring'
 
@@ -576,6 +576,9 @@ export class StageEngine {
       if (a.pose !== 'rest' && t > a.poseUntil) a.pose = a.spec.state === 'offline' ? 'sleep' : 'rest'
       if (a.pose === 'rest' && a.spec.state === 'offline') a.pose = 'sleep'
       if (a.pose === 'sleep' && a.spec.state !== 'offline') a.pose = 'rest'
+      // 零 Bot: the empty places light up one after another, inviting the first bot in.
+      a.lit.to = a.hover || (a.spec.ghost && a.slot === Math.floor(t / 2600) % this.ghostCount()) ? 1 : 0
+      step(a.lit, dt)
       if (a.spec.ghost) a.pose = a.lit.to > 0.5 ? 'wave' : 'sleep'
       this.gaze(a)
       this.aim(a, t)
@@ -594,9 +597,6 @@ export class StageEngine {
         a.lookY,
       ])
         step(s, dt)
-      // 零 Bot: the empty places light up one after another, inviting the first bot in.
-      a.lit.to = a.hover || (a.spec.ghost && a.slot === Math.floor(t / 2600) % this.ghostCount()) ? 1 : 0
-      step(a.lit, dt)
       if (a.jy > 0 || a.jv !== 0) {
         a.jv -= GRAVITY * dt
         a.jy += a.jv * dt
@@ -834,8 +834,9 @@ export class StageEngine {
     const sx = 1 + (1 - sq) * 0.72
 
     // Ground shadow, shrinking and fading with the hop.
+    const lit = a.spec.ghost ? Math.max(0, Math.min(1, a.lit.x)) : 1
     const lift = a.perched ? 1 : Math.min(1, a.jy / 70)
-    ctx.globalAlpha = alpha * (1 - lift * 0.6) * (a.perched ? 0 : 1)
+    ctx.globalAlpha = alpha * (1 - lift * 0.6) * (a.perched ? 0 : 1) * (a.spec.ghost ? 0.25 + 0.75 * lit : 1)
     ctx.fillStyle = this.colors.shadow
     ctx.beginPath()
     ctx.ellipse(a.x.x, ground + 1, size * 0.4 * (1 - lift * 0.4), size * 0.085, 0, 0, Math.PI * 2)
@@ -880,15 +881,25 @@ export class StageEngine {
     }
 
     // A lit empty place cross-fades into the agent it stands for, waving.
-    const lit = a.spec.ghost ? Math.max(0, Math.min(1, a.lit.x)) : 1
-    if (a.spec.ghost && lit < 1) {
-      ctx.globalAlpha = alpha * (1 - lit)
-      drawGhostFigure(ctx, size, this.colors.ghost)
-      ctx.globalAlpha = alpha * lit
-    }
     let height = size * 1.02
     if (painted) {
-      if (lit > 0.01) height = drawRig(ctx, a, kind, t, this.focused, this.o.reduced)
+      const { size: rigSize, pose } = stepRig(a, kind, t, this.focused, this.o.reduced)
+      height = rigSize * 0.84
+      if (a.spec.ghost && lit < 0.99) {
+        ctx.globalAlpha = alpha * (1 - lit)
+        paintGhostRig(ctx, kind, pose, rigSize, this.colors.ghost)
+      }
+      if (lit > 0.01) {
+        const fade = alpha * lit
+        if (fade > 0.99) {
+          ctx.globalAlpha = 1
+          paintRig(ctx, kind, pose, rigSize)
+        } else {
+          drawFaded(ctx, this.dpr, fade, { x: a.x.x, bottom: bodyBottom, size: rigSize }, (g) =>
+            paintRig(g, kind, pose, rigSize),
+          )
+        }
+      }
     } else {
       const pose: FigurePose = {
         size,
@@ -934,7 +945,11 @@ export class StageEngine {
         const p = (t / 2600 + a.phase + k * 0.5) % 1
         ctx.globalAlpha = alpha * Math.sin(p * Math.PI) * 0.45
         ctx.font = `600 ${Math.round(7 + p * 4)}px -apple-system, system-ui, sans-serif`
-        ctx.fillText('z', a.x.x + size * 0.36 + p * 7, cy - size * 0.42 - p * 14)
+        ctx.fillText(
+          'z',
+          a.x.x + (painted ? height * 0.36 : size * 0.36) + p * 7,
+          (painted ? bodyBottom - height * 0.82 : cy - size * 0.42) - p * 14,
+        )
       }
     }
     ctx.globalAlpha = 1

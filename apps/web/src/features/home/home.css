@@ -122,6 +122,9 @@
     ui-enter var(--spring-snappy) both;
   --enter-y: 4px;
 }
+.home__title:has(+ .home-guide) {
+  margin-bottom: 28px;
+}
 
 .home:has(.home-companion, .mention-cast) {
   background: var(--content-bg);
@@ -460,24 +463,39 @@
   --enter-y: 8px;
 }
 
-/* 零 Bot: the guide card sits where the composer will be, with the same radius and shadow. */
+/* 零 Bot: centered card below the title, sizing down cleanly when only action buttons are needed. */
 .home-guide {
+  width: min(540px, 100%);
+  align-self: center;
   gap: var(--space-12);
-  padding: var(--space-16);
+  padding: var(--space-16) var(--space-20);
   border-radius: var(--radius-bubble);
   background: var(--content-bg);
   box-shadow:
     inset 0 0 0 1px var(--control-stroke),
     0 2px 12px rgba(0, 0, 0, 0.06);
 }
+.home-guide--compact {
+  width: fit-content;
+  min-width: min(320px, 100%);
+  max-width: min(520px, 100%);
+  align-items: center;
+  padding: var(--space-16) var(--space-24);
+}
 .home-guide__steps .ui-steps {
   justify-content: center;
 }
-.home-guide__body {
+.home-guide__actions {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-12);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.home-guide__actions--center {
+  justify-content: center;
+}
+.home-guide__browse {
+  margin-left: auto;
 }
 .home-guide__prompt {
   align-self: stretch;
@@ -492,11 +510,6 @@
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-}
-.home-guide__foot {
-  display: flex;
-  justify-content: space-between;
-  margin: 0 calc(var(--space-8) * -1) calc(var(--space-8) * -1);
 }
 
 @media (max-width: 519px) {

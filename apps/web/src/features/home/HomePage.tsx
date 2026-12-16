@@ -13,6 +13,7 @@ import { Button, Icon } from '../../ui'
 import { botMood, faceOf } from '../bots/avatars'
 import { MessageComposer } from '../chat/MessageComposer'
 import { ThreadView } from '../chat/ThreadView'
+import { openTeamOf } from '../teams/store'
 import { ContextShelf, type ShelfMenu } from './ContextShelf'
 import { GuideCard } from './GuideCard'
 import { type HomeMemory, loadMemory, type Recent, remember, saveMemory } from './memory'
@@ -103,13 +104,16 @@ function useActors(
 export function HomePage({
   onBindMachine,
   onNewBot,
+  onNewGroup,
   onBrowse,
 }: {
   onBindMachine: () => void
   onNewBot: (machineId?: string) => void
+  onNewGroup?: () => void
   onBrowse?: () => void
 }) {
   const me = useSession((s) => s.user)
+  const tenancy = useSession((s) => s.tenancy)
   const meId = me?.id ?? ''
   const { groups, bots, machines } = useWorkspace(
     useShallow((s) => ({ groups: s.groups, bots: s.bots, machines: s.machines })),
@@ -234,22 +238,28 @@ export function HomePage({
   }
 
   const machine = machines.find((m) => m.ownerId === meId) ?? null
+  const multiTeam = !!tenancy && !tenancy.singleTeamMode && tenancy.teams.length > 1
+  const switchedTeam = ghost && multiTeam ? (openTeamOf(tenancy.teams) ?? null) : null
   const title =
     cast.length > 1 && target.group
       ? t('在 {group} 里让 {count} 个 Bot 一起做什么？', { group: target.group.name, count: cast.length })
       : cast[0] && target.group
         ? t('在 {group} 里让 {bot} 做什么？', { group: target.group.name, bot: cast[0].name })
-        : ghost
-          ? machine
-            ? t('在 {machine} 上启用第一个 Bot', { machine: machine.name })
-            : t('接入你的第一个 Agent')
-          : !target.bot
-            ? target.group
-              ? t('想在 {group} 里说点什么？', { group: target.group.name })
-              : t('接入一个 Bot 开始工作')
-            : target.group && target.group.kind !== 'dm'
-              ? t('在 {group} 里让 {bot} 做什么？', { group: target.group.name, bot: target.bot.name })
-              : t('今天让 {bot} 做什么？', { bot: target.bot.name })
+        : switchedTeam
+          ? switchedTeam.role === 'member'
+            ? t('还没有加入 {team} 的群聊', { team: switchedTeam.name })
+            : t('在 {team} 还没有会话', { team: switchedTeam.name })
+          : ghost
+            ? machine
+              ? t('在 {machine} 上启用第一个 Bot', { machine: machine.name })
+              : t('接入你的第一个 Agent')
+            : !target.bot
+              ? target.group
+                ? t('想在 {group} 里说点什么？', { group: target.group.name })
+                : t('接入一个 Bot 开始工作')
+              : target.group && target.group.kind !== 'dm'
+                ? t('在 {group} 里让 {bot} 做什么？', { group: target.group.name, bot: target.bot.name })
+                : t('今天让 {bot} 做什么？', { bot: target.bot.name })
   const recents = memory.recent.filter((r) => groups.some((g) => g.id === r.groupId))
   firstTitle.current ??= title
   // Only the title the page opened with comes in with the page; a new chat or bot just swaps the words.
@@ -285,8 +295,10 @@ export function HomePage({
           {ghost ? (
             <GuideCard
               machine={machine}
+              team={switchedTeam}
               onBindMachine={onBindMachine}
               onNewBot={onNewBot}
+              onNewGroup={onNewGroup}
               onBrowse={onBrowse}
             />
           ) : (

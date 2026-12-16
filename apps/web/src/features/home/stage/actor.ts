@@ -1,7 +1,7 @@
 import { hasRig, moodAction } from '../../bots/agentFigures'
 import type { IpMood } from '../../bots/ip2Svg'
-import { drawAgent } from '../../bots/rig/draw'
-import type { RigKind } from '../../bots/rig/motion'
+import { drawAgent, drawGhostAgent } from '../../bots/rig/draw'
+import type { Frame, RigKind } from '../../bots/rig/motion'
 import { type Action, Rig } from '../../bots/rig/motion'
 import type { FigureKind } from './looks'
 import type { Spring } from './spring'
@@ -72,7 +72,7 @@ export function actorBox(a: Actor, t: number) {
 }
 
 function actorAction(a: Actor, t: number, focused: boolean, reduced: boolean): Action {
-  if (a.spec.ghost) return 'wave'
+  if (a.spec.ghost) return a.lit.to > 0.5 || a.lit.x > 0.35 ? 'wave' : 'sleep'
   if (a.spec.state !== 'online') return moodAction[a.spec.state]
   if (a.pose === 'carry') return 'carry'
   if (a.pose === 'dash') return 'run'
@@ -82,14 +82,13 @@ function actorAction(a: Actor, t: number, focused: boolean, reduced: boolean): A
   return 'idle'
 }
 
-export function drawRig(
-  ctx: CanvasRenderingContext2D,
+export function stepRig(
   a: Actor,
   kind: RigKind,
   t: number,
   focused: boolean,
   reduced: boolean,
-) {
+): { size: number; pose: Frame } {
   const size = paintSize(a)
   a.rig ??= new Rig(kind, a.phase)
   const pose = a.rig.step(
@@ -100,9 +99,38 @@ export function drawRig(
     a.lookY.x,
   )
   a.rigAt = t
+  return { size, pose }
+}
+
+export function paintRig(ctx: CanvasRenderingContext2D, kind: RigKind, pose: Frame, size: number) {
   ctx.save()
   ctx.translate(0, -size * 0.4)
   drawAgent(ctx, kind, pose, size)
   ctx.restore()
   return size * 0.84
+}
+
+export function paintGhostRig(
+  ctx: CanvasRenderingContext2D,
+  kind: RigKind,
+  pose: Frame,
+  size: number,
+  stroke: string,
+) {
+  ctx.save()
+  ctx.translate(0, -size * 0.4)
+  drawGhostAgent(ctx, kind, pose, size, stroke)
+  ctx.restore()
+}
+
+export function drawRig(
+  ctx: CanvasRenderingContext2D,
+  a: Actor,
+  kind: RigKind,
+  t: number,
+  focused: boolean,
+  reduced: boolean,
+) {
+  const { size, pose } = stepRig(a, kind, t, focused, reduced)
+  return paintRig(ctx, kind, pose, size)
 }

@@ -12,12 +12,26 @@ export function drawFaded(
   draw: (g: CanvasRenderingContext2D) => void,
 ) {
   const c = ctx.canvas
+  if (!c?.width || !c?.height || typeof ctx.getTransform !== 'function') {
+    ctx.save()
+    ctx.globalAlpha = alpha
+    draw(ctx)
+    ctx.restore()
+    return
+  }
   if (!scratch) scratch = document.createElement('canvas')
   if (scratch.width !== c.width || scratch.height !== c.height) {
     scratch.width = c.width
     scratch.height = c.height
   }
-  const g = scratch.getContext('2d') as CanvasRenderingContext2D
+  const g = scratch.getContext('2d')
+  if (!g) {
+    ctx.save()
+    ctx.globalAlpha = alpha
+    draw(ctx)
+    ctx.restore()
+    return
+  }
   const { x, bottom, size } = box
   const x0 = Math.max(0, Math.floor((x - size * 1.3) * dpr))
   const y0 = Math.max(0, Math.floor((bottom - size * 1.7) * dpr))
