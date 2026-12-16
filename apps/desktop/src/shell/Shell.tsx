@@ -1,5 +1,5 @@
 import { Avatar, Sidebar, useScrollEdge } from '@web/ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '../i18n'
 import { PAGES, type PageKey, SECTIONS } from '../pages'
 import { useDaemon, useHeading } from '../store'
@@ -16,10 +16,19 @@ export function Shell() {
   const current = PAGES.find((p) => p.key === page) ?? (PAGES[0] as (typeof PAGES)[number])
   const heading = useHeading((s) => s.heading)
   const [sentinel, scrolled] = useScrollEdge()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const prevPageRef = useRef<PageKey>(page)
+  const swapped = prevPageRef.current !== page
+  prevPageRef.current = page
 
   useEffect(() => {
     if (pendingAgentIntent) setPage('agents')
   }, [pendingAgentIntent])
+
+  useLayoutEffect(() => {
+    if (swapped && scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [swapped])
+
   return (
     <div className="dk-body">
       <aside className="dk-sidebar">
@@ -47,7 +56,7 @@ export function Shell() {
         ) : null}
       </aside>
       <div className="dk-main">
-        <div className="dk-scroll">
+        <div className="dk-scroll" ref={scrollRef}>
           <TitleBar
             title={heading?.title ?? current.label}
             subtitle={heading ? heading.subtitle : current.desc}
@@ -55,7 +64,9 @@ export function Shell() {
           />
           <main className="dk-content">
             <div ref={sentinel} className="dk-sentinel" aria-hidden="true" />
-            <current.Component go={setPage} />
+            <div key={page} className={swapped ? 'dk-page ui-panel-swap' : 'dk-page'}>
+              <current.Component go={setPage} />
+            </div>
           </main>
         </div>
         <StatusLine onOpenOverview={() => setPage('overview')} />

@@ -151,7 +151,11 @@ function ContextWindowView({
               <span className="ctxw__of">{t('命中')}</span>
             </div>
             <div className="ctxw__bar" aria-hidden>
-              <span style={{ width: `${(cache.read / Math.max(1, cache.total)) * 100}%` }} />
+              <span
+                style={{
+                  transform: `scaleX(${Math.min(1, Math.max(0, cache.read / Math.max(1, cache.total)))})`,
+                }}
+              />
             </div>
             <div className="ctxw__sub">
               {t('{read} 来自缓存 · {fresh} 新增', {
@@ -232,7 +236,11 @@ function ContextWindowView({
                 {e.count && e.count > 1 ? <span className="ctxw__count">×{e.count}</span> : null}
                 {e.kind ? <span className="ctxw__kind">{e.kind}</span> : null}
                 <span className="ctxw__meter" aria-hidden>
-                  <span style={{ width: `${(e.tokens / max) * 100}%` }} />
+                  <span
+                    style={{
+                      transform: `scaleX(${e.tokens > 0 ? Math.min(1, Math.max(0.025, e.tokens / max)) : 0})`,
+                    }}
+                  />
                 </span>
                 <span className="ctxw__n">{fmtTokens(e.tokens)}</span>
               </li>
