@@ -1378,4 +1378,28 @@ export const en = {
   '贮藏列表已变化，请刷新后重试': 'The stash list changed; refresh and try again',
   '改动已变化，请刷新后重试': 'The file changes have updated; refresh and try again',
   只能重命名手动保存的版本: 'Only manually saved versions can be renamed',
+  // Personal mode
+  个人任务: 'Personal task',
+  个人任务不支持此操作: 'Not available in personal tasks',
+  对话回复摘要: 'Reply summary',
+  新对话: 'New chat',
+  项目不存在: 'Project not found',
+  任务不存在: 'Task not found',
+  项目排序列表不能包含重复项: 'Project order list cannot contain duplicate items',
+  '只能使用你自己的或共享给你的 Bot': 'You can only use your own Bots or Bots shared with you',
+  只能分享到群聊或私聊: 'Can only share to a group or direct chat',
+  只能分享到本团队的群聊或私聊: 'Can only share to groups or direct chats in this team',
+  '只能分享 Bot 的回复': 'Only Bot replies can be shared',
+  '没有可用的 Bot': 'No available Bot',
+  只有任务所有者可以操作: 'Only the task owner can do this',
+  '所选 Bot 不在该工作目录所在的电脑上': 'The selected Bot is not on the computer of this working directory',
+  '项目工作目录已变更，请刷新后重试': 'Project working directory changed; please refresh and try again',
+  '当前对话有正在执行的任务，完成后再切换工作目录':
+    'This chat has a task in progress; wait for it to finish before changing the working directory',
+  '当前对话有待执行的任务使用其他电脑的 Bot，请先停止后再切换工作目录':
+    'This chat has a pending task using a Bot on another computer; stop it before changing the working directory',
+  '该项目下有正在执行的对话，完成后再修改工作目录':
+    'This project has a chat in progress; wait for it to finish before changing the working directory',
+  '该项目下有待执行的对话使用其他电脑的 Bot，请先停止后再修改工作目录':
+    'This project has a pending chat using a Bot on another computer; stop it before changing the working directory',
 } satisfies Record<string, string>

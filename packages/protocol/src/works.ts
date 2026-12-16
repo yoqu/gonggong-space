@@ -65,7 +65,7 @@ export const WorkDto = z.object({
   groupId: z.string(),
   /** Empty for another member's DM shared with the team (shown as 私聊). */
   groupTitle: z.string(),
-  groupKind: z.enum(['group', 'dm', 'works']),
+  groupKind: z.enum(['group', 'dm', 'works', 'task']),
   groupVisibility: z.enum(['public', 'private']),
   title: z.string(),
   /** The plugin's title (产品原型, 幻灯片…). */

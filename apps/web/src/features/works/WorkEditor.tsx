@@ -72,7 +72,7 @@ function ShareToChatDialog({
   const [target, setTarget] = useState<string | null>(options[0]?.value ?? null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const standalone = groupKind === 'works'
+  const standalone = groupKind === 'works' || groupKind === 'task'
   const widen = !!target && target !== a.groupId && a.visibility !== 'team'
   const share = async () => {
     if (!target) return

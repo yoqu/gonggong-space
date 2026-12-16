@@ -26,6 +26,7 @@ import {
 } from './machines-bots.js'
 import { GroupPinsDto, MessageDto, ReactionsDto, ThreadStateDto, ThreadSummary } from './messages.js'
 import { NotificationDto } from './notifications.js'
+import { PersonalProjectDto, PersonalTaskDto } from './personal.js'
 import { GroupPreviewsDto } from './previews.js'
 import { RunDto } from './runs.js'
 import { TeamDto, TeamMemberDto } from './teams.js'
@@ -259,6 +260,14 @@ export const WebEvent = z.discriminatedUnion('t', [
     botId: z.string(),
     instance: WorkspaceInstanceDto,
   }),
+  /** Personal mode: task created/updated for the owner. */
+  z.object({ t: z.literal('personal.taskUpdated'), task: PersonalTaskDto }),
+  /** Personal mode: task deleted/removed for the owner. */
+  z.object({ t: z.literal('personal.taskRemoved'), taskId: z.string() }),
+  /** Personal mode: project created/updated for the owner. */
+  z.object({ t: z.literal('personal.projectUpdated'), project: PersonalProjectDto }),
+  /** Personal mode: project deleted/removed for the owner. */
+  z.object({ t: z.literal('personal.projectRemoved'), projectId: z.string() }),
 ])
 export type WebEvent = z.infer<typeof WebEvent>
 

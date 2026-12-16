@@ -960,6 +960,13 @@
       "when": 1797409344848,
       "tag": "0136_artifact_version_management",
       "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1797416000000,
+      "tag": "0137_personal_mode",
+      "breakpoints": true
     }
   ]
 }

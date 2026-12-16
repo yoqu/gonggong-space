@@ -8,6 +8,7 @@ import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { Icon, MenuButton, type MenuItem, useLeaving } from '../../ui'
 import { agentLabel, effortOptions, modelOptions, useBotCatalog, withModel } from '../bots/AgentConfig'
+import { PRESENCE } from '../bots/model'
 import './run-config.css'
 
 export type Picks = Record<string, RunConfigPick>
@@ -23,11 +24,73 @@ export function mentionedBots(draft: string, bots: BotDto[]) {
   })
 }
 
-/** Plan M1: the bot owner or a group admin; anyone in a DM. */
+/** Plan M1: the bot owner or a group admin; anyone in a DM or personal task. */
 export function useCanConfigure(group: GroupDto | undefined) {
   const me = useSession((s) => s.user)
-  const admin = group?.kind === 'dm' || !!group?.members.find((m) => m.userId === me?.id)?.isAdmin
+  const admin =
+    group?.kind === 'dm' ||
+    group?.kind === 'task' ||
+    !!group?.members.find((m) => m.userId === me?.id)?.isAdmin
   return (bot: BotDto) => admin || bot.ownerId === me?.id
+}
+
+/** Compact Bot selector for personal tasks (owned + shared bots with live presence dot; no auto/smart routing). */
+export function TaskBotPicker({
+  bot,
+  options,
+  onPick,
+}: {
+  bot: BotDto | null
+  options: BotDto[]
+  onPick: (id: string) => void
+}) {
+  if (!options.length) {
+    return (
+      <span className="run-config">
+        <button type="button" className="run-config__chip" aria-label={t('执行的 Bot')} disabled>
+          <span className="run-config__label">{t('暂无可用 Bot')}</span>
+        </button>
+      </span>
+    )
+  }
+  const label = bot?.name ?? t('选择 Bot')
+  const state = bot ? PRESENCE[bot.presence] : null
+  return (
+    <span className="run-config">
+      <MenuButton
+        className="run-config__chip"
+        aria-label={t('执行的 Bot')}
+        align="end"
+        portal
+        placement="above"
+        title={state ? `${label} · ${state.label}` : label}
+        items={[
+          { header: t('执行的 Bot') },
+          ...options.map((b) => ({
+            label: b.name,
+            value: b.id,
+            checked: b.id === bot?.id,
+            radio: true,
+            shortcut: b.machineName
+              ? `${b.machineName} · ${PRESENCE[b.presence].label}`
+              : PRESENCE[b.presence].label,
+          })),
+        ]}
+        onSelect={onPick}
+      >
+        {state ? (
+          <span
+            className="task-bot-dot"
+            style={{ background: state.color }}
+            role="img"
+            aria-label={state.label}
+          />
+        ) : null}
+        <span className="run-config__label">{label}</span>
+        <Icon name="chevron-updown" size={10} weight={2.2} />
+      </MenuButton>
+    </span>
+  )
 }
 
 /**
@@ -183,7 +246,11 @@ export function RunConfigChip({
             .map((o) => ({ label: o.label, value: `e:${o.value}`, checked: effort === o.value })),
         ]
       : []),
-    ...(pick && message ? [{ separator: true as const }, { label: t('设为本群默认'), value: 'save' }] : []),
+    ...(pick && message && group.kind !== 'task'
+      ? [{ separator: true as const }, { label: t('设为本群默认'), value: 'save' }]
+      : pick && message && group.kind === 'task' && group.botIds.includes(bot.id)
+        ? [{ separator: true as const }, { label: t('设为当前对话默认'), value: 'save' }]
+        : []),
     ...(pick && !message ? [{ separator: true as const }, { label: t('跟随默认'), value: 'reset' }] : []),
   ]
   return (

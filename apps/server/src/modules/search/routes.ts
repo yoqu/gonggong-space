@@ -1,4 +1,4 @@
-import { SearchQuery, type SearchResultDto } from '@gonggong/protocol'
+import { type GroupKind, SearchQuery, type SearchResultDto, type SearchScope } from '@gonggong/protocol'
 import { and, desc, eq, ilike, inArray, isNotNull, isNull } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { FastifyInstance } from 'fastify'
@@ -34,23 +34,46 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
     return hit
   }
 
-  const myGroups = (userId: string, teamId: string) =>
+  const scopeFilter = (scope: SearchScope) =>
+    scope === 'personal'
+      ? eq(groups.kind, 'task')
+      : inArray(groups.kind, scope === 'all' ? ['group', 'dm', 'task'] : ['group', 'dm'])
+
+  const myGroups = (userId: string, teamId: string, scope: SearchScope) =>
     ctx.db
       .select({ id: groupMembers.groupId })
       .from(groupMembers)
       .innerJoin(groups, eq(groups.id, groupMembers.groupId))
-      .where(and(eq(groupMembers.userId, userId), eq(groups.teamId, teamId), isNull(groups.archivedAt)))
+      .where(
+        and(
+          eq(groupMembers.userId, userId),
+          eq(groups.teamId, teamId),
+          isNull(groups.archivedAt),
+          scopeFilter(scope),
+        ),
+      )
 
-  async function searchMessages(userId: string, teamId: string, q: string): Promise<SearchResultDto[]> {
+  async function searchMessages(
+    userId: string,
+    teamId: string,
+    q: string,
+    scope: SearchScope,
+  ): Promise<SearchResultDto[]> {
     const rows = await ctx.db
-      .select({ m: messages, author: userAuthorName, bot: bots.name, group: groupTitle })
+      .select({
+        m: messages,
+        author: userAuthorName,
+        bot: bots.name,
+        group: groupTitle,
+        groupKind: groups.kind,
+      })
       .from(messages)
       .innerJoin(groups, eq(groups.id, messages.groupId))
       .leftJoin(users, eq(users.id, messages.authorUserId))
       .leftJoin(bots, eq(bots.id, messages.authorBotId))
       .where(
         and(
-          inArray(messages.groupId, myGroups(userId, teamId)),
+          inArray(messages.groupId, myGroups(userId, teamId, scope)),
           inArray(messages.kind, ['user', 'bot']),
           ilike(messages.body, likePattern(q)),
           notHiddenBy(ctx, userId),
@@ -58,11 +81,12 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
       )
       .orderBy(desc(messages.seq))
       .limit(LIMIT)
-    return rows.map(({ m, author, bot, group }) => ({
+    return rows.map(({ m, author, bot, group, groupKind }) => ({
       kind: 'msg',
       title: snippet(summarizeBlocks(m.body, (m.meta as MessageMeta).htmlRenders), q),
       sub: `${bot ? t('{bot} 最终回复', { bot }) : (author ?? '')} · ${translateGroupTitle(group)}`,
       groupId: m.groupId,
+      groupKind: groupKind as GroupKind,
       messageId: m.id,
       ...(m.threadRootId && { threadRootId: m.threadRootId }),
       runId: m.runId,
@@ -71,7 +95,12 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
   }
 
   /** Files changed by recent turns (from their patch headers), then base-branch files from the group mirrors. */
-  async function searchFiles(userId: string, teamId: string, q: string): Promise<SearchResultDto[]> {
+  async function searchFiles(
+    userId: string,
+    teamId: string,
+    q: string,
+    scope: SearchScope,
+  ): Promise<SearchResultDto[]> {
     const out = new Map<string, SearchResultDto>()
     const add = (r: SearchResultDto) => {
       const key = `${r.groupId}\n${r.title}`
@@ -81,6 +110,7 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
       .select({
         id: runs.id,
         groupId: runs.groupId,
+        groupKind: groups.kind,
         queuedAt: runs.queuedAt,
         bot: bots.name,
         group: groupTitle,
@@ -88,7 +118,7 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
       .from(runs)
       .innerJoin(bots, eq(bots.id, runs.botId))
       .innerJoin(groups, eq(groups.id, runs.groupId))
-      .where(and(inArray(runs.groupId, myGroups(userId, teamId)), isNotNull(runs.patch)))
+      .where(and(inArray(runs.groupId, myGroups(userId, teamId, scope)), isNotNull(runs.patch)))
       .orderBy(desc(runs.queuedAt))
       .limit(PATCH_SCAN)
     const unread = changed.filter((r) => !paths.has(r.id)).map((r) => r.id)
@@ -108,6 +138,7 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
             title: path,
             sub: t('{bot} 工作区 · {group}', { bot: r.bot, group: translateGroupTitle(r.group) }),
             groupId: r.groupId,
+            groupKind: r.groupKind as GroupKind,
             messageId: null,
             runId: r.id,
             at: r.queuedAt.toISOString(),
@@ -119,11 +150,12 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
         url: groupRepos.url,
         branch: groupRepos.baseBranch,
         groupId: groupRepos.groupId,
+        groupKind: groups.kind,
         group: groupTitle,
       })
       .from(groupRepos)
       .innerJoin(groups, eq(groups.id, groupRepos.groupId))
-      .where(inArray(groupRepos.groupId, myGroups(userId, teamId)))
+      .where(inArray(groupRepos.groupId, myGroups(userId, teamId, scope)))
     for (const repo of repos)
       for (const e of pick(
         mirrors.peek(repo).filter((f) => !f.dir && f.path.toLowerCase().includes(needle)),
@@ -135,6 +167,7 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
           title: e.path,
           sub: t('{branch} 镜像 · {group}', { branch: repo.branch, group: translateGroupTitle(repo.group) }),
           groupId: repo.groupId,
+          groupKind: repo.groupKind as GroupKind,
           messageId: null,
           runId: null,
           at: null,
@@ -144,9 +177,14 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
 
   /** Runs by their card (bot, step, summary, reply); the process (tool titles and steps; its free text is sealed)
    * only while it is retained (plan D9). */
-  async function searchRuns(userId: string, teamId: string, q: string): Promise<SearchResultDto[]> {
+  async function searchRuns(
+    userId: string,
+    teamId: string,
+    q: string,
+    scope: SearchScope,
+  ): Promise<SearchResultDto[]> {
     const trigger = alias(messages, 'trigger')
-    const mine = inArray(runs.groupId, myGroups(userId, teamId))
+    const mine = inArray(runs.groupId, myGroups(userId, teamId, scope))
     const match = await runMatches(ctx.db, likePattern(q))
     // Named like the table, so the same columns and conditions read it.
     const newest = ctx.db
@@ -169,6 +207,7 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
           },
           bot: bots.name,
           group: groupTitle,
+          groupKind: groups.kind,
           task: trigger.body,
         })
         .from(from)
@@ -182,7 +221,7 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
     // recheck every run it is in. A page the newest runs fill comes from them alone; only rarer terms go to the index.
     let rows = await page(newest)
     if (rows.length < LIMIT) rows = await page(runs)
-    return rows.map(({ r, bot, group, task }) => ({
+    return rows.map(({ r, bot, group, groupKind, task }) => ({
       kind: 'run',
       title: `${bot} · ${snippet(task.replaceAll(`@${bot}`, ''), '')}`,
       sub: [
@@ -194,6 +233,7 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
         .filter(Boolean)
         .join(' · '),
       groupId: r.groupId,
+      groupKind: groupKind as GroupKind,
       messageId: null,
       runId: r.id,
       at: r.queuedAt.toISOString(),
@@ -206,9 +246,9 @@ export function searchRoutes(ctx: Ctx, mirrors: Mirrors) {
   return async (app: FastifyInstance) => {
     app.get('/api/search', async (req): Promise<SearchResultDto[]> => {
       const user = await requireUser(ctx, req)
-      const { q, tab } = SearchQuery.parse(req.query)
+      const { q, tab, scope } = SearchQuery.parse(req.query)
       const teamId = await currentTeam(ctx, req, user.id)
-      return q.trim() ? SEARCH[tab](user.id, teamId, q.trim()) : []
+      return q.trim() ? SEARCH[tab](user.id, teamId, q.trim(), scope) : []
     })
   }
 }

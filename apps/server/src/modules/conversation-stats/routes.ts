@@ -82,7 +82,9 @@ async function teamScope(ctx: Ctx, req: FastifyRequest) {
   return (await requireTeam(ctx, me.id, id, 'admin')).team.id
 }
 
-const inTeam = (teamId: string | undefined) => (teamId ? eq(groups.teamId, teamId) : undefined)
+const collabGroups = inArray(groups.kind, ['group', 'dm'])
+const inTeam = (teamId: string | undefined) =>
+  and(collabGroups, teamId ? eq(groups.teamId, teamId) : undefined)
 const FAILED: RunStatus[] = ['interrupted', 'expired', 'forbidden']
 const median = (xs: number[]) => {
   if (!xs.length) return null
@@ -188,7 +190,7 @@ export function conversationStatsRoutes(ctx: Ctx) {
       .select({
         joinedAt: teamMembers.joinedAt,
         first:
-          sql<Date | null>`min(${runs.queuedAt}) filter (where ${groups.teamId} = ${teamMembers.teamId})`.mapWith(
+          sql<Date | null>`min(${runs.queuedAt}) filter (where ${groups.teamId} = ${teamMembers.teamId} and ${groups.kind} in ('group', 'dm'))`.mapWith(
             runs.queuedAt,
           ),
       })
@@ -440,7 +442,7 @@ export function conversationStatsRoutes(ctx: Ctx) {
           .from(groups)
           .innerJoin(teams, eq(teams.id, groups.teamId))
           .innerJoin(users, eq(users.id, groups.createdBy))
-          .where(inArray(groups.id, keys))
+          .where(and(inArray(groups.id, keys), collabGroups))
       case 'user':
         return ctx.db
           .select({ key: users.id, name: users.name, ...none })

@@ -217,8 +217,8 @@ export const ArtifactDto = z.object({
   creatorName: z.string().nullable().optional(),
   /** Bound group title (empty when unbound in personal works space); sent by artifact detail endpoints. */
   groupTitle: z.string().optional(),
-  /** Kind of the artifact's home space (`group` when bound to a group, `works` when unbound, `dm` for DM). */
-  groupKind: z.enum(['group', 'dm', 'works']).optional(),
+  /** Kind of the artifact's home space (`group` when bound to a group, `works` when unbound, `dm` for DM, `task` for personal task). */
+  groupKind: z.enum(['group', 'dm', 'works', 'task']).optional(),
   /** Hosted static site (uploaded built dir, not an editable design artifact). */
   site: z.boolean().optional(),
   kind: ArtifactKind,

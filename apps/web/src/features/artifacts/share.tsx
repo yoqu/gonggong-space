@@ -237,7 +237,8 @@ export function ShareDialog({
 
   const dm = curGroupKind === 'dm'
   const standalone = curGroupKind === 'works'
-  const noGroup = dm || standalone
+  const task = curGroupKind === 'task'
+  const noGroup = dm || standalone || task
   const [scope, setScope] = useState(visibility)
   const [saving, setSaving] = useState(false)
   const [transferring, setTransferring] = useState(false)
@@ -247,7 +248,7 @@ export function ShareDialog({
   const [transferBusy, setTransferBusy] = useState(false)
   const [moveBusy, setMoveBusy] = useState(false)
   const UNBIND = '__standalone__'
-  const [pickedGroup, setPickedGroup] = useState<string>(standalone ? UNBIND : curGroupId)
+  const [pickedGroup, setPickedGroup] = useState<string>(standalone || task ? UNBIND : curGroupId)
 
   const effectiveScope: ArtifactVisibility = noGroup && scope === 'group' ? 'private' : scope
   const changeScope = async (next: ArtifactVisibility) => {
@@ -294,8 +295,8 @@ export function ShareDialog({
       .filter((g) => g.kind === 'group' && (!resolvedTeamId || g.teamId === resolvedTeamId))
       .map((g) => ({ value: g.id, label: g.name })),
   ]
-  const currentGroupKey = standalone ? UNBIND : curGroupId
-  const groupDirty = !dm && pickedGroup !== currentGroupKey
+  const currentGroupKey = standalone || task ? UNBIND : curGroupId
+  const groupDirty = !dm && !task && pickedGroup !== currentGroupKey
 
   const doMove = async () => {
     if (!groupDirty) return
@@ -338,7 +339,7 @@ export function ShareDialog({
       ]
   const scopeNote = standalone
     ? WORKS_VISIBILITY_NOTE[effectiveScope === 'team' ? 'team' : 'private']
-    : dm
+    : dm || task
       ? DM_VISIBILITY_NOTE[effectiveScope === 'team' ? 'team' : 'private']
       : VISIBILITY_NOTE[scope]
   const anyBusy = saving || moveBusy || transferBusy || busy
@@ -420,7 +421,7 @@ export function ShareDialog({
               ) : null}
             </div>
           ) : null}
-          {canScope && !dm ? (
+          {canScope && !dm && !task ? (
             <div className="art-share__scope">
               <strong>{t('关联群')}</strong>
               <div className="art-members__add">

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { McpServer, OPEN_APPS, SkillFile } from '../daemon.js'
+import { GroupKind } from './groups.js'
 
 // ── Composer candidates (spec §8.7) ────────────────────────────────────────
 export const FileCandidatesDto = z.object({
@@ -189,12 +190,20 @@ export const RollbackBotMemoryReq = RollbackKnowledgeReq
 export type RollbackBotMemoryReq = z.infer<typeof RollbackBotMemoryReq>
 
 // ── Search (⌘K, plan D9) ────────────────────────────────────────────────────
-export const SearchQuery = z.object({ q: z.string().min(1).max(200), tab: z.enum(['msg', 'file', 'run']) })
+export const SearchScope = z.enum(['collab', 'personal', 'all'])
+export type SearchScope = z.infer<typeof SearchScope>
+export const SearchQuery = z.object({
+  q: z.string().min(1).max(200),
+  tab: z.enum(['msg', 'file', 'run']),
+  scope: SearchScope.default('all'),
+})
+export type SearchQuery = z.infer<typeof SearchQuery>
 export const SearchResultDto = z.object({
   kind: z.enum(['msg', 'file', 'run']),
   title: z.string(),
   sub: z.string(),
   groupId: z.string(),
+  groupKind: GroupKind.optional(),
   messageId: z.string().nullable(),
   /** A thread reply's root: the hit opens in its thread. */
   threadRootId: z.string().nullable().optional(),

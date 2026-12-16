@@ -44,6 +44,8 @@ export function App() {
           <Route element={<AppShell />}>
             <Route index element={<ChatPage />} />
             <Route path="home" element={<ChatPage />} />
+            <Route path="personal" element={<ChatPage />} />
+            <Route path="tasks/:taskId" element={<ChatPage />} />
             <Route path="g/:groupId" element={<ChatPage />} />
             <Route path="bot/:botId" element={<ChatPage />} />
             <Route path="machine/:machineId" element={<ChatPage />} />

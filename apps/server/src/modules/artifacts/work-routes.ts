@@ -104,7 +104,7 @@ export function registerWorkRoutes(app: FastifyInstance, ctx: Ctx) {
     const view = await viewArtifact(ctx, req.params.id, me.id)
     const updated = await setVisibility(ctx, me, view, visibility)
     return {
-      ...(await artifactDetail(ctx, updated)),
+      ...(await artifactDetail(ctx, updated, me.id)),
       access: view.access,
       canManage: view.manager,
       teamId: view.teamId,
@@ -117,7 +117,7 @@ export function registerWorkRoutes(app: FastifyInstance, ctx: Ctx) {
     const view = await viewArtifact(ctx, req.params.id, me.id)
     const updated = await setArtifactOwner(ctx, me, view, userId, keepCollaborator ?? true)
     const after = await artifactAccess(ctx, updated, me.id)
-    const detail = await artifactDetail(ctx, updated)
+    const detail = await artifactDetail(ctx, updated, me.id)
     return after && after !== 'private'
       ? { ...detail, access: after.access, canManage: after.manager, teamId: after.teamId }
       : { ...detail, access: 'view', canManage: false, teamId: view.teamId }
@@ -125,12 +125,12 @@ export function registerWorkRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.post<{ Params: { id: string } }>('/api/artifacts/:id/archive', async (req): Promise<ArtifactDto> => {
     const me = await requireUser(ctx, req)
-    return artifactDetail(ctx, await archiveWork(ctx, me, req.params.id))
+    return artifactDetail(ctx, await archiveWork(ctx, me, req.params.id), me.id)
   })
 
   app.post<{ Params: { id: string } }>('/api/artifacts/:id/unarchive', async (req): Promise<ArtifactDto> => {
     const me = await requireUser(ctx, req)
-    return artifactDetail(ctx, await unarchiveWork(ctx, me, req.params.id))
+    return artifactDetail(ctx, await unarchiveWork(ctx, me, req.params.id), me.id)
   })
 
   app.delete<{ Params: { id: string } }>('/api/artifacts/:id', async (req, reply) => {

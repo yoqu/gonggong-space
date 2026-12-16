@@ -58,6 +58,9 @@
   flex: none;
   color: var(--label-secondary);
 }
+.search__scope {
+  flex: none;
+}
 .search__input {
   flex: 1;
   min-width: 0;

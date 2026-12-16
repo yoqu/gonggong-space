@@ -19,7 +19,7 @@ import { artifactThreads, groups, messages } from '../../db/schema.js'
 import { type MessageKey, t } from '../../i18n/index.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
-import { activeBots } from '../groups/service.js'
+import { activeBots, findMember } from '../groups/service.js'
 import { type MessageMeta, type MessageRow, messageDto, publishMessage } from '../messages/service.js'
 import { findAccessibleDesignSystem } from '../plugins/designSystems.js'
 import { triggerRuns } from '../runs/trigger.js'
@@ -295,6 +295,10 @@ async function postAsMember(
   botId: string,
   say: { action: string; canvas: MessageCanvas; note: string[] },
 ) {
+  if (!(await findMember(ctx, a.groupId, me.id))) {
+    const [home] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
+    if (home?.kind === 'task') return fail('forbidden', '仅所有者可见')
+  }
   const bot = (await resolveArtifactBot(ctx, a, botId)) ?? fail('invalid', 'Bot 不在本群')
   const meta: MessageMeta = {
     mentions: [bot.id],

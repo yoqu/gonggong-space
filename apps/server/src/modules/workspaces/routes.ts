@@ -285,20 +285,27 @@ export function workspaceRoutes(ctx: Ctx) {
         const [gb] = await ctx.db
           .select({
             kind: groupBots.workspaceKind,
+            cdPath: groupBots.cdPath,
             state: groupBots.workspaceState,
             reason: groupBots.workspaceReason,
           })
           .from(groupBots)
           .where(and(eq(groupBots.groupId, group.id), eq(groupBots.botId, bot.id)))
         const reason = gb?.reason as RepoAccessReason | null | undefined
+        const retryCd = gb?.kind === 'cd' && !!gb.cdPath
         const retryable =
           gb?.state === 'failed' &&
           reason !== 'worktree_broken' &&
-          (gb.kind === 'managed' || (!!reason && PAUSING.includes(reason)))
+          (gb.kind === 'managed' || retryCd || (!!reason && PAUSING.includes(reason)))
         if (!retryable) return fail('conflict', '{bot} 未处于暂停状态', { bot: bot.name })
         if (!onlineMachine(ctx, bot.machineId))
           return fail('conflict', '{bot} 离线，上线后会自动重新检查', { bot: bot.name })
-        await ensureWorkspace(ctx, group.id, bot)
+        if (retryCd && gb.cdPath) {
+          await updateBotState(ctx, group.id, bot.id, { workspaceState: 'pending', workspaceReason: null })
+          await requestCd(ctx, { groupId: group.id, botId: bot.id, path: gb.cdPath })
+        } else {
+          await ensureWorkspace(ctx, group.id, bot)
+        }
         return reply.status(204).send()
       },
     )

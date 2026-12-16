@@ -109,7 +109,7 @@ export function WorkspaceBanner({ group }: { group: GroupDto }) {
     const s = states?.[b.id]
     return (
       s?.state === 'failed' &&
-      s.workspace === 'managed' &&
+      (s.workspace === 'managed' || s.workspace === 'cd') &&
       s.reason !== 'worktree_broken' &&
       !(s.reason && PAUSING[s.reason])
     )
@@ -119,9 +119,13 @@ export function WorkspaceBanner({ group }: { group: GroupDto }) {
   const recheck = (bot: BotDto) => {
     if (recheckingId === bot.id) return
     setRecheckingId(bot.id)
+    const msg =
+      states?.[bot.id]?.workspace === 'cd'
+        ? t('正在重新检查 {name} 的工作区…', { name: bot.name })
+        : t('正在让 {name} 的电脑重新克隆…', { name: bot.name })
     return api
       .post(`/groups/${group.id}/bots/${bot.id}/recheck`)
-      .then(() => toast({ type: 'info', message: t('正在让 {name} 的电脑重新克隆…', { name: bot.name }) }))
+      .then(() => toast({ type: 'info', message: msg }))
       .catch(toastError)
       .finally(() => setRecheckingId((cur) => (cur === bot.id ? null : cur)))
   }

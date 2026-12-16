@@ -12,7 +12,14 @@ import { memberIds, postEvent } from '../messages/service.js'
 import { stopRuns } from '../runs/stop.js'
 import { requireSection } from '../sidebar/routes.js'
 import { botRepliesInThreadOf, forgetGroupParams, groupParams, replyStyleOf } from './params.js'
-import { groupDto, publishGroup, removeMember, requireAdmin, requireMember } from './service.js'
+import {
+  assertGroupKind,
+  groupDto,
+  publishGroup,
+  removeMember,
+  requireAdmin,
+  requireMember,
+} from './service.js'
 
 type P = { Params: { id: string } }
 type PU = { Params: { id: string; userId: string } }
@@ -52,7 +59,8 @@ export function groupSettingsRoutes(ctx: Ctx) {
       const { group } = await requireAdmin(ctx, req.params.id, me.id)
       const { notice, adminOnlyInvite, protectBase, replyStyle, botRepliesInThread, visibility, ...body } =
         UpdateGroupReq.parse(req.body)
-      if (visibility && group.kind === 'dm') return fail('invalid', '私聊不能公开')
+      if (visibility) assertGroupKind(group.kind, '私聊不能公开')
+      if (adminOnlyInvite !== undefined) assertGroupKind(group.kind, '私聊不能添加成员')
       if (body.name)
         await ctx.db
           .update(groups)
@@ -238,6 +246,7 @@ export function groupSettingsRoutes(ctx: Ctx) {
     const setAdmin = (isAdmin: boolean) => async (req: FastifyRequest<PU>) => {
       const me = await requireUser(ctx, req)
       const { group } = await requireAdmin(ctx, req.params.id, me.id)
+      assertGroupKind(group.kind, '私聊不能添加成员')
       const list = await members(ctx, group.id)
       const target = list.find((m) => m.userId === req.params.userId) ?? fail('not_found', '该用户不在群内')
       if (target.isAdmin === isAdmin) return groupDto(ctx, me.id, group.id)
@@ -269,7 +278,7 @@ export function groupSettingsRoutes(ctx: Ctx) {
     app.post<P>('/api/groups/:id/leave', async (req) => {
       const me = await requireUser(ctx, req)
       const { group, member } = await requireMember(ctx, req.params.id, me.id)
-      if (group.kind === 'dm') return fail('invalid', '私聊不能退出，可删除私聊')
+      assertGroupKind(group.kind, '私聊不能退出，可删除私聊')
       const list = await members(ctx, group.id)
       if (member.isAdmin && list.filter((m) => m.isAdmin).length === 1)
         return fail('conflict', list.length > 1 ? ONLY_ADMIN : '群里只剩你一人，请直接解散群')
@@ -283,6 +292,7 @@ export function groupSettingsRoutes(ctx: Ctx) {
     app.post<P>('/api/groups/:id/dissolve', async (req) => {
       const me = await requireUser(ctx, req)
       const { group } = await requireAdmin(ctx, req.params.id, me.id)
+      if (group.kind !== 'group' && group.kind !== 'dm') return fail('conflict', '个人任务不支持此操作')
       await assertNotDemo(ctx, me)
       await ctx.db.update(groups).set({ archivedAt: ctx.now() }).where(eq(groups.id, group.id))
       await unbindChat(ctx, group.id)

@@ -128,15 +128,29 @@ const SORTS: Record<Sort, (a: WorkDto, b: WorkDto) => number> = {
 }
 
 const SHARED_DM = '__dm__'
+const SHARED_TASK = '__task__'
 const STANDALONE = '__works__'
 const isSharedDm = (w: WorkDto) => w.groupKind === 'dm' && w.access === 'view'
+const isSharedTask = (w: WorkDto) => w.groupKind === 'task' && w.access === 'view'
 const isStandalone = (w: WorkDto) => w.groupKind === 'works'
-const sourceKey = (w: WorkDto) => (isStandalone(w) ? STANDALONE : isSharedDm(w) ? SHARED_DM : w.groupId)
-const sourceTitle = (w: WorkDto) => (isStandalone(w) ? '' : isSharedDm(w) ? t('私聊#work') : w.groupTitle)
+const sourceKey = (w: WorkDto) =>
+  isStandalone(w) ? STANDALONE : isSharedDm(w) ? SHARED_DM : isSharedTask(w) ? SHARED_TASK : w.groupId
+const sourceTitle = (w: WorkDto) =>
+  isStandalone(w) ? '' : isSharedDm(w) ? t('私聊#work') : isSharedTask(w) ? t('个人任务') : w.groupTitle
 const sourceLabel = (w: WorkDto) =>
-  isStandalone(w) ? t('独立作品') : isSharedDm(w) ? t('来自私聊') : w.groupTitle
+  isStandalone(w)
+    ? t('独立作品')
+    : isSharedDm(w)
+      ? t('来自私聊')
+      : w.groupKind === 'task'
+        ? isSharedTask(w)
+          ? t('个人任务')
+          : w.groupTitle || t('个人任务')
+        : w.groupTitle
 const cardVisibility = (w: WorkDto): ArtifactVisibility =>
-  (w.groupKind === 'dm' || w.groupKind === 'works') && w.visibility === 'group' ? 'private' : w.visibility
+  (w.groupKind === 'dm' || w.groupKind === 'works' || w.groupKind === 'task') && w.visibility === 'group'
+    ? 'private'
+    : w.visibility
 
 /**
  * Opening `/works/:artifactId` when it is not in the current team's works list: if the caller can read it in
@@ -858,9 +872,11 @@ function WorkViewer({ work, onBack }: { work: WorkDto; onBack: () => void }) {
         ? work.creatorName
           ? t('只读 · 来自 {name} 的私聊', { name: work.creatorName })
           : t('只读 · 来自私聊')
-        : canJoin
-          ? t('只读 · 来自公开群「{group}」，加入后可修改', { group: work.groupTitle })
-          : t('只读 · 来自「{group}」（仅群成员可修改）', { group: work.groupTitle })
+        : work.groupKind === 'task'
+          ? t('只读 · 个人任务')
+          : canJoin
+            ? t('只读 · 来自公开群「{group}」，加入后可修改', { group: work.groupTitle })
+            : t('只读 · 来自「{group}」（仅群成员可修改）', { group: work.groupTitle })
   const joinAndEdit = async () => {
     setJoining(true)
     const joined = await attempt(() => channelsApi.join(work.groupId))

@@ -55,8 +55,9 @@ import { useCite } from './cite'
 import { startEditing } from './editing'
 import { mentions, useMention } from './mention'
 import { pendingOwner, reusedClientId, type SendBody, sendPending, usePending } from './pending'
-import { mentionedBots, type Picks, RunConfigChips } from './RunConfigChips'
+import { mentionedBots, type Picks, RunConfigChips, TaskBotPicker } from './RunConfigChips'
 import { useRecalled } from './recalled'
+import { filterTaskBots } from './TaskShareDialog'
 import './composer.css'
 import { t } from '../../i18n'
 
@@ -97,6 +98,19 @@ function loadDraft(key: string) {
   } catch {
     return ''
   }
+}
+const taskBotKey = (groupId: string) => `gg.task.bot:${groupId}`
+function loadTaskBot(groupId: string): string | null {
+  try {
+    return localStorage.getItem(taskBotKey(groupId))
+  } catch {
+    return null
+  }
+}
+function rememberTaskBot(groupId: string, botId: string) {
+  try {
+    localStorage.setItem(taskBotKey(groupId), botId)
+  } catch {}
 }
 /** After a send: drops the stored draft unless it was edited meanwhile, also when the composer is already gone. */
 function dropDraft(key: string, sent: string) {
@@ -165,7 +179,18 @@ export const MessageComposer = memo(function MessageComposer({
   const scope = thread ?? canvasChat?.rootId
   const chatRoot = canvasChat?.rootId
   const key = draftKey(group.id, scope)
+  const [prevKey, setPrevKey] = useState(key)
   const [draft, setDraft] = useState(() => loadDraft(key))
+  if (key !== prevKey) {
+    setPrevKey(key)
+    setDraft(loadDraft(key))
+  }
+  const [prevGroupId, setPrevGroupId] = useState(group.id)
+  const [pickedTaskBotId, setPickedTaskBotId] = useState<string | null>(() => loadTaskBot(group.id))
+  if (group.id !== prevGroupId) {
+    setPrevGroupId(group.id)
+    setPickedTaskBotId(loadTaskBot(group.id))
+  }
   const [alsoSent, setAlsoSent] = useState(false)
   /** The group's composer-wide stores (cite, 正在编辑) speak to the main composer only. */
   const main = scope ? '' : group.id
@@ -184,8 +209,20 @@ export const MessageComposer = memo(function MessageComposer({
   const [variations, setVariations] = useState<number | null>(null)
   /** Member dismissed implicit canvas Bot routing for this message (keeps selection chips intact). */
   const [bypassCanvasBot, setBypassCanvasBot] = useState(false)
+  const meId = useSession((s) => s.user?.id)
   const allBots = useWorkspace((s) => s.bots)
+  const groupBotStates = useWorkspace((s) => s.botStates[group.id])
   const groupBots = allBots.filter((b) => group.botIds.includes(b.id))
+  const isTask = group.kind === 'task'
+  const taskBots = isTask ? filterTaskBots(group, allBots, meId, groupBotStates) : []
+  const selectedTaskBot = isTask
+    ? (taskBots.find((b) => b.id === pickedTaskBotId) ??
+      taskBots.find((b) => group.botIds.includes(b.id)) ??
+      taskBots.find((b) => b.presence === 'online' || b.presence === 'running') ??
+      taskBots[0] ??
+      null)
+    : null
+  const hasTaskBot = !isTask || !!selectedTaskBot
   const artifactBots = useArtifactBots()
   const plugins = useCreationPlugins(group.id)
   const pluginsOn = useSession((s) => !!s.tenancy?.pluginsEnabled)
@@ -235,9 +272,11 @@ export const MessageComposer = memo(function MessageComposer({
       ? groupBots
       : canvasBot
         ? [canvasBot]
-        : addressed
-          ? [addressed]
-          : mentioned
+        : isTask && !mentioned.length && !command && selectedTaskBot
+          ? [selectedTaskBot]
+          : addressed
+            ? [addressed]
+            : mentioned
   const mentionKey =
     onMentions && !command && !appending && !canvasBot ? mentioned.map((b) => b.id).join(',') : ''
   useLayoutEffect(() => {
@@ -560,7 +599,7 @@ export const MessageComposer = memo(function MessageComposer({
   }
 
   const send = async () => {
-    if (!hasCanvasBot) return
+    if (!hasCanvasBot || !hasTaskBot) return
     const artifactReq = artifactRequest()
     if (artifactReq) return sendArtifactCommand(artifactReq)
     if (variations) return
@@ -586,6 +625,7 @@ export const MessageComposer = memo(function MessageComposer({
     }
     if (Object.keys(runOptions).length) req.runOptions = runOptions
     if (canvasChat && canvasBot) req.botId = canvasBot.id
+    else if (isTask && !mentioned.length && !command && selectedTaskBot) req.botId = selectedTaskBot.id
     const sendWithCanvas = !!canvas && (!bypassCanvasBot || mentioned.length > 0)
     if (sendWithCanvas && canvas) req.artifactContext = artifactContextOf(canvas)
     else if (canvasChat && chatPage)
@@ -694,6 +734,7 @@ export const MessageComposer = memo(function MessageComposer({
           onSend={() => void send()}
           canSend={
             hasCanvasBot &&
+            hasTaskBot &&
             (variations ? hasText(draft) : (hasText(draft) || uploads.items.length > 0) && !uploads.uploading)
           }
           busy={busy}
@@ -713,23 +754,31 @@ export const MessageComposer = memo(function MessageComposer({
                     ? t('描述变体方向，生成 {n} 个变体', { n: variations })
                     : canvasBot
                       ? t('描述要怎么改，发给 @{name}', { name: canvasBot.name })
-                      : mobile
-                        ? t('发消息，@ 触发 Bot')
-                        : t('输入消息，@ 触发 Bot 或引用文件，/ 查看命令')
+                      : isTask
+                        ? selectedTaskBot
+                          ? t('输入消息，直接发给 {name}', { name: selectedTaskBot.name })
+                          : t('输入消息开始对话')
+                        : mobile
+                          ? t('发消息，@ 触发 Bot')
+                          : t('输入消息，@ 触发 Bot 或引用文件，/ 查看命令')
           }
           tools={
             canvasChat
               ? canvasTools
               : [
-                  {
-                    icon: 'at',
-                    label: t('@ 提及'),
-                    onClick: () => {
-                      const c = focused()?.selectionStart ?? draft.length
-                      const at = c > 0 && !/\s/.test(draft[c - 1] ?? '') ? ' @' : '@'
-                      change(draft.slice(0, c) + at + draft.slice(c), c + at.length)
-                    },
-                  },
+                  ...(isTask
+                    ? []
+                    : [
+                        {
+                          icon: 'at' as const,
+                          label: t('@ 提及'),
+                          onClick: () => {
+                            const c = focused()?.selectionStart ?? draft.length
+                            const at = c > 0 && !/\s/.test(draft[c - 1] ?? '') ? ' @' : '@'
+                            change(draft.slice(0, c) + at + draft.slice(c), c + at.length)
+                          },
+                        },
+                      ]),
                   { icon: 'smile', label: t('表情') },
                   {
                     icon: 'slash',
@@ -773,7 +822,14 @@ export const MessageComposer = memo(function MessageComposer({
           }
           hint={
             // With the canvas selected, the chips (or CanvasBotPicker) say who the message goes to.
-            !hasCanvasBot || mobile || thread || targets.length || soleDm || !draft.trim()
+            !hasCanvasBot ||
+            !hasTaskBot ||
+            isTask ||
+            mobile ||
+            thread ||
+            targets.length ||
+            soleDm ||
+            !draft.trim()
               ? false
               : MENTIONS_ALL.test(draft)
                 ? t('@所有人 只通知成员，不会触发 Bot')
@@ -789,6 +845,24 @@ export const MessageComposer = memo(function MessageComposer({
                   picks={picks}
                   onChange={setPicks}
                   bare={targets.length === 1}
+                />
+              </>
+            ) : isTask ? (
+              <>
+                <TaskBotPicker
+                  bot={selectedTaskBot}
+                  options={taskBots}
+                  onPick={(id) => {
+                    setPickedTaskBotId(id)
+                    rememberTaskBot(group.id, id)
+                  }}
+                />
+                <RunConfigChips
+                  group={group}
+                  bots={selectedTaskBot ? [selectedTaskBot] : []}
+                  picks={picks}
+                  onChange={setPicks}
+                  bare
                 />
               </>
             ) : targets.length || thread ? (

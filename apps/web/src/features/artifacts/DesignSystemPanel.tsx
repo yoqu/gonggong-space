@@ -1,4 +1,4 @@
-import { type DesignSystemDto, teamDesignSystemKey } from '@gonggong/protocol'
+import { type DesignSystemDto, type GroupKind, teamDesignSystemKey } from '@gonggong/protocol'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { t } from '../../i18n'
 import { ApiError, errorText } from '../../lib/api'
@@ -98,7 +98,7 @@ function useApplyBot(groupId: string | undefined, author: string | null, botId?:
 export function useDesignSystem(o: {
   artifactId: string
   groupId: string | undefined
-  groupKind?: 'group' | 'dm' | 'works'
+  groupKind?: GroupKind
   botId?: string | null
   designSystemId?: string | null
   /** The shown version; null before the first one. */

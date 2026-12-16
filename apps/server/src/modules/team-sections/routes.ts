@@ -15,7 +15,7 @@ import { audit } from '../../lib/audit.js'
 import { fail } from '../../lib/errors.js'
 import { isUuid } from '../../lib/ids.js'
 import { requireUser } from '../auth/session.js'
-import { groupDto, publishGroup, requireMember } from '../groups/service.js'
+import { assertGroupKind, groupDto, publishGroup, requireMember } from '../groups/service.js'
 import { postEvent } from '../messages/service.js'
 import { assertParent } from '../sidebar/routes.js'
 import { currentTeam, requireTeam } from '../teams/service.js'
@@ -205,7 +205,7 @@ export function teamSectionRoutes(ctx: Ctx) {
       const { group, member } = await requireMember(ctx, req.params.id, me.id)
       const { role } = await requireTeam(ctx, me.id, group.teamId)
       if (!member.isAdmin && !isTeamAdmin(role)) return fail('forbidden', '仅群管理员或团队管理员可操作')
-      if (group.kind === 'dm') return fail('invalid', '私聊不能归入团队分区')
+      assertGroupKind(group.kind, '私聊不能归入团队分区')
       const { teamSectionId } = GroupTeamSectionReq.parse(req.body)
       const sec = teamSectionId ? await requireTeamSection(ctx, group.teamId, teamSectionId) : null
       if ((sec?.id ?? null) === group.teamSectionId) return groupDto(ctx, me.id, group.id)

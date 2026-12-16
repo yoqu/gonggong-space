@@ -1,10 +1,11 @@
 import type { ArtifactActivity, ArtifactActivityDto } from '@gonggong/protocol'
 import { and, eq, inArray } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { artifactVersions, bots, runs } from '../../db/schema.js'
+import { artifactVersions, bots, groups, runs } from '../../db/schema.js'
 import { isUuid } from '../../lib/ids.js'
 import { findMember } from '../groups/service.js'
 import { memberIds } from '../messages/service.js'
+import { sanitizeForShare } from '../personal/sanitize.js'
 import { type Artifact, artifactGrantees, findArtifact, isArtifactManager, manifestOf } from './service.js'
 
 /** A run that has written nothing for this long is shown idle again (its daemon may have died mid-turn). */
@@ -47,11 +48,24 @@ async function audience(ctx: Ctx, a: Artifact) {
 async function publish(ctx: Ctx, artifactId: string) {
   const a = await findArtifact(ctx.db, artifactId)
   if (!a) return
-  ctx.bus.publish(await audience(ctx, a), {
-    t: 'artifact.activity',
-    artifactId,
-    activity: artifactActivity(artifactId),
-  })
+  const targets = await audience(ctx, a)
+  const activity = artifactActivity(artifactId)
+  const [home] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
+  if (home?.kind !== 'task' || !activity.length) {
+    ctx.bus.publish(targets, { t: 'artifact.activity', artifactId, activity })
+    return
+  }
+  const members = new Set(await memberIds(ctx, a.groupId))
+  const insiders = targets.filter((id) => members.has(id))
+  const outsiders = targets.filter((id) => !members.has(id))
+  if (insiders.length) ctx.bus.publish(insiders, { t: 'artifact.activity', artifactId, activity })
+  if (outsiders.length) {
+    ctx.bus.publish(outsiders, {
+      t: 'artifact.activity',
+      artifactId,
+      activity: activity.map((x) => ({ ...x, title: sanitizeForShare(x.title) })),
+    })
+  }
 }
 
 function drop(ctx: Ctx, artifactId: string, runId: string) {

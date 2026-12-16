@@ -6,7 +6,7 @@ import {
   type SystemParams,
   UpdateSystemParamsReq,
 } from '@gonggong/protocol'
-import { asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { Ctx } from '../../context.js'
 import { bots, groups, machines, users } from '../../db/schema.js'
@@ -28,7 +28,10 @@ export function adminRoutes(ctx: Ctx) {
   return async (app: FastifyInstance) => {
     app.get<TeamQuery>('/api/admin/groups', async (req): Promise<AdminGroupDto[]> => {
       await requireSysadmin(ctx, req)
-      return adminGroupDtos(ctx, inTeam(groups.teamId, req.query.teamId))
+      return adminGroupDtos(
+        ctx,
+        and(inArray(groups.kind, ['group', 'dm']), inTeam(groups.teamId, req.query.teamId)),
+      )
     })
 
     app.get<TeamQuery>('/api/admin/bots', async (req): Promise<BotDto[]> => {

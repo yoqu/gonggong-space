@@ -29,6 +29,7 @@ import { runAudience } from '../messages/guests.js'
 import { memberMentions, notifyMentions } from '../messages/mentions.js'
 import { authorName, type MessageMeta, messageDto, postEvent, publishMessage } from '../messages/service.js'
 import { pushToAll } from '../notifications/message-push.js'
+import { drainTaskSync, syncPersonalTask } from '../personal/service.js'
 import {
   onQuestionAsk,
   onQuestionWithdraw,
@@ -118,15 +119,42 @@ export function startRunEngine(ctx: Ctx) {
     }
     return true
   }
+  const origPublish = ctx.bus.publish.bind(ctx.bus)
+  const taskSyncPending = new Set<Promise<void>>()
+  ctx.bus.publish = (userIds, event, group) => {
+    origPublish(userIds, event, group)
+    if (event.t === 'run.updated') {
+      const p = syncPersonalTask(ctx, event.run.groupId)
+        .catch((err) => console.error('personal task sync:', err))
+        .finally(() => taskSyncPending.delete(p))
+      taskSyncPending.add(p)
+    }
+  }
+  const syncRunTask = async (runId: string) => {
+    const [row] = await ctx.db.select({ groupId: runs.groupId }).from(runs).where(eq(runs.id, runId))
+    if (row) await syncPersonalTask(ctx, row.groupId)
+  }
   const onMessage = (machineId: string, msg: DaemonMsg) => {
     if (shed(machineId, msg)) return
     const run = (job: () => Promise<void>) => enqueue(machineId, job, weight(msg))
     if (msg.t === 'run.event') run(() => onEvent(ctx, machineId, msg.runId, msg.event))
     else if (msg.t === 'run.done') run(() => onDone(ctx, machineId, msg))
-    else if (msg.t === 'approval.request') run(() => onApprovalRequest(ctx, machineId, msg))
+    else if (msg.t === 'approval.request')
+      run(async () => {
+        await onApprovalRequest(ctx, machineId, msg)
+        await syncRunTask(msg.runId)
+      })
     else if (msg.t === 'approval.ai_approved') run(() => onAiApproved(ctx, machineId, msg))
-    else if (msg.t === 'question.ask') run(() => onQuestionAsk(ctx, machineId, msg))
-    else if (msg.t === 'question.withdraw') run(() => onQuestionWithdraw(ctx, machineId, msg))
+    else if (msg.t === 'question.ask')
+      run(async () => {
+        await onQuestionAsk(ctx, machineId, msg)
+        await syncRunTask(msg.runId)
+      })
+    else if (msg.t === 'question.withdraw')
+      run(async () => {
+        await onQuestionWithdraw(ctx, machineId, msg)
+        await syncRunTask(msg.runId)
+      })
     else if (msg.t === 'session.config') run(() => onSessionConfig(ctx, machineId, msg))
     else if (msg.t === 'run.continue') run(() => onContinue(ctx, machineId, msg))
     else if (msg.t === 'artifact.activity') run(() => onArtifactActivity(ctx, machineId, msg))
@@ -158,10 +186,13 @@ export function startRunEngine(ctx: Ctx) {
   ctx.hub.on('online', onOnline)
   ctx.hub.on('offline', onOffline)
   return async () => {
+    ctx.bus.publish = origPublish
     ctx.hub.off('message', onMessage)
     ctx.hub.off('online', onOnline)
     ctx.hub.off('offline', onOffline)
     await Promise.all([...chains.values()].map((c) => c.tail))
+    await Promise.all([...taskSyncPending])
+    await drainTaskSync(ctx)
     await forgetCtxStreams(ctx)
   }
 }
@@ -393,6 +424,7 @@ async function onContinue(ctx: Ctx, machineId: string, msg: Extract<DaemonMsg, {
     .returning()
   if (!row) return answer(null)
   answer(row.id)
+  await syncPersonalTask(ctx, row.groupId)
   await publishRun(ctx, row)
   await publishBots(ctx, eq(bots.id, row.botId))
 }
@@ -451,6 +483,7 @@ async function forceStoppedDone(ctx: Ctx, machineId: string, done: RunDone) {
   const row = run && (await lateStoppedDone(ctx, run, done))
   if (!row) return
   if (done.sync?.outcome === 'stopped') await pauseStopped(ctx, row, done.sync.files)
+  await syncPersonalTask(ctx, row.groupId)
   await publishRun(ctx, row)
 }
 
@@ -642,6 +675,7 @@ async function terminate(ctx: Ctx, owned: RunRow, done: RunDone) {
 async function finalize(ctx: Ctx, run: RunRow) {
   await voidApprovals(ctx, run.id, 'ended')
   await voidQuestions(ctx, run.id)
+  await syncPersonalTask(ctx, run.groupId, run.status === 'completed' ? { completedRunId: run.id } : {})
   await publishRun(ctx, run)
   await schedule(ctx, run.botId)
   await publishBots(ctx, eq(bots.id, run.botId))

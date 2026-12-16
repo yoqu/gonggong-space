@@ -10,6 +10,7 @@ import {
   type DiffRepo,
   type GitActionArgs,
   type GitActionDetail,
+  type GroupKind,
   type GroupTabTarget,
   type HtmlRenderRef,
   type I18nText,
@@ -19,6 +20,8 @@ import {
   type MachineInfo,
   type NotifyLevel,
   type NotifyPrefs,
+  type PersonalWorkspaceConfig,
+  type PersonalWorkspaceMode,
   type PlanItem,
   type PluginManifest,
   type PluginRef,
@@ -26,6 +29,7 @@ import {
   type RunSecret,
   type RunSettingsSnapshot,
   type RunSyncDone,
+  type TaskStatus,
   type UiPrefs,
   type WorkDocRole,
   type WorkspaceSubmoduleFailure,
@@ -457,8 +461,8 @@ export const groups = pgTable('groups', {
   id: id(),
   teamId: teamId(),
   name: text('name').notNull(),
-  /** 'group' | 'dm' */
-  kind: text('kind').notNull(),
+  /** 'group' | 'dm' | 'works' | 'task' */
+  kind: text('kind').$type<GroupKind>().notNull(),
   /** 'public' (found and joined in 浏览频道) | 'private' (invitation only); DMs are private. */
   visibility: text('visibility').notNull().default('private'),
   /** The 团队分区 it is filed under; private ones there can be asked to join. */
@@ -2296,3 +2300,61 @@ export const artifactThreadMessages = pgTable(
   },
   (t) => [index('artifact_thread_messages_thread').on(t.threadId, t.at)],
 )
+
+// ── Personal Mode ───────────────────────────────────────────────────────────
+export const personalProjects = pgTable(
+  'personal_projects',
+  {
+    id: id(),
+    teamId: uuid('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    defaultBotId: uuid('default_bot_id').references(() => bots.id, { onDelete: 'set null' }),
+    defaultModel: text('default_model'),
+    workspaceConfig: jsonb('workspace_config')
+      .$type<PersonalWorkspaceConfig>()
+      .notNull()
+      .default({ kind: 'none' }),
+    sortOrder: integer('sort_order').notNull().default(0),
+    archivedAt: ts('archived_at'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('personal_projects_owner_idx').on(t.ownerId, t.teamId, t.archivedAt, t.sortOrder)],
+)
+export type PersonalProjectRow = typeof personalProjects.$inferSelect
+export type NewPersonalProjectRow = typeof personalProjects.$inferInsert
+
+export const personalTasks = pgTable(
+  'personal_tasks',
+  {
+    groupId: uuid('group_id')
+      .primaryKey()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    teamId: uuid('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').references(() => personalProjects.id, { onDelete: 'set null' }),
+    primaryBotId: uuid('primary_bot_id').references(() => bots.id, { onDelete: 'set null' }),
+    status: text('status').$type<TaskStatus>().notNull().default('idle'),
+    titleLocked: boolean('title_locked').notNull().default(false),
+    workspaceMode: text('workspace_mode').$type<PersonalWorkspaceMode>().notNull().default('none'),
+    archivedAt: ts('archived_at'),
+    lastSharedAt: ts('last_shared_at'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('personal_tasks_owner_recent_idx').on(t.ownerId, t.teamId, t.archivedAt, t.updatedAt.desc()),
+    index('personal_tasks_project_idx').on(t.projectId, t.archivedAt, t.updatedAt.desc()),
+  ],
+)
+export type PersonalTaskRow = typeof personalTasks.$inferSelect
+export type NewPersonalTaskRow = typeof personalTasks.$inferInsert

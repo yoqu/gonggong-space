@@ -1,6 +1,13 @@
-import type { GroupDto, SearchResultDto } from '@gonggong/protocol'
+import type {
+  GroupDto,
+  PersonalBootstrapDto,
+  PersonalTaskDto,
+  SearchResultDto,
+  SearchScope,
+} from '@gonggong/protocol'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
+import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { api } from '../../lib/api'
 import { cx } from '../../lib/cx'
@@ -12,6 +19,7 @@ import {
   type IconName,
   listTime,
   NoResultsArt,
+  SegmentedControl,
   Spinner,
   Tabs,
   useEscape,
@@ -50,6 +58,37 @@ const matchConversations = (groups: GroupDto[], query: string, open: string) => 
   return list.slice(0, MAX_CONVERSATIONS)
 }
 
+const matchTasks = (tasks: PersonalTaskDto[], query: string, open: string) => {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const active = tasks.filter((item) => !item.archivedAt)
+  const list = terms.length
+    ? active.filter((item) => terms.every((w) => item.group.name.toLowerCase().includes(w)))
+    : active
+        .filter((item) => `/tasks/${item.id}` !== open)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  return list.slice(0, MAX_CONVERSATIONS)
+}
+
+function isPersonalMode(pathname: string, userId: string | undefined) {
+  if (pathname.startsWith('/personal') || pathname.startsWith('/tasks/')) return true
+  if (
+    pathname.startsWith('/g/') ||
+    pathname.startsWith('/t/') ||
+    pathname === '/threads' ||
+    pathname === '/later' ||
+    pathname === '/home'
+  )
+    return false
+  try {
+    if (userId) return localStorage.getItem(`gg.shell.mode:${userId}`) === 'personal'
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k?.startsWith('gg.shell.mode:') && localStorage.getItem(k) === 'personal') return true
+    }
+  } catch {}
+  return false
+}
+
 const hrefOf = (r: SearchResultDto) => {
   const q = new URLSearchParams()
   // A thread reply opens in its thread (plan 话题).
@@ -57,7 +96,8 @@ const hrefOf = (r: SearchResultDto) => {
   if (r.kind === 'msg' && r.messageId) q.set('msg', r.messageId)
   if (r.kind !== 'msg' && r.runId) q.set('run', r.runId)
   if (r.kind === 'file') q.set('file', r.title)
-  return `/g/${r.groupId}${q.size ? `?${q}` : ''}`
+  const base = r.groupKind === 'task' ? `/tasks/${r.groupId}` : `/g/${r.groupId}`
+  return `${base}${q.size ? `?${q}` : ''}`
 }
 
 /** Snippets are flattened to one line, so block markers can sit anywhere after a space. */
@@ -88,6 +128,9 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
   const presence = usePresence(visible)
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  const meId = useSession((s) => s.user?.id)
+  const personalMode = isPersonalMode(pathname, meId)
+  const defaultScope: SearchScope = 'all'
   const listId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -95,7 +138,9 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
   const composingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [q, setQ] = useState('')
   const [tab, setTab] = useState<Tab>('msg')
+  const [scope, setScope] = useState<SearchScope>(defaultScope)
   const [attempt, setAttempt] = useState(0)
+  const [personalTasks, setPersonalTasks] = useState<PersonalTaskDto[]>([])
   /** Results tagged with the query they answer, so "no results" never shows for a pending query. */
   const [found, setFound] = useState<{ key: string; list: SearchResultDto[]; failed: boolean }>({
     key: '',
@@ -104,13 +149,36 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
   })
   const [active, setActive] = useState(0)
   const trimmed = q.trim()
-  const key = trimmed && `${tab}:${trimmed}:${attempt}`
+  const key = trimmed && `${scope}:${tab}:${trimmed}:${attempt}`
   const settled = !!key && found.key === key
-  // While the next keystroke is searched, the last results of this tab stay (dimmed) instead of blanking.
-  const stale = !!key && !settled && !found.failed && found.key.startsWith(`${tab}:`) && found.list.length > 0
+  // While the next keystroke is searched, the last results of this tab & scope stay (dimmed) instead of blanking.
+  const stale =
+    !!key && !settled && !found.failed && found.key.startsWith(`${scope}:${tab}:`) && found.list.length > 0
   const results = settled || stale ? found.list : []
   const groups = useWorkspace((s) => s.groups)
-  const convs = !trimmed || tab === 'msg' ? matchConversations(groups, q, pathname) : []
+  const matchedTasks =
+    !trimmed || tab === 'msg'
+      ? scope === 'collab'
+        ? []
+        : matchTasks(personalTasks, q, pathname).map((item) => ({
+            id: `task:${item.id}`,
+            href: `/tasks/${item.id}`,
+            group: item.group,
+            tag: t('个人任务'),
+          }))
+      : []
+  const matchedCollab =
+    !trimmed || tab === 'msg'
+      ? scope === 'personal'
+        ? []
+        : matchConversations(groups, q, pathname).map((g) => ({
+            id: g.id,
+            href: `/g/${g.id}`,
+            group: g,
+            tag: g.kind === 'dm' ? t('私聊') : t('群'),
+          }))
+      : []
+  const convs = personalMode ? [...matchedTasks, ...matchedCollab] : [...matchedCollab, ...matchedTasks]
   const count = convs.length + results.length
   const safeActive = count ? Math.min(active, count - 1) : -1
   useEscape(onClose, visible)
@@ -121,6 +189,7 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
     if (visible) {
       setQ('')
       setTab('msg')
+      setScope(defaultScope)
       setAttempt(0)
       setFound({ key: '', list: [], failed: false })
       setActive(0)
@@ -129,6 +198,20 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
   useEffect(() => {
     if (visible) inputRef.current?.focus()
   }, [visible])
+
+  useEffect(() => {
+    if (!visible || scope === 'collab') return
+    let live = true
+    api
+      .get<PersonalBootstrapDto>('/personal/bootstrap')
+      .then((data) => {
+        if (live) setPersonalTasks(data.tasks)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [visible, scope])
 
   useEffect(() => () => clearTimeout(composingTimerRef.current), [])
 
@@ -160,13 +243,16 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
   useEffect(() => {
     if (!trimmed) return
     let live = true
+    const targetKey = `${scope}:${tab}:${trimmed}:${attempt}`
     const done = (list: SearchResultDto[], failed = false) => {
       if (!live) return
-      setFound({ key: `${tab}:${trimmed}:${attempt}`, list, failed })
+      setFound({ key: targetKey, list, failed })
       setActive(0)
     }
     const timer = setTimeout(() => {
-      api.get<SearchResultDto[]>(`/search?${new URLSearchParams({ q: trimmed, tab })}`).then(
+      const params = new URLSearchParams({ q: trimmed, tab })
+      if (scope !== 'all') params.set('scope', scope)
+      api.get<SearchResultDto[]>(`/search?${params}`).then(
         (list) => done(list),
         () => done([], true),
       )
@@ -175,12 +261,17 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
       live = false
       clearTimeout(timer)
     }
-  }, [trimmed, tab, attempt])
+  }, [trimmed, tab, scope, attempt])
 
   const switchTab = (next: Tab) => {
     setTab(next)
     setActive(0)
     // The tab is a parameter of the query; keyboard navigation stays in the input.
+    inputRef.current?.focus()
+  }
+  const switchScope = (next: SearchScope) => {
+    setScope(next)
+    setActive(0)
     inputRef.current?.focus()
   }
   const go = (href: string) => {
@@ -189,9 +280,9 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
   }
   // Stale remote rows answer the previous query, so they can't be opened; local conversations always can.
   const hrefAt = (i: number) => {
-    const g = convs[i]
+    const c = convs[i]
     const r = stale ? undefined : results[i - convs.length]
-    return g ? `/g/${g.id}` : r && hrefOf(r)
+    return c ? c.href : r && hrefOf(r)
   }
   const optionId = (i: number) => `${listId}-${i}`
   const row = (key: string, i: number, href: string | undefined, children: ReactNode) => (
@@ -273,6 +364,19 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
             onKeyDown={onKeyDown}
           />
           {stale ? <Spinner size={14} /> : null}
+          <div className="search__scope">
+            <SegmentedControl<SearchScope>
+              aria-label={t('搜索范围')}
+              size="small"
+              value={scope}
+              onChange={switchScope}
+              items={[
+                { value: 'all', label: t('全部#search') },
+                { value: 'personal', label: t('个人') },
+                { value: 'collab', label: t('团队') },
+              ]}
+            />
+          </div>
           <button type="button" className="search__esc" aria-label={t('关闭搜索')} onClick={onClose}>
             <span className="search__esc-key">{t('esc 关闭')}</span>
             <span className="search__esc-tap">{t('取消')}</span>
@@ -295,19 +399,19 @@ export function SearchOverlay({ open = true, onClose }: { open?: boolean; onClos
                   {trimmed ? t('会话#conversations') : t('最近')}
                 </div>
               ) : null}
-              {convs.map((g, i) =>
+              {convs.map((c, i) =>
                 row(
-                  g.id,
+                  c.id,
                   i,
-                  `/g/${g.id}`,
+                  c.href,
                   <>
-                    <GroupAvatar group={g} size={20} />
+                    <GroupAvatar group={c.group} size={20} />
                     <div className="search__text">
                       <div className="search__title">
-                        <Highlight text={g.name} query={trimmed} />
+                        <Highlight text={c.group.name} query={trimmed} />
                       </div>
                     </div>
-                    <span className="search__time">{g.kind === 'dm' ? t('私聊') : t('群')}</span>
+                    <span className="search__time">{c.tag}</span>
                   </>,
                 ),
               )}

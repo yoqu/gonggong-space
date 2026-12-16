@@ -20,8 +20,8 @@ export async function isSharedWith(ctx: Ctx, botId: string, userId: string) {
 }
 
 /**
- * A DM someone opened with a bot shared with them: it stays out of the owner's directories and trigger rules.
- * Only a share puts a bot in a DM of someone else, and unsharing takes it out again.
+ * A DM or personal task someone opened with a bot shared with them: it stays out of the owner's directories and
+ * trigger rules. Only a share puts a bot there for someone else, and unsharing takes it out again.
  */
 export async function inSharedDm(ctx: Ctx, groupId: string, botId: string) {
   const [row] = await ctx.db
@@ -29,7 +29,7 @@ export async function inSharedDm(ctx: Ctx, groupId: string, botId: string) {
     .from(groups)
     .innerJoin(bots, eq(bots.id, botId))
     .where(eq(groups.id, groupId))
-  return row?.kind === 'dm' && row.createdBy !== row.ownerId
+  return (row?.kind === 'dm' || row?.kind === 'task') && row.createdBy !== row.ownerId
 }
 
 /** Active members of the bot's team other than its owner. */
@@ -45,7 +45,7 @@ async function assertSharable(ctx: Ctx, bot: BotRow, ids: string[]) {
   if (found.length !== ids.length) fail('invalid', '共享对象包含不存在或已停用的成员')
 }
 
-/** The DMs `userIds` opened with the bot, where it is (`active`) or was taken out. */
+/** The DMs and personal tasks `userIds` opened with the bot, where it is (`active`) or was taken out. */
 export async function dmsOf(ctx: Ctx, botId: string, userIds: string[], active: boolean) {
   if (!userIds.length) return []
   return ctx.db
@@ -56,7 +56,7 @@ export async function dmsOf(ctx: Ctx, botId: string, userIds: string[], active: 
       and(
         eq(groupBots.botId, botId),
         active ? isNull(groupBots.removedAt) : isNotNull(groupBots.removedAt),
-        eq(groups.kind, 'dm'),
+        inArray(groups.kind, ['dm', 'task']),
         inArray(groups.createdBy, userIds),
         isNull(groups.archivedAt),
       ),

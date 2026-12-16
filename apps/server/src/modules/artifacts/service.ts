@@ -28,6 +28,7 @@ import {
   artifacts,
   artifactVersions,
   bots,
+  groupMembers,
   groups,
   messages,
   plugins,
@@ -46,6 +47,7 @@ import {
   messageDto,
   postEvent,
 } from '../messages/service.js'
+import { sanitizeForShare } from '../personal/sanitize.js'
 import { avatarUrl } from '../users/dto.js'
 import { type Artifact, findArtifact, readableBy, readableInTeam } from './access.js'
 import { artifactActivity, endRunActivity } from './activity.js'
@@ -325,22 +327,39 @@ export async function listArtifacts(
   })
 }
 
-export async function artifactDetail(ctx: Ctx, a: Artifact): Promise<ArtifactDto> {
+export async function artifactDetail(ctx: Ctx, a: Artifact, viewerId?: string): Promise<ArtifactDto> {
   const [head] = a.headVersionId ? await versionRows(ctx.db, eq(artifactVersions.id, a.headVersionId)) : []
-  const [{ undoVersionId, redoVersionId }, [creator], [home], fb, runnerMap, waits] = await Promise.all([
-    resolveUndoRedo(ctx, a.id, head?.v),
-    a.createdBy ? ctx.db.select({ name: users.name }).from(users).where(eq(users.id, a.createdBy)) : [],
-    ctx.db.select({ title: groupTitle, kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId)),
-    head ? fallbacks(ctx.db, [head.v]) : Promise.resolve(new Map<string, Fallback>()),
-    runners(ctx.db, a.groupId),
-    offlineWaits(ctx.db, a.groupId),
-  ])
+  const [{ undoVersionId, redoVersionId }, [creator], [home], [member], fb, runnerMap, waits] =
+    await Promise.all([
+      resolveUndoRedo(ctx, a.id, head?.v),
+      a.createdBy ? ctx.db.select({ name: users.name }).from(users).where(eq(users.id, a.createdBy)) : [],
+      ctx.db.select({ title: groupTitle, kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId)),
+      viewerId
+        ? ctx.db
+            .select({ userId: groupMembers.userId })
+            .from(groupMembers)
+            .where(and(eq(groupMembers.groupId, a.groupId), eq(groupMembers.userId, viewerId)))
+        : [],
+      head ? fallbacks(ctx.db, [head.v]) : Promise.resolve(new Map<string, Fallback>()),
+      runners(ctx.db, a.groupId),
+      offlineWaits(ctx.db, a.groupId),
+    ])
   const live = { runner: runnerMap.get(a.id) ?? null, waits, fb: head ? fb.get(head.v.id) : undefined }
   const groupKind = home?.kind as ArtifactDto['groupKind']
+  const hideGroupTitle =
+    groupKind === 'works' || ((groupKind === 'dm' || groupKind === 'task') && (!viewerId || !member))
+  const base = dto(a, head, live)
+  const externalTask = groupKind === 'task' && (!viewerId || !member)
   return {
-    ...dto(a, head, live),
+    ...base,
+    ...(externalTask && {
+      title: sanitizeForShare(base.title),
+      ...(base.activity && {
+        activity: base.activity.map((x) => ({ ...x, title: sanitizeForShare(x.title) })),
+      }),
+    }),
     creatorName: creator?.name ?? null,
-    groupTitle: groupKind === 'works' ? '' : home ? translateGroupTitle(home.title) : '',
+    groupTitle: hideGroupTitle ? '' : home ? translateGroupTitle(home.title) : '',
     ...(groupKind && { groupKind }),
     manifest: await manifestOf(a, head?.v),
     undoVersionId,
@@ -826,7 +845,10 @@ export async function runArtifacts(
   const named = (ids: string[]) =>
     picked
       .filter(({ a }) => ids.includes(a.id))
-      .map(({ a }) => `「${a.title}」（${a.dir}/）`)
+      .map(({ a }) => {
+        const label = a.groupId !== groupId && a.createdBy !== userId ? sanitizeForShare(a.title) : a.title
+        return `「${label}」（${a.dir}/）`
+      })
       .join('、')
   const focus = strong.length ? strong : foreground ? [foreground] : null
   const editableStrong = strong.filter((id) => !readOnlyIds.includes(id))
@@ -877,7 +899,8 @@ export async function renameArtifact(ctx: Ctx, a: Artifact, title: string) {
 export async function duplicateArtifact(ctx: Ctx, a: Artifact, userId: string) {
   const head = await requireVersion(ctx.db, a, null)
   const [g] = await ctx.db.select({ kind: groups.kind }).from(groups).where(eq(groups.id, a.groupId))
-  const visibility: ArtifactVisibility = g?.kind === 'dm' || a.visibility === 'private' ? 'private' : 'group'
+  const visibility: ArtifactVisibility =
+    g?.kind === 'dm' || g?.kind === 'task' || a.visibility === 'private' ? 'private' : 'group'
   const copy = await ctx.db.transaction(async (tx) => {
     const [made] = await tx
       .insert(artifacts)
