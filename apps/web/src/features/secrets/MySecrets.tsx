@@ -133,7 +133,7 @@ export function MySecrets() {
           />
         ) : clearing ? (
           <ConfirmActionDialog
-            title={t('清除我的 {name}？', { name: clearing.secret.name })}
+            title={t('要清除我的 {name} 吗？', { name: clearing.secret.name })}
             message={t('清除后由你触发的运行不再注入你的值。')}
             consequences={
               clearing.secret.mode === 'personal'

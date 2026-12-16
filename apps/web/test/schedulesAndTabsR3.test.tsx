@@ -145,7 +145,7 @@ describe('R3B P1-1: ScheduleDialog, ScheduleCard and SchedulesView', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
 
-    const confirm = await screen.findByRole('alertdialog', { name: '删除定时任务「日报」？' })
+    const confirm = await screen.findByRole('alertdialog', { name: '要删除定时任务「日报」吗？' })
     expect(within(confirm).getByText('删除后不再按计划执行，历史运行记录仍保留在聊天中。')).toBeTruthy()
 
     // Cancel keeps the editor open and makes no DELETE call.
@@ -156,7 +156,7 @@ describe('R3B P1-1: ScheduleDialog, ScheduleCard and SchedulesView', () => {
 
     // Confirm deletes, toasts success, and closes the dialog.
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
-    const confirmAgain = await screen.findByRole('alertdialog', { name: '删除定时任务「日报」？' })
+    const confirmAgain = await screen.findByRole('alertdialog', { name: '要删除定时任务「日报」吗？' })
     fireEvent.click(within(confirmAgain).getByRole('button', { name: '确认删除' }))
 
     await waitFor(() =>
@@ -216,14 +216,14 @@ describe('R3B P1-1: ScheduleDialog, ScheduleCard and SchedulesView', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
 
-    const confirm = await screen.findByRole('alertdialog', { name: '删除定时任务「日报」？' })
+    const confirm = await screen.findByRole('alertdialog', { name: '要删除定时任务「日报」吗？' })
     expect(within(confirm).getByText('删除后不再按计划执行，历史运行记录仍保留在聊天中。')).toBeTruthy()
     fireEvent.click(within(confirm).getByRole('button', { name: '取消' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
 
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
-    const confirmAgain = await screen.findByRole('alertdialog', { name: '删除定时任务「日报」？' })
+    const confirmAgain = await screen.findByRole('alertdialog', { name: '要删除定时任务「日报」吗？' })
     fireEvent.click(within(confirmAgain).getByRole('button', { name: '确认删除' }))
 
     await waitFor(() =>

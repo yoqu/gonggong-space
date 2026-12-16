@@ -6,6 +6,105 @@
 
 ---
 
+## 2026-12-16（晚间轮次）每晚 UX 原则回归（共字君）
+
+### 1. 基线与审查范围
+- **基线提交**：`gitlab/main` `926b1b72`（分支 `ux/nightly-2026-12-16-pm`）
+- **优先聚焦范围**（近 3 天高频新增且前序未覆检流程 + 遗留待办）：
+  - **个人模式（Slice 1）**：`apps/server/src/modules/personal/projects.ts`、`apps/web/src/features/personal/`（`store.ts`、`ArchivedTasksModal`、`PersonalSidebar`、`PersonalSidebarRows`、`ProjectDialog`、`BotModelPickers`）与 `TaskShareDialog`
+  - **作品、版本历史与设计系统（Slice 2）**：`ArtifactTab`、`PageRail`、`Canvas`、`VersionHistoryPanel`、`RestoreVersionDialog`、`SaveVersionDialog`、`versionTimeline`、`ImportDesignDialog`、`DesignSystemsView`、`PluginLayer`、`PluginList`（清零上午轮次遗留「同团队设计系统导入无重名提醒」待办）
+  - **动态未读栏与弹窗确认一致性（Slice 3）**：`ActivityList`、`ActivityThreads`、`Sidebar`、`SidebarExtras`、`TakeoverDialog`、`TeamManagePage`、`SyncModeTab` 及全站删除确认标题统一
+  - **Rust CLI 交互安全（Slice 4）**：`crates/gonggong/src/{main.rs,provider_cli.rs,i18n/en.rs}`（`gg logout` 确认提示与 `gg provider` 同名 Bot 消歧）
+- **验证方式**：多路并查 → Gemini（`agy -p`）方案与文案顾问 → TDD 先行 4 切片修复 → 隔离库 `gonggong_ux1216_pm` 起真实 Server + Vite Web + Playwright（桌面 `1440×900` & 窄屏 `390×844` × 浅/深色）端到端走查 ＋ `gg` CLI 实测 → GPT（`codex exec -s read-only`）diff 审查及 TDD 二次修复 → `bash scripts/check.sh --all --local` & `rtk bypass pnpm lint` 全绿。
+
+### 2. 统计总表
+- **改动规模**：`76` 个代码与测试文件（`+3,248 / -641` 行）＋ 本记录文档；`4` 个源码修复切片 + `1` 个 GPT 审查二次修复提交 + `1` 个文档提交
+- **分类修复覆盖（共 5 组模块，含 GPT 审查闭环）：**
+  - 按 8 条原则分布：原则 #1（系统能判断的，不留给用户）4 组 · 原则 #2（此刻没用的，就不出现）6 组 · 原则 #3（能替人做的，就直接做）4 组 · 原则 #4（同一件事，处处一样）9 组 · 原则 #5（按下去有回应，再按能收回）8 组 · 原则 #6（不打断人手上的事）6 组 · 原则 #7（常用的好做，会丢东西的难误碰）7 组 · 原则 #8（界面自己说明自己）7 组
+- **历史积压清零**：上午轮次遗留项「`设计系统页（DesignSystemsView）` 同名创建检测与覆盖引导」已在本轮清零
+- **验证摘要**：
+  - `pnpm -r typecheck`（7/7 包）、`rtk bypass pnpm lint`（Biome 0 errors）、`node --test tools/*.test.mjs`（37/37，含 `repo-hygiene` 7/7）全部通过
+  - JS/TS 单测全绿（`638` 文件 / `6,816 passed, 1 skipped`）：`protocol` `33 文件 / 629 passed`、`desktop` `17 文件 / 136 passed`、`web` `354 文件 / 3,905 passed`、`server` `234 文件 / 2,146 passed, 1 skipped`；含 `tools` 共 `6,853 passed`
+  - Cargo 全绿（`1,031 passed, 0 failed, 5 ignored`）：`gonggong` `1,007 passed / 5 预置 #[ignore]`（`--lib` 547、`--bin gg` 7、`tests/it` 418 等）、`gonggong-desktop` `24 passed`
+  - Playwright 真实 Server + Web 走查（隔离库 `gonggong_ux1216_pm`，桌面 `1440×900` & 窄屏 `390×844` × 浅/深色）10 项全流程＋CLI `gg logout` / `gg login` 实测通过并目检 10 张截图
+  - 边界与安全：`schema.ts` / `drizzle` / `motion.css` / `presence.ts` / `glide.ts` / `.css` 零改动，diff 无内网域名或凭据泄露
+
+### 3. 已落地提交
+- `01977ffb` — `fix(personal): include archived projects, harden project dialog and share guards`
+- `bf08914c` — `fix(artifacts,works,plugins): single-step safe restore, dock rail reopen and duplicate design system guard`
+- `e837ad4a` — `fix(web): unify unread bars, primary confirm variants and deletion dialog titles`
+- `448af658` — `fix(cli): add logout confirmation prompt and duplicate bot name disambiguation`
+- `b02c852e` — `fix(web,server): address codex review on overwrite guard, mention scope, archived sync and version labels`
+
+### 4. 分切片问题清单、改法与验收结果
+
+#### 一、个人模式与分享协作（Slice 1）
+
+| 编号 | 级别 | 原则 | 位置 | 现象 | 改法 | 验收标准 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `P-01` | **P1** | #1, #5, #8 | `personal/projects.ts` / `personal/store.ts` / `ArchivedTasksModal.tsx` | 服务端 `getBootstrap` 仅返回未归档项目，前端也无「已归档项目」入口且标题误作「已归档对话列表」；报错复用全局 `error`、`busyId` 期间可关闭弹窗 | `includeArchived=true` 时计入并下发已归档项目；拆 `archivedProjects` 与 `archivedError`；改标题为「已归档」，分「已归档项目 / 已归档对话」展示，加 `Loading`/`Alert` 重试与 `busyId` 关窗锁 | 打开「已归档」可同时恢复/永久删除项目与对话，计数字段一致 |
+| `P-02` | **P1** | #2, #5, #6, #7 | `PersonalSidebar.tsx` / `PersonalSidebarRows.tsx` | 列表加载期显「没有进行中或待处理的对话」、报错复用空态无重试；筛选空态未隐藏空项目分组头；回车+失焦重命名重复发包、失败清草稿；「移至项目」空菜单项；归档无撤销且保留已失效筛选 | 加载态显示 `Spinner`、报错显 `Alert retrying`；空筛选态隐藏项目分组并给出「查看全部」；加 `savingRef` 锁、失败保留草稿、屏蔽 `aria-label` 与文案统一「对话名称」；归档加 `撤销#undo` Toast 并重置 `useShellMode` 选中项目；统一「要……吗？」删除标题 | 重命名失败草稿保留；归档弹窗可一键撤销；空子菜单不出现 |
+| `P-03` | **P1** | #5, #6, #8 | `ProjectDialog.tsx` / `BotModelPickers.tsx` | WS 推送刷新机器/Bot 时 `[open, project, ...]` 依赖重置整表单草稿；关闭无脏草稿保护；IME 组字回车误提交；目录浏览器与主选区共享 `pickedMachine`、目录加载失败显「没有子目录」且缺重试；目录选择按钮禁用无原因说明 | 缩窄初始化依赖至 `[open, project?.id]`；接入 `useDiscardGuard`；`Enter` 过滤 `composing` / `keyCode === 229`；将 `pickedMachine` 下沉到 `SingleDirBrowser` 内部状态；目录失败直显 `<Alert retrying>` 而非空目录态；禁用目录按钮补 `title` 说明 | WS 推送不丢表单输入；中文输入法敲回车不误新建；目录报错可原地重试 |
+| `P-04` | **P2** | #2, #4, #6 | `TaskShareDialog.tsx` / `en.ts` | 有备注未保存直接关闭无保护；仅有产物无 Bot 回复或仅 1 个产物时仍暴露无用分段切换与单选下拉；产物预览正文与下方说明重复 | 接入 `useDiscardGuard` 保护 `note` 草稿；`!botReplies.length && artifacts.length > 0` 隐藏分段器；单产物隐藏 `<Select>`；去除重复预览文本 | 关闭有备注分享弹窗先二次确认；单产物界面简洁无多余下拉 |
+
+#### 二、作品、画布版本历史与设计系统（Slice 2）
+
+| 编号 | 级别 | 原则 | 位置 | 现象 | 改法 | 验收标准 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `A-01` | **P1** | #1, #5 | `ArtifactTab.tsx` / `PageRail.tsx` | 浮窗 AI 对话点「收回左侧栏（`dock()`）」时若右侧/左侧栏此前已收起，浮窗消失而栏未重新打开，AI 对话骤然不可见 | `dock()` 自动重新展开 `PageRail`，并将 `LOG_KEY` 同步切换至 `'chat'` | 收起侧栏后在浮窗点「收回左侧栏」，侧栏立即恢复并聚焦「AI 对话」 |
+| `A-02` | **P1** | #4, #6, #7, #8 | `RestoreVersionDialog.tsx` / `SaveVersionDialog.tsx` / `versionTimeline.ts` / `ArtifactTab.tsx` / `en-versions.ts` | 无协作者与后续改动时仍强制两步弹窗；检测中展示「继续还原」禁用态误导；`SaveVersionDialog` 缺 `useDiscardGuard` 且编辑不消错；「还原前自动备份 / 还原自 xxx」硬编码中文 | 检测中展示禁用的「检测中…」加载主按钮；`!hasConflict` 时直入单步「要还原到{name}吗？」；`SaveVersionDialog` 接入丢弃保护与改字消错；新增 `localizeVersionText` 并在 `ArtifactTab` 只读横幅同步本地化 | 无冲突版本一步确认还原；有冲突保留两步保护；中英文历史标签一致 |
+| `D-01` | **P1** | #1, #3, #7, #8 | `ImportDesignDialog.tsx` / `DesignSystemsView.tsx` / `plugins/en.ts` | 同团队可导入完全同名的设计系统且无重名提示或覆盖入口（上午轮次遗留待办）；编辑改名或老群升级冲突时无提示 | 提取并导出一套 `deriveDesignTitle`；基于 `useTeamDesignSystems` 大小写无关比对团队已有名称：高权限者提示并给出「覆盖同名设计系统」，低权限提示换名；详情重命名与群级升级同补重名提示 | 导入同团队重名设计系统立即提示并提供安全覆盖或改名指引 |
+| `U-01` | **P2** | #4 | `PageRail.tsx` / `Canvas.tsx` / `removal.ts` / `PluginLayer.tsx` / `PluginList.tsx` / `en*.ts` | 画布删除页面/区域/连线与插件删除弹窗混用「移除 / 删除 xxx？」与无问句标题 | 全部统一为「要……吗？」问句标题并同步对应 `en*.ts` 词典 | 全画布与插件区删除确认框标题句式 100% 一致 |
+
+#### 三、动态未读栏与弹窗语义统一（Slice 3）
+
+| 编号 | 级别 | 原则 | 位置 | 现象 | 改法 | 验收标准 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `N-01` | **P1** | #2, #4, #5 | `ActivityList.tsx` / `ActivityThreads.tsx` / `Sidebar.tsx` | 「动态 → 话题」的未读条放进滚动区内部导致下滑丢失；`定位未读` 与 `noteHref` 未映射个人任务 `/tasks/:id`，导致跳过当前页失灵；`Sidebar` 无未读（`unreadGroups.length === 0`）开启筛选时仍显无用「定位未读 / 全部已读」 | `ActivityThreads` 通过 `onUnreadStateChange` 复用 `ActivityList` 吸顶 `.sidebar__unreadbar`（共享 `bulk` 防重入锁），仅独立挂载时保留兜底工具栏；统一 `noteHref` 识别 `/tasks/:id`；`Sidebar` 零未读时隐藏操作按钮 | `话题` 吸顶栏与「全部」一致、`/tasks/:id` 下「定位未读」准确跳下一条 |
+| `C-01` | **P1** | #4, #7 | `SidebarExtras.tsx` / `Sidebar.tsx` / `TakeoverDialog.tsx` / `TeamManagePage.tsx` / `SyncModeTab.tsx` | 非破坏操作「全部标为已读」「接管共享群」「移交团队」「切换同步模式」套用了危险红色确认按钮；`ReadAllDialog` 未传 `disabled` 在无未读时仍响应 `Shift+Esc` 弹窗 | 全部改用 `ConfirmActionDialog variant="primary"`；`ReadAllDialog` 在 `!hasAnyUnread` 时 `disabled` 忽略 `Shift+Esc` 且统一标题「要全部标为已读吗？」 | 4 类非破坏操作呈现主色蓝色按钮；无未读按 `Shift+Esc` 不误弹窗 |
+| `U-02` | **P2** | #4 | `DeleteScheduleDialog.tsx` / `SkillLayer.tsx` / `CliConnect.tsx` / `GitAccessPanel.tsx` / `MyListings.tsx` / `MySecrets.tsx` / `SecretLayer.tsx` | 定时任务、技能、连接器、Git 访问、插件市场与密钥管理共 7 处破坏操作确认标题缺「要……吗？」问句前缀 | 全部统一为「要……吗？」并更新对应 `en.ts` 与测试断言 | 全站破坏操作确认标题句式与英文问句统一 |
+
+#### 四、Rust CLI 交互安全与消歧（Slice 4）
+
+| 编号 | 级别 | 原则 | 位置 | 现象 | 改法 | 验收标准 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `R-01` | **P1** | #1, #7 | `crates/gonggong/src/main.rs` | `gg logout` 会静默解除本机与服务器绑定、令所有本地 Bot 立即离线且无确认；未绑定机器执行也会困惑用户 | `gg logout` 新增 `-y/--yes` 参数与 `[y/N]` 确认（非交互拒绝执行并提示 `--yes`）；未绑定机器直接输出 `当前未绑定任何服务器，无需退出登录` 并以 exit 0 退出 | 交互输入 `n` 中止解绑、非 TTY 必须带 `--yes`、未绑定直接友好返回 |
+| `R-02` | **P1** | #1, #8 | `crates/gonggong/src/provider_cli.rs` / `i18n/en.rs` | 多个同名共享 Bot 共存时 `gg provider <名称>` 使用 `.find()` 静默命中第一个 | 抽 `resolve_provider_bot`：优先按 Bot ID 精确匹配，按名称匹配发现多条时报错列出全部候选 `Bot ID` 并提示可用 `gg bots` 查看 | 同名 Bot 不再静默错配，报错明确给出可复制 ID 与指引 |
+
+### 5. Gemini（`agy -p`）顾问采纳与取舍
+- **采纳项**：
+  1. **个人模式细节**：`SingleDirBrowser` 隔离内部机器状态避免污染主选单、补充重命名与归档操作锁防止并发状态错乱、禁用目录选择按钮补充原生提示、无用 `移至项目` 子菜单空态隐藏、`TaskShareDialog` 对无 Bot 回复或单产物时的冗余控件收起。
+  2. **版本历史与设计系统**：无冲突单步安全还原、检测中按钮态收敛为「检测中…」、`SaveVersionDialog` 脏草稿拦截与输入消错、团队设计系统大小写无关重名检查。
+  3. **未读与确认细节**：`ReadAllDialog` 主色确认及零未读禁用 `Shift+Esc` 快捷键、`Sidebar` 空未读时收敛动作按钮、CLI `gg logout` 确认与 `gg provider` 重名消歧。
+- **取舍说明**：
+  1. 拒绝为 `ActivityList`「全部」Tab 强加二次确认弹窗：保持列表工具栏与吸顶栏高频批操作轻量无阻断（#6），仅在会永久丢状态或全局副作用较高的「侧栏全局全部已读」「CLI 退登」「设计系统覆盖」处设防。
+
+### 6. GPT（`codex exec`）Diff 审查结论与闭环
+- **审查范围**：`codex exec -s read-only` 审查 4 个源码切片全量 diff（75 文件）。
+- **采纳修复并完成 TDD 闭环的真问题（提交 `b02c852e`）：**
+  1. **P1 破坏性覆盖风险** (`ImportDesignDialog.tsx` + `designSystems.ts`): 点击「覆盖同名设计系统」直接发送 `PATCH` 无确认且会残留旧 `tokensCss` / `description`，同时底部主按钮「导入」在可覆盖时仍允许重复创建 → 接入 `AlertDialog`（「要覆盖团队设计系统「{name}」吗？」/「确认覆盖」），无新 `DESIGN.md` 时清空 `tokensCss: null` 与 `description: ''`（服务端同步清理失效旧 tokens），并禁用重复主提交。
+  2. **P1 跨筛选范围误清未读** (`ActivityList.tsx`): 「@我」Tab 未读条显示筛选计数，原「全部已读」却调用全局 `/notifications/read-all` 误清普通通知与无关话题 → 新增 `readMentions` 仅按当前可见 `@我` 通知与折叠/被提及话题逐条标已读，不波及非 `@` 项与普通话题。
+  3. **P2 远端归档计数漂移** (`personal/store.ts`): 尚未打开过「已归档」弹窗（`!archivedLoaded`）时，若另一端恢复/删除已归档项目或对话，本地 `archivedCount` 不递减 → 增加缺失 ID 的静默 `/personal/bootstrap` 同步校正计数。
+  4. **P2 用户自定义名称误翻译** (`versionTimeline.ts` / `ArtifactTab.tsx`): 仅按字符串前缀翻译导致用户手动命名为「还原前自动备份」在英文 UI 被强行改译 → 限制仅 `kind !== 'manual'` 系统版本执行本地化，保留手动命名原样。
+  5. **P3 文案与注释一致性** (`PersonalSidebarRows.tsx` / `RestoreVersionDialog.tsx`): 将项目归档提示从容易误解为解除关联的「其中对话已移至『最近』」校准为「其中对话可在『最近』查看」；同步更新 `RestoreVersionDialog` 注释以匹配安全单步还原逻辑。
+- **取舍说明**：GPT 指出「`ActivityList` 全部 Tab 建议同侧栏加二次确认」——经评估「动态 → 全部」仅针对当前消息通知清单且本身已是动态汇总面板（高频查看/已读情景），侧栏与热键则是跨群全局未读清零（已通过 `ReadAllDialog` 加锁确认）；两者保留区分以兼顾 #6 效率与 #7 防误触，并在待办中留待产品侧拍板。
+
+### 7. 待拍板事项
+- 本轮**无**阻塞上线或涉及数据库迁移的改动（零 `schema.ts` / `drizzle` 变更，未发布客户端版本）。
+- **2 项非阻塞交互一致性问题供群内确认**：
+  1. （延续上午未决）`UsagePage` 在 `0 0 轮` 空态时，管理员端顶栏是否隐藏「`models.dev · N 模型定价`」入口并收敛至系统设置。
+  2. `ActivityList`「全部」Tab 工具栏「全部已读」是否需要与侧栏 `ReadAllDialog` 统一为显式二次确认弹窗，还是保持列表内一键批处理。
+
+### 8. 本轮更新后的遗留待办
+
+| 页面 / 范围 | 现象 | 改法 | 验收标准 |
+| :--- | :--- | :--- | :--- |
+| `用量页（UsagePage）` | 团队 `0 0 轮` 空态时管理员端顶栏仍暴露模型定价同步胶囊按钮 | 若群内拍板确认收敛，则在 `!totalRuns && !hasCost` 时折叠至系统设置菜单 | 空态顶部仅保留有效状态信息 |
+| `动态面板（ActivityList）` | 「全部」Tab 全部已读直接执行，与侧栏 `ReadAllDialog` 确认方式存在差异 | 如确认需全局一致防误触，为「全部」与「话题」全部已读补统一轻量确认或撤销 Toast | 全部已读操作范围明确且交互一致 |
+| `在线 Bot 实机与 Tauri 桌面窗体` | 隔离库演练尚无长期在线真实 Agent 对话流与原生 macOS/Windows Tauri 窗口点击走查 | 下轮结合在线测试 daemon 与真实客户端构建补充全链路桌面窗口走查 | 覆盖在线 Bot 运行回执与桌面原生壳体交互 |
+
+---
+
 ## 2026-12-16 每晚 UX 原则回归（共字君）
 
 ### 1. 审查原则（8 条用户体验原则）
@@ -131,6 +230,6 @@
 
 | 页面 | 现象 | 改法 | 验收标准 |
 | :--- | :--- | :--- | :--- |
-| `设计系统页（DesignSystemsView）` | 同一团队可创建同标题「团队共享」设计系统，导入页无重名提醒（Playwright `01`/`07` 截图复现） | 导入/新建提交前检查同团队同名设计系统，提示区分命名或覆盖更新 | 同名创建时给出明确重复提示 |
+| ~~`设计系统页（DesignSystemsView）`~~ | ~~同一团队可创建同标题「团队共享」设计系统，导入页无重名提醒~~（**已在 2026-12-16 晚间轮次清零**） | 见上方晚间轮次 `D-01` 与 GPT 审查闭环 | 导入页与详情重命名均检重并提供安全覆盖确认 |
 | `用量页（UsagePage）` | 团队 `0 0 轮` 空态时管理员端顶栏仍暴露模型定价同步胶囊按钮 | 若群内拍板确认收敛，则在 `!totalRuns && !hasCost` 时折叠至「系统参数/菜单」 | 空态顶部仅保留有效状态信息 |
 | `在线 Bot 实机运行与桌面端 Tauri 壳层` | 本轮隔离库环境无在线 Bot daemon 及真实飞书租户扫码会话，Tauri 原生窗口未在真实系统窗口中点击走查（仅跑过 Playwright Web 浏览器 + Vitest/JSDOM + Rust Cargo 单测） | 下轮接入在线测试 Bot 与飞书测试应用，补充扫码授权回调与 Tauri 窗口端到端人工/脚本走查 | 覆盖在线 Bot 运行与飞书扫码回执截图验证 |

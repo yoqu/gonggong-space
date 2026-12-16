@@ -376,7 +376,7 @@ export function CliConnect({
       <Presence>
         {loggingOut ? (
           <ConfirmActionDialog
-            title={t('退出 {machine} 上的「{name}」登录？', {
+            title={t('要退出 {machine} 上的「{name}」登录吗？', {
               machine: loggingOut.machineName,
               name: m.title,
             })}

@@ -13,12 +13,12 @@ export function removal(ids: string[]) {
   return {
     title:
       only === 'ref'
-        ? t('删除 {n} 个参考文件？', { n })
+        ? t('要删除 {n} 个参考文件吗？', { n })
         : only === 'link'
-          ? t('删除 {n} 个链接？', { n })
+          ? t('要删除 {n} 个链接吗？', { n })
           : only === 'screen'
-            ? t('删除 {n} 个页面？', { n })
-            : t('删除所选的 {n} 项？', { n }),
+            ? t('要删除 {n} 个页面吗？', { n })
+            : t('要删除所选的 {n} 项吗？', { n }),
     consequence: kinds.has('screen')
       ? t('页面从产物中移除，生成一个新版本')
       : only === 'link'

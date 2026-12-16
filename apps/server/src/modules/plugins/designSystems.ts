@@ -349,7 +349,9 @@ export async function updateTeamDesignSystem(
     req.tokensCss !== undefined
       ? req.tokensCss || null
       : req.designMd !== undefined
-        ? ((nextDesignMd ? compileDesignMdTokens(nextDesignMd) : null) ?? row.tokensCss)
+        ? nextDesignMd
+          ? compileDesignMdTokens(nextDesignMd)
+          : null
         : row.tokensCss
   if (!nextDesignMd && !nextTokensCss && !nextUrl && !nextRepo)
     fail('invalid', '请粘贴 DESIGN.md，或填写参考网站、参考仓库')
@@ -357,7 +359,10 @@ export async function updateTeamDesignSystem(
     .update(groupDesignSystems)
     .set({
       title: req.title ?? row.title,
-      description: req.description ?? row.description,
+      description:
+        req.description !== undefined
+          ? req.description || (nextDesignMd ? designMdDescription(nextDesignMd) : '')
+          : row.description,
       designMd: nextDesignMd,
       tokensCss: nextTokensCss,
       url: nextUrl,

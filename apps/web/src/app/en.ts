@@ -2,7 +2,9 @@ export default {
   快捷入口: 'Shortcuts',
   复制频道链接: 'Copy channel link',
   离开频道: 'Leave channel',
-  '离开「{name}」？': 'Leave "{name}"?',
+  '要离开「{name}」吗？': 'Leave "{name}"?',
+  '要全部标为已读吗？': 'Mark all as read?',
+  已全部标为已读: 'Marked all as read',
   '已离开 {name}': 'Left {name}',
   '你的 Bot 会一并移出；这是公开频道，之后可在「浏览频道」重新加入。':
     'Your Bots leave with you. It is a public channel: rejoin any time from Browse channels.',

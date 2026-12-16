@@ -22,6 +22,9 @@ import { App } from '../src/App'
 import { useSession } from '../src/app/session'
 import { useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
+import botsEn from '../src/features/bots/en'
+import pluginsEn from '../src/features/plugins/en'
+import { PluginList } from '../src/features/plugins/PluginList'
 import { usePluginStore } from '../src/features/plugins/store'
 import type { Call } from './mockApi'
 
@@ -1242,7 +1245,7 @@ describe('插件 · 管理', () => {
     )
 
     fireEvent.click(within(row).getByRole('button', { name: '删除 网页原型' }))
-    const confirm = await screen.findByRole('alertdialog')
+    const confirm = await screen.findByRole('alertdialog', { name: '要删除插件 网页原型 吗？' })
     fireEvent.click(within(confirm).getByRole('button', { name: '删除' }))
     await waitFor(() =>
       expect(calls).toContainEqual({ method: 'DELETE', path: '/admin/plugins/p1', body: undefined }),
@@ -1391,5 +1394,60 @@ describe('插件 · 步骤状态', () => {
     fireEvent.click(await screen.findByRole('button', { name: '创作' }))
     const d = within(await screen.findByRole('dialog', { name: '创作' }))
     expect(d.getByText('本群暂时没有 Bot 能接这个任务')).toBeTruthy()
+  })
+
+  it('uses unified 要……吗？ titles for PluginList delete and remove confirmations and keeps English keys consistent', async () => {
+    const item = (o: Partial<PluginListItem>): PluginListItem => ({
+      key: 'plugin:alpha',
+      kind: 'plugin',
+      name: 'alpha',
+      title: '测试插件',
+      description: 'desc',
+      listingId: 'p1',
+      skillId: null,
+      icon: null,
+      category: 'web',
+      source: 'team',
+      enabled: true,
+      canToggle: true,
+      banReason: null,
+      unsupported: [],
+      todo: null,
+      actions: ['delete'],
+      ...o,
+    })
+    mockApi({
+      'GET /teams/t1/plugin-list': {
+        items: [
+          item({ key: 'plugin:del', title: '自研插件', actions: ['delete'] }),
+          item({ key: 'plugin:rem', title: '市场插件', actions: ['remove'] }),
+        ],
+        reviews: 0,
+      },
+      'DELETE /teams/t1/plugin-list/plugin%3Adel': undefined,
+      'DELETE /teams/t1/plugin-list/plugin%3Arem': undefined,
+    })
+    render(
+      <MemoryRouter>
+        <PluginList base="/teams/t1" readOnly={false} onLeave={(go) => go()} />
+      </MemoryRouter>,
+    )
+
+    const delRow = (await screen.findByText('自研插件')).closest('.cfg__item') as HTMLElement
+    fireEvent.click(within(delRow).getByRole('button', { name: '更多操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除' }))
+    const delDlg = await screen.findByRole('alertdialog', { name: '要删除 自研插件 吗？' })
+    fireEvent.click(within(delDlg).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    const remRow = screen.getByText('市场插件').closest('.cfg__item') as HTMLElement
+    fireEvent.click(within(remRow).getByRole('button', { name: '更多操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '移除' }))
+    expect(await screen.findByRole('alertdialog', { name: '要移除 市场插件 吗？' })).toBeTruthy()
+
+    expect(pluginsEn['要删除 {name} 吗？']).toBe('Delete {name}?')
+    expect(pluginsEn['要删除 {name} 吗？']).toBe(botsEn['要删除 {name} 吗？'])
+    expect(pluginsEn['要移除 {name} 吗？']).toBe('Remove {name}?')
+    expect(pluginsEn['要删除插件 {name} 吗？']).toBe('Delete plugin {name}?')
   })
 })

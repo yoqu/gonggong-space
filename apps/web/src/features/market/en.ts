@@ -125,7 +125,7 @@ export default {
   '你已发布过「{name}」，将保存为新版本 r{n}': 'You have published {name}; this saves version r{n}',
   '可见范围沿用已有条目的「{v}」': "Keeps the listing's visibility: {v}",
   下架: 'Unlist',
-  '下架「{name}」？': 'Unlist {name}?',
+  '要下架「{name}」吗？': 'Unlist {name}?',
   '下架后市场里不再显示这个条目，也不能新引入；可随时重新上架。':
     'It will leave the market and cannot be installed anew; you can list it again any time.',
   已引入的地方会保留当前版本并继续使用: 'Existing installs keep their current version and keep working',

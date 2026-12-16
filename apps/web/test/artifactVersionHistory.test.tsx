@@ -1,14 +1,24 @@
 import type { ArtifactDto, ArtifactRestoreCheckRes, ArtifactVersionDto } from '@gonggong/protocol'
+import { createTranslator } from '@gonggong/protocol'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
 import { ArtifactTab } from '../src/features/artifacts/ArtifactTab'
+import artifactsEn from '../src/features/artifacts/en'
+import { RestoreVersionDialog } from '../src/features/artifacts/RestoreVersionDialog'
+import { SaveVersionDialog } from '../src/features/artifacts/SaveVersionDialog'
 import { resetArtifacts } from '../src/features/artifacts/store'
-import { groupVersionTimeline } from '../src/features/artifacts/versionTimeline'
+import {
+  groupVersionTimeline,
+  localizeVersionText,
+  versionDisplayTitle,
+  versionTargetRef,
+} from '../src/features/artifacts/versionTimeline'
+import * as i18nModule from '../src/i18n'
 import { realtime } from '../src/lib/realtime'
 import { ORIGIN, versionAt } from './artifactFixtures'
-import { mockApi } from './mockApi'
+import { apiError, mockApi } from './mockApi'
 
 const at = '2026-12-16T08:00:00Z'
 const baseVersion = versionAt(at)
@@ -296,7 +306,7 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
 
     // Advance to Step 2 final confirmation.
     fireEvent.click(within(step1).getByRole('button', { name: '继续还原' }))
-    expect(await within(step1).findByText('确认还原到「初版评审」？')).toBeTruthy()
+    expect(await within(step1).findByText('要还原到「初版评审」吗？')).toBeTruthy()
     expect(within(step1).getByText(/自动备份/)).toBeTruthy()
 
     // Confirm final restore → POST /restore with { backup: true }.
@@ -382,5 +392,126 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
     const secondSid = (seals[1]?.body as { sessionId?: string })?.sessionId
     expect(secondSid).toBeTruthy()
     expect(secondSid).not.toBe(firstSid)
+  })
+})
+
+describe('A-02 SaveVersionDialog discard guard, single-step restore & version text i18n', () => {
+  it('guards dirty SaveVersionDialog close and clears save error when editing input', async () => {
+    const onClose = vi.fn()
+    mockApi({
+      'POST /artifacts/a1/versions/manual': apiError(500, 'err', '版本保存失败'),
+    })
+    render(<SaveVersionDialog artifactId="a1" sessionId="s1" onSaved={() => {}} onClose={onClose} />)
+
+    const dialog = screen.getByRole('dialog', { name: '保存版本' })
+    const input = within(dialog).getByLabelText('版本名称')
+
+    // Triggers save error, then clears error on edit.
+    fireEvent.change(input, { target: { value: '评审定稿' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+    expect(await within(dialog).findByText('版本保存失败')).toBeTruthy()
+    fireEvent.change(input, { target: { value: '评审定稿 v2' } })
+    expect(within(dialog).queryByText('版本保存失败')).toBeNull()
+
+    // Closing with non-empty label asks discard confirmation.
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    const discardAlert = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discardAlert).getByRole('button', { name: '继续编辑' }))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: '保存版本' })).toBeTruthy()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    const discardAgain = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discardAgain).getByRole('button', { name: '放弃更改' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows 检测中… while checking and jumps straight to single-step confirm when no collaborators or updates exist', async () => {
+    let resolveCheck!: (res: ArtifactRestoreCheckRes) => void
+    const calls = mockApi({
+      'GET /artifacts/a1/versions/v4/restore-check': () =>
+        new Promise<ArtifactRestoreCheckRes>((r) => {
+          resolveCheck = r
+        }),
+      'POST /artifacts/a1/versions/v4/restore': { id: 'a1', headVersionId: 'v6' },
+    })
+    const onRestored = vi.fn()
+    const onClose = vi.fn()
+    render(
+      <RestoreVersionDialog
+        artifactId="a1"
+        target={mkVer(4, { kind: 'manual', label: '初版评审' })}
+        onRestored={onRestored}
+        onClose={onClose}
+      />,
+    )
+
+    const dlg = await screen.findByRole('alertdialog')
+    const loadingBtn = within(dlg).getByRole('button', { name: '检测中…' }) as HTMLButtonElement
+    expect(loadingBtn.disabled).toBe(true)
+    expect(loadingBtn.getAttribute('aria-busy')).toBe('true')
+    expect(within(dlg).queryByRole('button', { name: '继续还原' })).toBeNull()
+
+    resolveCheck({
+      target: mkVer(4, { kind: 'manual', label: '初版评审' }),
+      currentHead: mkVer(5),
+      activeCollaborators: [],
+      activeBot: null,
+      otherChanges: [],
+      laterVersionCount: 0,
+    })
+
+    expect(await within(dlg).findByText('要还原到「初版评审」吗？')).toBeTruthy()
+    expect(within(dlg).getByText('还原前会自动备份当前版本，可在版本记录中随时找回')).toBeTruthy()
+    expect(within(dlg).queryByRole('button', { name: '继续还原' })).toBeNull()
+    expect(within(dlg).queryByRole('button', { name: '上一步' })).toBeNull()
+
+    fireEvent.click(within(dlg).getByRole('button', { name: '确认还原' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/artifacts/a1/versions/v4/restore',
+        body: { backup: true },
+      }),
+    )
+    expect(onRestored).toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('localizes server-generated backup and restore version labels/summaries into English', () => {
+    const enT = createTranslator('en', artifactsEn) as typeof i18nModule.t
+    const spy = vi.spyOn(i18nModule, 't').mockImplementation((key, params) => enT(key, params))
+    try {
+      expect(localizeVersionText('还原前自动备份')).toBe('Auto-backup before restore')
+      expect(localizeVersionText('还原自 「初版评审」')).toBe('Restored from "初版评审"')
+      expect(localizeVersionText('还原自 v4')).toBe('Restored from v4')
+      expect(localizeVersionText(null)).toBe('')
+      expect(versionTargetRef({ n: 4, label: '初版评审' })).toBe('"初版评审"')
+      expect(
+        versionDisplayTitle({ n: 5, kind: 'auto', label: '还原前自动备份', source: 'edit', summary: null }),
+      ).toBe('Auto-backup before restore')
+      expect(
+        versionDisplayTitle({
+          n: 6,
+          kind: 'auto',
+          label: null,
+          source: 'edit',
+          summary: '还原自 「初版评审」',
+        }),
+      ).toBe('Restored from "初版评审"')
+      // Manual user-entered names that happen to match system strings must stay verbatim.
+      expect(
+        versionDisplayTitle({
+          n: 7,
+          kind: 'manual',
+          label: '还原前自动备份',
+          source: 'edit',
+          summary: null,
+        }),
+      ).toBe('还原前自动备份')
+      expect(versionTargetRef({ n: 7, kind: 'manual', label: '还原前自动备份' })).toBe('"还原前自动备份"')
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

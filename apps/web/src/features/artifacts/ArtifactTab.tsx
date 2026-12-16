@@ -56,6 +56,7 @@ import {
 } from './store'
 import { useEditSession } from './useEditSession'
 import { VersionHistoryPanel } from './VersionHistoryPanel'
+import { localizeVersionText } from './versionTimeline'
 import './artifacts.css'
 import './art-bar-narrow.css'
 import './prototype.css'
@@ -261,6 +262,9 @@ function PrototypeArtifactTab({
   )
   // The narrow drawer slips back out before it goes; the wide rail gives the canvas its room at once.
   const drawer = usePresence(rail.open && rail.narrow, { timeout: 150 })
+  const floatOpen = a.access !== 'view' && floatingChat.open && !rail.narrow
+  const floatPresence = usePresence(floatOpen, { timeout: 180 })
+  const historyPresence = usePresence(historyOpen, { timeout: 220 })
   const firstIn = useFirstArrival(head)
   const isSite = !!a.site
   const canEdit = a.access !== 'view' && !isSite
@@ -567,9 +571,12 @@ function PrototypeArtifactTab({
           <Icon name="clock" size={14} />
           <span>
             {current.label
-              ? t('正在查看「{label}」（v{n} · 只读）', { label: current.label, n: current.n })
+              ? t('正在查看「{label}」（v{n} · 只读）', {
+                  label: current.kind === 'manual' ? current.label : localizeVersionText(current.label),
+                  n: current.n,
+                })
               : t('正在查看 v{n}（只读）', { n: current.n })}
-            {current.kind === 'action' && current.summary ? ` · ${current.summary}` : ''}
+            {current.kind === 'action' && current.summary ? ` · ${localizeVersionText(current.summary)}` : ''}
           </span>
           <Button size="small" variant="plain" icon="chevron-left" onClick={() => setViewing(null)}>
             {isSite ? t('回到当前版本') : t('返回编辑')}
@@ -715,20 +722,30 @@ function PrototypeArtifactTab({
               />
             ) : null}
           </div>
-          {a.access !== 'view' && floatingChat.open && !rail.narrow ? (
+          {floatPresence.mounted ? (
             <FloatingCanvasChat
               artifactId={a.id}
               groupId={a.groupId}
               refreshKey={`${head ?? ''}|${a.running ? 1 : 0}`}
-              state={floatingChat}
+              presenceState={floatPresence.state}
+              onAnimationEnd={floatPresence.onAnimationEnd}
+              state={{
+                ...floatingChat,
+                dock: () => {
+                  floatingChat.dock()
+                  if (!rail.open) rail.setOpen(true)
+                },
+              }}
             />
           ) : null}
-          {historyOpen ? (
+          {historyPresence.mounted ? (
             <VersionHistoryPanel
               versions={entry.versions}
               headId={head}
               shownId={shown}
               canEdit={a.access !== 'view'}
+              presenceState={historyPresence.state}
+              onAnimationEnd={historyPresence.onAnimationEnd}
               onSelect={(id) => setViewing(id === head ? null : id)}
               onSaveManual={() => setSavingVersion(true)}
               onRename={async (vid, label) => {

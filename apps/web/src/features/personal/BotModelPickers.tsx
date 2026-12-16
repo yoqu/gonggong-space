@@ -26,12 +26,14 @@ export function ProjectBotModelFields({
   bots,
   botId,
   model,
+  disabled,
   onBotChange,
   onModelChange,
 }: {
   bots: BotDto[]
   botId: string | null
   model: string | null
+  disabled?: boolean
   onBotChange: (botId: string | null) => void
   onModelChange: (model: string | null) => void
 }) {
@@ -60,6 +62,7 @@ export function ProjectBotModelFields({
         <PopUpButton
           aria-label={t('默认Bot')}
           value={botId ?? ''}
+          disabled={disabled}
           options={botOptions}
           onChange={(v) => onBotChange(v || null)}
         />
@@ -69,7 +72,7 @@ export function ProjectBotModelFields({
         <PopUpButton
           aria-label={t('默认模型')}
           value={selectedBot ? (model ?? '') : ''}
-          disabled={!selectedBot}
+          disabled={disabled || !selectedBot}
           options={modelOpts}
           onChange={(v) => onModelChange(v || null)}
         />

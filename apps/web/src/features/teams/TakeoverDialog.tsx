@@ -17,7 +17,8 @@ export function TakeoverDialog({
 }) {
   return (
     <ConfirmActionDialog
-      title={t('进群并成为「{name}」的群管理员？', { name: group.name })}
+      variant="primary"
+      title={t('要进群并成为「{name}」的群管理员吗？', { name: group.name })}
       message={t('群由群管理员管理。你将以团队管理员身份加入该群并成为群管理员。')}
       consequences={[t('群内会显示一条加入记录'), t('操作写入团队审计')]}
       label={t('进群并成为管理员')}

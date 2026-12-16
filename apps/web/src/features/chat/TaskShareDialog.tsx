@@ -5,7 +5,7 @@ import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { attempt, toastError } from '../../lib/errors'
-import { Dialog, Input, SegmentedControl, Select, toast, useEscape } from '../../ui'
+import { Dialog, Input, SegmentedControl, Select, toast, useDiscardGuard, useEscape } from '../../ui'
 import { useGroupArtifacts } from '../artifacts/groupArtifacts'
 import { usePersonalStore } from '../personal/store'
 import { openTab } from '../workbench/open'
@@ -323,6 +323,7 @@ export function TaskShareDialog({
   const [targetGroupId, setTargetGroupId] = useState<string | null>(() => targets[0]?.id ?? null)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const guard = useDiscardGuard(note.trim().length > 0 && !busy, onClose)
 
   useEffect(() => {
     if (mode === 'reply' && !botReplies.length && artifacts.length) setMode('artifact')
@@ -347,7 +348,7 @@ export function TaskShareDialog({
   const previewBody =
     mode === 'artifact'
       ? selectedArtifact
-        ? sanitizeShareText(selectedArtifact.title, 120)
+        ? t('将发送作品卡片，并向目标会话成员授予查看权限')
         : ''
       : selectedReply
         ? sanitizeShareText(selectedReply.body, 400)
@@ -385,95 +386,100 @@ export function TaskShareDialog({
   }
 
   return (
-    <Dialog
-      open
-      title={t('分享到协作会话')}
-      width={460}
-      closeOnBackdrop={!busy}
-      onClose={() => !busy && onClose()}
-      actions={[
-        { label: t('取消'), disabled: busy, onClick: onClose },
-        {
-          label: t('分享'),
-          variant: 'primary',
-          loading: busy,
-          disabled: !canSubmit,
-          onClick: () => void submit(),
-        },
-      ]}
-    >
-      <div className="task-share">
-        {artifacts.length > 0 ? (
-          <SegmentedControl<'reply' | 'artifact'>
-            aria-label={t('分享内容类型')}
-            size="small"
-            value={mode}
-            onChange={setMode}
-            items={[
-              { value: 'reply', label: t('回复摘要'), disabled: !botReplies.length || busy },
-              { value: 'artifact', label: t('作品产物'), disabled: busy },
-            ]}
-          />
-        ) : null}
+    <>
+      <Dialog
+        open
+        title={t('分享到协作会话')}
+        width={460}
+        closeOnBackdrop={!busy && !note.trim()}
+        onClose={busy ? () => {} : guard.requestClose}
+        actions={[
+          { label: t('取消'), disabled: busy, onClick: guard.requestClose },
+          {
+            label: t('分享'),
+            variant: 'primary',
+            loading: busy,
+            disabled: !canSubmit,
+            onClick: () => void submit(),
+          },
+        ]}
+      >
+        <div className="task-share">
+          {botReplies.length > 0 && artifacts.length > 0 ? (
+            <SegmentedControl<'reply' | 'artifact'>
+              aria-label={t('分享内容类型')}
+              size="small"
+              value={mode}
+              onChange={setMode}
+              items={[
+                { value: 'reply', label: t('回复摘要'), disabled: !botReplies.length || busy },
+                { value: 'artifact', label: t('作品产物'), disabled: busy },
+              ]}
+            />
+          ) : null}
 
-        {mode === 'reply' ? (
-          botReplies.length > 1 ? (
+          {mode === 'reply' ? (
+            botReplies.length > 1 ? (
+              <Select
+                label={t('选择回复')}
+                value={selectedReply?.id ?? null}
+                disabled={busy}
+                onChange={(v) => setReplyId(v)}
+                options={botReplies.map((m) => ({
+                  value: m.id,
+                  label: sanitizeShareText(m.body.replace(/\s+/g, ' ').trim(), 48),
+                }))}
+              />
+            ) : !botReplies.length ? (
+              <p className="task-share__empty">{t('暂无可分享的回复')}</p>
+            ) : null
+          ) : artifacts.length > 1 ? (
             <Select
-              label={t('选择回复')}
-              value={selectedReply?.id ?? null}
+              label={t('选择作品')}
+              value={selectedArtifact?.id ?? null}
               disabled={busy}
-              onChange={(v) => setReplyId(v)}
-              options={botReplies.map((m) => ({
-                value: m.id,
-                label: sanitizeShareText(m.body.replace(/\s+/g, ' ').trim(), 48),
+              onChange={(v) => setArtifactId(v)}
+              options={artifacts.map((a) => ({ value: a.id, label: sanitizeShareText(a.title, 60) }))}
+            />
+          ) : !artifacts.length ? (
+            <p className="task-share__empty">{t('暂无可分享的作品')}</p>
+          ) : null}
+
+          {targets.length > 0 ? (
+            <Select
+              label={t('目标会话')}
+              placeholder={t('选择群或私聊')}
+              value={targetGroupId}
+              disabled={busy}
+              onChange={(v) => setTargetGroupId(v)}
+              options={targets.map((g) => ({
+                value: g.id,
+                label: g.kind === 'dm' ? `${g.name}（${t('私聊')}）` : g.name,
               }))}
             />
-          ) : !botReplies.length ? (
-            <p className="task-share__empty">{t('暂无可分享的回复')}</p>
-          ) : null
-        ) : (
-          <Select
-            label={t('选择作品')}
-            value={selectedArtifact?.id ?? null}
+          ) : (
+            <p className="task-share__empty">{t('暂无可分享的群或私聊')}</p>
+          )}
+
+          <Input
+            value={note}
             disabled={busy}
-            onChange={(v) => setArtifactId(v)}
-            options={artifacts.map((a) => ({ value: a.id, label: sanitizeShareText(a.title, 60) }))}
+            maxLength={500}
+            placeholder={t('补充说明（可选）')}
+            aria-label={t('补充说明')}
+            onChange={(e) => setNote(e.target.value)}
           />
-        )}
 
-        {targets.length > 0 ? (
-          <Select
-            label={t('目标会话')}
-            placeholder={t('选择群或私聊')}
-            value={targetGroupId}
-            disabled={busy}
-            onChange={(v) => setTargetGroupId(v)}
-            options={targets.map((g) => ({
-              value: g.id,
-              label: g.kind === 'dm' ? `${g.name}（${t('私聊')}）` : g.name,
-            }))}
-          />
-        ) : (
-          <p className="task-share__empty">{t('暂无可分享的群或私聊')}</p>
-        )}
-
-        <Input
-          value={note}
-          disabled={busy}
-          maxLength={500}
-          placeholder={t('补充说明（可选）')}
-          aria-label={t('补充说明')}
-          onChange={(e) => setNote(e.target.value)}
-        />
-
-        {previewBody ? (
-          <div className="task-share__preview" data-testid="task-share-preview">
-            <div className="task-share__preview-title">{previewTitle}</div>
-            {sanitizedNote ? <p className="task-share__note">{sanitizedNote}</p> : null}
-            <p className="task-share__body">{previewBody}</p>
-          </div>
-        ) : null}
-      </div>
-    </Dialog>
+          {previewBody ? (
+            <div className="task-share__preview" data-testid="task-share-preview">
+              <div className="task-share__preview-title">{previewTitle}</div>
+              {sanitizedNote ? <p className="task-share__note">{sanitizedNote}</p> : null}
+              <p className="task-share__body">{previewBody}</p>
+            </div>
+          ) : null}
+        </div>
+      </Dialog>
+      {guard.dialog}
+    </>
   )
 }

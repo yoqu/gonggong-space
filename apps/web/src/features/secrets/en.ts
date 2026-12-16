@@ -43,11 +43,11 @@ export default {
   '值加密保存，存入后任何人都看不到明文，只能覆盖或清除。':
     'Values are stored encrypted; once saved nobody can read them, only replace or clear them.',
   '新建密钥…': 'New secret…',
-  '清除 {name} 的统一值？': 'Clear the shared value of {name}?',
+  '要清除 {name} 的统一值吗？': 'Clear the shared value of {name}?',
   '清除后需要重新填写才能使用统一值。': 'The shared value has to be filled in again before it can be used.',
   '依赖统一值的 Bot 下一轮起拿不到这个密钥': 'Bots relying on the shared value lose it from their next turn',
   已清除统一值: 'Shared value cleared',
-  '删除密钥 {name}？': 'Delete secret {name}?',
+  '要删除密钥 {name} 吗？': 'Delete secret {name}?',
   '定义、统一值和成员填写的个人值一并删除，不可恢复。':
     'The definition, its shared value and the values members filled in are deleted for good.',
   'Bot 下一轮起不再注入这个环境变量': 'Bots stop getting this environment variable from their next turn',
@@ -90,7 +90,7 @@ export default {
   '更新…': 'Update…',
   '填写…': 'Fill in…',
   '开关「{label}」：{note}': '"{label}": {note}',
-  '清除我的 {name}？': 'Clear my {name}?',
+  '要清除我的 {name} 吗？': 'Clear my {name}?',
   '清除后由你触发的运行不再注入你的值。': 'Turns you start no longer get your value.',
   '需要这个密钥的 Bot 会提示你重新填写': 'Bots needing it will ask you to fill it in again',
   改用该层的统一值: "The layer's shared value is used instead",

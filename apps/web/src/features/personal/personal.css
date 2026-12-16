@@ -25,6 +25,12 @@
   border-radius: 50%;
   background: var(--system-red);
 }
+.personal-mode-switch__dot[data-pop] {
+  --enter-scale: 0.6;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
+}
 
 .shellbar__modebar {
   padding: var(--space-8) var(--space-12) 0;
@@ -58,7 +64,8 @@
   cursor: pointer;
   transition:
     background-color var(--fade-fast),
-    color var(--fade-fast);
+    color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .personal-sidebar__top-btn:hover {
   background: var(--control-track);
@@ -91,7 +98,9 @@
   text-decoration: none;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--fade-fast);
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .personal-nav__row:hover {
   background: var(--selection-fill);
@@ -129,6 +138,12 @@
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
+.personal-nav__badge[data-pop] {
+  --enter-scale: 0.6;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
+}
 .personal-sidebar__activity-bar {
   flex: none;
   display: flex;
@@ -138,6 +153,12 @@
   padding: 0 var(--space-10) var(--space-4);
   border-top: 1px solid var(--separator);
   padding-top: var(--space-4);
+}
+.personal-sidebar__swap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .personal-sidebar__scroll {
   flex: 1;
@@ -169,6 +190,10 @@
   background: transparent;
   color: var(--label-secondary);
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .personal-sidebar__secbtn:hover {
   background: var(--control-track);
@@ -182,6 +207,7 @@
   height: 28px;
   padding: 0 var(--space-4) 0 var(--space-4);
   border-radius: var(--radius-field);
+  transition: background-color var(--fade-fast);
 }
 .personal-project__row:hover {
   background: var(--selection-fill);
@@ -202,14 +228,15 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
+  transition: scale var(--spring-interactive);
 }
 .personal-project__chev {
   flex: none;
   color: var(--label-tertiary);
-  transition: transform var(--fade-fast);
+  transition: rotate var(--spring-interactive);
 }
 .personal-project__toggle[aria-expanded="true"] .personal-project__chev {
-  transform: rotate(90deg);
+  rotate: 90deg;
 }
 .personal-project__name {
   flex: 1;
@@ -229,6 +256,7 @@
   .personal-project__actions,
   .personal-task__actions {
     opacity: 0;
+    transition: opacity var(--fade-fast);
   }
   .personal-project__row:hover .personal-project__actions,
   .personal-project__row:focus-within .personal-project__actions,
@@ -250,6 +278,10 @@
   height: 28px;
   padding-right: var(--space-4);
   border-radius: var(--radius-field);
+  transition: background-color var(--fade-fast);
+}
+.personal-task__row[data-reveal] {
+  animation: var(--fade-in) ui-fade-in;
 }
 .personal-task__row:hover {
   background: var(--selection-fill);
@@ -269,6 +301,10 @@
   color: var(--label);
   text-decoration: none;
   font-size: var(--text-body-size);
+  transition: scale var(--spring-interactive);
+}
+.personal-task__link[data-swap] {
+  animation: var(--fade-fast) ui-fade-in;
 }
 .personal-task__title {
   flex: 1;
@@ -288,6 +324,7 @@
   background: var(--content-bg);
   color: var(--label);
   font: inherit;
+  animation: var(--fade-fast) ui-fade-in;
 }
 
 /* Micro-animated icon-only status dots */
@@ -296,6 +333,10 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  transition: background-color var(--fade-fast);
+}
+.personal-status-dot[data-fresh] {
+  animation: var(--fade-in) ui-fade-in;
 }
 .personal-status-dot[data-status="awaiting"] {
   background: var(--system-orange);
@@ -310,9 +351,18 @@
   background: var(--system-green);
 }
 @media (prefers-reduced-motion: no-preference) {
+  .personal-sidebar__top-btn:active,
+  .personal-sidebar__secbtn:active {
+    scale: var(--press-icon);
+  }
+  .personal-nav__row:active,
+  .personal-project__toggle:active,
+  .personal-task__link:active {
+    scale: var(--press-button);
+  }
   .personal-status-dot[data-status="awaiting"],
   .personal-status-dot[data-status="running"] {
-    animation: personal-dot-pulse 1.5s ease-in-out infinite;
+    animation: personal-dot-pulse var(--pulse) infinite;
   }
 }
 @keyframes personal-dot-pulse {
@@ -423,6 +473,7 @@
   color: var(--label-secondary);
 }
 .personal-dir__panel {
+  --enter-y: 4px;
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
@@ -430,6 +481,9 @@
   border: 1px solid var(--separator);
   border-radius: var(--radius-field);
   background: var(--content-bg);
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
 }
 .personal-dir__head {
   display: flex;
@@ -473,6 +527,9 @@
   font-size: var(--text-callout-size);
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .personal-dir__item:hover {
   background: var(--selection-fill);
@@ -498,6 +555,10 @@
   padding: var(--space-8) var(--space-10);
   border: 1px solid var(--separator);
   border-radius: var(--radius-field);
+  transition: background-color var(--fade-fast);
+}
+.personal-archived__row:hover {
+  background: var(--row-alt);
 }
 .personal-archived__main {
   flex: 1;
@@ -510,6 +571,13 @@
   padding: 0;
   text-align: left;
   cursor: pointer;
+  transition: scale var(--spring-interactive);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .personal-dir__item:active:not(:disabled),
+  .personal-archived__main:active:not(:disabled) {
+    scale: var(--press-button);
+  }
 }
 .personal-archived__title {
   overflow: hidden;

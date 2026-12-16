@@ -1,11 +1,16 @@
 import type { ArtifactVersionDto } from '@gonggong/protocol'
-import { useMemo, useRef, useState } from 'react'
+import { type AnimationEvent, useMemo, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { attempt } from '../../lib/errors'
 import { ago } from '../../lib/time'
-import { Avatar, Button, CloseButton, EmptyState, Icon, Tag } from '../../ui'
-import { groupVersionTimeline, type VersionTimelineItem, versionDisplayTitle } from './versionTimeline'
+import { Avatar, Button, CloseButton, EmptyState, Icon, type PresenceState, Tag } from '../../ui'
+import {
+  groupVersionTimeline,
+  localizeVersionText,
+  type VersionTimelineItem,
+  versionDisplayTitle,
+} from './versionTimeline'
 import './version-history.css'
 
 type Filter = 'all' | 'manual'
@@ -82,6 +87,8 @@ export function VersionHistoryPanel({
   headId,
   shownId,
   canEdit,
+  presenceState = 'open',
+  onAnimationEnd,
   onSelect,
   onSaveManual,
   onRename,
@@ -92,6 +99,8 @@ export function VersionHistoryPanel({
   headId: string | null
   shownId: string | null
   canEdit: boolean
+  presenceState?: PresenceState
+  onAnimationEnd?: (e: AnimationEvent<HTMLElement>) => void
   onSelect: (versionId: string) => void
   onSaveManual: () => void
   onRename: (versionId: string, label: string) => Promise<void>
@@ -99,6 +108,12 @@ export function VersionHistoryPanel({
   onClose: () => void
 }) {
   const [filter, setFilter] = useState<Filter>('all')
+  const prevFilterRef = useRef<Filter>(filter)
+  const filterSwappedRef = useRef(false)
+  if (prevFilterRef.current !== filter) {
+    prevFilterRef.current = filter
+    filterSwappedRef.current = true
+  }
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [renamingId, setRenamingId] = useState<string | null>(null)
 
@@ -122,8 +137,17 @@ export function VersionHistoryPanel({
     return !!ok
   }
 
+  const closing = presenceState === 'closed'
   return (
-    <aside className="art-vh" aria-label={t('版本记录')} data-testid="art-version-panel">
+    <aside
+      className="art-vh"
+      aria-label={t('版本记录')}
+      data-testid="art-version-panel"
+      data-state={presenceState}
+      aria-hidden={closing || undefined}
+      inert={closing}
+      onAnimationEnd={onAnimationEnd}
+    >
       <header className="art-vh__head">
         <h3>{t('版本记录')}</h3>
         {canEdit && headId ? (
@@ -156,32 +180,34 @@ export function VersionHistoryPanel({
         </button>
       </div>
       <div className="art-vh__body">
-        {visible.length ? (
-          <ol className="art-vh__list">
-            {visible.map((item) => (
-              <TimelineRow
-                key={item.id}
-                item={item}
-                headId={headId}
-                shownId={shownId}
-                canEdit={canEdit}
-                open={!!expanded[item.id]}
-                renaming={renamingId === item.version.id}
-                onToggleExpand={() => toggleExpand(item.id)}
-                onSelect={onSelect}
-                onStartRename={() => setRenamingId(item.version.id)}
-                onFinishRename={(next) => finishRename(item.version, next)}
-                onRequestRestore={onRequestRestore}
-              />
-            ))}
-          </ol>
-        ) : (
-          <EmptyState
-            compact
-            icon="clock"
-            title={filter === 'manual' ? t('还没有手动保存的版本') : t('还没有版本记录')}
-          />
-        )}
+        <div key={filter} className={filterSwappedRef.current ? 'ui-fade-swap' : undefined}>
+          {visible.length ? (
+            <ol className="art-vh__list">
+              {visible.map((item) => (
+                <TimelineRow
+                  key={item.id}
+                  item={item}
+                  headId={headId}
+                  shownId={shownId}
+                  canEdit={canEdit}
+                  open={!!expanded[item.id]}
+                  renaming={renamingId === item.version.id}
+                  onToggleExpand={() => toggleExpand(item.id)}
+                  onSelect={onSelect}
+                  onStartRename={() => setRenamingId(item.version.id)}
+                  onFinishRename={(next) => finishRename(item.version, next)}
+                  onRequestRestore={onRequestRestore}
+                />
+              ))}
+            </ol>
+          ) : (
+            <EmptyState
+              compact
+              icon="clock"
+              title={filter === 'manual' ? t('还没有手动保存的版本') : t('还没有版本记录')}
+            />
+          )}
+        </div>
       </div>
     </aside>
   )
@@ -214,6 +240,7 @@ function TimelineRow({
 }) {
   const v = item.version
   const title = versionDisplayTitle(v)
+  const summary = v.summary ? localizeVersionText(v.summary) : ''
   const isManual = item.kind === 'manual'
   const isSelected = shownId === v.id
   const hasSteps = item.actions.length > 0
@@ -269,9 +296,9 @@ function TimelineRow({
                 {v.thumbnailStale ? <Tag>{t('缩略图为旧版本')}</Tag> : null}
               </div>
             </div>
-            {!isManual && v.summary && v.summary !== title ? (
-              <div className="art-vh__summary" title={v.summary}>
-                {v.summary}
+            {!isManual && summary && summary !== title ? (
+              <div className="art-vh__summary" title={summary}>
+                {summary}
               </div>
             ) : null}
             <div className="art-vh__meta">
@@ -289,7 +316,7 @@ function TimelineRow({
         <div className="art-vh__foot">
           {hasSteps ? (
             <button type="button" className="art-vh__steps-btn" aria-expanded={open} onClick={onToggleExpand}>
-              <Icon name={open ? 'chevron-down' : 'chevron-right'} size={11} weight={2} />
+              <Icon name="chevron-right" className="art-vh__steps-chev" size={11} weight={2} />
               <span>{t('{n} 步改动', { n: item.actions.length })}</span>
             </button>
           ) : (
@@ -331,7 +358,7 @@ function TimelineRow({
             {item.actions.map((step) => {
               const stepSelected = shownId === step.id
               const stepIsHead = step.id === headId
-              const stepTitle = step.summary || t('编辑画布')
+              const stepTitle = step.summary ? localizeVersionText(step.summary) : t('编辑画布')
               return (
                 <li key={step.id} className={cx('art-vh__step', stepSelected && 'art-vh__step--selected')}>
                   <button type="button" className="art-vh__step-main" onClick={() => onSelect(step.id)}>

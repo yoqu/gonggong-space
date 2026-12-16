@@ -36,14 +36,14 @@ describe('motion springs', () => {
 })
 
 describe('motion and touch CSS contract', () => {
-  const read = (p: string) => readFileSync(`src/${p}`, 'utf8')
+  const read = (p: string) => readFileSync(p.startsWith('..') ? p : `src/${p}`, 'utf8')
   const ruleOf = (css: string, selector: string) => {
     const start = css.indexOf(`${selector} {`)
     expect(start, selector).toBeGreaterThan(-1)
     return css.slice(start, css.indexOf('}', start))
   }
   const cssFiles = (dir: string): string[] =>
-    readdirSync(`src/${dir}`, { withFileTypes: true }).flatMap((e) =>
+    readdirSync(dir.startsWith('..') ? dir : `src/${dir}`, { withFileTypes: true }).flatMap((e) =>
       e.isDirectory() ? cssFiles(`${dir}/${e.name}`) : e.name.endsWith('.css') ? [`${dir}/${e.name}`] : [],
     )
   // Choreographed scenes (mascot, login stage, logo, timer ring, lightbox pan) keep hand-tuned timings.
@@ -56,7 +56,7 @@ describe('motion and touch CSS contract', () => {
   ]
 
   it('times every transition with a motion token, so reduced motion and the rhythm stay in one place', () => {
-    const raw = ['ui', 'app', 'features', 'styles']
+    const raw = ['ui', 'app', 'features', 'styles', '../desktop/src']
       .flatMap(cssFiles)
       .filter((f) => !CHOREOGRAPHED.includes(f))
       .flatMap((f) =>
@@ -67,8 +67,62 @@ describe('motion and touch CSS contract', () => {
     expect(raw).toEqual([])
   })
 
+  it('never transitions layout properties or transition: all across web and desktop CSS', () => {
+    const BANNED_PROPS = new Set([
+      'all',
+      'width',
+      'height',
+      'min-width',
+      'max-width',
+      'min-height',
+      'max-height',
+      'padding',
+      'padding-top',
+      'padding-right',
+      'padding-bottom',
+      'padding-left',
+      'margin',
+      'margin-top',
+      'margin-right',
+      'margin-bottom',
+      'margin-left',
+      'top',
+      'right',
+      'bottom',
+      'left',
+      'flex',
+      'flex-grow',
+      'flex-shrink',
+      'flex-basis',
+      'grid-template-rows',
+      'grid-template-columns',
+    ])
+    // Pre-existing out-of-flow (`position: absolute; z-index: -1`) selection indicators sized via
+    // --seg-w / --capsule-h so pill/capsule border-radius never warps under scale; zero sibling reflow.
+    const OUT_OF_FLOW_INDICATORS = new Set([
+      'ui/segmented.css: transition: transform var(--spring-snappy), width var(--spring-snappy);',
+      'app/shell.css: transition: transform var(--spring-interactive), height var(--spring-interactive);',
+    ])
+    const allCss = ['ui', 'app', 'features', 'styles', '../desktop/src'].flatMap(cssFiles)
+    const offenders: string[] = []
+    for (const f of allCss) {
+      const css = read(f)
+      for (const m of css.matchAll(/transition(?:-property)?:\s*([^;{}]+);/g)) {
+        // Strip var(...) parentheses so custom property names never match as CSS properties.
+        const cleaned = m[1]!.replace(/var\([^)]*\)/g, 'var()')
+        const entry = `${f}: ${m[0].trim().replace(/\s+/g, ' ')}`
+        if (OUT_OF_FLOW_INDICATORS.has(entry)) continue
+        for (const clause of cleaned.split(',')) {
+          const prop = clause.trim().split(/\s+/)[0]
+          if (prop && BANNED_PROPS.has(prop)) offenders.push(entry)
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
   it('names every keyframes once and keeps fixed-length motion on shared tokens', () => {
-    const all = ['ui', 'app', 'features', 'styles'].flatMap(cssFiles)
+    const all = ['ui', 'app', 'features', 'styles', '../desktop/src'].flatMap(cssFiles)
     // Top-level only: reduced-motion blocks redefine ui-enter / ui-exit on purpose.
     const names = all.flatMap((f) => [...read(f).matchAll(/^@keyframes ([\w-]+)/gm)].map((m) => m[1]!))
     expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([])

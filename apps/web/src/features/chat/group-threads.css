@@ -129,4 +129,5 @@
   padding: var(--space-8) var(--space-16) 0;
   font-size: var(--text-subheadline-size);
   color: var(--label-secondary);
+  animation: var(--fade-in) ui-fade-in;
 }

@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { useSession } from '../../app/session'
 import { alertCount, useWorkspace } from '../../app/workspace'
@@ -17,6 +18,17 @@ export function ModeSwitcher() {
     s.tasks.some((task) => task.unreadCompleted || task.status === 'awaiting'),
   )
   const collabAlert = useWorkspace((s) => s.notifCount > 0 || s.groups.some((g) => alertCount(g) > 0))
+  const prevPersonal = useRef(personalAlert)
+  const personalPop = useRef(false)
+  if (personalAlert && !prevPersonal.current) personalPop.current = true
+  else if (!personalAlert) personalPop.current = false
+  prevPersonal.current = personalAlert
+
+  const prevCollab = useRef(collabAlert)
+  const collabPop = useRef(false)
+  if (collabAlert && !prevCollab.current) collabPop.current = true
+  else if (!collabAlert) collabPop.current = false
+  prevCollab.current = collabAlert
 
   return (
     <div className="personal-mode-switch">
@@ -32,7 +44,11 @@ export function ModeSwitcher() {
               <span className="personal-mode-switch__label">
                 <span>{t('个人')}</span>
                 {mode === 'collab' && personalAlert ? (
-                  <span className="personal-mode-switch__dot" aria-hidden="true" />
+                  <span
+                    className="personal-mode-switch__dot"
+                    data-pop={personalPop.current || undefined}
+                    aria-hidden="true"
+                  />
                 ) : null}
               </span>
             ),
@@ -43,7 +59,11 @@ export function ModeSwitcher() {
               <span className="personal-mode-switch__label">
                 <span>{t('协作')}</span>
                 {mode === 'personal' && collabAlert ? (
-                  <span className="personal-mode-switch__dot" aria-hidden="true" />
+                  <span
+                    className="personal-mode-switch__dot"
+                    data-pop={collabPop.current || undefined}
+                    aria-hidden="true"
+                  />
                 ) : null}
               </span>
             ),

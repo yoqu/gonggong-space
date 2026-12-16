@@ -282,7 +282,7 @@ export function GitAccessPanel({ machine, repo }: { machine: MachineDto; repo?: 
       <Presence>
         {removing ? (
           <ConfirmActionDialog
-            title={t('删除 {host} 的令牌？', { host: removing })}
+            title={t('要删除 {host} 的令牌吗？', { host: removing })}
             message={t('删除后需要重新填写令牌才能恢复访问。')}
             consequences={[t('这台电脑上的 Bot 访问 {host} 的仓库会失败', { host: removing })]}
             label={t('删除')}

@@ -3,12 +3,15 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
+import { useActivityMode } from '../src/app/activityMode'
+import { Sidebar } from '../src/app/Sidebar'
 import { useSession } from '../src/app/session'
 import { useWorkbench } from '../src/app/workbench'
 import { useWorkspace } from '../src/app/workspace'
 import { uploadFile } from '../src/features/attachments/api'
 import { useQuote } from '../src/features/attachments/quote'
 import { Markdown } from '../src/features/chat/Markdown'
+import { useThreadUnread } from '../src/features/chat/threadUnread'
 import { useToasts } from '../src/ui'
 
 vi.mock('../src/features/attachments/api', async (orig) => ({
@@ -1105,7 +1108,63 @@ describe('未读体验 (plan 未读与通知)', () => {
     expect(reads(calls)).toEqual([{ seq: 1 }])
   })
 
-  it('Shift+Esc marks every group read after confirming', async () => {
+  it('Shift+Esc marks every group read after confirming (primary variant, busy lock, error kept, toast done)', async () => {
+    useWorkspace.setState({ notifCount: 0 })
+    useThreadUnread.setState({ unread: 0, mentioned: 0, groups: {} })
+    let rejectReadAll!: () => void
+    let resolveReadAll!: () => void
+    let attempt = 0
+    const calls = mockApi(
+      { messages: [theirs(1)], runs: [] },
+      {
+        'GET /groups': () => [group({ unread: 2 })],
+        'POST /groups/read-all': () => {
+          attempt += 1
+          if (attempt === 1) {
+            return new Promise<null>((_, rej) => {
+              rejectReadAll = () => rej(new Error('网络超时'))
+            })
+          }
+          return new Promise<null>((res) => {
+            resolveReadAll = () => res(null)
+          })
+        },
+      },
+    )
+    renderAt()
+    await screen.findByText('第 1 条')
+    act(() => {
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', shiftKey: true }))
+    })
+    const dlg = await screen.findByRole('alertdialog', { name: '要全部标为已读吗？' })
+    const confirmBtn = within(dlg).getByRole('button', { name: '全部标为已读' }) as HTMLButtonElement
+    const cancelBtn = within(dlg).getByRole('button', { name: '取消' }) as HTMLButtonElement
+    expect(confirmBtn.className).toContain('ui-btn--primary')
+    expect(confirmBtn.className).not.toContain('ui-btn--destructive')
+
+    // First attempt fails: busy locks while in flight, failure stays in dialog.
+    fireEvent.click(confirmBtn)
+    await waitFor(() => expect(confirmBtn.getAttribute('aria-busy')).toBe('true'))
+    expect(cancelBtn.disabled).toBe(true)
+    fireEvent.click(confirmBtn)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(calls.filter((c) => c.path === '/groups/read-all')).toHaveLength(1)
+
+    await act(async () => rejectReadAll())
+    await within(dlg).findByRole('alert')
+    expect(screen.getByRole('alertdialog', { name: '要全部标为已读吗？' })).toBeTruthy()
+
+    // Second attempt succeeds: closes dialog and toasts 已全部标为已读.
+    fireEvent.click(confirmBtn)
+    await act(async () => resolveReadAll())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(useToasts.getState().items.some((i) => i.message === '已全部标为已读')).toBe(true)
+  })
+
+  it('Shift+Esc does nothing when groups, notifications, and threads all have zero unreads', async () => {
+    useWorkspace.setState({ notifCount: 0 })
+    useThreadUnread.setState({ unread: 0, mentioned: 0, groups: {} })
     const calls = mockApi({ messages: [theirs(1)], runs: [] }, { 'POST /groups/read-all': () => null })
     renderAt()
     await screen.findByText('第 1 条')
@@ -1113,8 +1172,33 @@ describe('未读体验 (plan 未读与通知)', () => {
       ;(document.activeElement as HTMLElement | null)?.blur()
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', shiftKey: true }))
     })
-    fireEvent.click(await screen.findByRole('button', { name: '全部标为已读' }))
-    await waitFor(() => expect(calls.some((c) => c.path === '/groups/read-all')).toBe(true))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(calls.some((c) => c.path === '/groups/read-all')).toBe(false)
+  })
+
+  it('Sidebar uses 要离开「{name}」吗？ and hides 全部已读 when unreadGroups is empty', async () => {
+    useWorkspace.setState({ notifCount: 0 })
+    useThreadUnread.setState({ unread: 0, mentioned: 0, groups: {} })
+    useActivityMode.setState({ onlyUnread: true })
+    const g = group({
+      unread: 0,
+      members: [
+        { userId: 'u1', name: '王磊', avatar: null, isAdmin: true },
+        { userId: 'u2', name: '李建国', avatar: null, isAdmin: true },
+      ],
+    })
+    const { container } = render(
+      <MemoryRouter initialEntries={['/g/g1']}>
+        <Sidebar embedded groups={[g]} bots={[]} machines={[]} />
+      </MemoryRouter>,
+    )
+    expect(container.querySelector('.sidebar__unreadbar')).toBeNull()
+    expect(screen.queryByRole('button', { name: '全部已读' })).toBeNull()
+
+    const link = screen.getByTestId('group-item-g1')
+    fireEvent.contextMenu(link)
+    fireEvent.click(await screen.findByRole('menuitem', { name: '离开频道' }))
+    expect(await screen.findByRole('alertdialog', { name: '要离开「退款 v2 迁移」吗？' })).toBeTruthy()
   })
 
   it('pages back on entry until the first unread message is loaded', async () => {

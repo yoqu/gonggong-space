@@ -1,5 +1,5 @@
 import type { BotDto, GroupBotStateDto, GroupDto, GroupPreviewsDto, MachineDto } from '@gonggong/protocol'
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { ActivityList } from '../features/activity/ActivityList'
@@ -336,6 +336,19 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
   const benchShown = useWorkbench((s) => !!benchGroup && s.groupId === benchGroup && s.open)
   const sidebarCollapsed = useSidebarCollapse((s) => s.collapsed)
   const activity = useActivityMode((s) => s.on)
+  const prevPersonalRef = useRef(isPersonal)
+  const modeSwappedRef = useRef(false)
+  if (prevPersonalRef.current !== isPersonal) {
+    prevPersonalRef.current = isPersonal
+    // Latch after first mode switch so background store updates never abort the sidebar fade mid-flight.
+    modeSwappedRef.current = true
+  }
+  const prevActivityRef = useRef(activity)
+  const activitySwappedRef = useRef(false)
+  if (prevActivityRef.current !== activity) {
+    prevActivityRef.current = activity
+    activitySwappedRef.current = true
+  }
   const inChat = !managing && !works && !market && !factory
   useSidebarShortcut(!mobile && inChat && !benchShown)
   useBackLayer('inspector', !!inspector, () => useInspector.getState().close(), mobile)
@@ -427,28 +440,38 @@ export function ChatPage({ notFound = false }: { notFound?: boolean }) {
             )
           ) : isPersonal ? (
             <PersonalSidebar
+              modeSwapped={modeSwappedRef.current}
               onBindMachine={() => setBinding(true)}
               onNewBot={(machineId) => setNewBot({ machineId })}
             />
           ) : (
             <div className="sidebar">
               <ShellBar onNewGroup={() => setCreating(true)} showModeTabs />
-              {activity ? (
-                <ActivityList embedded />
-              ) : (
-                <Sidebar
-                  groups={groups}
-                  bots={myBots}
-                  machines={myMachines}
-                  spaces={spaces}
-                  guide={!firstRun || mobile}
-                  embedded
-                  onNewGroup={() => setCreating(true)}
-                  loaded={workspaceLoaded && groupsState === 'ready'}
-                  onBindMachine={() => setBinding(true)}
-                  onNewBot={() => setNewBot({})}
-                />
-              )}
+              <div
+                key={activity ? 'activity' : 'list'}
+                className={
+                  activitySwappedRef.current || modeSwappedRef.current
+                    ? 'sidebar__swap ui-fade-swap'
+                    : 'sidebar__swap'
+                }
+              >
+                {activity ? (
+                  <ActivityList embedded />
+                ) : (
+                  <Sidebar
+                    groups={groups}
+                    bots={myBots}
+                    machines={myMachines}
+                    spaces={spaces}
+                    guide={!firstRun || mobile}
+                    embedded
+                    onNewGroup={() => setCreating(true)}
+                    loaded={workspaceLoaded && groupsState === 'ready'}
+                    onBindMachine={() => setBinding(true)}
+                    onNewBot={() => setNewBot({})}
+                  />
+                )}
+              </div>
             </div>
           )
         }

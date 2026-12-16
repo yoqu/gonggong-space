@@ -231,6 +231,11 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
   const [creating, setCreating] = useState(false)
   const newWork = useNewWork(() => loadWorks())
   const startNew = () => setCreating(true)
+  const hadGridRef = useRef(false)
+  const prevSigRef = useRef<string | null>(null)
+  const gridSettledRef = useRef(false)
+  const prevViewRef = useRef<string | null>(null)
+  const viewSwappedRef = useRef(false)
   useEffect(() => {
     void loadWorks()
     if (useWorks.getState().groups === null) void loadWorkGroups()
@@ -315,6 +320,18 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
     navTypes.some((x) => x.value === picked)
       ? picked
       : 'all'
+  const filterSig = `${section}|${scope}|${group}|${ownerFilter}|${sort}|${q}|${layout}`
+  if (hadGridRef.current && prevSigRef.current !== null && prevSigRef.current !== filterSig) {
+    gridSettledRef.current = true
+  }
+  prevSigRef.current = filterSig
+  if (all.length > 0 && section !== 'design-systems' && section !== 'trash') hadGridRef.current = true
+  const viewKey = `${section}|${layout}`
+  if (prevViewRef.current !== null && prevViewRef.current !== viewKey) {
+    // Latch after first switch so subsequent background data refreshes never cancel an active fade.
+    viewSwappedRef.current = true
+  }
+  prevViewRef.current = viewKey
   const shown = all
     .filter(
       (w) =>
@@ -425,9 +442,17 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
             ]}
           />
           {section === 'design-systems' ? (
-            <DesignSystemsView />
+            <DesignSystemsView
+              key="design-systems"
+              className={viewSwappedRef.current ? 'ui-fade-swap' : undefined}
+            />
           ) : section === 'trash' ? (
-            <WorkTrashView onRestored={() => void loadWorks()} onCountChange={setTrashCount} />
+            <WorkTrashView
+              key="trash"
+              className={viewSwappedRef.current ? 'ui-fade-swap' : undefined}
+              onRestored={() => void loadWorks()}
+              onCountChange={setTrashCount}
+            />
           ) : !list.length ? (
             <div className="works__pane">
               <div className="works__center">
@@ -519,7 +544,12 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
               </div>
               {shown.length ? (
                 layout === 'grid' ? (
-                  <ul className="works__grid" aria-label={t('作品')}>
+                  <ul
+                    key={`grid:${section}`}
+                    className={viewSwappedRef.current ? 'works__grid ui-fade-swap' : 'works__grid'}
+                    data-settled={gridSettledRef.current || undefined}
+                    aria-label={t('作品')}
+                  >
                     {shown.map((w, i) => (
                       <WorkCard
                         key={w.id}
@@ -533,7 +563,11 @@ export function WorksPage({ onBack }: { onBack?: () => void } = {}) {
                     ))}
                   </ul>
                 ) : (
-                  <ul className="works__list" aria-label={t('作品')}>
+                  <ul
+                    key={`list:${section}`}
+                    className={viewSwappedRef.current ? 'works__list ui-fade-swap' : 'works__list'}
+                    aria-label={t('作品')}
+                  >
                     {shown.map((w) => (
                       <WorkRow
                         key={w.id}

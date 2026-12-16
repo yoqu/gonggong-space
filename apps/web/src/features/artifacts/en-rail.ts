@@ -26,7 +26,7 @@ export default {
     'Create a folder and drag pages into it; each folder shows only its own pages',
   '这个文件夹还没有页面：让 AI 生成，或从左侧把页面拖进来':
     'This folder has no pages yet: ask AI to make some, or drag pages in from the left',
-  '删除页面「{title}」？': 'Delete page "{title}"?',
+  '要删除页面「{title}」吗？': 'Delete page "{title}"?',
   从产物里移除这个页面: 'Removes this page from the artifact',
   可以在版本记录里找回: 'You can get it back from the version history',
   '还没有发给 AI 的命令': 'No commands sent to AI yet',

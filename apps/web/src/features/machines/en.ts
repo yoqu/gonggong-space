@@ -435,7 +435,7 @@ export default {
   保存令牌: 'Save token',
   令牌已保存: 'Token saved',
   '已删除 {host} 的令牌': 'Token for {host} deleted',
-  '删除 {host} 的令牌？': 'Delete the token for {host}?',
+  '要删除 {host} 的令牌吗？': 'Delete the token for {host}?',
   '删除后需要重新填写令牌才能恢复访问。': 'You will need to enter the token again to restore access.',
   '这台电脑上的 Bot 访问 {host} 的仓库会失败':
     'Bots on this computer will fail to access repositories on {host}',

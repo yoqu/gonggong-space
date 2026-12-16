@@ -241,7 +241,7 @@ describe('Slice B Connectors TDD (U-06, U-07, U-08, U-24, U-25, U-26)', () => {
     )
 
     fireEvent.click(within(list).getByRole('button', { name: '退出 Mac-A 登录' }))
-    expect(await screen.findByRole('alertdialog', { name: '退出 Mac-A 上的「飞书」登录？' })).toBeTruthy()
+    expect(await screen.findByRole('alertdialog', { name: '要退出 Mac-A 上的「飞书」登录吗？' })).toBeTruthy()
   })
 
   it('U-26: non-owner ConnectorCardView shows requesting Bot and computer owner name', () => {

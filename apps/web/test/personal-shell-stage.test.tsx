@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { useSession } from '../src/app/session'
 import { useWorkspace } from '../src/app/workspace'
+import { ArchivedTasksModal } from '../src/features/personal/ArchivedTasksModal'
 import {
   impliedMode,
   personalDraftKey,
@@ -27,7 +28,8 @@ import { PersonalSidebar } from '../src/features/personal/PersonalSidebar'
 import { PersonalStage } from '../src/features/personal/PersonalStage'
 import { ProjectDialog } from '../src/features/personal/ProjectDialog'
 import { usePersonalStore } from '../src/features/personal/store'
-import { mockApi } from './mockApi'
+import { Toaster, useToasts } from '../src/ui'
+import { apiError, mockApi } from './mockApi'
 
 const UUID_USER = '11111111-1111-4111-8111-111111111111'
 const UUID_TEAM = '22222222-2222-4222-8222-222222222222'
@@ -254,6 +256,7 @@ beforeEach(() => {
     status: 'ready',
   })
   useWorkspace.setState({ groups: [], bots: [], machines: [], notifCount: 0, loaded: false })
+  useToasts.setState({ items: [] })
   usePersonalStore.getState().reset()
   useShellMode.setState({
     mode: 'collab',
@@ -1164,7 +1167,7 @@ describe('PersonalSidebar actions, active filter, and ArchivedTasksModal', () =>
     // Open 更多 -> 已归档 -> restore archived task
     fireEvent.click(screen.getByRole('button', { name: '更多' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: '已归档 (1)' }))
-    const archivedDialog = await screen.findByRole('dialog', { name: '已归档对话列表' })
+    const archivedDialog = await screen.findByRole('dialog', { name: '已归档' })
     expect(within(archivedDialog).getByText('旧归档任务')).toBeTruthy()
     fireEvent.click(within(archivedDialog).getByRole('button', { name: '恢复' }))
     await waitFor(() =>
@@ -1196,5 +1199,424 @@ describe('PersonalSidebar actions, active filter, and ArchivedTasksModal', () =>
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/works'))
     expect(screen.queryByRole('navigation', { name: '应用导航' })).toBeNull()
     expect(useShellMode.getState().mode).toBe('personal')
+  })
+})
+
+describe('Personal mode UX fixes (P-01 / P-02 / P-03)', () => {
+  it('P-01 store splits archived projects, tracks archivedError separately, and syncs project archive/restore/delete/WS events', async () => {
+    const pActive = makeProject(UUID_PROJ_1, '活跃项目')
+    const pArchived = makeProject(UUID_PROJ_2, '已归档项目', { archivedAt: ISO })
+    let failArchived = false
+    mockApi(
+      baseRoutes(
+        { projects: [pActive], tasks: [], archivedCount: 1 },
+        {
+          'GET /personal/bootstrap?includeArchived=1': () => {
+            if (failArchived) return apiError(500, 'invalid', '归档加载失败')
+            return {
+              projects: [pActive, pArchived],
+              tasks: [],
+              archivedCount: 1,
+            }
+          },
+          [`PATCH /personal-projects/${UUID_PROJ_1}`]: (b: unknown) => ({
+            ...pActive,
+            archivedAt: (b as { archived?: boolean }).archived ? ISO : null,
+          }),
+          [`DELETE /personal-projects/${UUID_PROJ_2}`]: undefined,
+        },
+      ),
+    )
+
+    await usePersonalStore.getState().load()
+    expect(usePersonalStore.getState().projects.map((p) => p.id)).toEqual([UUID_PROJ_1])
+    expect(usePersonalStore.getState().archivedProjects).toEqual([])
+
+    await usePersonalStore.getState().load({ includeArchived: true })
+    expect(usePersonalStore.getState().projects.map((p) => p.id)).toEqual([UUID_PROJ_1])
+    expect(usePersonalStore.getState().archivedProjects.map((p) => p.id)).toEqual([UUID_PROJ_2])
+
+    // Error on includeArchived writes archivedError without overwriting main error
+    failArchived = true
+    await usePersonalStore.getState().load({ includeArchived: true, force: true })
+    expect(usePersonalStore.getState().error).toBeNull()
+    expect(usePersonalStore.getState().archivedError).toBe('归档加载失败')
+
+    // Archive active project -> moves to archivedProjects and increments archivedCount
+    await usePersonalStore.getState().updateProject(UUID_PROJ_1, { archived: true })
+    expect(usePersonalStore.getState().projects).toEqual([])
+    expect(usePersonalStore.getState().archivedProjects.map((p) => p.id)).toEqual([UUID_PROJ_1, UUID_PROJ_2])
+    expect(usePersonalStore.getState().archivedCount).toBe(2)
+
+    // Restore via WS event -> moves back to projects and decrements archivedCount
+    usePersonalStore.getState().applyEvent({
+      t: 'personal.projectUpdated',
+      project: { ...pActive, archivedAt: null },
+    })
+    expect(usePersonalStore.getState().projects.map((p) => p.id)).toEqual([UUID_PROJ_1])
+    expect(usePersonalStore.getState().archivedProjects.map((p) => p.id)).toEqual([UUID_PROJ_2])
+    expect(usePersonalStore.getState().archivedCount).toBe(1)
+
+    // Delete archived project -> removes from archivedProjects and decrements archivedCount
+    await usePersonalStore.getState().deleteProject(UUID_PROJ_2)
+    expect(usePersonalStore.getState().archivedProjects).toEqual([])
+    expect(usePersonalStore.getState().archivedCount).toBe(0)
+
+    // WS projectRemoved on archived project decrements archivedCount too
+    usePersonalStore.getState().applyEvent({
+      t: 'personal.projectUpdated',
+      project: { ...pActive, archivedAt: ISO },
+    })
+    expect(usePersonalStore.getState().archivedCount).toBe(1)
+    usePersonalStore.getState().applyEvent({ t: 'personal.projectRemoved', projectId: UUID_PROJ_1 })
+    expect(usePersonalStore.getState().archivedProjects).toEqual([])
+    expect(usePersonalStore.getState().archivedCount).toBe(0)
+
+    // Remote archived project removal while archivedLoaded is false reconciles archivedCount from bootstrap.
+    usePersonalStore.setState({ projects: [], archivedProjects: [], archivedLoaded: false, archivedCount: 2 })
+    const resyncCalls = mockApi(baseRoutes({ projects: [], tasks: [], archivedCount: 1 }))
+    usePersonalStore.getState().applyEvent({ t: 'personal.projectRemoved', projectId: UUID_PROJ_2 })
+    await waitFor(() => expect(usePersonalStore.getState().archivedCount).toBe(1))
+    expect(resyncCalls.some((c) => c.path === '/personal/bootstrap')).toBe(true)
+  })
+
+  it('P-01 PersonalSidebar shows loading spinner, error Alert with retry, and compact empty state when activeOnly matches nothing', async () => {
+    const p1 = makeProject(UUID_PROJ_1, '空项目')
+    const tIdle = makeTask(UUID_TASK_1, '闲置对话', { projectId: UUID_PROJ_1, status: 'idle' })
+
+    useWorkspace.setState({
+      bots: [makeBot(UUID_BOT_1, 'Claude 助手')],
+      machines: [makeMachine()],
+      loaded: true,
+    })
+
+    // 1. Initial loading state
+    usePersonalStore.setState({ loaded: false, loading: true, error: null })
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/personal']}>
+        <PersonalSidebar />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('status', { name: '加载中' })).toBeTruthy()
+
+    // 2. Error state with retry
+    const calls = mockApi(baseRoutes({ projects: [p1], tasks: [tIdle], archivedCount: 0 }))
+    usePersonalStore.setState({ loaded: false, loading: false, error: '网络连接失败' })
+    rerender(
+      <MemoryRouter initialEntries={['/personal']}>
+        <PersonalSidebar />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('对话列表加载失败')).toBeTruthy()
+    expect(screen.getByText('网络连接失败')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(calls.some((c) => c.path === '/personal/bootstrap')).toBe(true))
+    expect(await screen.findByText('空项目')).toBeTruthy()
+
+    // 3. activeOnly with zero active tasks hides project/recent sections and renders EmptyState with 查看全部
+    fireEvent.click(screen.getByRole('button', { name: '仅看进行中与待处理' }))
+    expect(screen.getByText('没有进行中或待处理的对话')).toBeTruthy()
+    expect(screen.queryByText('空项目')).toBeNull()
+    expect(screen.queryByText('最近')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '查看全部' }))
+    expect(screen.getByText('空项目')).toBeTruthy()
+    expect(screen.getByText('闲置对话')).toBeTruthy()
+  })
+
+  it('P-01 ArchivedTasksModal shows loading/error retry, displays archived projects + tasks, locks close while busy, and restores/deletes projects', async () => {
+    const pArch = makeProject(UUID_PROJ_1, '旧项目', { archivedAt: ISO })
+    const tArch = makeTask(UUID_TASK_1, '旧对话', { projectId: UUID_PROJ_1, archivedAt: ISO })
+
+    let shouldFail = true
+    let resolveRestore: ((v: PersonalProjectDto) => void) | null = null
+    mockApi({
+      ...baseRoutes(),
+      'GET /personal/bootstrap?includeArchived=1': () => {
+        if (shouldFail) return apiError(500, 'invalid', '归档列表请求超时')
+        return { projects: [pArch], tasks: [tArch], archivedCount: 2 } satisfies PersonalBootstrapDto
+      },
+      [`PATCH /personal-projects/${UUID_PROJ_1}`]: () =>
+        new Promise<PersonalProjectDto>((resolve) => {
+          resolveRestore = resolve
+        }),
+    })
+
+    const onClose = vi.fn()
+    render(
+      <MemoryRouter initialEntries={['/personal']}>
+        <ArchivedTasksModal open onClose={onClose} />
+        <Toaster />
+      </MemoryRouter>,
+    )
+
+    // Error state with retry
+    expect(await screen.findByText('归档列表请求超时')).toBeTruthy()
+    shouldFail = false
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+
+    const dialog = await screen.findByRole('dialog', { name: '已归档' })
+    expect(await within(dialog).findByText('旧项目')).toBeTruthy()
+    expect(within(dialog).getByText('旧对话')).toBeTruthy()
+
+    // Delete project confirm wording check
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除项目' }))
+    expect(await screen.findByRole('alertdialog', { name: '要删除项目「旧项目」吗？' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    // Delete task confirm wording check
+    fireEvent.click(within(dialog).getByRole('button', { name: '永久删除' }))
+    expect(await screen.findByRole('alertdialog', { name: '要永久删除「旧对话」吗？' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+    // Restore project locks close while busy, then toasts 已恢复项目
+    const projSection = within(dialog).getByText('旧项目').closest('.personal-archived__row') as HTMLElement
+    fireEvent.click(within(projSection).getByRole('button', { name: '恢复' }))
+    const closeBtn = within(dialog).getByRole('button', { name: '关闭' }) as HTMLButtonElement
+    expect(closeBtn.disabled).toBe(true)
+    const modalScrim = dialog.parentElement?.querySelector('[data-testid="dialog-overlay"]') as HTMLElement
+    fireEvent.click(modalScrim)
+    expect(onClose).not.toHaveBeenCalled()
+
+    resolveRestore!({ ...pArch, archivedAt: null })
+    expect(await screen.findByText('已恢复项目')).toBeTruthy()
+    expect(closeBtn.disabled).toBe(false)
+  })
+
+  it('P-02 TaskRow deduplicates Enter+blur rename, preserves draft on error, hides empty move-to-project submenu, and provides undoable archive for tasks & projects', async () => {
+    const p1 = makeProject(UUID_PROJ_1, '工作项目')
+    const t1 = makeTask(UUID_TASK_1, '原对话名', { projectId: null })
+    saveLastProject(UUID_USER, UUID_TEAM, UUID_PROJ_1)
+
+    let renameResolvers: ((v: PersonalTaskDto) => void)[] = []
+    let failRename = false
+    const calls = mockApi({
+      ...baseRoutes({ projects: [p1], tasks: [t1], archivedCount: 0 }),
+      [`PATCH /tasks/${UUID_TASK_1}`]: (body: { title?: string; archived?: boolean }) => {
+        if (body.title !== undefined) {
+          if (failRename) return apiError(400, 'invalid', '重命名失败')
+          return new Promise<PersonalTaskDto>((resolve) => renameResolvers.push(resolve))
+        }
+        return { ...t1, archivedAt: body.archived ? ISO : null }
+      },
+      [`PATCH /personal-projects/${UUID_PROJ_1}`]: (body: { archived?: boolean }) => ({
+        ...p1,
+        archivedAt: body.archived ? ISO : null,
+      }),
+    })
+
+    useWorkspace.setState({
+      bots: [makeBot(UUID_BOT_1, 'Claude 助手')],
+      machines: [makeMachine()],
+      loaded: true,
+    })
+    usePersonalStore.setState({ projects: [], tasks: [t1], loaded: true })
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={[`/tasks/${UUID_TASK_1}`]}>
+        <PersonalSidebar />
+        <Toaster />
+        <Where />
+      </MemoryRouter>,
+    )
+
+    // With 0 projects and task.projectId === null, 移至项目 submenu is hidden
+    fireEvent.click(screen.getByRole('button', { name: '原对话名 对话操作' }))
+    const menuEmpty = await screen.findByRole('menu')
+    expect(within(menuEmpty).queryByText('移至项目')).toBeNull()
+
+    // Rename Enter + Blur sends only ONE PATCH, keeps input mounted while busy
+    fireEvent.click(within(menuEmpty).getByRole('menuitem', { name: '重命名' }))
+    const renameInput = screen.getByRole('textbox', { name: '对话名称' }) as HTMLInputElement
+    fireEvent.change(renameInput, { target: { value: '新对话名' } })
+    fireEvent.keyDown(renameInput, { key: 'Enter' })
+    fireEvent.blur(renameInput)
+
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'PATCH' && c.path === `/tasks/${UUID_TASK_1}`)).toHaveLength(1),
+    )
+    expect(renameInput.disabled).toBe(true)
+    expect(screen.getByRole('textbox', { name: '对话名称' })).toBeTruthy()
+    renameResolvers[0]!({ ...t1, group: { ...t1.group, name: '新对话名' } })
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '对话名称' })).toBeNull())
+    expect(screen.getByText('新对话名')).toBeTruthy()
+
+    // Failed rename preserves draft and lets Escape restore
+    failRename = true
+    renameResolvers = []
+    fireEvent.click(screen.getByRole('button', { name: '新对话名 对话操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重命名' }))
+    const renameInput2 = screen.getByRole('textbox', { name: '对话名称' }) as HTMLInputElement
+    fireEvent.change(renameInput2, { target: { value: '草稿不丢失' } })
+    fireEvent.keyDown(renameInput2, { key: 'Enter' })
+    expect(await screen.findByText('重命名失败')).toBeTruthy()
+    expect((screen.getByRole('textbox', { name: '对话名称' }) as HTMLInputElement).value).toBe('草稿不丢失')
+    fireEvent.keyDown(renameInput2, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '对话名称' })).toBeNull())
+    expect(screen.getByText('新对话名')).toBeTruthy()
+
+    // Archive task navigates to /personal and offers Undo toast
+    usePersonalStore.setState({ projects: [p1] })
+    rerender(
+      <MemoryRouter initialEntries={[`/tasks/${UUID_TASK_1}`]}>
+        <PersonalSidebar />
+        <Toaster />
+        <Where />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '新对话名 对话操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '归档' }))
+    expect(await screen.findByText('已归档对话「新对话名」')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }))
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'PATCH' &&
+            c.path === `/tasks/${UUID_TASK_1}` &&
+            (c.body as { archived?: boolean }).archived === false,
+        ),
+      ).toBe(true),
+    )
+
+    // Archive selected project clears selection without confirm dialog and shows undo toast
+    fireEvent.click(screen.getByRole('button', { name: '工作项目 项目操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '归档项目' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    const projToastMsg = await screen.findByText('已归档项目「工作项目」，其中对话可在「最近」查看')
+    expect(projToastMsg).toBeTruthy()
+    expect(readLastProject(UUID_USER, UUID_TEAM)).toBeNull()
+    fireEvent.click(
+      within(projToastMsg.closest('.ui-toast') as HTMLElement).getByRole('button', { name: '撤销' }),
+    )
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'PATCH' &&
+            c.path === `/personal-projects/${UUID_PROJ_1}` &&
+            (c.body as { archived?: boolean }).archived === false,
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('P-03 ProjectDialog preserves draft on WS machine update, guards unsaved discard, handles IME Enter, isolates browser machine picks, and shows dir errors with retry', async () => {
+    const machine2Id = '33333333-3333-4333-8333-333333333399'
+    const m1 = makeMachine(UUID_MACHINE, true)
+    const m2 = { ...makeMachine(machine2Id, true), name: 'linux-box' }
+    let failDir = true
+    let resolveCreate: ((v: PersonalProjectDto) => void) | null = null
+    const calls = mockApi({
+      ...baseRoutes(),
+      [`GET /machines/${UUID_MACHINE}/dirs`]: () => {
+        if (failDir) return apiError(504, 'timeout', '连接电脑超时')
+        return {
+          path: '/Users/wanglei/code',
+          entries: [],
+          git: null,
+          unusable: null,
+          roots: ['/'],
+          places: [],
+          canCreate: false,
+        } satisfies DirListingDto
+      },
+      [`GET /machines/${machine2Id}/dirs`]: {
+        path: '/home/wanglei/work',
+        entries: [],
+        git: null,
+        unusable: null,
+        roots: ['/'],
+        places: [],
+        canCreate: false,
+      } satisfies DirListingDto,
+      'POST /personal-projects': () =>
+        new Promise<PersonalProjectDto>((resolve) => {
+          resolveCreate = resolve
+        }),
+    })
+
+    // 1. Disabled choose-dir button gets tooltip when 0 machines
+    useWorkspace.setState({ bots: [], machines: [], loaded: true })
+    const onClose = vi.fn()
+    const { rerender } = render(<ProjectDialog open onClose={onClose} />)
+    const chooseBtn0 = screen.getByRole('button', { name: '选择目录' }) as HTMLButtonElement
+    expect(chooseBtn0.disabled).toBe(true)
+    expect(chooseBtn0.title).toBe('需先绑定电脑后才能选择本地目录')
+
+    // 2. With 2 machines: background machines update must NOT wipe form or close browser
+    useWorkspace.setState({
+      bots: [
+        makeBot(UUID_BOT_1, 'Claude 助手', { machineId: UUID_MACHINE }),
+        makeBot(UUID_BOT_2, 'Linux Bot', { machineId: machine2Id }),
+      ],
+      machines: [m1, m2],
+      loaded: true,
+    })
+    rerender(<ProjectDialog open onClose={onClose} />)
+
+    const dialog = await screen.findByRole('dialog', { name: '新建项目' })
+    const nameInput = within(dialog).getByRole('textbox', { name: '项目名称' }) as HTMLInputElement
+    fireEvent.change(nameInput, { target: { value: '我的草稿项目' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择目录' }))
+
+    // Error state in SingleDirBrowser: shows 加载失败 (not 加载中), NO 没有子目录, and retries
+    expect(await within(dialog).findByText('连接电脑超时')).toBeTruthy()
+    expect(within(dialog).getByText('加载失败')).toBeTruthy()
+    expect(within(dialog).queryByText('加载中')).toBeNull()
+    expect(within(dialog).queryByText('没有子目录')).toBeNull()
+
+    // Background WS machine refresh while typing & browsing must NOT reset name or close browser
+    act(() => {
+      useWorkspace.setState({
+        machines: [
+          { ...m1, online: true },
+          { ...m2, online: false },
+        ],
+      })
+    })
+    expect((within(dialog).getByRole('textbox', { name: '项目名称' }) as HTMLInputElement).value).toBe(
+      '我的草稿项目',
+    )
+    expect(within(dialog).getByRole('button', { name: '选择此目录' })).toBeTruthy()
+
+    // Retry loads successfully
+    failDir = false
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试' }))
+    expect(await within(dialog).findByText('/Users/wanglei/code')).toBeTruthy()
+    expect(within(dialog).getByText('没有子目录')).toBeTruthy()
+
+    // Pick defaultBot on m1, switch machine in browser to m2, then cancel -> defaultBot on m1 MUST remain intact
+    fireEvent.click(within(dialog).getByRole('button', { name: '默认Bot' }))
+    fireEvent.click(within(await screen.findByRole('menu', { name: '默认Bot' })).getByText(/Claude 助手/))
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择电脑' }))
+    fireEvent.click(within(await screen.findByRole('menu', { name: '选择电脑' })).getByText('linux-box'))
+    expect(await within(dialog).findByText('/home/wanglei/work')).toBeTruthy()
+    // Cancel browser (first 取消 button inside .personal-dir__foot)
+    const dirFoot = dialog.querySelector('.personal-dir__foot') as HTMLElement
+    fireEvent.click(within(dirFoot).getByRole('button', { name: '取消' }))
+    expect(within(dialog).getByRole('button', { name: '默认Bot' }).textContent).toContain('Claude 助手')
+
+    // Discard guard on dirty form
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    const discardAlert = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(discardAlert).getByRole('button', { name: '继续编辑' }))
+    expect(onClose).not.toHaveBeenCalled()
+
+    // IME composition Enter MUST NOT submit; normal Enter submits and disables controls while busy
+    fireEvent.compositionStart(nameInput)
+    fireEvent.keyDown(nameInput, { key: 'Enter', isComposing: true, keyCode: 229 })
+    expect(calls.filter((c) => c.method === 'POST' && c.path === '/personal-projects')).toHaveLength(0)
+
+    fireEvent.compositionEnd(nameInput)
+    fireEvent.keyDown(nameInput, { key: 'Enter' })
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'POST' && c.path === '/personal-projects')).toHaveLength(1),
+    )
+    expect(nameInput.disabled).toBe(true)
+    expect((within(dialog).getByRole('button', { name: '默认Bot' }) as HTMLButtonElement).disabled).toBe(true)
+    resolveCreate!(makeProject(UUID_PROJ_1, '我的草稿项目'))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 })

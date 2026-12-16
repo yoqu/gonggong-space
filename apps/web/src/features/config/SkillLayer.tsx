@@ -175,7 +175,7 @@ export function SkillLayerList({ base, tag }: { base: string; tag: string }) {
           <SkillHistoryDialog base={base} skill={open.skill} onClose={close} onChanged={reload} />
         ) : open?.kind === 'delete' ? (
           <ConfirmActionDialog
-            title={t('删除 Skill {name}？', { name: open.skill.name })}
+            title={t('要删除 Skill {name} 吗？', { name: open.skill.name })}
             message={t('删除后历史版本一并移除，无法恢复。')}
             consequences={[t('相关 Bot 下一轮起不再加载这个 Skill')]}
             label={t('删除')}

@@ -67,7 +67,11 @@ enum Cmd {
         cmd: ServiceCmd,
     },
     /// Remove this computer's local sign-in credentials (does not delete local workspaces).
-    Logout,
+    Logout {
+        /// Skip confirmation when logging out this computer.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Show which server and owner this computer is bound to.
     Status,
     /// Connect to the server and run Bots dispatched to this computer.
@@ -346,10 +350,24 @@ async fn main() -> anyhow::Result<()> {
             }
             println!("service: {}", gonggong::autostart::state(&spec, &run).as_str());
         }
-        Cmd::Logout => {
-            if let Some(config) = Config::load()?
-                && let Err(e) = gonggong::bind::logout(&config).await
-            {
+        Cmd::Logout { yes } => {
+            let Some(config) = Config::load()? else {
+                println!("{}", t!("当前未绑定任何服务器，无需退出登录"));
+                return Ok(());
+            };
+            let confirmed = confirm_logout(
+                &config.server,
+                &config.owner_name,
+                yes,
+                std::io::IsTerminal::is_terminal(&std::io::stdin()),
+                std::io::stdin().lock(),
+                std::io::stderr(),
+            )?;
+            if !confirmed {
+                println!("{}", t!("已取消"));
+                return Ok(());
+            }
+            if let Err(e) = gonggong::bind::logout(&config).await {
                 eprintln!(
                     "{}",
                     t!(
@@ -636,11 +654,49 @@ fn format_deleted_workspace(e: &Entry) -> String {
     }
 }
 
+fn prompt_yes_no<R: std::io::BufRead, W: std::io::Write>(
+    yes: bool,
+    is_tty: bool,
+    non_tty_err: &str,
+    prompt: &str,
+    mut input: R,
+    mut output: W,
+) -> anyhow::Result<bool> {
+    if yes {
+        return Ok(true);
+    }
+    if !is_tty {
+        bail!("{non_tty_err}");
+    }
+    write!(output, "{prompt}")?;
+    output.flush()?;
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    let ans = line.trim().to_ascii_lowercase();
+    Ok(ans == "y" || ans == "yes")
+}
+
+fn confirm_logout<R: std::io::BufRead, W: std::io::Write>(
+    server: &str,
+    owner: &str,
+    yes: bool,
+    is_tty: bool,
+    input: R,
+    output: W,
+) -> anyhow::Result<bool> {
+    let prompt = t!(
+        "确认退出登录（{server} · {owner}）？不会删除本机工作区，重新使用需再次 gg login [y/N]：",
+        server = server,
+        owner = owner
+    );
+    prompt_yes_no(yes, is_tty, t!("退出登录需要交互确认，非交互环境请加 --yes"), &prompt, input, output)
+}
+
 fn confirm_workspace_delete<R: std::io::BufRead, W: std::io::Write>(
     items: &[(&gonggong::workspace::Entry, std::result::Result<Option<gonggong::workspace::Changes>, String>)],
     yes: bool,
     is_tty: bool,
-    mut input: R,
+    input: R,
     mut output: W,
 ) -> anyhow::Result<bool> {
     for (e, ch) in items {
@@ -654,18 +710,8 @@ fn confirm_workspace_delete<R: std::io::BufRead, W: std::io::Write>(
         };
         writeln!(output, "  {}{}{}", e.path.display(), size, note)?;
     }
-    if yes {
-        return Ok(true);
-    }
-    if !is_tty {
-        bail!(t!("删除工作区需要交互确认，非交互环境请加 --yes"));
-    }
-    write!(output, "{}", t!("确认删除以上 {n} 个工作区目录？此操作不可撤销 [y/N]：", n = items.len()))?;
-    output.flush()?;
-    let mut line = String::new();
-    input.read_line(&mut line)?;
-    let ans = line.trim().to_ascii_lowercase();
-    Ok(ans == "y" || ans == "yes")
+    let prompt = t!("确认删除以上 {n} 个工作区目录？此操作不可撤销 [y/N]：", n = items.len());
+    prompt_yes_no(yes, is_tty, t!("删除工作区需要交互确认，非交互环境请加 --yes"), &prompt, input, output)
 }
 
 #[cfg(test)]
@@ -809,5 +855,45 @@ mod tests {
         let err = resolve_reset_cd_target(&entries, "/tmp/shared-cd").unwrap_err().to_string();
         assert!(err.contains("g1/b1") && err.contains("g2/b2"), "{err}");
         assert_eq!(resolve_reset_cd_target(&entries, "g2/b2").unwrap().group_id, "g2");
+    }
+
+    #[test]
+    fn logout_parses_with_and_without_yes() {
+        use clap::Parser;
+        let cli = Cli::try_parse_from(["gg", "logout"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::Logout { yes: false }));
+
+        let cli_yes = Cli::try_parse_from(["gg", "logout", "--yes"]).unwrap();
+        assert!(matches!(cli_yes.cmd, Cmd::Logout { yes: true }));
+
+        let cli_short = Cli::try_parse_from(["gg", "logout", "-y"]).unwrap();
+        assert!(matches!(cli_short.cmd, Cmd::Logout { yes: true }));
+    }
+
+    #[test]
+    fn logout_requires_confirmation_or_yes() {
+        let mut out = Vec::new();
+        let err =
+            confirm_logout("https://gg.example", "王磊", false, false, &b""[..], &mut out).unwrap_err().to_string();
+        assert!(err.contains("--yes"), "{err}");
+        assert!(out.is_empty());
+
+        let mut out = Vec::new();
+        assert!(confirm_logout("https://gg.example", "王磊", true, false, &b""[..], &mut out).unwrap());
+        assert!(out.is_empty());
+
+        let mut out = Vec::new();
+        assert!(!confirm_logout("https://gg.example", "王磊", false, true, &b"n\n"[..], &mut out).unwrap());
+        assert!(!confirm_logout("https://gg.example", "王磊", false, true, &b"\n"[..], &mut out).unwrap());
+        assert!(!confirm_logout("https://gg.example", "王磊", false, true, &b"no\n"[..], &mut out).unwrap());
+
+        let mut out = Vec::new();
+        assert!(confirm_logout("https://gg.example", "王磊", false, true, &b"y\n"[..], &mut out).unwrap());
+        let prompt = String::from_utf8(out).unwrap();
+        assert!(prompt.contains("https://gg.example") && prompt.contains("王磊"), "{prompt}");
+        assert!(!prompt.ends_with('\n'), "{prompt}");
+
+        let mut out = Vec::new();
+        assert!(confirm_logout("https://gg.example", "王磊", false, true, &b" YES \n"[..], &mut out).unwrap());
     }
 }

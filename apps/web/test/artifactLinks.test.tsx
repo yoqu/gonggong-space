@@ -254,7 +254,7 @@ describe('link nodes', () => {
     )
     fireEvent.click(node('@link:api'))
     fireEvent.keyDown(canvas(), { key: 'Delete' })
-    const dialog = await screen.findByRole('alertdialog', { name: '删除 1 个链接？' })
+    const dialog = await screen.findByRole('alertdialog', { name: '要删除 1 个链接吗？' })
     fireEvent.click(within(dialog).getByRole('button', { name: '删除' }))
     await waitFor(() => expect(edits(calls)[3]).toEqual([{ kind: 'link-delete', id: 'api' }]))
   })

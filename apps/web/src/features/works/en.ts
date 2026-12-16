@@ -109,6 +109,8 @@ export default {
   设计系统列表: 'Design systems list',
   '群 · {name}': 'Group · {name}',
   '已导入团队设计系统「{name}」': 'Imported team design system "{name}"',
+  '团队已有同名设计系统「{name}」，升级后请注意区分名称。':
+    'A team design system named "{name}" already exists. Distinguish the names after promoting.',
   '{name} 副本': '{name} copy',
   '已复制为团队设计系统「{name}」': 'Copied to team design system "{name}"',
   已升级为团队共享设计系统: 'Promoted to team-shared design system',

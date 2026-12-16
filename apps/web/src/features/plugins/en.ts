@@ -82,7 +82,7 @@ export default {
   '上传 zip': 'Upload zip',
   '上传 zip…': 'Upload zip…',
   '已上传 {title} {version}，下一轮任务生效': 'Uploaded {title} {version}; takes effect from the next turn',
-  '删除插件 {name}？': 'Delete plugin {name}?',
+  '要删除插件 {name} 吗？': 'Delete plugin {name}?',
   用到它的群下一轮起不再加载这个插件: 'Groups using it stop loading it from their next turn',
   '上传含 gonggong-plugin.json 的文件夹或 zip；同名插件再次上传即生成新版本。':
     'Upload a folder or zip containing gonggong-plugin.json; uploading a plugin of the same name adds a new version.',
@@ -132,6 +132,16 @@ export default {
   '导入后保存到本群，之后的创作都能选用。': 'Imports are saved to this group for later creations too.',
   '导入后保存到团队设计系统，团队成员都能复用。': 'Saved to team design systems for everyone to reuse.',
   导入: 'Import',
+  '团队已有同名设计系统「{name}」，可直接覆盖或改名新建。':
+    'A team design system named "{name}" already exists. You can overwrite it or use a different name.',
+  '团队已有同名设计系统「{name}」，建议换个名称以免混淆。':
+    'A team design system named "{name}" already exists. Consider using a different name to avoid confusion.',
+  覆盖同名设计系统: 'Overwrite existing',
+  '已覆盖团队设计系统「{name}」': 'Overwrote team design system "{name}"',
+  '要覆盖团队设计系统「{name}」吗？': 'Overwrite team design system "{name}"?',
+  '原有设计文档、参考网站与仓库将被当前填写的内容替换。':
+    'The existing design document, reference site, and repository will be replaced with the current inputs.',
+  确认覆盖: 'Overwrite',
   '名称（可选）': 'Name (optional)',
   '留空时自动从 DESIGN.md、网站或仓库名提取': 'Auto-extracted from DESIGN.md, site or repository if blank',
   团队设计系统: 'Team design systems',
@@ -194,7 +204,7 @@ export default {
   '不支持：{names}': 'Not supported: {names}',
   '不支持：{names} 等 {n} 个 Bot': 'Not supported: {names} and others ({n} in total)',
   '之后可以再从市场添加。': 'You can add it again from the market later.',
-  '删除 {name}？': 'Delete {name}?',
+  '要删除 {name} 吗？': 'Delete {name}?',
   升级到最新版本: 'Update to latest version',
   在线新建: 'Write one here',
   '已上传，下一轮任务生效': 'Uploaded. Takes effect from the next turn',
@@ -203,6 +213,6 @@ export default {
   平台未开启代码插件: 'Code plugins are off on this platform',
   '开启 {name}': 'Turn on {name}',
   '把 zip 或 SKILL.md 拖到这里': 'Drop a zip or SKILL.md here',
-  '移除 {name}？': 'Remove {name}?',
+  '要移除 {name} 吗？': 'Remove {name}?',
   选择文件夹: 'Choose folder',
 }

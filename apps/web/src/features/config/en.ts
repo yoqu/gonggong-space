@@ -85,7 +85,7 @@ export default {
   '内容只读；在本群关闭只影响本群，团队和其他群照常加载。':
     'Read-only. Turning one off here affects only this group; the team and other groups keep loading it.',
   '在本群启用 {name}': 'Enable {name} in this group',
-  '删除 Skill {name}？': 'Delete skill {name}?',
+  '要删除 Skill {name} 吗？': 'Delete skill {name}?',
   '删除后历史版本一并移除，无法恢复。': 'Its version history is removed too. This cannot be undone.',
   '相关 Bot 下一轮起不再加载这个 Skill': 'Affected Bots stop loading this Skill from their next run',
   '已删除 {name}': 'Deleted {name}',

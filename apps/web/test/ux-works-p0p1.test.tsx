@@ -2,8 +2,11 @@ import type {
   ArtifactDto,
   ArtifactThreadDto,
   BotDto,
+  DesignSystemCatalogDto,
+  DesignSystemDto,
   GgArtifactManifest,
   PreviewDto,
+  TeamDto,
   UserDto,
   WorkDto,
 } from '@gonggong/protocol'
@@ -25,11 +28,13 @@ import { SiteStage } from '../src/features/artifacts/shell/SiteStage'
 import { ThreadsSidebar } from '../src/features/artifacts/shell/ThreadsSidebar'
 import { resetArtifacts } from '../src/features/artifacts/store'
 import { DiffPane } from '../src/features/diff/DiffPane'
+import { resetTeamDesignSystems } from '../src/features/plugins/store'
 import { PreviewActions } from '../src/features/previews/PreviewActions'
 import { PreviewsView } from '../src/features/previews/PreviewsView'
 import { resetPreviews } from '../src/features/previews/store'
+import { DesignSystemsView } from '../src/features/works/DesignSystemsView'
 import { resetWorks, WorksPage } from '../src/features/works/WorksPage'
-import { Toaster } from '../src/ui'
+import { Toaster, useToasts } from '../src/ui'
 import { apiError, mockApi } from './mockApi'
 
 const me = { id: 'u1', name: '姜维川', role: 'member' } as UserDto
@@ -104,6 +109,7 @@ beforeEach(() => {
   resetArtifacts()
   resetShares()
   resetPreviews()
+  resetTeamDesignSystems()
 })
 
 afterEach(() => {
@@ -580,5 +586,156 @@ describe('Codex #3: ArtifactShell thread deletion failure surfaces inline error 
     expect(await within(dialog).findByText('删除失败：权限不足')).toBeTruthy()
     expect(screen.queryByText('已删除')).toBeNull()
     expect(screen.getByText('改颜色')).toBeTruthy()
+  })
+})
+
+describe('Slice 2: PageRail delete confirmation & DesignSystemsView duplicate governance', () => {
+  it('PageRail uses unified 要删除页面「{title}」吗？ confirmation title', async () => {
+    const manifest: GgArtifactManifest = {
+      title: '测试',
+      device: 'mobile',
+      entry: 'home',
+      screens: [
+        { id: 'home', title: '首页', file: 'home.html' },
+        { id: 'detail', title: '详情页', file: 'detail.html' },
+      ],
+      groups: [],
+    }
+    mockApi({
+      'POST /artifacts/a1/chat': {
+        rootId: 'm-root',
+        group: { id: 'g1', name: '产品群', kind: 'group', members: [], botIds: ['b1'] },
+      },
+      'GET /groups/g1/messages': [],
+      'GET /artifacts/a1/commands': [],
+    })
+    render(
+      <PageRail
+        artifactId="a1"
+        groupId="g1"
+        manifest={manifest}
+        readOnly={false}
+        canEdit
+        narrow={false}
+        refreshKey="v1|0"
+        onEdit={vi.fn().mockResolvedValue(undefined)}
+        onClose={() => {}}
+        versionId={null}
+        onPicked={() => {}}
+      />,
+    )
+    const homeRow = screen.getByRole('button', { name: /首页/ }).closest('li') as HTMLElement
+    fireEvent.click(within(homeRow).getByRole('button', { name: '页面操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '删除页面' }))
+    expect(await screen.findByRole('alertdialog', { name: '要删除页面「首页」吗？' })).toBeTruthy()
+  })
+
+  it('DesignSystemsView handles import overwrite without double toast, warns on edit rename collision, and warns softly on legacy promote collision', async () => {
+    const teamItem = (o: Partial<DesignSystemDto> = {}): DesignSystemDto => ({
+      id: 'tds1',
+      teamId: 't1',
+      groupId: null,
+      title: '水岸商业规范',
+      description: '品牌设计规范',
+      swatches: ['#155332'],
+      designMd: null,
+      tokensCss: null,
+      url: 'https://waterfront.test',
+      repo: null,
+      createdBy: 'u1',
+      creatorName: '姜维川',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+      ...o,
+    })
+    const catalog: DesignSystemCatalogDto = {
+      presets: [],
+      team: [teamItem(), teamItem({ id: 'tds2', title: '极简规范', createdBy: 'u2' })],
+      legacyGroups: [
+        teamItem({
+          id: 'gds1',
+          groupId: 'g1',
+          groupTitle: '老项目群',
+          title: '水岸商业规范',
+        }),
+      ],
+    }
+    const overwritten = teamItem({ url: 'https://updated.test' })
+    const promoted = teamItem({ id: 'gds1', groupId: null, groupTitle: null })
+    useSession.setState({
+      user: { id: 'u1', name: '姜维川', role: 'member' } as UserDto,
+      tenancy: {
+        teams: [
+          {
+            id: 't1',
+            name: '研发团队',
+            role: 'member',
+            avatar: null,
+            archivedAt: null,
+            createdAt: '',
+            unread: 0,
+          } as TeamDto,
+        ],
+        singleTeamMode: false,
+        canCreateTeam: false,
+        demoMode: false,
+        pluginsEnabled: true,
+      },
+      status: 'ready',
+    })
+    const calls = mockApi({
+      'GET /design-systems': catalog,
+      'PATCH /design-systems/tds1': overwritten,
+      'POST /design-systems/gds1/promote': promoted,
+    })
+
+    render(
+      <>
+        <Toaster />
+        <DesignSystemsView />
+      </>,
+    )
+
+    const list = await screen.findByRole('list', { name: '设计系统列表' })
+
+    // 1) Importing with duplicate team name allows overwrite and avoids firing import toast.
+    fireEvent.click(screen.getByRole('button', { name: '导入设计系统' }))
+    const importDlg = await screen.findByRole('dialog', { name: '导入我的设计' })
+    fireEvent.change(within(importDlg).getByLabelText('设计系统名称'), { target: { value: '水岸商业规范' } })
+    fireEvent.change(within(importDlg).getByLabelText('参考网站'), {
+      target: { value: 'https://updated.test' },
+    })
+    fireEvent.click(await within(importDlg).findByRole('button', { name: '覆盖同名设计系统' }))
+    const overwriteConfirm = await screen.findByRole('alertdialog')
+    fireEvent.click(within(overwriteConfirm).getByRole('button', { name: '确认覆盖' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '导入我的设计' })).toBeNull())
+    expect(calls.some((c) => c.method === 'PATCH' && c.path === '/design-systems/tds1')).toBe(true)
+    const toastMsgs = useToasts.getState().items.map((x) => x.message)
+    expect(toastMsgs).toContain('已覆盖团队设计系统「水岸商业规范」')
+    expect(toastMsgs).not.toContain('已导入团队设计系统「水岸商业规范」')
+
+    // 2) Editing team design system title to collide with another team entry shows inline warning (no overwrite button).
+    fireEvent.click(within(list).getByRole('button', { name: /水岸商业规范.*团队共享/ }))
+    const editDlg = await screen.findByRole('dialog', { name: '水岸商业规范' })
+    fireEvent.change(within(editDlg).getByLabelText('名称'), { target: { value: '极简规范' } })
+    expect(
+      await within(editDlg).findByText('团队已有同名设计系统「极简规范」，建议换个名称以免混淆。'),
+    ).toBeTruthy()
+    expect(within(editDlg).queryByRole('button', { name: '覆盖同名设计系统' })).toBeNull()
+    fireEvent.click(within(editDlg).getByRole('button', { name: '取消' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '放弃更改' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // 3) Legacy detail with colliding team title shows soft warning while keeping 升级为团队共享 unblocked.
+    fireEvent.click(within(list).getByRole('button', { name: /老项目群/ }))
+    const legacyDlg = await screen.findByRole('dialog', { name: '水岸商业规范' })
+    expect(
+      await within(legacyDlg).findByText('团队已有同名设计系统「水岸商业规范」，升级后请注意区分名称。'),
+    ).toBeTruthy()
+    fireEvent.click(within(legacyDlg).getByRole('button', { name: '升级为团队共享' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === '/design-systems/gds1/promote')).toBe(true),
+    )
   })
 })

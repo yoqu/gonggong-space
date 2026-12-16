@@ -181,6 +181,7 @@ export function SyncModeTab({ group }: { group: GroupDto }) {
       <Presence>
         {disabling ? (
           <ConfirmActionDialog
+            variant="primary"
             title={t('要切回分区模式吗？')}
             message={t('「{name}」将停止强制同步。', { name: group.name })}
             consequences={[

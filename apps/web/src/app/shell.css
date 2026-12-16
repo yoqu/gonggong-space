@@ -903,6 +903,12 @@ a.sidebar__open {
   background: var(--control-track);
   color: var(--label-secondary);
 }
+.sidebar__swap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .sidebar__unreadbar {
   flex: none;
   display: flex;
@@ -913,6 +919,7 @@ a.sidebar__open {
   border-bottom: 1px solid var(--separator);
   font-size: var(--text-subheadline-size);
   color: var(--label-secondary);
+  animation: var(--fade-in) ui-fade-in;
 }
 .sidebar__unread-actions {
   display: inline-flex;
@@ -930,7 +937,10 @@ a.sidebar__open {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--fade-fast);
+  transition:
+    background-color var(--fade-fast),
+    opacity var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .sidebar__readall:disabled {
   opacity: 0.5;
@@ -938,4 +948,9 @@ a.sidebar__open {
 }
 .sidebar__readall:hover {
   background: var(--control-stroke);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar__readall:active:not(:disabled) {
+    scale: var(--press-button);
+  }
 }

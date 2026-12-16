@@ -118,19 +118,35 @@ export function groupVersionTimeline(
   return out
 }
 
+/** Translates server-generated version labels and restore summaries to the current UI locale. */
+export function localizeVersionText(text: string | null | undefined): string {
+  if (!text) return ''
+  if (text === '还原前自动备份') return t('还原前自动备份')
+  if (text.startsWith('还原自 ')) {
+    const rest = text.slice('还原自 '.length)
+    const ref =
+      rest.startsWith('「') && rest.endsWith('」') ? t('「{label}」', { label: rest.slice(1, -1) }) : rest
+    return t('还原自 {ref}', { ref })
+  }
+  return text
+}
+
 /** Human-readable display title for a version row or dialog target. */
 export function versionDisplayTitle(
   v: Pick<ArtifactVersionDto, 'n' | 'kind' | 'label' | 'source' | 'summary'>,
 ): string {
-  if (v.label) return v.label
+  if (v.label) return v.kind === 'manual' ? v.label : localizeVersionText(v.label)
   if (v.source === 'run') return t('AI 生成')
-  if (v.summary?.startsWith('还原自')) return v.summary
+  if (v.kind !== 'manual' && v.summary?.startsWith('还原自')) return localizeVersionText(v.summary)
   if (v.source === 'local') return t('本机改动')
   if (v.source === 'host') return t('托管上传')
   return t('自动保存')
 }
 
 /** Target reference label shown inside restore confirmation headings (e.g. 「评审前定稿」 or v4). */
-export function versionTargetRef(v: Pick<ArtifactVersionDto, 'n' | 'label'>): string {
-  return v.label ? `「${v.label}」` : `v${v.n}`
+export function versionTargetRef(
+  v: Pick<ArtifactVersionDto, 'n' | 'label'> & { kind?: ArtifactVersionDto['kind'] },
+): string {
+  const label = v.label ? (v.kind === 'manual' ? v.label : localizeVersionText(v.label)) : null
+  return label ? t('「{label}」', { label }) : `v${v.n}`
 }

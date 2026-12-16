@@ -401,6 +401,9 @@ export default {
   选择回复: 'Select reply',
   选择作品: 'Select artifact',
   暂无可分享的回复: 'No replies to share yet',
+  暂无可分享的作品: 'No artifacts to share yet',
+  '将发送作品卡片，并向目标会话成员授予查看权限':
+    'Sends an artifact card and grants view access to members in the target chat',
   目标会话: 'Target chat',
   选择群或私聊: 'Choose a group or direct chat',
   暂无可分享的群或私聊: 'No groups or direct chats available',
