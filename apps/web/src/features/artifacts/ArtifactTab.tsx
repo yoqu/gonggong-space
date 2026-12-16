@@ -262,6 +262,9 @@ function PrototypeArtifactTab({
   )
   // The narrow drawer slips back out before it goes; the wide rail gives the canvas its room at once.
   const drawer = usePresence(rail.open && rail.narrow, { timeout: 150 })
+  const floatOpen = a.access !== 'view' && floatingChat.open && !rail.narrow
+  const floatPresence = usePresence(floatOpen, { timeout: 180 })
+  const historyPresence = usePresence(historyOpen, { timeout: 220 })
   const firstIn = useFirstArrival(head)
   const isSite = !!a.site
   const canEdit = a.access !== 'view' && !isSite
@@ -719,11 +722,13 @@ function PrototypeArtifactTab({
               />
             ) : null}
           </div>
-          {a.access !== 'view' && floatingChat.open && !rail.narrow ? (
+          {floatPresence.mounted ? (
             <FloatingCanvasChat
               artifactId={a.id}
               groupId={a.groupId}
               refreshKey={`${head ?? ''}|${a.running ? 1 : 0}`}
+              presenceState={floatPresence.state}
+              onAnimationEnd={floatPresence.onAnimationEnd}
               state={{
                 ...floatingChat,
                 dock: () => {
@@ -733,12 +738,14 @@ function PrototypeArtifactTab({
               }}
             />
           ) : null}
-          {historyOpen ? (
+          {historyPresence.mounted ? (
             <VersionHistoryPanel
               versions={entry.versions}
               headId={head}
               shownId={shown}
               canEdit={a.access !== 'view'}
+              presenceState={historyPresence.state}
+              onAnimationEnd={historyPresence.onAnimationEnd}
               onSelect={(id) => setViewing(id === head ? null : id)}
               onSaveManual={() => setSavingVersion(true)}
               onRename={async (vid, label) => {

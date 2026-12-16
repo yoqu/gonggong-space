@@ -1,7 +1,7 @@
-import { type PointerEvent, useCallback, useRef, useState } from 'react'
+import { type AnimationEvent, type PointerEvent, useCallback, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
-import { Icon } from '../../ui'
+import { Icon, type PresenceState } from '../../ui'
 import { CanvasChat } from './CanvasChat'
 import { CommandLog } from './CommandLog'
 
@@ -86,6 +86,7 @@ function clampToStage(r: FloatRect, stageW: number, stageH: number): FloatRect {
 /** Manages the detachable, resizable floating AI chat window across the workspace (rail + canvas). */
 export function useFloatingChat() {
   const [rect, setRectState] = useState<FloatRect>(readRect)
+  const [detached, setDetached] = useState(false)
   const stageElRef = useRef<HTMLDivElement | null>(null)
   const observerRef = useRef<ResizeObserver | null>(null)
 
@@ -125,6 +126,7 @@ export function useFloatingChat() {
   )
 
   const detach = useCallback(() => {
+    setDetached(true)
     setRectState((prev) => {
       const { w, h } = stageSize()
       const next = clampToStage(
@@ -143,6 +145,7 @@ export function useFloatingChat() {
   }, [stageSize, defaultDetachX])
 
   const dock = useCallback(() => {
+    setDetached(false)
     setRectState((prev) => {
       const next = { ...prev, open: false }
       saveRect(next)
@@ -150,7 +153,7 @@ export function useFloatingChat() {
     })
   }, [])
 
-  return { ...rect, stageRef, detach, dock, update, stageSize }
+  return { ...rect, detached, stageRef, detach, dock, update, stageSize }
 }
 
 export type FloatingChatState = ReturnType<typeof useFloatingChat>
@@ -163,13 +166,15 @@ function startPointerDrag(
   e.preventDefault()
   e.stopPropagation()
   e.currentTarget.setPointerCapture(e.pointerId)
-  const up = (ev: globalThis.PointerEvent) => {
-    done(ev)
+  const finish = (ev: globalThis.PointerEvent) => {
     window.removeEventListener('pointermove', move)
-    window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointerup', finish)
+    window.removeEventListener('pointercancel', finish)
+    done(ev)
   }
   window.addEventListener('pointermove', move)
-  window.addEventListener('pointerup', up)
+  window.addEventListener('pointerup', finish)
+  window.addEventListener('pointercancel', finish)
 }
 
 /** Independent vertical AI chat window floating on the canvas (bias-left, draggable, horizontally & vertically resizable). */
@@ -177,15 +182,20 @@ export function FloatingCanvasChat({
   artifactId,
   groupId,
   refreshKey,
+  presenceState = 'open',
+  onAnimationEnd,
   state,
 }: {
   artifactId: string
   groupId: string
   refreshKey: string
+  presenceState?: PresenceState
+  onAnimationEnd?: (e: AnimationEvent<HTMLElement>) => void
   state: FloatingChatState
 }) {
   const [tab, setTab] = useState<LogTab>(() => (localStorage.getItem(LOG_KEY) === 'log' ? 'log' : 'chat'))
   const [dragging, setDragging] = useState(false)
+  const [resizing, setResizing] = useState<'x' | 'y' | 'xy' | null>(null)
   const pickTab = (k: LogTab) => {
     setTab(k)
     localStorage.setItem(LOG_KEY, k)
@@ -215,6 +225,7 @@ export function FloatingCanvasChat({
     const y0 = e.clientY
     const start: FloatRect = { open: true, x: state.x, y: state.y, width: state.width, height: state.height }
     let latest = start
+    setResizing(axis)
     startPointerDrag(
       e,
       (ev) => {
@@ -223,16 +234,24 @@ export function FloatingCanvasChat({
         latest = state.update({ ...start, width: nextWidth, height: nextHeight })
       },
       () => {
+        setResizing(null)
         state.update(latest, true)
       },
     )
   }
 
+  const closing = presenceState === 'closed'
   return (
     <section
-      className={cx('art-chat-float', dragging && 'is-dragging')}
+      className={cx('art-chat-float', dragging && 'is-dragging', resizing && 'is-resizing')}
       aria-label={t('AI 对话')}
       data-testid="art-chat-float"
+      data-state={presenceState}
+      data-detached={state.detached ? 'true' : undefined}
+      data-resizing={resizing ?? undefined}
+      aria-hidden={closing || undefined}
+      inert={closing}
+      onAnimationEnd={onAnimationEnd}
       style={{ left: state.x, top: state.y, width: state.width, height: state.height }}
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}

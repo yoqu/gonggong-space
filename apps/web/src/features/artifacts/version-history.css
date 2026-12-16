@@ -8,6 +8,28 @@
   border-left: 1px solid var(--separator);
   background: var(--content-bg);
 }
+.art-vh[data-state="open"] {
+  --enter-x: 12px;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-smooth) ui-enter;
+}
+.art-vh[data-state="closed"] {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  pointer-events: none;
+  --exit-x: 12px;
+  animation: var(--fade-out) ui-exit forwards;
+}
+.art-past {
+  --enter-y: -4px;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
+}
 
 .art-vh__head {
   display: flex;
@@ -48,6 +70,10 @@
   font: inherit;
   font-size: var(--text-footnote-size);
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 
 .art-vh__filter:hover {
@@ -107,6 +133,10 @@
   border-radius: 50%;
   border: 1.5px solid var(--label-tertiary);
   background: var(--content-bg);
+  transition:
+    background-color var(--fade-fast),
+    border-color var(--fade-fast),
+    box-shadow var(--fade-fast);
 }
 
 .art-vh__dot--manual {
@@ -127,6 +157,9 @@
   transition:
     border-color var(--fade-fast),
     background-color var(--fade-fast);
+}
+.art-vh__card:hover {
+  border-color: var(--control-stroke);
 }
 
 .art-vh__item--manual > .art-vh__card {
@@ -184,6 +217,7 @@
   height: 24px;
   padding: 0 6px;
   font-size: var(--text-footnote-size);
+  animation: var(--fade-fast) ui-fade-in;
 }
 
 .art-vh__summary {
@@ -245,6 +279,16 @@
   font: inherit;
   font-size: var(--text-caption-size);
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    scale var(--spring-interactive);
+}
+.art-vh__steps-chev {
+  transition: rotate var(--spring-interactive);
+}
+.art-vh__steps-btn[aria-expanded="true"] .art-vh__steps-chev {
+  rotate: 90deg;
 }
 
 .art-vh__steps-btn:hover {
@@ -271,6 +315,10 @@
   font: inherit;
   font-size: var(--text-caption-size);
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 
 .art-vh__op:hover {
@@ -290,6 +338,7 @@
   padding: 6px 8px 8px;
   border-top: 1px dashed var(--separator);
   list-style: none;
+  animation: var(--fade-in) ui-fade-in;
 }
 
 .art-vh__step {
@@ -297,6 +346,7 @@
   align-items: center;
   gap: 4px;
   border-radius: var(--radius-control);
+  transition: background-color var(--fade-fast);
 }
 
 .art-vh__step--selected {
@@ -318,6 +368,9 @@
   font-size: var(--text-caption-size);
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 
 .art-vh__step-main:hover {
@@ -354,11 +407,25 @@
   font: inherit;
   font-size: var(--text-caption-size);
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 
 .art-vh__step-restore:hover {
   background: var(--selection-fill);
   color: var(--accent-fill);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .art-vh__filter:active,
+  .art-vh__steps-btn:active,
+  .art-vh__op:active,
+  .art-vh__step-main:active,
+  .art-vh__step-restore:active {
+    scale: var(--press-button);
+  }
 }
 
 /* ── Restore 2-step safety dialog (Modao-style collaborator grid + updates) ── */

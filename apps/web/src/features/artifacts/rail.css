@@ -5,6 +5,7 @@
   display: flex;
   flex: 1;
   min-height: 0;
+  overflow: clip;
 }
 .art-stage {
   display: flex;
@@ -262,9 +263,17 @@
   font-size: var(--text-caption-size);
   font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--fade-fast),
+    scale var(--spring-interactive);
 }
 .art-chat__ver:hover {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .art-chat__ver:active {
+    scale: var(--press-button);
+  }
 }
 
 /* Detached floating vertical AI chat panel over the canvas */
@@ -280,13 +289,31 @@
   border: 1px solid color-mix(in srgb, var(--separator) 90%, transparent);
   box-shadow: var(--shadow-glass);
   overflow: hidden;
-  animation: var(--fade-in) ui-fade-in;
+  transition:
+    box-shadow var(--fade-fast),
+    border-color var(--fade-fast);
+}
+.art-chat-float[data-detached="true"][data-state="open"] {
+  --enter-x: -8px;
+  --enter-scale: 0.96;
+  animation:
+    var(--fade-in) ui-fade-in,
+    var(--spring-snappy) ui-enter;
+}
+.art-chat-float[data-state="closed"] {
+  pointer-events: none;
+  --exit-x: -12px;
+  --exit-scale: 0.96;
+  animation: var(--fade-out) ui-exit forwards;
 }
 .art-chat-float.is-dragging {
   user-select: none;
   box-shadow:
     0 18px 40px -12px rgba(0, 0, 0, 0.22),
     0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.art-chat-float.is-resizing {
+  user-select: none;
 }
 .art-chat-float__head {
   flex: none;
@@ -319,6 +346,7 @@
   bottom: 12px;
   width: 6px;
   cursor: ew-resize;
+  transition: background-color var(--fade-fast);
 }
 .art-chat-float__resize--y {
   left: 0;
@@ -326,6 +354,7 @@
   bottom: 0;
   height: 6px;
   cursor: ns-resize;
+  transition: background-color var(--fade-fast);
 }
 .art-chat-float__resize--xy {
   right: 0;
@@ -344,10 +373,20 @@
   border-right: 1.5px solid var(--label-tertiary);
   border-bottom: 1.5px solid var(--label-tertiary);
   opacity: 0.65;
+  transition:
+    opacity var(--fade-fast),
+    border-color var(--fade-fast);
 }
 .art-chat-float__resize--x:hover,
-.art-chat-float__resize--y:hover {
+.art-chat-float__resize--y:hover,
+.art-chat-float[data-resizing="x"] .art-chat-float__resize--x,
+.art-chat-float[data-resizing="y"] .art-chat-float__resize--y {
   background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.art-chat-float__resize--xy:hover::after,
+.art-chat-float[data-resizing="xy"] .art-chat-float__resize--xy::after {
+  border-color: var(--accent);
+  opacity: 1;
 }
 .art-rail__count {
   margin-left: var(--space-6);
