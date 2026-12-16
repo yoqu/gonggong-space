@@ -87,6 +87,7 @@ function patchTaskWithRun(task: PersonalTaskDto, run: RunDto, bots: BotDto[]): P
 
 interface PersonalState {
   projects: PersonalProjectDto[]
+  archivedProjects: PersonalProjectDto[]
   tasks: PersonalTaskDto[]
   archivedTasks: PersonalTaskDto[]
   archivedCount: number
@@ -94,6 +95,7 @@ interface PersonalState {
   archivedLoaded: boolean
   loading: boolean
   error: string | null
+  archivedError: string | null
   teamId: string | null
   activityOpen: boolean
   setActivityOpen: (open: boolean) => void
@@ -114,6 +116,7 @@ interface PersonalState {
 
 const initial = {
   projects: [],
+  archivedProjects: [],
   tasks: [],
   archivedTasks: [],
   archivedCount: 0,
@@ -121,8 +124,38 @@ const initial = {
   archivedLoaded: false,
   loading: false,
   error: null,
+  archivedError: null,
   teamId: null,
   activityOpen: false,
+}
+
+function applyProjectUpdate(s: PersonalState, project: PersonalProjectDto): Partial<PersonalState> {
+  if (project.archivedAt) {
+    const wasActive = s.projects.some((p) => p.id === project.id)
+    const wasArchived = s.archivedProjects.some((p) => p.id === project.id)
+    return {
+      projects: s.projects.filter((p) => p.id !== project.id),
+      archivedProjects: sortProjects(upsertById(s.archivedProjects, project)),
+      archivedCount: wasActive && !wasArchived ? s.archivedCount + 1 : s.archivedCount,
+    }
+  }
+  const wasArchived = s.archivedProjects.some((p) => p.id === project.id)
+  return {
+    projects: sortProjects(upsertById(s.projects, project)),
+    archivedProjects: s.archivedProjects.filter((p) => p.id !== project.id),
+    archivedCount: wasArchived ? Math.max(0, s.archivedCount - 1) : s.archivedCount,
+  }
+}
+
+function applyProjectRemove(s: PersonalState, projectId: string): Partial<PersonalState> {
+  const wasArchived = s.archivedProjects.some((p) => p.id === projectId)
+  return {
+    projects: s.projects.filter((p) => p.id !== projectId),
+    archivedProjects: s.archivedProjects.filter((p) => p.id !== projectId),
+    archivedCount: wasArchived ? Math.max(0, s.archivedCount - 1) : s.archivedCount,
+    tasks: s.tasks.map((t) => (t.projectId === projectId ? { ...t, projectId: null } : t)),
+    archivedTasks: s.archivedTasks.map((t) => (t.projectId === projectId ? { ...t, projectId: null } : t)),
+  }
 }
 
 export const usePersonalStore = create<PersonalState>()((set, get) => ({
@@ -134,25 +167,31 @@ export const usePersonalStore = create<PersonalState>()((set, get) => ({
     const teamId = storedTeam()
     const includeArchived = Boolean(opts?.includeArchived)
     if (get().loading && !opts?.force && !includeArchived && get().teamId === teamId) return
-    set({ loading: true, error: null })
+    set({ loading: true, ...(includeArchived ? { archivedError: null } : { error: null }) })
     try {
       const q = includeArchived ? '?includeArchived=1' : ''
       const res = await api.get<PersonalBootstrapDto>(`/personal/bootstrap${q}`)
+      const activeProjects = sortProjects(res.projects.filter((p) => !p.archivedAt))
+      const archivedProjects = sortProjects(res.projects.filter((p) => !!p.archivedAt))
       const active = sortTasks(res.tasks.filter((t) => !t.archivedAt))
       const archived = sortTasks(res.tasks.filter((t) => !!t.archivedAt))
       set((s) => ({
-        projects: sortProjects(res.projects),
+        projects: activeProjects,
+        archivedProjects: includeArchived ? archivedProjects : s.archivedProjects,
         tasks: includeArchived && !active.length && s.loaded ? s.tasks : active,
         archivedTasks: includeArchived ? archived : s.archivedTasks,
         archivedCount: res.archivedCount,
         loaded: true,
         archivedLoaded: includeArchived ? true : s.archivedLoaded,
         loading: false,
-        error: null,
+        ...(includeArchived ? { archivedError: null } : { error: null }),
         teamId,
       }))
     } catch (e) {
-      set({ loading: false, error: errorText(e) })
+      set({
+        loading: false,
+        ...(includeArchived ? { archivedError: errorText(e) } : { error: errorText(e) }),
+      })
     }
   },
   async createProject(body) {
@@ -162,20 +201,12 @@ export const usePersonalStore = create<PersonalState>()((set, get) => ({
   },
   async updateProject(id, body) {
     const project = await api.patch<PersonalProjectDto>(`/personal-projects/${id}`, body)
-    set((s) => ({
-      projects: project.archivedAt
-        ? s.projects.filter((p) => p.id !== id)
-        : sortProjects(upsertById(s.projects, project)),
-    }))
+    set((s) => applyProjectUpdate(s, project))
     return project
   },
   async deleteProject(id) {
     await api.del(`/personal-projects/${id}`)
-    set((s) => ({
-      projects: s.projects.filter((p) => p.id !== id),
-      tasks: s.tasks.map((t) => (t.projectId === id ? { ...t, projectId: null } : t)),
-      archivedTasks: s.archivedTasks.map((t) => (t.projectId === id ? { ...t, projectId: null } : t)),
-    }))
+    set((s) => applyProjectRemove(s, id))
   },
   async reorderProjects(ids) {
     const payload: ReorderPersonalProjectsReq = { ids }
@@ -244,19 +275,9 @@ export const usePersonalStore = create<PersonalState>()((set, get) => ({
   applyEvent(e) {
     if (e.t === 'personal.projectUpdated') {
       if (otherTeam(e.project.teamId)) return
-      set((s) => ({
-        projects: e.project.archivedAt
-          ? s.projects.filter((p) => p.id !== e.project.id)
-          : sortProjects(upsertById(s.projects, e.project)),
-      }))
+      set((s) => applyProjectUpdate(s, e.project))
     } else if (e.t === 'personal.projectRemoved') {
-      set((s) => ({
-        projects: s.projects.filter((p) => p.id !== e.projectId),
-        tasks: s.tasks.map((t) => (t.projectId === e.projectId ? { ...t, projectId: null } : t)),
-        archivedTasks: s.archivedTasks.map((t) =>
-          t.projectId === e.projectId ? { ...t, projectId: null } : t,
-        ),
-      }))
+      set((s) => applyProjectRemove(s, e.projectId))
     } else if (e.t === 'personal.taskUpdated') {
       if (otherTeam(e.task.group.teamId)) return
       set((s) => {

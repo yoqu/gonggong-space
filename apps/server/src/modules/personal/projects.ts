@@ -40,7 +40,7 @@ export async function getBootstrap(
   teamId: string,
   includeArchived: boolean,
 ): Promise<PersonalBootstrapDto> {
-  const [projectRows, taskRows, [archivedRow]] = await Promise.all([
+  const [projectRows, taskRows, [archivedRow], [archivedProjectsRow]] = await Promise.all([
     ctx.db
       .select()
       .from(personalProjects)
@@ -48,7 +48,7 @@ export async function getBootstrap(
         and(
           eq(personalProjects.ownerId, userId),
           eq(personalProjects.teamId, teamId),
-          isNull(personalProjects.archivedAt),
+          includeArchived ? undefined : isNull(personalProjects.archivedAt),
         ),
       )
       .orderBy(asc(personalProjects.sortOrder), asc(personalProjects.createdAt)),
@@ -77,6 +77,16 @@ export async function getBootstrap(
           isNotNull(personalTasks.archivedAt),
         ),
       ),
+    ctx.db
+      .select({ n: count() })
+      .from(personalProjects)
+      .where(
+        and(
+          eq(personalProjects.ownerId, userId),
+          eq(personalProjects.teamId, teamId),
+          isNotNull(personalProjects.archivedAt),
+        ),
+      ),
   ])
 
   const tasks = await loadTaskDtos(
@@ -87,7 +97,7 @@ export async function getBootstrap(
   return {
     projects: projectRows.map(projectDto),
     tasks,
-    archivedCount: archivedRow?.n ?? 0,
+    archivedCount: (archivedRow?.n ?? 0) + (archivedProjectsRow?.n ?? 0),
   }
 }
 

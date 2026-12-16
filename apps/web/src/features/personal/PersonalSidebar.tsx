@@ -6,7 +6,7 @@ import { useActivityMode } from '../../app/activityMode'
 import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { Avatar, Icon, IconButton, MenuButton, Presence } from '../../ui'
+import { Alert, Avatar, Button, EmptyState, Icon, IconButton, MenuButton, Presence, Spinner } from '../../ui'
 import { ActivityList } from '../activity/ActivityList'
 import { useSettings } from '../settings/store'
 import { ArchivedTasksModal } from './ArchivedTasksModal'
@@ -37,6 +37,9 @@ export function PersonalSidebar({
   const projects = usePersonalStore((s) => s.projects)
   const tasks = usePersonalStore((s) => s.tasks)
   const archivedCount = usePersonalStore((s) => s.archivedCount)
+  const loaded = usePersonalStore((s) => s.loaded)
+  const loading = usePersonalStore((s) => s.loading)
+  const error = usePersonalStore((s) => s.error)
   const activityOpen = usePersonalStore((s) => s.activityOpen)
   const setActivityOpen = usePersonalStore((s) => s.setActivityOpen)
 
@@ -192,41 +195,74 @@ export function PersonalSidebar({
         </>
       ) : (
         <div className="personal-sidebar__scroll">
-          <section className="personal-sidebar__sec" aria-label={t('项目')}>
-            <div className="personal-sidebar__sechead">
-              <span>{t('项目')}</span>
-              <button
-                type="button"
-                className="personal-sidebar__secbtn"
-                aria-label={t('新建项目')}
-                title={t('新建项目')}
-                onClick={() => setProjectDialog({ open: true, project: null })}
-              >
-                <Icon name="plus" size={13} />
-              </button>
+          {!loaded && loading ? (
+            <div style={{ padding: 24, display: 'flex', justifyContent: 'center' }}>
+              <Spinner />
             </div>
-            {projects.map((project) => (
-              <ProjectRow
-                key={project.id}
-                project={project}
-                projects={projects}
-                tasks={shownTasks.filter((task) => task.projectId === project.id)}
-                folded={foldedIds.includes(project.id)}
-                onToggleFold={() => toggleFold(project.id)}
-                onEdit={() => setProjectDialog({ open: true, project })}
-                onNewChat={() => setActivityOpen(false)}
-              />
-            ))}
-          </section>
+          ) : (
+            <>
+              {error ? (
+                <div style={{ padding: '8px 4px' }}>
+                  <Alert
+                    variant="error"
+                    title={t('对话列表加载失败')}
+                    description={error}
+                    retrying={loading}
+                    onRetry={() => void usePersonalStore.getState().load({ force: true })}
+                  />
+                </div>
+              ) : null}
+              {!loaded && error ? null : activeOnly && shownTasks.length === 0 ? (
+                <EmptyState
+                  compact
+                  title={t('没有进行中或待处理的对话')}
+                  action={
+                    <Button size="small" onClick={() => setActiveOnly(false)}>
+                      {t('查看全部')}
+                    </Button>
+                  }
+                />
+              ) : (
+                <>
+                  <section className="personal-sidebar__sec" aria-label={t('项目')}>
+                    <div className="personal-sidebar__sechead">
+                      <span>{t('项目')}</span>
+                      <button
+                        type="button"
+                        className="personal-sidebar__secbtn"
+                        aria-label={t('新建项目')}
+                        title={t('新建项目')}
+                        onClick={() => setProjectDialog({ open: true, project: null })}
+                      >
+                        <Icon name="plus" size={13} />
+                      </button>
+                    </div>
+                    {projects.map((project) => (
+                      <ProjectRow
+                        key={project.id}
+                        project={project}
+                        projects={projects}
+                        tasks={shownTasks.filter((task) => task.projectId === project.id)}
+                        folded={foldedIds.includes(project.id)}
+                        onToggleFold={() => toggleFold(project.id)}
+                        onEdit={() => setProjectDialog({ open: true, project })}
+                        onNewChat={() => setActivityOpen(false)}
+                      />
+                    ))}
+                  </section>
 
-          <section className="personal-sidebar__sec" aria-label={t('最近')}>
-            <div className="personal-sidebar__sechead">
-              <span>{t('最近')}</span>
-            </div>
-            {recentTasks.map((task) => (
-              <TaskRow key={task.id} task={task} projects={projects} />
-            ))}
-          </section>
+                  <section className="personal-sidebar__sec" aria-label={t('最近')}>
+                    <div className="personal-sidebar__sechead">
+                      <span>{t('最近')}</span>
+                    </div>
+                    {recentTasks.map((task) => (
+                      <TaskRow key={task.id} task={task} projects={projects} />
+                    ))}
+                  </section>
+                </>
+              )}
+            </>
+          )}
         </div>
       )}
 

@@ -747,6 +747,66 @@ describe('TaskShareDialog & path sanitization', () => {
       artifactId: ART_1,
     })
   })
+
+  it('protects non-empty note with discard guard, hides segmented bar & select for single artifact, and avoids repeating artifact title', async () => {
+    const art1: ArtifactDto = {
+      id: ART_1,
+      groupId: TASK_ID,
+      botId: BOT1_ID,
+      dir: 'design/demo',
+      pluginId: null,
+      pluginVersionId: null,
+      designSystemId: null,
+      kind: 'prototype',
+      title: '唯一原型标题',
+      visibility: 'private',
+      createdBy: USER_ID,
+      headVersionId: 'v1',
+      queued: false,
+      queuedRunCount: 0,
+      favorites: [],
+      running: false,
+      archivedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    mockApi({
+      [`GET /groups/${TASK_ID}/artifacts`]: [art1],
+    })
+    const onClose = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <TaskShareDialog group={makeGroup()} messages={[]} onClose={onClose} />
+      </MemoryRouter>,
+    )
+
+    const preview = await screen.findByTestId('task-share-preview')
+    // No SegmentedControl when botReplies is empty
+    expect(screen.queryByRole('radiogroup', { name: '分享内容类型' })).toBeNull()
+    // No Select dropdown when there is only 1 artifact
+    expect(screen.queryByRole('button', { name: '选择作品' })).toBeNull()
+    // Artifact title appears once as title, body explains card & permissions
+    expect(preview.querySelector('.task-share__preview-title')?.textContent).toBe('唯一原型标题')
+    expect(preview.querySelector('.task-share__body')?.textContent).toBe(
+      '将发送作品卡片，并向目标会话成员授予查看权限',
+    )
+
+    // Typing a note blocks backdrop close and triggers discard confirmation on cancel
+    fireEvent.change(screen.getByPlaceholderText('补充说明（可选）'), { target: { value: '未发送的备注' } })
+    fireEvent.click(screen.getByTestId('dialog-overlay'))
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    const alert = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(alert).getByRole('button', { name: '继续编辑' }))
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    const alert2 = await screen.findByRole('alertdialog', { name: '要放弃未保存的更改吗？' })
+    fireEvent.click(within(alert2).getByRole('button', { name: '放弃更改' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
 })
 
 describe('Scoped SearchOverlay (⌘K), ActivityList task routing & WorksPage task support', () => {

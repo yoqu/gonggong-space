@@ -201,8 +201,46 @@ describe('personal projects & bootstrap', () => {
     expect(arch.body.archivedAt).not.toBeNull()
     const boot = await w.me.get<PersonalBootstrapDto>('/api/personal/bootstrap')
     expect(boot.body.projects).toEqual([])
+    expect(boot.body.archivedCount).toBe(1)
     expect(boot.body.tasks.map((x) => x.id)).toEqual([taskRes.body.id])
     expect(boot.body.tasks[0]?.projectId).toBeNull()
+  })
+
+  it('includes archived projects when includeArchived=1, counts both archived tasks and projects in archivedCount, and restores archived projects', async () => {
+    const w = await setup()
+    const pActive = await w.me.post<PersonalProjectDto>('/api/personal-projects', { name: '活跃项目' })
+    const pArchived = await w.me.post<PersonalProjectDto>('/api/personal-projects', { name: '归档项目' })
+    const tArchived = await w.me.post<PersonalTaskDto>('/api/tasks', {
+      botId: w.botA.id,
+      body: '待归档对话',
+      clientId: 'arch-task-proj-1',
+    })
+
+    await w.me.patch(`/api/personal-projects/${pArchived.body.id}`, { archived: true })
+    await w.me.patch(`/api/tasks/${tArchived.body.id}`, { archived: true })
+
+    const defaultBoot = await w.me.get<PersonalBootstrapDto>('/api/personal/bootstrap')
+    expect(defaultBoot.status).toBe(200)
+    expect(defaultBoot.body.projects.map((p) => p.id)).toEqual([pActive.body.id])
+    expect(defaultBoot.body.tasks).toEqual([])
+    expect(defaultBoot.body.archivedCount).toBe(2)
+
+    const fullBoot = await w.me.get<PersonalBootstrapDto>('/api/personal/bootstrap?includeArchived=1')
+    expect(fullBoot.status).toBe(200)
+    expect(fullBoot.body.projects.map((p) => p.id)).toEqual([pActive.body.id, pArchived.body.id])
+    expect(fullBoot.body.projects.find((p) => p.id === pArchived.body.id)?.archivedAt).not.toBeNull()
+    expect(fullBoot.body.tasks.map((x) => x.id)).toEqual([tArchived.body.id])
+    expect(fullBoot.body.archivedCount).toBe(2)
+
+    const restored = await w.me.patch<PersonalProjectDto>(`/api/personal-projects/${pArchived.body.id}`, {
+      archived: false,
+    })
+    expect(restored.status).toBe(200)
+    expect(restored.body.archivedAt).toBeNull()
+
+    const afterRestore = await w.me.get<PersonalBootstrapDto>('/api/personal/bootstrap')
+    expect(afterRestore.body.projects.map((p) => p.id)).toEqual([pActive.body.id, pArchived.body.id])
+    expect(afterRestore.body.archivedCount).toBe(1)
   })
 })
 

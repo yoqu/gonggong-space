@@ -5,8 +5,8 @@ import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { toastError } from '../../lib/errors'
 import { storedTeam } from '../../lib/team'
-import { ConfirmActionDialog, Icon, Presence, PullDownButton } from '../../ui'
-import { useShellMode } from './mode'
+import { ConfirmActionDialog, Icon, Presence, PullDownButton, toast } from '../../ui'
+import { readLastProject, useShellMode } from './mode'
 import { usePersonalStore } from './store'
 
 export function TaskStatusDot({ task }: { task: PersonalTaskDto }) {
@@ -71,9 +71,14 @@ export function TaskRow({
   const current = taskId === task.id
   const title = task.group.name || t('新对话')
   const [renaming, setRenaming] = useState(false)
+  const [renamingBusy, setRenamingBusy] = useState(false)
+  const [archiving, setArchiving] = useState(false)
   const [draft, setDraft] = useState(title)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const composingRef = useRef(false)
+  const savingRef = useRef(false)
+  const renameCancelRef = useRef(false)
+  const archivingRef = useRef(false)
   const renameRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -81,23 +86,41 @@ export function TaskRow({
   }, [renaming])
 
   const submitRename = async () => {
+    if (savingRef.current || renameCancelRef.current) return
     const trimmed = draft.trim()
-    setRenaming(false)
-    if (!trimmed || trimmed === title) return
+    if (!trimmed || trimmed === title) {
+      setDraft(title)
+      setRenaming(false)
+      return
+    }
+    savingRef.current = true
+    setRenamingBusy(true)
     try {
       await usePersonalStore.getState().updateTask(task.id, { title: trimmed })
+      setRenaming(false)
     } catch (e) {
       toastError(e)
+    } finally {
+      savingRef.current = false
+      setRenamingBusy(false)
     }
   }
 
   const onRenameKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (
+      composingRef.current ||
+      e.nativeEvent.isComposing ||
+      e.keyCode === 229 ||
+      e.nativeEvent.keyCode === 229
+    ) {
+      return
+    }
     if (e.key === 'Enter') {
       e.preventDefault()
       void submitRename()
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && !savingRef.current) {
       e.preventDefault()
+      renameCancelRef.current = true
       setRenaming(false)
       setDraft(title)
     }
@@ -105,16 +128,33 @@ export function TaskRow({
 
   const onMenu = (value: string) => {
     if (value === 'rename') {
+      renameCancelRef.current = false
       setDraft(title)
       setRenaming(true)
     } else if (value === 'archive') {
+      if (archivingRef.current) return
+      archivingRef.current = true
+      setArchiving(true)
       void usePersonalStore
         .getState()
         .updateTask(task.id, { archived: true })
         .then(() => {
           if (current) navigate('/personal')
+          toast({
+            type: 'success',
+            message: t('已归档对话「{name}」', { name: title }),
+            action: {
+              label: t('撤销#undo'),
+              onClick: () =>
+                void usePersonalStore.getState().updateTask(task.id, { archived: false }).catch(toastError),
+            },
+          })
         })
         .catch(toastError)
+        .finally(() => {
+          archivingRef.current = false
+          setArchiving(false)
+        })
     } else if (value === 'delete') {
       setConfirmDelete(true)
     } else if (value.startsWith('project:')) {
@@ -133,16 +173,15 @@ export function TaskRow({
         <input
           ref={renameRef}
           className="personal-task__rename"
-          aria-label={t('新建对话名称')}
+          aria-label={t('对话名称')}
+          disabled={renamingBusy}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onCompositionStart={() => {
             composingRef.current = true
           }}
           onCompositionEnd={() => {
-            setTimeout(() => {
-              composingRef.current = false
-            })
+            composingRef.current = false
           }}
           onKeyDown={onRenameKey}
           onBlur={() => void submitRename()}
@@ -164,24 +203,28 @@ export function TaskRow({
               aria-label={t('{name} 对话操作', { name: title })}
               items={[
                 { label: t('重命名'), value: 'rename', icon: 'textformat' },
-                {
-                  label: t('移至项目'),
-                  icon: 'folder',
-                  submenu: [
-                    ...projects.map((p) => ({
-                      label: p.name,
-                      value: `project:${p.id}`,
-                      checked: task.projectId === p.id,
-                    })),
-                    ...(task.projectId
-                      ? [
-                          ...(projects.length ? [{ separator: true as const }] : []),
-                          { label: t('移出项目'), value: 'project:' },
-                        ]
-                      : []),
-                  ],
-                },
-                { label: t('归档#personal'), value: 'archive', icon: 'archive' },
+                ...(projects.length > 0 || task.projectId
+                  ? [
+                      {
+                        label: t('移至项目'),
+                        icon: 'folder' as const,
+                        submenu: [
+                          ...projects.map((p) => ({
+                            label: p.name,
+                            value: `project:${p.id}`,
+                            checked: task.projectId === p.id,
+                          })),
+                          ...(task.projectId
+                            ? [
+                                ...(projects.length ? [{ separator: true as const }] : []),
+                                { label: t('移出项目'), value: 'project:' },
+                              ]
+                            : []),
+                        ],
+                      },
+                    ]
+                  : []),
+                { label: t('归档#personal'), value: 'archive', icon: 'archive', disabled: archiving },
                 { separator: true },
                 { label: t('永久删除'), value: 'delete', icon: 'trash', destructive: true },
               ]}
@@ -193,7 +236,7 @@ export function TaskRow({
       <Presence>
         {confirmDelete ? (
           <ConfirmActionDialog
-            title={t('永久删除「{name}」？', { name: title })}
+            title={t('要永久删除「{name}」吗？', { name: title })}
             message={t('删除后不可恢复，对话记录与运行历史将一并清除。')}
             consequences={[]}
             label={t('永久删除')}
@@ -232,12 +275,43 @@ export function ProjectRow({
   const meId = useSession((s) => s.user?.id ?? '')
   const teamId = storedTeam() ?? ''
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [archiving, setArchiving] = useState(false)
+  const archivingRef = useRef(false)
   const visibleTasks = folded ? tasks.filter((x) => x.id === taskId) : tasks
 
   const onMenu = (value: string) => {
     if (value === 'edit') onEdit()
     else if (value === 'archive') {
-      void usePersonalStore.getState().updateProject(project.id, { archived: true }).catch(toastError)
+      if (archivingRef.current) return
+      archivingRef.current = true
+      setArchiving(true)
+      const shell = useShellMode.getState()
+      const key = `${meId}:${teamId}`
+      const selectedId = key in shell.projectByKey ? shell.projectByKey[key] : readLastProject(meId, teamId)
+      const wasSelected = selectedId === project.id
+      void usePersonalStore
+        .getState()
+        .updateProject(project.id, { archived: true })
+        .then(() => {
+          if (wasSelected) useShellMode.getState().selectProject(meId, teamId, null)
+          toast({
+            type: 'success',
+            message: t('已归档项目「{name}」，其中对话已移至「最近」', { name: project.name }),
+            action: {
+              label: t('撤销#undo'),
+              onClick: () =>
+                void usePersonalStore
+                  .getState()
+                  .updateProject(project.id, { archived: false })
+                  .catch(toastError),
+            },
+          })
+        })
+        .catch(toastError)
+        .finally(() => {
+          archivingRef.current = false
+          setArchiving(false)
+        })
     } else if (value === 'delete') {
       setConfirmDelete(true)
     }
@@ -280,7 +354,7 @@ export function ProjectRow({
             aria-label={t('{name} 项目操作', { name: project.name })}
             items={[
               { label: t('修改目录与配置'), value: 'edit', icon: 'cog' },
-              { label: t('归档项目'), value: 'archive', icon: 'archive' },
+              { label: t('归档项目'), value: 'archive', icon: 'archive', disabled: archiving },
               { separator: true },
               { label: t('删除项目'), value: 'delete', icon: 'trash', destructive: true },
             ]}
@@ -298,7 +372,7 @@ export function ProjectRow({
       <Presence>
         {confirmDelete ? (
           <ConfirmActionDialog
-            title={t('删除项目「{name}」？', { name: project.name })}
+            title={t('要删除项目「{name}」吗？', { name: project.name })}
             message={t('项目删除后，其中的对话会保留并移到「最近」。')}
             consequences={[]}
             label={t('删除项目')}
