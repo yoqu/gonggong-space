@@ -1,29 +1,97 @@
 use super::Result;
 use crate::host::Host;
 use crate::i18n::tr;
+use crate::quit::refresh_tray_quit;
+use gonggong::autostart::System;
 use gonggong::config::{Mirror, Settings};
+use gonggong::control::RuntimeMode;
+use gonggong::desktop_autostart::{
+    DesktopSpec, LegacyAutostart, LegacyProbe, adopt_external_service as adopt_ext_service, autostart_available,
+    external_service_installed, migrate_or_apply_on_startup, rollback_mode_change, set_keep_alive_and_autostart,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
+
+static LAST_REG_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+pub struct TauriLegacyAutostart<'a>(pub &'a AppHandle);
+
+impl LegacyAutostart for TauriLegacyAutostart<'_> {
+    fn probe(&self) -> LegacyProbe {
+        match self.0.autolaunch().is_enabled() {
+            Ok(true) => LegacyProbe::Enabled,
+            Ok(false) => LegacyProbe::Disabled,
+            Err(_) => LegacyProbe::ReadFailed,
+        }
+    }
+
+    fn backup(&self, dir: &Path) -> anyhow::Result<Option<PathBuf>> {
+        std::fs::create_dir_all(dir)?;
+        let marker = dir.join("legacy-autolaunch.txt");
+        let enabled = self.0.autolaunch().is_enabled().unwrap_or(false);
+        std::fs::write(&marker, if enabled { "enabled" } else { "disabled" })?;
+        Ok(Some(marker))
+    }
+
+    fn disable(&self) -> anyhow::Result<()> {
+        self.0.autolaunch().disable().map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
+    fn restore(&self, backup: Option<&Path>) -> anyhow::Result<()> {
+        if let Some(p) = backup
+            && std::fs::read_to_string(p).is_ok_and(|s| s.trim() == "enabled")
+        {
+            self.0.autolaunch().enable().map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+        Ok(())
+    }
+}
+
+pub fn set_last_reg_error(err: Option<String>) {
+    *LAST_REG_ERROR.lock().unwrap() = err;
+}
+
+pub fn desktop_spec() -> Result<DesktopSpec> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(DesktopSpec::current(exe.canonicalize().unwrap_or(exe)))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsDto {
     auto_upgrade: bool,
     launch_at_login: bool,
+    keep_alive_on_quit: bool,
+    auto_connect_at_login: bool,
+    autostart_available: bool,
+    autostart_pending_verify: bool,
+    registration_error: Option<String>,
+    external_service_detected: bool,
     hide_dock_on_close: bool,
     mirror: Mirror,
     env: BTreeMap<String, String>,
 }
 
 #[tauri::command]
-pub fn get_settings(app: AppHandle, host: State<'_, Host>) -> Result<SettingsDto> {
+pub fn get_settings(host: State<'_, Host>) -> Result<SettingsDto> {
     let settings = Settings::load(&host.home).map_err(|e| e.to_string())?;
+    let spec = desktop_spec().unwrap_or_else(|_| DesktopSpec::current(PathBuf::from("gonggong")));
+    let ext = external_service_installed(&spec);
+    let available = autostart_available(&spec, &System);
+    let reg_err = LAST_REG_ERROR.lock().unwrap().clone();
     Ok(SettingsDto {
         auto_upgrade: settings.auto_upgrade,
-        launch_at_login: app.autolaunch().is_enabled().map_err(|e| e.to_string())?,
+        launch_at_login: settings.effective_auto_connect(),
+        keep_alive_on_quit: settings.keep_alive_on_quit,
+        auto_connect_at_login: settings.auto_connect_at_login.unwrap_or(false),
+        autostart_available: available,
+        autostart_pending_verify: settings.autostart_pending_verify,
+        registration_error: reg_err,
+        external_service_detected: ext,
         hide_dock_on_close: settings.hide_dock_on_close,
         mirror: settings.mirror,
         env: settings.env,
@@ -88,27 +156,157 @@ pub fn set_env(env: BTreeMap<String, String>, host: State<'_, Host>) -> Result<(
 }
 
 #[tauri::command]
-pub fn set_launch_at_login(on: bool, app: AppHandle) -> Result<()> {
-    let autostart = app.autolaunch();
-    if on { autostart.enable() } else { autostart.disable() }.map_err(|e| e.to_string())
+pub async fn set_launch_at_login(on: bool, app: AppHandle, host: State<'_, Host>) -> Result<()> {
+    set_auto_connect_at_login(on, app, host).await
+}
+
+#[tauri::command]
+pub async fn set_keep_alive_on_quit(on: bool, app: AppHandle, host: State<'_, Host>) -> Result<()> {
+    let prev = Settings::load(&host.home).map_err(|e| e.to_string())?;
+    let spec = desktop_spec()?;
+    let outcome = set_keep_alive_and_autostart(&spec, on, None, &System).map_err(|e| e.to_string())?;
+    set_last_reg_error(outcome.registration_error.clone());
+    let mode = if outcome.settings.keep_alive_on_quit { RuntimeMode::KeepAlive } else { RuntimeMode::Companion };
+    if let Err(e) = host.set_runtime_mode(mode).await {
+        let _ = rollback_mode_change(&spec, prev.keep_alive_on_quit, prev.auto_connect_at_login, &System);
+        return Err(e);
+    }
+    refresh_tray_quit(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_auto_connect_at_login(on: bool, app: AppHandle, host: State<'_, Host>) -> Result<()> {
+    let spec = desktop_spec()?;
+    let current = Settings::load(&host.home).map_err(|e| e.to_string())?;
+    let outcome =
+        set_keep_alive_and_autostart(&spec, current.keep_alive_on_quit, Some(on), &System).map_err(|e| e.to_string())?;
+    set_last_reg_error(outcome.registration_error.clone());
+    refresh_tray_quit(&app);
+    if let Some(err) = outcome.registration_error {
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn retry_autostart_registration(app: AppHandle) -> Result<()> {
+    let spec = desktop_spec()?;
+    let bound = gonggong::config::Config::load().ok().flatten().is_some();
+    let legacy = TauriLegacyAutostart(&app);
+    let outcome = migrate_or_apply_on_startup(&spec, bound, &legacy, &System).map_err(|e| e.to_string())?;
+    set_last_reg_error(outcome.registration_error.clone());
+    refresh_tray_quit(&app);
+    if let Some(err) = outcome.registration_error {
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn adopt_external_service(app: AppHandle, host: State<'_, Host>) -> Result<()> {
+    if let Some(st) = host.daemon_state().await
+        && !st.workload.is_idle()
+    {
+        return Err(tr!("后台仍有任务或终端运行中，请空闲后再接管外部服务").to_string());
+    }
+    let spec = desktop_spec()?;
+    let outcome = adopt_ext_service(&spec, &System).map_err(|e| e.to_string())?;
+    set_last_reg_error(outcome.registration_error);
+    // Stop external service cleanly once adopted so desktop-managed worker can take over on next start.
+    let _ = host.unbind_stop_only(true).await;
+    host.ensure_started();
+    refresh_tray_quit(&app);
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnbindPreviewDto {
+    running_origin: Option<gonggong::control::DaemonOrigin>,
+    external_service_installed: bool,
+    workload: Option<gonggong::status::WorkloadSummary>,
+    managed_workspaces_count: usize,
+}
+
+#[tauri::command]
+pub async fn unbind_preview(host: State<'_, Host>) -> Result<UnbindPreviewDto> {
+    let state = host.daemon_state().await;
+    let spec = desktop_spec().ok();
+    let ext = spec.as_ref().is_some_and(external_service_installed);
+    let count = std::fs::read_dir(host.home.join("workspaces"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .count();
+    Ok(UnbindPreviewDto {
+        running_origin: state.as_ref().map(|s| s.origin),
+        external_service_installed: ext,
+        workload: state.map(|s| s.workload),
+        managed_workspaces_count: count,
+    })
 }
 
 /// Right before the app relaunches into a downloaded update.
 #[tauri::command]
-pub fn stop_daemon(host: State<'_, Host>) {
-    host.stop();
+pub async fn stop_daemon(host: State<'_, Host>) -> Result<()> {
+    host.stop_desktop_managed().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn acquire_upgrade_lease(host: State<'_, Host>, ttl_ms: u64) -> Result<()> {
+    host.acquire_upgrade_lease(ttl_ms).await
+}
+
+#[tauri::command]
+pub async fn cancel_upgrade_lease(host: State<'_, Host>) -> Result<()> {
+    host.cancel_upgrade_lease().await
+}
+
+#[tauri::command]
+pub async fn uninstall_cleanup(app: AppHandle, host: State<'_, Host>, force: bool) -> Result<()> {
+    let install_id = host.install_id();
+    let spec = desktop_spec()?;
+    host.stop_matching_desktop(&install_id, force).await?;
+    let _ = gonggong::desktop_autostart::apply_headless_autostart(&spec, false, &System);
+    let _ = std::fs::remove_dir_all(host.home.join("desktop-bin"));
+    refresh_tray_quit(&app);
+    Ok(())
 }
 
 /// Best effort: the local unbind proceeds even when the server can't be told.
 #[tauri::command]
-pub async fn unbind(host: State<'_, Host>) -> Result<()> {
+pub async fn unbind(app: AppHandle, host: State<'_, Host>, allow_external: Option<bool>) -> Result<()> {
+    let allow_ext = allow_external.unwrap_or(false);
+    let spec = desktop_spec().ok();
+    if let Some(ref s) = spec {
+        let _ = gonggong::desktop_autostart::apply_headless_autostart(s, false, &System);
+        if allow_ext && external_service_installed(s) {
+            let cli_spec = gonggong::autostart::Spec {
+                os: match s.platform {
+                    gonggong::desktop_autostart::Platform::Macos => gonggong::autostart::Os::Macos,
+                    gonggong::desktop_autostart::Platform::Linux => gonggong::autostart::Os::Linux,
+                    _ => gonggong::autostart::Os::Other,
+                },
+                user_home: s.user_home.clone(),
+                home: s.home.clone(),
+                exe: s.desktop_exe.clone(),
+                path: s.path.clone(),
+                gonggong_home: s.gonggong_home.clone(),
+                uid: s.uid,
+            };
+            let _ = gonggong::autostart::uninstall(&cli_spec, &System);
+        }
+    }
     if let Ok(Some(config)) = gonggong::config::Config::load()
         && let Err(e) = gonggong::bind::logout(&config).await
     {
         tracing::warn!("logout not reported to the server: {e:#}");
     }
-    host.unbind();
-    Ok(())
+    let res = host.unbind(allow_ext).await;
+    refresh_tray_quit(&app);
+    res
 }
 
 #[cfg(test)]

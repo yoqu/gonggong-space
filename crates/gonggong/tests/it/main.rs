@@ -9,7 +9,9 @@ mod bots;
 #[cfg(unix)]
 mod connectors;
 mod contract;
+mod control;
 mod daemon;
+mod desktop_lifecycle;
 mod engine;
 mod gemini;
 mod git_identity;

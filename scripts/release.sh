@@ -162,9 +162,14 @@ if [ "$(uname -s)" = Darwin ] && { wanted macos-x86_64 || [ -n "$mac_desktop" ];
   "$ROOT/scripts/peer.sh" --ping 2>/dev/null; then
   peer_x86=1
   script="export MACOSX_DEPLOYMENT_TARGET=$mac_deploy_target"
-  ! wanted macos-x86_64 || peer_gg=1 script+=" && cargo build -q --release --locked -p gonggong --target x86_64-apple-darwin"
-  [ -z "$mac_desktop" ] || script+=" && pnpm --filter @gonggong/desktop tauri build --target x86_64-apple-darwin \
-    --no-bundle --config '$no_frontend'"
+  if wanted macos-x86_64 || [ -n "$mac_desktop" ]; then
+    script+=" && cargo build -q --release --locked -p gonggong --target x86_64-apple-darwin"
+  fi
+  ! wanted macos-x86_64 || peer_gg=1
+  if [ -n "$mac_desktop" ]; then
+    script+=" && mkdir -p apps/desktop/src-tauri/binaries && cp target/x86_64-apple-darwin/release/gg apps/desktop/src-tauri/binaries/gg-x86_64-apple-darwin"
+    script+=" && GONGGONG_REQUIRE_SIDECAR=1 pnpm --filter @gonggong/desktop tauri build --target x86_64-apple-darwin --no-bundle --config '$no_frontend'"
+  fi
   echo "== x86_64 on gg-peer"
   peer_log="$(mktemp)"
   (cd "$ROOT" && GG_PEER_SEND=apps/desktop/dist scripts/peer.sh bash -c "$script") >"$peer_log" 2>&1 &
@@ -206,6 +211,12 @@ local_mac=()
 for p in ${mac_targets[@]+"${mac_targets[@]}"}; do
   [ -n "$peer_x86" ] && [ "${p%%:*}" = macos-x86_64 ] || local_mac+=("${p#*:}")
 done
+if [ -n "$mac_desktop" ]; then
+  case " ${local_mac[*]-} " in
+    *" aarch64-apple-darwin "*) ;;
+    *) local_mac+=(aarch64-apple-darwin) ;;
+  esac
+fi
 mac_build ${local_mac[@]+"${local_mac[@]}"}
 
 # Desktop app (Tauri, both macOS arches): `--only desktop` or a full release.
@@ -243,12 +254,18 @@ if [ -n "$mac_desktop" ]; then
       peer_done
       [ -z "$peer_x86" ] || cmd=bundle
     fi
+    if [ ! -f "$ROOT/target/$arch-apple-darwin/release/gg" ]; then
+      mac_build "$arch-apple-darwin"
+    fi
+    mkdir -p "$ROOT/apps/desktop/src-tauri/binaries"
+    cp "$ROOT/target/$arch-apple-darwin/release/gg" "$ROOT/apps/desktop/src-tauri/binaries/gg-$arch-apple-darwin"
     echo "== desktop $arch ($cmd)"
     bundle="$ROOT/target/$arch-apple-darwin/release/bundle"
     rm -rf "$bundle"
     # Drop RUSTC and put rustup's proxy dir first on PATH (not the inner toolchain bin): pnpm drops DYLD_* under SIP,
     # so only rustup's shim restores the library path rust-objcopy needs while still following rust-toolchain.toml.
     (cd "$ROOT" && env -u RUSTC PATH="$rustup_proxy:$PATH" MACOSX_DEPLOYMENT_TARGET="$mac_deploy_target" \
+      GONGGONG_REQUIRE_SIDECAR=1 \
       pnpm --filter @gonggong/desktop tauri "$cmd" --target "$arch-apple-darwin" --bundles app,dmg --config "$no_frontend")
     # ASCII names: GitHub release assets do not keep the Chinese product name.
     dmg="$out/Gonggong_${version}_$arch.dmg"
@@ -292,7 +309,10 @@ if wanted desktop-windows && [ "$only" != "" ]; then
   nsis=/target/x86_64-pc-windows-msvc/release/bundle/nsis
   in_container gonggong-desktop-win:1.98 "$out" "pnpm install --frozen-lockfile --filter '@gonggong/desktop...' \
       --filter '@gonggong/web...'; rm -rf $nsis
-    pnpm --filter @gonggong/desktop tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+    cargo xwin build -q --release --locked -p gonggong --target x86_64-pc-windows-msvc
+    mkdir -p apps/desktop/src-tauri/binaries
+    cp /target/x86_64-pc-windows-msvc/release/gg.exe apps/desktop/src-tauri/binaries/gg-x86_64-pc-windows-msvc.exe
+    GONGGONG_REQUIRE_SIDECAR=1 pnpm --filter @gonggong/desktop tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
     cp $nsis/*-setup.exe /out/Gonggong_${version}_x64-setup.exe
     cp $nsis/*-setup.exe.sig /out/Gonggong_${version}_x64-setup.exe.sig" \
     -e TAURI_SIGNING_PRIVATE_KEY -e TAURI_SIGNING_PRIVATE_KEY_PASSWORD \

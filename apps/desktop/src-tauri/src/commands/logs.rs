@@ -3,10 +3,18 @@ use crate::host::Host;
 use crate::i18n::tr;
 use gonggong::config::Config;
 use gonggong::diag::{self, Check};
-use gonggong::logs::{LogLevel, Logs, RingLine};
+use gonggong::logs::{LogLevel, RingLine};
 use gonggong::net::NetResult;
+use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentLogsResponse {
+    lines: Vec<RingLine>,
+    source: &'static str,
+}
 
 fn config() -> Option<Config> {
     Config::load().ok().flatten()
@@ -43,9 +51,14 @@ pub async fn export_diagnostics(app: AppHandle, host: State<'_, Host>) -> Result
     Ok(Some(dest.to_string_lossy().into_owned()))
 }
 
-/// Recent lines of this app's own log (the ring `gonggong::logs::init` set up in `main`) after line `after`. Async so
-/// it runs off the main thread.
-#[tauri::command(async)]
-pub fn recent_logs(level: LogLevel, limit: usize, after: Option<u64>, logs: State<'_, Logs>) -> Vec<RingLine> {
-    logs.recent(level, limit, after)
+/// Recent lines of the background daemon's log (live IPC ring, or disk log fallback when offline) after `after`.
+#[tauri::command]
+pub async fn recent_logs(
+    level: LogLevel,
+    limit: usize,
+    after: Option<u64>,
+    host: State<'_, Host>,
+) -> Result<RecentLogsResponse> {
+    let (lines, source) = host.recent_logs(level, limit, after).await;
+    Ok(RecentLogsResponse { lines, source })
 }

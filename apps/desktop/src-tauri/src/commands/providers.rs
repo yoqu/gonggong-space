@@ -22,7 +22,16 @@ pub fn agent_features(host: State<'_, Host>) -> Vec<String> {
 /// One `providers.cmd` (presets, list, save, remove, use, official, agentSettings, importLink…).
 #[tauri::command]
 pub async fn providers_cmd(cmd: ProvidersCmd, host: State<'_, Host>) -> Result<ProvidersResult> {
-    providers(&manage(&host.home), cmd).await
+    if let Some(res) = host.providers_cmd(cmd.clone()).await {
+        let r = res?;
+        return match r.ok {
+            true => Ok(r),
+            false => Err(r.error.unwrap_or_default()),
+        };
+    }
+    let res = providers(&manage(&host.home), cmd).await?;
+    host.reload_providers().await;
+    Ok(res)
 }
 
 async fn providers(m: &Manage, cmd: ProvidersCmd) -> Result<ProvidersResult> {
@@ -43,6 +52,9 @@ async fn providers(m: &Manage, cmd: ProvidersCmd) -> Result<ProvidersResult> {
 /// CC Switch's providers that 导入 would add or update.
 #[tauri::command]
 pub async fn ccswitch_preview(host: State<'_, Host>) -> Result<Vec<CandidateView>> {
+    if let Some(res) = host.ccswitch_preview().await {
+        return res;
+    }
     let m = manage(&host.home);
     ccswitch(|out| m.ccswitch_read(String::new(), out)).await.map(|r| r.candidates)
 }
@@ -56,10 +68,16 @@ pub struct Imported {
 /// Imports the chosen CC Switch providers; the default is switched afterwards like any other switch.
 #[tauri::command]
 pub async fn ccswitch_apply(keys: Vec<String>, host: State<'_, Host>) -> Result<Imported> {
+    if let Some(res) = host.ccswitch_apply(keys.clone()).await {
+        let (imported, view) = res?;
+        return Ok(Imported { imported, view });
+    }
     let m = manage(&host.home);
-    ccswitch(|out| m.ccswitch_apply(String::new(), keys, false, out))
+    let imported = ccswitch(|out| m.ccswitch_apply(String::new(), keys, false, out))
         .await
-        .map(|r| Imported { imported: r.imported, view: r.view })
+        .map(|r| Imported { imported: r.imported, view: r.view })?;
+    host.reload_providers().await;
+    Ok(imported)
 }
 
 struct CcSwitch {

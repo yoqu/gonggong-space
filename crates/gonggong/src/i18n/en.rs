@@ -1135,4 +1135,15 @@ pub(super) const EN: &[(&str, &str)] = &[
     ("git 执行被信号中断", "git terminated by signal"),
     ("独立工作区", "Isolated workspace"),
     ("独立工作区受保护，请在群内「工作区」面板管理或移除记录", "Isolated workspace is protected; manage or unregister it from the group Workspaces panel"),
+    ("当前系统不支持登录自动启动", "Auto-start at login is not supported on this system"),
+    (
+        "系统未允许后台登录项注册（{err}），请前往「系统设置 → 通用 → 登录项」允许共工空间后重试",
+        "System disallowed background login-item registration ({err}). Open System Settings -> General -> Login Items, allow Gonggong Space, and retry",
+    ),
+    ("注册登录项失败：{err}", "Failed to register login item: {err}"),
+    (
+        "未检测到 systemd 用户服务，当前会话可保持后台连接，但登录自启不可用",
+        "systemd user service was not detected. Background connection stays active for this session, but login autostart is unavailable",
+    ),
+    ("缓存中新增了未推送分支或暂存记录，请重新确认", "New unpushed branches or stashes appeared in this cache. Review and confirm again"),
 ];

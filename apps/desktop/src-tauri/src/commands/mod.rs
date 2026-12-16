@@ -7,7 +7,7 @@ mod market;
 mod onboarding;
 mod overview;
 mod providers;
-mod settings;
+pub mod settings;
 mod shell;
 mod tools;
 mod tunnels;
@@ -36,9 +36,19 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         settings::set_mirror,
         settings::set_env,
         settings::set_launch_at_login,
+        settings::set_keep_alive_on_quit,
+        settings::set_auto_connect_at_login,
+        settings::retry_autostart_registration,
+        settings::adopt_external_service,
+        settings::unbind_preview,
+        settings::acquire_upgrade_lease,
+        settings::cancel_upgrade_lease,
+        settings::uninstall_cleanup,
         settings::set_hide_dock_on_close,
         settings::unbind,
         settings::stop_daemon,
+        crate::quit::cancel_companion_quit,
+        crate::quit::confirm_companion_quit,
         updates::check_update,
         workspaces::workspaces,
         workspaces::reveal,

@@ -172,7 +172,38 @@ async fn services_that_exit_on_their_own_are_kept_like_stopped_ones() {
 }
 
 #[tokio::test]
-async fn a_new_daemon_ends_services_left_by_the_previous_one() {
+async fn unlocked_services_new_and_engine_new_do_not_kill_recorded_pids() {
+    let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (out, _rx) = Outbox::channel();
+    let pidfile = root.path().join("child.pid");
+    let services = Services::new(home.path());
+    let cmd = format!("sleep 300 & echo $! > {}; wait", pidfile.display());
+    services.start(scope(root.path(), "b1", &out), args("alive", &cmd, None)).await.unwrap();
+    let child = wait_for_pid(&pidfile).await;
+    assert!(alive(child));
+
+    // Constructing Services::new or Engine::new without holding daemon.lock must never touch services.pids.
+    let _peer_services = Services::new(home.path());
+    let _peer_engine = gonggong::engine::Engine::new(gonggong::engine::EngineConfig {
+        home: home.path().to_path_buf(),
+        user_home: root.path().to_path_buf(),
+        adapter_cmd: None,
+        idle: Duration::from_secs(60),
+        reap: Duration::from_secs(60),
+        cancel_grace: Duration::from_secs(5),
+        continuation: Default::default(),
+        api: None,
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(alive(child), "unlocked constructor must not kill active hosted services");
+    assert!(home.path().join("services.pids").is_file(), "services.pids must stay intact");
+
+    services.stop_all().await;
+    assert!(!alive(child));
+}
+
+#[tokio::test]
+async fn a_new_daemon_ends_services_left_by_the_previous_one_only_with_lock() {
     let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (out, _rx) = Outbox::channel();
     let pidfile = root.path().join("child.pid");
@@ -181,9 +212,16 @@ async fn a_new_daemon_ends_services_left_by_the_previous_one() {
     services.start(scope(root.path(), "b1", &out), args("left", &cmd, None)).await.unwrap();
     let child = wait_for_pid(&pidfile).await;
     std::mem::forget(services);
-    let _restarted = Services::new(home.path());
+
+    let restarted = Services::new(home.path());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(alive(child), "Services::new alone must not kill orphan without daemon.lock");
+
+    let lock = gonggong::lock::Lock::acquire(home.path()).unwrap();
+    restarted.sweep_orphans(&lock);
     for _ in 0..100 {
         if !alive(child) {
+            assert!(!home.path().join("services.pids").exists());
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

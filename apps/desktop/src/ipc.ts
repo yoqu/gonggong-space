@@ -85,10 +85,18 @@ export interface DaemonStatus {
   runs: RunInfo[]
 }
 
+export type DaemonOrigin = 'desktopManaged' | 'cliRun' | 'cliService' | 'unknown'
+
 export type Snapshot =
   | { phase: 'unbound' }
   | { phase: 'blocked'; message: string }
-  | { phase: 'running'; status: DaemonStatus }
+  | {
+      phase: 'running'
+      status: DaemonStatus
+      origin?: DaemonOrigin
+      daemonVersion?: string
+      instanceId?: string
+    }
 
 export interface AppInfo {
   version: string
@@ -230,14 +238,42 @@ export interface LogLine {
   text: string
 }
 
+export type RecentLogsResult = LogLine[] | { lines: LogLine[]; source: 'live' | 'disk' }
+
 export interface NetResult {
   latencyMs: number
   bandwidthMbps: number
 }
 
+export interface QuitWorkload {
+  runs: number
+  terminals: number
+  services: number
+  previews: number
+}
+
+export interface QuitConfirmPayload {
+  instanceId: string | null
+  unknown: boolean
+  workload: QuitWorkload | null
+}
+
+export interface UnbindPreview {
+  runningOrigin: DaemonOrigin | null
+  externalServiceInstalled: boolean
+  workload: QuitWorkload | null
+  managedWorkspacesCount: number
+}
+
 export interface Settings {
   autoUpgrade: boolean
   launchAtLogin: boolean
+  keepAliveOnQuit?: boolean
+  autoConnectAtLogin?: boolean
+  autostartAvailable?: boolean
+  autostartPendingVerify?: boolean
+  registrationError?: string | null
+  externalServiceDetected?: boolean
   /** macOS only: closing the window leaves just the menu-bar icon. */
   hideDockOnClose: boolean
   mirror: Mirror
@@ -283,8 +319,23 @@ export const ipc = {
   setMirror: (mirror: Mirror) => invoke<void>('set_mirror', { mirror }),
   setEnv: (env: Record<string, string>) => invoke<void>('set_env', { env }),
   setLaunchAtLogin: (on: boolean) => invoke<void>('set_launch_at_login', { on }),
+  setKeepAliveOnQuit: (on: boolean) => invoke<void>('set_keep_alive_on_quit', { on }),
+  setAutoConnectAtLogin: (on: boolean) => invoke<void>('set_auto_connect_at_login', { on }),
+  retryAutostartRegistration: () => invoke<void>('retry_autostart_registration'),
+  adoptExternalService: () => invoke<void>('adopt_external_service'),
+  unbindPreview: () => invoke<UnbindPreview>('unbind_preview'),
+  acquireUpgradeLease: (ttlMs: number) => invoke<void>('acquire_upgrade_lease', { ttlMs }),
+  cancelUpgradeLease: () => invoke<void>('cancel_upgrade_lease'),
+  uninstallCleanup: (force: boolean) => invoke<void>('uninstall_cleanup', { force }),
+  cancelCompanionQuit: () => invoke<void>('cancel_companion_quit'),
+  confirmCompanionQuit: (instanceId: string, forceIfBusy: boolean, seenWorkload?: QuitWorkload) =>
+    invoke<QuitConfirmPayload | null>(
+      'confirm_companion_quit',
+      seenWorkload === undefined ? { instanceId, forceIfBusy } : { instanceId, forceIfBusy, seenWorkload },
+    ),
   setHideDockOnClose: (on: boolean) => invoke<void>('set_hide_dock_on_close', { on }),
-  unbind: () => invoke<void>('unbind'),
+  unbind: (allowExternal?: boolean) =>
+    invoke<void>('unbind', allowExternal === undefined ? {} : { allowExternal }),
   workspaces: () => invoke<Workspaces>('workspaces'),
   reveal: (path: string) => invoke<void>('reveal', { path }),
   resetCd: (groupId: string, botId: string) => invoke<void>('reset_cd', { groupId, botId }),
@@ -303,7 +354,7 @@ export const ipc = {
   exportDiagnostics: () => invoke<string | null>('export_diagnostics'),
   /** The newest `limit` lines after line `after`. */
   recentLogs: (level: LogLevel, limit: number, after: number | null) =>
-    invoke<LogLine[]>('recent_logs', { level, limit, after }),
+    invoke<RecentLogsResult>('recent_logs', { level, limit, after }),
   /** DaemonFeature values of this machine's client. */
   agentFeatures: () => invoke<string[]>('agent_features'),
   /** Node.js and the agents; every call detects again and reports a change to the server. */
@@ -375,6 +426,10 @@ export function onToolProgress(opId: string, cb: (line: string) => void): Promis
 
 export function onAgentLoginEvent(cb: (e: AgentLoginEvent) => void): Promise<UnlistenFn> {
   return listen<AgentLoginEvent>('agent-login-event', (e) => cb(e.payload))
+}
+
+export function onQuitConfirm(cb: (p: QuitConfirmPayload) => void): Promise<UnlistenFn> {
+  return listen<QuitConfirmPayload>('daemon://quit-confirm', (e) => cb(e.payload))
 }
 
 /** URLs this app is opened with (`gonggong://bind?…`): the one it was launched with, then every later one. */

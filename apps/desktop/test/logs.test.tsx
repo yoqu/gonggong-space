@@ -200,4 +200,11 @@ describe('诊断 while it runs', () => {
     expect(alert.textContent).toContain('warn fetch failed')
     expect(pane.textContent).not.toContain('router  msg m_8812')
   })
+
+  it('shows disk-source indicator when daemon logs fall back to disk files', async () => {
+    m.recentLogs.mockResolvedValue({ lines: LINES, source: 'disk' })
+    render(<LogsPage go={() => {}} />)
+    expect(await screen.findByText('磁盘历史')).toBeTruthy()
+    expect(screen.getByTestId('log-pane').textContent).toContain('router  msg m_8812')
+  })
 })

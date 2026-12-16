@@ -184,6 +184,22 @@ impl TerminalManager {
         self.session(session_id)?.terminate(TerminalEndReason::User).await
     }
 
+    /// Terminates every running PTY session cleanly (e.g. daemon shutdown or revocation).
+    pub async fn terminate_all(&self) {
+        let running = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|s| s.running())
+            .cloned()
+            .collect::<Vec<_>>();
+        futures_util::future::join_all(
+            running.into_iter().map(|s| async move { s.terminate(TerminalEndReason::Shutdown).await }),
+        )
+        .await;
+    }
+
     /// The `terminate` open action: the session must belong to the opener's group and bot, like an attach.
     pub async fn terminate_open(&self, open: &TerminalOpen) -> Result<TerminalHead, TerminalError> {
         self.session_in(open)?.terminate(TerminalEndReason::User).await

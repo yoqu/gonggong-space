@@ -60,7 +60,7 @@ async fn tools_cmd(
 #[tauri::command]
 pub async fn tools(host: State<'_, Host>) -> Result<MachineAgents> {
     let state = tools_cmd(&manage(&host.home), ToolsAction::Status, None, |_| {}).await?;
-    host.report_agents(state.agents.clone());
+    host.report_agents(state.agents.clone()).await;
     Ok(state)
 }
 
@@ -82,7 +82,7 @@ pub async fn run_tool(
     };
     let state = tools_cmd(&manage(&host.home), action, Some(kind), progress).await;
     if let Ok(local) = gonggong::local::LocalSettings::load(&host.home) {
-        host.report_agents(gonggong::agents::detect(&host.home, &local));
+        host.report_agents(gonggong::agents::detect(&host.home, &local)).await;
     }
     state
 }

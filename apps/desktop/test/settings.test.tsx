@@ -13,16 +13,24 @@ beforeEach(() => {
   m.settings.mockResolvedValue({
     autoUpgrade: true,
     launchAtLogin: false,
+    keepAliveOnQuit: true,
+    autoConnectAtLogin: false,
+    autostartPendingVerify: false,
+    registrationError: null,
+    externalServiceDetected: false,
     hideDockOnClose: false,
     mirror: { kind: 'npmmirror' },
     env: { FOO: '1' },
   })
   m.setAutoUpgrade.mockResolvedValue()
   m.setLaunchAtLogin.mockResolvedValue()
+  m.setKeepAliveOnQuit.mockResolvedValue()
+  m.setAutoConnectAtLogin.mockResolvedValue()
+  m.retryAutostartRegistration.mockResolvedValue()
   m.setHideDockOnClose.mockResolvedValue()
   m.unbind.mockResolvedValue()
   m.reveal.mockResolvedValue()
-  useDaemon.setState({ info: INFO })
+  useDaemon.setState({ info: INFO, snapshot: { phase: 'unbound' } })
 })
 
 it('offers the menu-bar-only preference on macOS and saves it', async () => {
@@ -58,8 +66,8 @@ it('shows local paths and the server, toggles preferences and unbinds after conf
   fireEvent.click(upgrade)
   await waitFor(() => expect(upgrade).toHaveProperty('checked', false))
   expect(m.setAutoUpgrade).toHaveBeenCalledWith(false)
-  fireEvent.click(screen.getByRole('switch', { name: '开机启动' }))
-  expect(m.setLaunchAtLogin).toHaveBeenCalledWith(true)
+  fireEvent.click(screen.getByRole('switch', { name: '登录系统后自动连接' }))
+  await waitFor(() => expect(m.setAutoConnectAtLogin).toHaveBeenCalledWith(true))
 
   let resolveUnbind: () => void = () => {}
   m.unbind.mockImplementationOnce(() => new Promise<void>((r) => (resolveUnbind = r)))
@@ -219,4 +227,91 @@ it('immediately makes the unbind AlertDialog inert and ignores activation after 
   expect(screen.queryByRole('alertdialog')).toBeNull()
   fireEvent.click(danger)
   expect(m.unbind).not.toHaveBeenCalled()
+})
+
+it('links keep-alive master and auto-connect child switches, preserves child preference, and supports registration retry', async () => {
+  m.settings.mockResolvedValue({
+    autoUpgrade: true,
+    launchAtLogin: true,
+    keepAliveOnQuit: true,
+    autoConnectAtLogin: true,
+    autostartPendingVerify: true,
+    registrationError: 'Bootstrap failed: 5',
+    externalServiceDetected: false,
+    hideDockOnClose: false,
+    mirror: { kind: 'npmmirror' },
+    env: {},
+  })
+  render(<SettingsPage go={() => {}} />)
+  const master = (await screen.findByRole('switch', { name: '退出客户端后保持连接' })) as HTMLInputElement
+  const child = screen.getByRole('switch', { name: '登录系统后自动连接' }) as HTMLInputElement
+  await waitFor(() => expect(master.checked).toBe(true))
+  expect(child.checked).toBe(true)
+  expect(child.disabled).toBe(false)
+  expect(screen.getByText(/Bootstrap failed: 5/)).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: '重试注册' }))
+  await waitFor(() => expect(m.retryAutostartRegistration).toHaveBeenCalled())
+
+  fireEvent.click(master)
+  await waitFor(() => expect(m.setKeepAliveOnQuit).toHaveBeenCalledWith(false))
+  expect(child.disabled).toBe(true)
+  expect(child.checked).toBe(false)
+
+  fireEvent.click(master)
+  await waitFor(() => expect(m.setKeepAliveOnQuit).toHaveBeenCalledWith(true))
+  expect(child.checked).toBe(true)
+})
+
+it('disables desktop lifecycle toggles and shows source when an external CLI or gg service is running', async () => {
+  m.settings.mockResolvedValue({
+    autoUpgrade: true,
+    launchAtLogin: false,
+    keepAliveOnQuit: true,
+    autoConnectAtLogin: false,
+    autostartPendingVerify: false,
+    registrationError: null,
+    externalServiceDetected: true,
+    hideDockOnClose: false,
+    mirror: { kind: 'npmmirror' },
+    env: {},
+  })
+  useDaemon.setState({
+    info: INFO,
+    snapshot: {
+      phase: 'running',
+      status: {
+        conn: { state: 'connecting' },
+        heartbeatSec: null,
+        lastHeartbeatMs: null,
+        latencyMs: null,
+        agents: [],
+        runs: [],
+      },
+      origin: 'cliRun',
+    },
+  })
+  render(<SettingsPage go={() => {}} />)
+  await screen.findByRole('switch', { name: '退出客户端后保持连接' })
+  expect(screen.getByText(/当前由外部终端/)).toBeTruthy()
+  expect((screen.getByRole('switch', { name: '登录系统后自动连接' }) as HTMLInputElement).disabled).toBe(true)
+})
+
+it('warns and passes allowExternal=true when unbinding with a running external gg instance', async () => {
+  m.unbindPreview.mockResolvedValueOnce({
+    runningOrigin: 'cliRun',
+    externalServiceInstalled: false,
+    workload: null,
+    managedWorkspacesCount: 0,
+  })
+  m.unbind.mockResolvedValueOnce()
+  render(<SettingsPage go={() => {}} />)
+  await screen.findByRole('button', { name: '解除绑定…' })
+  fireEvent.click(screen.getByRole('button', { name: '解除绑定…' }))
+  const dialog = screen.getByRole('alertdialog')
+  await waitFor(() =>
+    expect(dialog.textContent).toContain('检测到由命令行或系统服务启动的外部 gg 实例仍在运行'),
+  )
+  fireEvent.click(within(dialog).getByRole('button', { name: '解除绑定' }))
+  await waitFor(() => expect(m.unbind).toHaveBeenCalledWith(true))
 })

@@ -243,10 +243,18 @@ pub async fn eol(entries: &[Entry]) -> Check {
 /// credentials. Returns the entry names written.
 pub fn bundle(home: &Path, config: Option<&Config>, checks: &[Check], dest: &Path) -> anyhow::Result<Vec<String>> {
     let live = logs::live_secrets();
-    let secrets: Vec<&str> =
-        config.map(|c| c.token.as_str()).into_iter().chain(live.iter().map(String::as_str)).collect();
+    let control_secret = std::fs::read_to_string(home.join("control.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("secretHex")?.as_str().map(str::to_string));
+    let secrets: Vec<&str> = config
+        .map(|c| c.token.as_str())
+        .into_iter()
+        .chain(control_secret.as_deref())
+        .chain(live.iter().map(String::as_str))
+        .collect();
     let mut files: Vec<(String, Vec<u8>)> = vec![];
-    for path in logs::files(home) {
+    for path in logs::bundle_files(home) {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let tail = &text[text.ceil_char_boundary(text.len().saturating_sub(BUNDLE_LOG_MAX))..];
         let name = path.file_name().unwrap().to_string_lossy();

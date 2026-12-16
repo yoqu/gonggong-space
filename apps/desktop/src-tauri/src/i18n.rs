@@ -20,6 +20,20 @@ const EN: &[(&str, &str)] = &[
     ("选择 {agent} 可执行文件", "Choose the {agent} executable"),
     ("仅支持打开 http/https 链接", "Only http/https links are supported"),
     ("缓存中新增了未推送分支或暂存记录，请重新确认", "New unpushed branches or stashes appeared in this cache. Review and confirm again"),
+    ("后台客户端正在启动或忙碌中，为保护共享仓库缓存暂不可清理，请稍后重试：{e}", "The background client is starting or busy. Repository cache cleanup is paused for safety; try again shortly: {e}"),
+    ("后台客户端启动中或暂不可达，无法检查仓库缓存：{e}", "The background client is starting or temporarily unreachable; cannot inspect repository cache: {e}"),
+    ("后台进程尚未退出，已删除凭据，请先停止后台 gg 后重试清理工作区", "Background process has not exited yet. Credentials were removed; stop background gg and retry cleanup"),
+    ("后台客户端启动中或暂不可达：{msg}", "Background client is starting or unreachable: {msg}"),
+    ("后台客户端协议版本（v{server}）与界面（v{client}）不兼容，请升级后重试", "Background client protocol (v{server}) is incompatible with the desktop UI (v{client}); please upgrade and retry"),
+    ("本机控制通道权限异常：{msg}", "Local control channel permissions are unsafe: {msg}"),
+    ("找不到后台客户端可执行文件 gg", "Could not locate the background client executable gg"),
+    ("找不到内置后台客户端可执行文件 gg", "Could not locate the bundled background client executable gg"),
+    ("启动后台客户端失败：{e}", "Failed to start background client: {e}"),
+    ("退出客户端（后台保持连接）", "Quit client (keep running in background)"),
+    ("退出并断开连接", "Quit and disconnect"),
+    ("退出客户端（外部服务保持运行）", "Quit client (external service keeps running)"),
+    ("后台仍有任务或终端运行中，请空闲后再接管外部服务", "Tasks or terminals are still running; wait until idle before adopting the external service"),
+    ("后台仍有任务或终端运行中，请确认后再清理", "Tasks or terminals are still running; confirm before cleaning up"),
 ];
 
 pub fn text(zh: &'static str) -> &'static str {

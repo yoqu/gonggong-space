@@ -1,3 +1,6 @@
+#[path = "service/drain.rs"]
+pub mod drain;
+
 use crate::config::Config;
 use crate::protocol::{
     AgentState, DaemonToServer, MachineInfo, PROTOCOL_VERSION, RejectReason, RunEvent, ServerToDaemon, ServiceInfo,
@@ -7,10 +10,10 @@ use crate::tls::Ws;
 use crate::upgrade::{self, Upgrader};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::Instant as Clock;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -140,6 +143,11 @@ pub trait Handler: Send + Sync + 'static {
     /// Runs still executing locally, reported in hello so the server can reconcile lost ones (M5).
     fn active_runs(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// True only when no runs, terminals, hosted services, or live previews remain active.
+    fn is_completely_idle(&self) -> bool {
+        self.active_runs().is_empty()
     }
 
     /// Welcomed by the server; `tunnel`: it serves previews over `/ws/daemon/tunnel` (older servers do not).
@@ -292,6 +300,14 @@ impl Backlog {
         }
     }
 
+    fn is_idle_for_switch(&self) -> bool {
+        self.msgs.is_empty() && self.unconfirmed.is_empty()
+    }
+
+    fn has_unconfirmed(&self) -> bool {
+        !self.unconfirmed.is_empty()
+    }
+
     /// Runs whose run.done is still waiting here: they ended locally and must not be reconciled as lost.
     fn finished_runs(&self) -> impl Iterator<Item = String> + '_ {
         self.msgs.iter().filter_map(|m| match m {
@@ -299,6 +315,64 @@ impl Backlog {
             _ => None,
         })
     }
+}
+
+/// Suspends accepting new server-dispatched workload while keeping heartbeats and cancellations responsive.
+#[derive(Clone, Default)]
+pub struct IntakeGate {
+    paused: Arc<AtomicBool>,
+    pending: Arc<Mutex<Vec<ServerToDaemon>>>,
+    notify: Arc<Notify>,
+}
+
+impl IntakeGate {
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::Release);
+    }
+
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+
+    pub fn pending_runs(&self) -> usize {
+        self.pending.lock().unwrap().iter().filter(|m| matches!(m, ServerToDaemon::RunStart(_))).count()
+    }
+
+    pub fn pending_services(&self) -> usize {
+        self.pending
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| matches!(m, ServerToDaemon::ServiceRestart { .. } | ServerToDaemon::SiteHost(_)))
+            .count()
+    }
+
+    fn has_pending(&self) -> bool {
+        !self.pending.lock().unwrap().is_empty()
+    }
+
+    fn defer(&self, msg: ServerToDaemon) {
+        self.pending.lock().unwrap().push(msg);
+    }
+
+    fn take_pending(&self) -> Vec<ServerToDaemon> {
+        std::mem::take(&mut *self.pending.lock().unwrap())
+    }
+}
+
+fn is_intake_work(msg: &ServerToDaemon) -> bool {
+    matches!(
+        msg,
+        ServerToDaemon::RunStart(_)
+            | ServerToDaemon::ServiceRestart { .. }
+            | ServerToDaemon::SiteHost(_)
+            | ServerToDaemon::WorkspaceInstanceCreate(_)
+    )
 }
 
 pub struct Service<H: Handler> {
@@ -313,17 +387,83 @@ pub struct Service<H: Handler> {
     pub monitor: Monitor,
 }
 
+enum SessionEnd {
+    Dropped,
+    Rejected(Fatal),
+    Shutdown,
+    VersionSwitch(crate::desktop_bin::HandoffTarget),
+}
+
+async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 impl<H: Handler> Service<H> {
     /// Runs until the server rejects us for good (protocol / revoked / unauthorized).
     pub async fn run(self) -> Fatal {
+        let (_keep_alive, shutdown) = watch::channel(false);
+        self.run_until(shutdown).await.expect("shutdown channel kept alive")
+    }
+
+    /// Runs until either the server rejects us for good or `shutdown` transitions to `true`.
+    pub async fn run_until(self, shutdown: watch::Receiver<bool>) -> Option<Fatal> {
+        self.run_with_controls(shutdown, IntakeGate::default(), Arc::new(Notify::new())).await
+    }
+
+    /// Runs with external intake gating and on-demand provider/state reporting notifications.
+    pub async fn run_with_controls(
+        self,
+        shutdown: watch::Receiver<bool>,
+        intake: IntakeGate,
+        report_notify: Arc<Notify>,
+    ) -> Option<Fatal> {
+        match self.run_with_desktop_controls(shutdown, intake, report_notify, drain::DesktopSwitch::disabled()).await {
+            drain::ServiceExit::Fatal(fatal) => Some(fatal),
+            drain::ServiceExit::Shutdown | drain::ServiceExit::VersionSwitch(_) => None,
+        }
+    }
+
+    /// Runs desktop-managed lifecycle controls alongside lossless sidecar version switching.
+    pub async fn run_with_desktop_controls(
+        self,
+        mut shutdown: watch::Receiver<bool>,
+        intake: IntakeGate,
+        report_notify: Arc<Notify>,
+        switch: drain::DesktopSwitch,
+    ) -> drain::ServiceExit {
         let (outbox, mut rx) = Outbox::channel();
         let mut backlog = Backlog::default();
         let mut backoff = Duration::from_secs(1);
         self.monitor.agents(self.agents.borrow().clone());
         loop {
-            let error = match self.session(&outbox, &mut rx, &mut backlog).await {
-                Ok(Some(fatal)) => return fatal,
-                Ok(None) => {
+            if *shutdown.borrow_and_update() {
+                return drain::ServiceExit::Shutdown;
+            }
+            if let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
+                && rx.is_empty()
+                && backlog.is_idle_for_switch()
+                && !intake.has_pending()
+                && self.handler.is_completely_idle()
+            {
+                return drain::ServiceExit::VersionSwitch(switch.commit_handoff(
+                    self.upgrader.as_ref(),
+                    explicit,
+                    target,
+                    false,
+                ));
+            }
+            let error = match self
+                .session(&outbox, &mut rx, &mut backlog, &mut shutdown, &intake, &report_notify, &switch)
+                .await
+            {
+                Ok(SessionEnd::Rejected(fatal)) => return drain::ServiceExit::Fatal(fatal),
+                Ok(SessionEnd::Shutdown) => return drain::ServiceExit::Shutdown,
+                Ok(SessionEnd::VersionSwitch(handoff)) => return drain::ServiceExit::VersionSwitch(handoff),
+                Ok(SessionEnd::Dropped) => {
                     backoff = Duration::from_secs(1);
                     crate::t!("连接已断开").to_string()
                 }
@@ -332,13 +472,32 @@ impl<H: Handler> Service<H> {
                     format!("{e:#}")
                 }
             };
+            if *shutdown.borrow_and_update() {
+                return drain::ServiceExit::Shutdown;
+            }
             let delay = jitter(backoff);
             tracing::info!("reconnecting in {delay:?}");
             self.monitor.offline(delay, error);
             let wait = tokio::time::sleep(delay);
             tokio::pin!(wait);
             loop {
+                if let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
+                    && rx.is_empty()
+                    && backlog.is_idle_for_switch()
+                    && !intake.has_pending()
+                    && self.handler.is_completely_idle()
+                {
+                    return drain::ServiceExit::VersionSwitch(switch.commit_handoff(
+                        self.upgrader.as_ref(),
+                        explicit,
+                        target,
+                        false,
+                    ));
+                }
                 tokio::select! {
+                    biased;
+                    _ = wait_shutdown(&mut shutdown) => return drain::ServiceExit::Shutdown,
+                    _ = switch.notify().notified() => {}
                     _ = &mut wait => break,
                     Some(msg) = rx.recv() => self.queue(&mut backlog, msg),
                 }
@@ -351,7 +510,7 @@ impl<H: Handler> Service<H> {
     /// one with auto upgrade off).
     fn features(&self) -> Vec<String> {
         let mut features = self.handler.features();
-        if cfg!(target_os = "linux") && self.upgrader.is_some() {
+        if cfg!(target_os = "linux") && self.upgrader.as_ref().is_some_and(|u| !u.is_desktop_bin()) {
             features.push(crate::protocol::FEATURE_UPGRADE.into());
         }
         features
@@ -362,14 +521,53 @@ impl<H: Handler> Service<H> {
         backlog.push(msg);
     }
 
-    /// One connection lifetime. `Ok(None)` = was connected then dropped; `Ok(Some)` = fatal reject.
+    async fn maybe_drain_switch(
+        &self,
+        ws: &mut Ws,
+        outbox: &Outbox,
+        rx: &OutboxRx,
+        backlog: &Backlog,
+        intake: &IntakeGate,
+        switch: &drain::DesktopSwitch,
+    ) -> Option<SessionEnd> {
+        let (target, explicit) = switch.pending_target(self.upgrader.as_ref())?;
+        if !rx.is_empty()
+            || !backlog.is_idle_for_switch()
+            || intake.has_pending()
+            || !self.handler.is_completely_idle()
+        {
+            return None;
+        }
+        match drain::close_drain(ws, &self.handler, outbox, intake, Duration::from_secs(2)).await {
+            drain::DrainResult::ReadyToSwitch
+                if rx.is_empty()
+                    && backlog.is_idle_for_switch()
+                    && !intake.has_pending()
+                    && self.handler.is_completely_idle() =>
+            {
+                Some(SessionEnd::VersionSwitch(switch.commit_handoff(self.upgrader.as_ref(), explicit, target, false)))
+            }
+            _ => Some(SessionEnd::Dropped),
+        }
+    }
+
+    /// One connection lifetime.
+    #[allow(clippy::too_many_arguments)]
     async fn session(
         &self,
         outbox: &Outbox,
         rx: &mut OutboxRx,
         backlog: &mut Backlog,
-    ) -> anyhow::Result<Option<Fatal>> {
-        let mut ws = crate::tls::connect_ws(&self.config).await?;
+        shutdown: &mut watch::Receiver<bool>,
+        intake: &IntakeGate,
+        report_notify: &Notify,
+        switch: &drain::DesktopSwitch,
+    ) -> anyhow::Result<SessionEnd> {
+        let mut ws = tokio::select! {
+            biased;
+            _ = wait_shutdown(shutdown) => return Ok(SessionEnd::Shutdown),
+            res = crate::tls::connect_ws(&self.config) => res?,
+        };
         backlog.resend_unconfirmed();
         while let Ok(msg) = rx.try_recv() {
             self.queue(backlog, msg);
@@ -395,13 +593,22 @@ impl<H: Handler> Service<H> {
             send(&mut ws, &hello).await?;
             next_msg(&mut ws).await
         };
-        let Ok(welcome) = tokio::time::timeout(HANDSHAKE_TIMEOUT, welcome).await else {
+        let welcome = tokio::select! {
+            biased;
+            _ = wait_shutdown(shutdown) => {
+                let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                return Ok(SessionEnd::Shutdown);
+            }
+            res = tokio::time::timeout(HANDSHAKE_TIMEOUT, welcome) => res,
+        };
+        let Ok(welcome) = welcome else {
             anyhow::bail!("{}", crate::t!("服务器无响应"));
         };
         let heartbeat_sec = match welcome? {
             ServerToDaemon::Welcome { heartbeat_sec, machine_id, upgrade, tunnel, release } => {
                 tracing::info!(machine_id, "connected");
                 self.monitor.online(heartbeat_sec);
+                switch.on_welcome();
                 self.handler.connected(tunnel);
                 self.handler.report(outbox);
                 if let Some(up) = &self.upgrader {
@@ -413,10 +620,20 @@ impl<H: Handler> Service<H> {
                 heartbeat_sec
             }
             ServerToDaemon::Reject { reason, message, upgrade, .. } => {
-                if let (Some(up), Some(info), RejectReason::Protocol) = (&self.upgrader, upgrade, reason) {
-                    up.apply_now(info).await;
+                if reason == RejectReason::Protocol
+                    && let Some(info) = upgrade
+                {
+                    if switch.is_enabled() {
+                        if let Some(handoff) =
+                            switch.try_protocol_upgrade(&self.config, self.upgrader.as_ref(), &info).await
+                        {
+                            return Ok(SessionEnd::VersionSwitch(handoff));
+                        }
+                    } else if let Some(up) = &self.upgrader {
+                        up.apply_now(info).await;
+                    }
                 }
-                return Ok(Some(Fatal::Rejected { reason, message, server: self.config.server.clone() }));
+                return Ok(SessionEnd::Rejected(Fatal::Rejected { reason, message, server: self.config.server.clone() }));
             }
             other => {
                 tracing::warn!("unexpected first message {other:?}");
@@ -447,14 +664,35 @@ impl<H: Handler> Service<H> {
                 }
                 within(stall, ws.flush()).await?;
             }
+            if switch.pending_target(self.upgrader.as_ref()).is_some()
+                && rx.is_empty()
+                && backlog.msgs.is_empty()
+                && backlog.has_unconfirmed()
+                && ping_at.is_none()
+            {
+                within(stall, ws.send(Message::Ping(Default::default()))).await?;
+                ping_at = Some(Instant::now());
+                backlog.pinged();
+            }
+            if let Some(end) = self.maybe_drain_switch(&mut ws, outbox, rx, backlog, intake, switch).await {
+                return Ok(end);
+            }
             let hold = backlog.hold();
             // Biased: a pong already waiting (say after a long flush) is read before the heartbeat checks for it, and
             // a busy outbox cannot hold the heartbeat back.
             tokio::select! {
                 biased;
+                _ = wait_shutdown(shutdown) => {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
+                    return Ok(SessionEnd::Shutdown);
+                }
                 incoming = ws.next() => match incoming {
                     Some(Ok(Message::Text(t))) => match serde_json::from_str::<ServerToDaemon>(&t) {
                         Ok(msg) => {
+                            if intake.is_paused() && is_intake_work(&msg) {
+                                intake.defer(msg);
+                                continue;
+                            }
                             self.monitor.inbound(&msg);
                             match msg {
                                 ServerToDaemon::UpgradeStart { request_id, upgrade } => {
@@ -473,7 +711,7 @@ impl<H: Handler> Service<H> {
                             backlog.ponged();
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => return Ok(None),
+                    Some(Ok(Message::Close(_))) | None => return Ok(SessionEnd::Dropped),
                     Some(Ok(_)) => {}
                     Some(Err(e)) => return Err(e.into()),
                 },
@@ -505,9 +743,20 @@ impl<H: Handler> Service<H> {
                     let update = Message::text(serde_json::to_string(&DaemonToServer::AgentsUpdate { agents: list })?);
                     within(stall, ws.send(update)).await?;
                 }
+                _ = report_notify.notified() => {
+                    self.handler.report(outbox);
+                }
+                _ = intake.notify.notified(), if !intake.is_paused() && intake.has_pending() => {
+                    for msg in intake.take_pending() {
+                        self.monitor.inbound(&msg);
+                        self.handler.handle(msg, outbox);
+                    }
+                }
+                _ = switch.notify().notified() => {}
                 _ = idle.tick() => {
-                    // Restart into a staged build only when nothing runs or waits to be reported.
+                    // Restart into a staged CLI build only when nothing runs or waits to be reported.
                     if let Some(up) = &self.upgrader
+                        && !up.is_desktop_bin()
                         && up.staged().is_some()
                         && rx.is_empty()
                         && self.handler.active_runs().is_empty()
@@ -551,260 +800,5 @@ async fn next_msg(ws: &mut Ws) -> anyhow::Result<ServerToDaemon> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::failed;
-    use crate::protocol::{RunStatus, ToolStatus};
-
-    fn event(run_id: &str, event: RunEvent) -> DaemonToServer {
-        DaemonToServer::RunEvent { run_id: run_id.into(), event }
-    }
-
-    fn text(run_id: &str, delta: &str) -> DaemonToServer {
-        event(run_id, RunEvent::Text { delta: delta.into(), agent_id: None })
-    }
-
-    #[test]
-    fn fatal_rejected_display_explains_the_next_step_without_server_jargon() {
-        // The server's messages are internal English (gateway.ts); the user sees what to do instead.
-        let rebind = "打开 https://gg.example，在「电脑与 Bot → 绑定新电脑」复制接入链接，再执行 gg login '<接入链接>'";
-        let cases = [
-            (RejectReason::Protocol, "daemon protocol 3 < required 4, please upgrade", "新版 gg"),
-            (RejectReason::Revoked, "machine token revoked", rebind),
-            (RejectReason::Unauthorized, "unknown machine token", rebind),
-        ];
-        for (reason, message, next) in cases {
-            let server = "https://gg.example".into();
-            let msg = Fatal::Rejected { reason, message: message.into(), server }.to_string();
-            for jargon in ["daemon", "token", "protocol", "Revoked", "Unauthorized"] {
-                assert!(!msg.contains(jargon), "leaks {jargon}: {msg}");
-            }
-            assert!(msg.contains(next), "{msg}");
-        }
-    }
-
-    /// A run.event that alone weighs about `bytes`.
-    fn heavy(run_id: &str, bytes: usize) -> DaemonToServer {
-        event(
-            run_id,
-            RunEvent::Tool {
-                agent_id: None,
-                tool_call_id: "t".into(),
-                title: "t".into(),
-                tool_kind: "execute".into(),
-                status: ToolStatus::Completed,
-                detail: Some("x".repeat(bytes)),
-                mcp: None,
-                web: None,
-            },
-        )
-    }
-
-    fn critical() -> Vec<DaemonToServer> {
-        vec![
-            failed("r1", "x".into()),
-            DaemonToServer::ApprovalRequest(crate::protocol::ApprovalRequest {
-                run_id: "r1".into(),
-                request_id: "a1".into(),
-                title: "t".into(),
-                tool_kind: "execute".into(),
-                detail: String::new(),
-                reason: Default::default(),
-                options: Vec::new(),
-                remember: Vec::new(),
-                remember_session: Vec::new(),
-                mcp: None,
-            }),
-            DaemonToServer::QuestionWithdraw { run_id: "r1".into(), request_id: "q1".into() },
-        ]
-    }
-
-    #[test]
-    fn merges_same_stream_deltas_only() {
-        let mut b = Backlog::default();
-        b.push(text("r1", "a"));
-        b.push(text("r1", "b"));
-        b.push(text("r2", "c"));
-        assert_eq!(b.msgs.len(), 2);
-        assert_eq!(b.msgs[0], text("r1", "ab"));
-        b.push(event("r2", RunEvent::Text { delta: "d".into(), agent_id: Some("sub".into()) }));
-        assert_eq!(b.msgs.len(), 3, "a subagent's text never merges into the main agent's");
-    }
-
-    #[test]
-    fn deltas_wait_out_their_window_merging_per_stream() {
-        let mut b = Backlog::default();
-        let start = Clock::now();
-        for (run, delta) in [("r1", "a"), ("r2", "x"), ("r1", "b"), ("r2", "y"), ("r1", "c")] {
-            b.push(text(run, delta));
-        }
-        assert_eq!(b.msgs, [text("r1", "abc"), text("r2", "xy")], "another run's delta in between is passed");
-        assert_eq!(b.ready(start), 0);
-        assert_eq!(b.hold(), Some(b.since.unwrap() + DELTA_WINDOW));
-        assert_eq!(b.ready(b.hold().unwrap()), 2, "due at the end of the window");
-        b.written();
-        b.written();
-        assert_eq!((b.hold(), b.ready(Clock::now())), (None, 0));
-    }
-
-    #[test]
-    fn anything_but_a_delta_sends_the_waiting_ones_first() {
-        let status = || event("r1", RunEvent::Status { status: RunStatus::Running, step: "s".into() });
-        let mut b = Backlog::default();
-        b.push(status());
-        b.push(text("r1", "a"));
-        b.push(text("r1", "b"));
-        let now = b.since.unwrap();
-        assert_eq!(b.ready(now), 1, "what came before the deltas does not wait");
-        b.push(heavy("r1", 1));
-        b.push(event("r1", RunEvent::Thought { delta: "t".into(), agent_id: None }));
-        b.push(text("r1", "c"));
-        assert_eq!(b.msgs.len(), 5, "no delta merges across the tool call or into another kind");
-        assert_eq!(b.msgs[1], text("r1", "ab"));
-        assert_eq!(b.ready(now), 3);
-        b.push(failed("r1", "x".into()));
-        assert_eq!((b.hold(), b.ready(now)), (None, 6), "the run's end flushes, in order");
-        assert!(matches!(b.msgs[5], DaemonToServer::RunDone(_)));
-    }
-
-    #[test]
-    fn a_merged_delta_stops_growing_at_its_cap() {
-        let mut b = Backlog::default();
-        let piece = "y".repeat(1000);
-        let pieces = 3 * MAX_MERGED_DELTA / piece.len();
-        for _ in 0..pieces {
-            b.push(text("r1", &piece));
-        }
-        let deltas: Vec<_> = b
-            .msgs
-            .iter()
-            .map(|m| match m {
-                DaemonToServer::RunEvent { event: RunEvent::Text { delta, .. }, .. } => delta.len(),
-                other => panic!("unexpected {other:?}"),
-            })
-            .collect();
-        assert!(deltas.len() >= 3, "{deltas:?}");
-        assert!(deltas.iter().all(|n| *n <= MAX_MERGED_DELTA), "{deltas:?}");
-        assert_eq!(deltas.iter().sum::<usize>(), pieces * piece.len(), "nothing lost, order kept");
-    }
-
-    fn delegation(run_id: &str) -> DaemonToServer {
-        event(
-            run_id,
-            RunEvent::Subagent {
-                agent_id: "a1".into(),
-                parent_id: None,
-                name: "n".into(),
-                task: "t".into(),
-                state: crate::protocol::SubagentState::Completed,
-            },
-        )
-    }
-
-    fn detail(msg: &DaemonToServer) -> Option<&str> {
-        match msg {
-            DaemonToServer::RunEvent { event: RunEvent::Tool { detail, .. }, .. } => detail.as_deref(),
-            other => panic!("unexpected {other:?}"),
-        }
-    }
-
-    #[test]
-    fn over_budget_sheds_only_streamed_and_superseded_events_and_keeps_order() {
-        let mut b = Backlog::default();
-        let mut pushed = 0;
-        while b.bytes < MAX_QUEUED_BYTES {
-            b.push(heavy("r1", 1 << 20));
-            pushed += 1;
-        }
-        let before = b.msgs.len();
-        b.push(text("r1", "late"));
-        b.push(event("r1", RunEvent::Status { status: RunStatus::Running, step: "s".into() }));
-        assert_eq!(b.msgs.len(), before, "streamed text and status reports are dropped once the budget is spent");
-        b.push(heavy("r1", 10));
-        b.push(delegation("r1"));
-        assert_eq!(b.msgs.len(), before + 2, "state changes are kept");
-        assert_eq!(detail(&b.msgs[before]), None, "a tool call keeps its state without its detail");
-        for msg in critical() {
-            b.push(msg);
-        }
-        assert_eq!(b.msgs.len(), pushed + 5, "critical messages are never dropped");
-        assert!(matches!(b.msgs[pushed + 2], DaemonToServer::RunDone(_)));
-        assert!(matches!(b.msgs[pushed + 3], DaemonToServer::ApprovalRequest(_)));
-        assert!(matches!(b.msgs[pushed + 4], DaemonToServer::QuestionWithdraw { .. }));
-        assert_eq!(b.finished_runs().collect::<Vec<_>>(), vec!["r1".to_string()]);
-
-        while b.pop_front().is_some() {}
-        assert_eq!(b.bytes, 0, "bytes are released as messages are sent");
-        b.push(text("r1", "again"));
-        assert_eq!(b.msgs.len(), 1, "run events are accepted again once there is room");
-    }
-
-    #[test]
-    fn a_pong_confirms_only_the_run_done_written_before_its_ping() {
-        let mut b = Backlog::default();
-        b.push(failed("r1", "x".into()));
-        b.push(text("r1", "a"));
-        b.written();
-        b.written();
-        b.pinged();
-        b.push(failed("r2", "x".into()));
-        b.written();
-        b.ponged();
-        b.push(text("r3", "b"));
-        b.resend_unconfirmed();
-        assert_eq!(b.finished_runs().collect::<Vec<_>>(), vec!["r2".to_string()], "run events are never resent");
-        assert!(matches!(b.front(), Some(DaemonToServer::RunDone(_))), "the resend goes out first");
-        assert_eq!(b.msgs.len(), 2);
-    }
-
-    #[test]
-    fn reconnect_delays_are_spread_around_the_backoff() {
-        let delays: Vec<_> = (0..200).map(|_| jitter(Duration::from_secs(10))).collect();
-        assert!(delays.iter().all(|d| (Duration::from_secs(5)..Duration::from_secs(15)).contains(d)), "{delays:?}");
-        assert!(
-            delays.iter().any(|d| *d < Duration::from_secs(9)) && delays.iter().any(|d| *d > Duration::from_secs(11))
-        );
-    }
-
-    #[test]
-    fn many_tiny_events_are_bounded_too() {
-        let mut b = Backlog::default();
-        let step = |i: usize| RunEvent::Status { status: RunStatus::Running, step: i.to_string() };
-        for i in 0..2 * MAX_QUEUED_BYTES / MESSAGE_OVERHEAD {
-            b.push(event("r1", step(i)));
-        }
-        assert!(b.msgs.len() <= MAX_QUEUED_BYTES / MESSAGE_OVERHEAD + 1, "each message weighs at least its overhead");
-    }
-
-    #[tokio::test]
-    async fn the_channel_is_bounded_by_the_same_budget() {
-        let (out, mut rx) = Outbox::channel();
-        let mut sent = 0;
-        while sent < 2 * MAX_QUEUED_BYTES / (1 << 20) {
-            out.send(heavy("r1", 1 << 20));
-            out.send(text("r1", "x"));
-            sent += 1;
-        }
-        for msg in critical() {
-            out.send(msg);
-        }
-        let mut got = Vec::new();
-        while let Ok(msg) = rx.try_recv() {
-            got.push(msg);
-        }
-        let tools: Vec<_> =
-            got.iter().filter(|m| matches!(m, DaemonToServer::RunEvent { event: RunEvent::Tool { .. }, .. })).collect();
-        assert_eq!(tools.len(), sent, "every tool call's state arrives");
-        let full = tools.iter().filter(|m| detail(m).is_some()).count();
-        assert!(full <= MAX_QUEUED_BYTES / (1 << 20) + 1, "kept {full} details of {sent}");
-        let texts =
-            got.iter().filter(|m| matches!(m, DaemonToServer::RunEvent { event: RunEvent::Text { .. }, .. })).count();
-        assert!(texts < sent, "streamed text is dropped past the budget");
-        let events = tools.len() + texts;
-        assert!(matches!(got[events], DaemonToServer::RunDone(_)));
-        assert_eq!(got.len(), events + 3, "critical messages follow in order");
-
-        out.send(text("r1", "after"));
-        assert!(rx.try_recv().is_ok(), "receiving released the budget");
-    }
-}
+#[path = "service/tests.rs"]
+mod tests;

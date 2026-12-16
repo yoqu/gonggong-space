@@ -106,7 +106,7 @@ impl LocalSettings {
         self.validate()?;
         std::fs::create_dir_all(home)?;
         let path = Self::path(home);
-        let tmp = path.with_extension("json.tmp");
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(&tmp, &path)?;
         Ok(())
@@ -1733,8 +1733,9 @@ impl LocalStore {
         self.tx.subscribe()
     }
 
-    /// Applies `change` to the settings on disk (not a stale copy), saves and publishes them.
+    /// Applies `change` to the settings on disk under `<home>/local.lock` (not a stale copy), saves and publishes.
     pub fn update(&self, change: impl FnOnce(&mut LocalSettings)) -> Result<LocalSettings> {
+        let _lock = crate::config::file_lock(&self.home, "local.lock")?;
         let mut settings = LocalSettings::load(&self.home)?;
         change(&mut settings);
         settings.save(&self.home)?;

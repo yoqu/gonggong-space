@@ -3,15 +3,22 @@ import { useRef, useState } from 'react'
 import logo from '../assets/logo.svg'
 import logoSmall from '../assets/logo-small.svg'
 import { t } from '../i18n'
+import { ipc } from '../ipc'
 import { activeRuns, checkForUpdate, restartToUpdate, useUpdate } from '../updater'
 
-/** 立即重启, confirmed first when runs on this machine would be interrupted. */
+/** 立即重启, confirmed first when companion-mode runs on this machine would be interrupted. */
 export function useRestartToUpdate() {
   const [runs, setRuns] = useState(0)
-  const request = () => {
+  const request = async () => {
     const n = activeRuns()
-    if (n > 0) setRuns(n)
-    else void restartToUpdate()
+    if (n > 0) {
+      const s = await ipc.settings().catch(() => null)
+      if (s?.keepAliveOnQuit === false) {
+        setRuns(n)
+        return
+      }
+    }
+    void restartToUpdate()
   }
   const dialog = (
     <AlertDialog
@@ -44,7 +51,7 @@ export function UpdateAction({ size }: { size?: 'small' }) {
   return (
     <>
       {state.phase === 'ready' ? (
-        <Button variant="primary" size={size} onClick={restart.request}>
+        <Button variant="primary" size={size} onClick={() => void restart.request()}>
           {t('立即重启')}
         </Button>
       ) : (

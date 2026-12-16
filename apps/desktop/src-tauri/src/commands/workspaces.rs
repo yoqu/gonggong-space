@@ -118,7 +118,10 @@ pub async fn workspaces(host: State<'_, Host>) -> Result<Workspaces> {
             modified_ms: b.modified.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()),
         })
         .collect();
-    let rows = entries.iter().map(|e| Row { context: host.context(&e.group_id, &e.bot_id), ..Row::from(e) }).collect();
+    let mut rows = Vec::with_capacity(entries.len());
+    for e in &entries {
+        rows.push(Row { context: host.context(&e.group_id, &e.bot_id).await, ..Row::from(e) });
+    }
     let caches = caches.into_iter().map(CacheRow::from).collect();
     Ok(Workspaces { rows, caches, backups, offline })
 }
@@ -211,6 +214,7 @@ pub async fn delete_workspace(
     Ok(())
 }
 
+#[cfg(test)]
 fn cache_as_seen(now: &worktree::CacheEntry, seen_unpushed: &[String], seen_stashes: bool) -> Result<()> {
     let new_branch = now.unpushed_branches.iter().any(|b| !seen_unpushed.contains(b));
     if new_branch || (now.has_stashes && !seen_stashes) {
@@ -222,14 +226,13 @@ fn cache_as_seen(now: &worktree::CacheEntry, seen_unpushed: &[String], seen_stas
 /// Inspects a shared bare cache right before opening the delete confirmation.
 #[tauri::command]
 pub async fn inspect_repo_cache(path: PathBuf, host: State<'_, Host>) -> Result<CacheRow> {
-    worktree::inspect_cache(&host.home, &path).await.map(CacheRow::from)
+    host.inspect_repo_cache(path).await.map(CacheRow::from)
 }
 
 /// Runs a safe `git gc --prune=1.hour.ago` on a shared bare cache.
 #[tauri::command]
 pub async fn gc_repo_cache(path: PathBuf, host: State<'_, Host>) -> Result<()> {
-    let store = host.repo_store();
-    worktree::gc_cache(&host.home, &store, &path).await
+    host.gc_repo_cache(path).await
 }
 
 /// Deletes an unused shared bare cache after verifying no new unpushed branches or stashes appeared.
@@ -240,10 +243,7 @@ pub async fn delete_repo_cache(
     seen_stashes: bool,
     host: State<'_, Host>,
 ) -> Result<()> {
-    let fresh = worktree::inspect_cache(&host.home, &path).await?;
-    cache_as_seen(&fresh, &seen_unpushed, seen_stashes)?;
-    let store = host.repo_store();
-    worktree::delete_cache(&host.home, &store, &path).await
+    host.delete_repo_cache(path, seen_unpushed, seen_stashes).await
 }
 
 /// 概览 · 工作区: `5 个` / `托管 4 · 本机目录 1 · 1.8 GB` (托管 includes removed dirs still on disk).

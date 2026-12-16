@@ -1,0 +1,242 @@
+use super::*;
+use crate::autostart::{Output, Runner};
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct FakeRunner {
+    calls: RefCell<Vec<String>>,
+    fail_prefix: RefCell<Option<(String, String)>>,
+}
+
+impl Runner for FakeRunner {
+    fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
+        let line = format!("{program} {}", args.join(" "));
+        self.calls.borrow_mut().push(line.clone());
+        if let Some((ref prefix, ref err)) = *self.fail_prefix.borrow()
+            && line.starts_with(prefix)
+        {
+            return Ok(Output { ok: false, stdout: String::new(), stderr: err.clone() });
+        }
+        Ok(Output { ok: true, stdout: String::new(), stderr: String::new() })
+    }
+}
+
+struct FakeLegacy {
+    probe: LegacyProbe,
+    disabled: RefCell<bool>,
+    restored: RefCell<bool>,
+}
+
+impl LegacyAutostart for FakeLegacy {
+    fn probe(&self) -> LegacyProbe {
+        self.probe
+    }
+    fn backup(&self, dir: &Path) -> Result<Option<PathBuf>> {
+        std::fs::create_dir_all(dir)?;
+        let p = dir.join("legacy.bak");
+        std::fs::write(&p, "backup")?;
+        Ok(Some(p))
+    }
+    fn disable(&self) -> Result<()> {
+        *self.disabled.borrow_mut() = true;
+        Ok(())
+    }
+    fn restore(&self, _backup: Option<&Path>) -> Result<()> {
+        *self.restored.borrow_mut() = true;
+        Ok(())
+    }
+}
+
+fn spec(platform: Platform, root: &Path) -> DesktopSpec {
+    DesktopSpec {
+        platform,
+        home: root.join("gg"),
+        user_home: root.join("user"),
+        desktop_exe: PathBuf::from("/Applications/Gonggong.app/Contents/MacOS/Gonggong"),
+        path: "/usr/local/bin:/usr/bin:/bin".into(),
+        gonggong_home: None,
+        uid: 501,
+    }
+}
+
+#[test]
+fn macos_plist_uses_abandon_process_group_and_no_keep_alive_or_bootout_on_disable() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let p = desktop_plist(&s);
+    assert!(p.contains("<string>com.gonggong.desktop.daemon</string>"));
+    assert!(p.contains("<string>--autostart</string>"));
+    assert!(p.contains("<key>RunAtLoad</key>\n\t<true/>"));
+    assert!(p.contains("<key>KeepAlive</key>\n\t<false/>"));
+    assert!(p.contains("<key>AbandonProcessGroup</key>\n\t<true/>"));
+
+    let fake = FakeRunner::default();
+    apply_headless_autostart(&s, true, &fake).unwrap();
+    let plist_file = s.user_home.join("Library/LaunchAgents").join(format!("{DESKTOP_LABEL}.plist"));
+    assert!(plist_file.is_file());
+
+    fake.calls.borrow_mut().clear();
+    apply_headless_autostart(&s, false, &fake).unwrap();
+    assert!(!plist_file.exists());
+    assert!(!fake.calls.borrow().iter().any(|c| c.contains("bootout")), "disable must not bootout active job");
+}
+
+#[test]
+fn linux_unit_enables_and_disables_without_now_or_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Linux, dir.path());
+    let u = desktop_unit(&s);
+    assert!(u.contains("--autostart"));
+    assert!(u.contains("Restart=no"));
+
+    let fake = FakeRunner::default();
+    apply_headless_autostart(&s, true, &fake).unwrap();
+    assert!(!fake.calls.borrow().iter().any(|c| c.contains("--now") || c.contains("restart")));
+
+    fake.calls.borrow_mut().clear();
+    apply_headless_autostart(&s, false, &fake).unwrap();
+    assert!(!fake.calls.borrow().iter().any(|c| c.contains("--now") || c.contains("stop")));
+}
+
+#[test]
+fn windows_run_command_quotes_exe_with_autostart_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = spec(Platform::Windows, dir.path());
+    s.desktop_exe = PathBuf::from(r"C:\Program Files\Gonggong\gonggong.exe");
+    assert_eq!(windows_run_command(&s), "\"C:\\Program Files\\Gonggong\\gonggong.exe\" --autostart");
+}
+
+#[test]
+fn migration_handles_fresh_legacy_enabled_legacy_disabled_read_failed_and_idempotence() {
+    let dir1 = tempfile::tempdir().unwrap();
+    let s1 = spec(Platform::Macos, dir1.path());
+    let leg1 = FakeLegacy { probe: LegacyProbe::Disabled, disabled: RefCell::new(false), restored: RefCell::new(false) };
+    let r1 = FakeRunner::default();
+    let out1 = apply_after_first_bind(&s1, &leg1, &r1).unwrap();
+    assert!(out1.settings.keep_alive_on_quit);
+    assert_eq!(out1.settings.auto_connect_at_login, Some(true));
+    assert!(out1.settings.autostart_migration_version >= 1);
+
+    let dir2 = tempfile::tempdir().unwrap();
+    let s2 = spec(Platform::Macos, dir2.path());
+    let leg2 = FakeLegacy { probe: LegacyProbe::Enabled, disabled: RefCell::new(false), restored: RefCell::new(false) };
+    let out2 = migrate_or_apply_on_startup(&s2, true, &leg2, &r1).unwrap();
+    assert_eq!(out2.settings.auto_connect_at_login, Some(true));
+    assert!(*leg2.disabled.borrow());
+
+    let dir3 = tempfile::tempdir().unwrap();
+    let s3 = spec(Platform::Macos, dir3.path());
+    let leg3 = FakeLegacy { probe: LegacyProbe::Disabled, disabled: RefCell::new(false), restored: RefCell::new(false) };
+    let out3 = migrate_or_apply_on_startup(&s3, true, &leg3, &r1).unwrap();
+    assert_eq!(out3.settings.auto_connect_at_login, Some(false));
+    assert!(out3.settings.autostart_migration_version >= 1);
+
+    let dir4 = tempfile::tempdir().unwrap();
+    let s4 = spec(Platform::Macos, dir4.path());
+    let leg4 = FakeLegacy { probe: LegacyProbe::ReadFailed, disabled: RefCell::new(false), restored: RefCell::new(false) };
+    let out4 = migrate_or_apply_on_startup(&s4, true, &leg4, &r1).unwrap();
+    assert!(out4.settings.autostart_pending_verify);
+    assert_eq!(out4.settings.auto_connect_at_login, Some(false));
+    assert_eq!(out4.settings.autostart_migration_version, 0);
+
+    let out5 = apply_after_first_bind(&s3, &leg3, &r1).unwrap();
+    assert_eq!(out5.settings.auto_connect_at_login, Some(false));
+}
+
+#[test]
+fn os_rejection_rolls_back_legacy_and_keeps_master_keep_alive_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let leg = FakeLegacy { probe: LegacyProbe::Enabled, disabled: RefCell::new(false), restored: RefCell::new(false) };
+    let r = FakeRunner::default();
+    *r.fail_prefix.borrow_mut() = Some(("launchctl bootstrap".into(), "Bootstrap failed: 5: Input/output error".into()));
+
+    let out = migrate_or_apply_on_startup(&s, true, &leg, &r).unwrap();
+    assert!(out.registration_error.is_some());
+    assert!(out.settings.keep_alive_on_quit, "OS login-item failure must not disable keep-alive");
+    assert!(!*leg.disabled.borrow() || *leg.restored.borrow(), "legacy must not remain stripped when replacement fails");
+}
+
+#[test]
+fn external_gg_service_blocks_desktop_autostart_overwrite_and_supports_explicit_adoption() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let ext_plist = s.user_home.join("Library/LaunchAgents/com.gonggong.daemon.plist");
+    std::fs::create_dir_all(ext_plist.parent().unwrap()).unwrap();
+    std::fs::write(&ext_plist, "<plist>external</plist>").unwrap();
+    assert!(external_service_installed(&s));
+
+    let r = FakeRunner::default();
+    let out = set_keep_alive_and_autostart(&s, true, Some(true), &r).unwrap();
+    assert!(out.external_service_detected);
+    assert!(r.calls.borrow().is_empty(), "must not overwrite external service");
+
+    let adopted = adopt_external_service(&s, &r).unwrap();
+    assert!(!adopted.external_service_detected);
+    assert!(adopted.settings.effective_auto_connect());
+    assert!(s.home.join("backups/external-service/com.gonggong.daemon.plist").is_file());
+    assert!(!ext_file_exists(&ext_plist));
+    assert!(s.desktop_plist_path().is_file());
+}
+
+fn ext_file_exists(p: &Path) -> bool {
+    p.exists()
+}
+
+#[test]
+fn mode_tx_reconciles_incomplete_switch_and_rollback_restores_previous_registration() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let r = FakeRunner::default();
+
+    let on = set_keep_alive_and_autostart(&s, true, Some(true), &r).unwrap();
+    assert!(on.settings.effective_auto_connect());
+    assert!(s.desktop_plist_path().is_file());
+    assert!(!mode_tx_path(&s.home).exists());
+
+    // Simulate crash after OS removal before settings.json commit.
+    apply_headless_autostart(&s, false, &r).unwrap();
+    write_mode_tx(
+        &s.home,
+        &ModeTx {
+            prev_keep_alive: true,
+            prev_auto_connect: Some(true),
+            target_keep_alive: false,
+            target_auto_connect: Some(true),
+            stage: TxStage::OsApplied,
+        },
+    )
+    .unwrap();
+    reconcile_pending_mode_tx(&s, &r).unwrap();
+    assert!(s.desktop_plist_path().is_file(), "reconciliation must restore plist matching committed settings");
+    assert!(!mode_tx_path(&s.home).exists());
+
+    // Simulate IPC rollback after turning master OFF.
+    let off = set_keep_alive_and_autostart(&s, false, None, &r).unwrap();
+    assert!(!off.settings.keep_alive_on_quit);
+    assert_eq!(off.settings.auto_connect_at_login, Some(true));
+    assert!(!s.desktop_plist_path().exists());
+
+    let restored = rollback_mode_change(&s, true, Some(true), &r).unwrap();
+    assert!(restored.keep_alive_on_quit);
+    assert!(s.desktop_plist_path().is_file());
+}
+
+#[test]
+fn failed_autostart_when_enabling_keep_alive_persists_keep_alive_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = spec(Platform::Macos, dir.path());
+    let r = FakeRunner::default();
+    let initial = set_keep_alive_and_autostart(&s, false, Some(true), &r).unwrap();
+    assert!(!initial.settings.keep_alive_on_quit);
+    assert_eq!(initial.settings.auto_connect_at_login, Some(true));
+
+    *r.fail_prefix.borrow_mut() = Some(("launchctl bootstrap".into(), "denied".into()));
+    let out = set_keep_alive_and_autostart(&s, true, None, &r).unwrap();
+    assert!(out.registration_error.is_some());
+    assert!(out.settings.keep_alive_on_quit);
+    assert!(
+        Settings::load(&s.home).unwrap().keep_alive_on_quit,
+        "keep_alive_on_quit change must persist on disk even when OS login-item registration fails"
+    );
+}

@@ -123,10 +123,31 @@ async fn reports_connection_heartbeat_latency_reconnects_and_wipes_on_revoke() {
 #[tokio::test]
 async fn a_protocol_reject_stops_without_wiping() {
     let home = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("config.json"), "{}").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let daemon = Daemon::start(options(home.path(), port)).unwrap();
+    let (out, _) = gonggong::service::Outbox::channel();
+    std::fs::write(root.path().join("index.html"), "ok").unwrap();
+    let site_port = daemon
+        .engine()
+        .services()
+        .start_static(
+            gonggong::hosted::Scope {
+                group_id: "g1".into(),
+                bot_id: "b1".into(),
+                run_id: None,
+                root: root.path().to_path_buf(),
+                out,
+            },
+            "site",
+            ".",
+        )
+        .await
+        .unwrap();
+    assert!(std::net::TcpStream::connect(("127.0.0.1", site_port)).is_ok());
+
     let (s, _) = listener.accept().await.unwrap();
     let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
     text(&mut ws).await;
@@ -136,6 +157,85 @@ async fn a_protocol_reject_stops_without_wiping() {
     assert!(
         matches!(s.conn, Conn::Rejected { reason: RejectReason::Protocol, ref message, ref wiped } if message == "需要协议 v2" && wiped.is_empty())
     );
+    let stopped = tokio::time::timeout(Duration::from_secs(5), daemon.wait()).await.unwrap();
+    assert!(matches!(stopped.fatal, Fatal::Rejected { reason: RejectReason::Protocol, .. }));
     assert!(home.path().join("config.json").exists());
-    daemon.stop();
+    assert!(std::net::TcpStream::connect(("127.0.0.1", site_port)).is_err(), "hosted service must stop on fatal reject");
+    let fatal = gonggong::config::LastFatal::load(home.path()).unwrap().expect("last-fatal.json recorded");
+    assert_eq!(fatal.reason, RejectReason::Protocol);
+}
+
+#[tokio::test]
+async fn revoked_reject_stops_hosted_services_and_terminals_before_wiping() {
+    let home = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join("workspaces/g1/b1/_empty")).unwrap();
+    std::fs::write(home.path().join("config.json"), "{}").unwrap();
+    std::fs::write(root.path().join("index.html"), "hi").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let daemon = Daemon::start(options(home.path(), port)).unwrap();
+    let (out, _) = gonggong::service::Outbox::channel();
+    let site_port = daemon
+        .engine()
+        .services()
+        .start_static(
+            gonggong::hosted::Scope {
+                group_id: "g1".into(),
+                bot_id: "b1".into(),
+                run_id: None,
+                root: root.path().to_path_buf(),
+                out,
+            },
+            "site",
+            ".",
+        )
+        .await
+        .unwrap();
+    #[cfg(unix)]
+    let term_id = {
+        let id = "term-revoke-1".to_string();
+        let _att = daemon
+            .engine()
+            .terminals()
+            .open(gonggong::protocol::TerminalOpen {
+                action: gonggong::protocol::TerminalOpenAction::Create,
+                session_id: id.clone(),
+                group_id: "g1".into(),
+                bot_id: "b1".into(),
+                workspace: gonggong::protocol::WorkspaceSpec {
+                    repo: None,
+                    cd_path: Some(root.path().to_string_lossy().into_owned()),
+                    protect_base: false,
+                    extra_dirs: vec![],
+                    extra_repos: vec![],
+                    allow_worktree: None,
+                    ..Default::default()
+                },
+                cols: 80,
+                rows: 24,
+                after: 0,
+                cwd: None,
+            })
+            .await
+            .unwrap();
+        id
+    };
+    let (s, _) = listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+    text(&mut ws).await;
+    ws.send(Message::text(r#"{"t":"reject","reason":"revoked","message":"machine token revoked"}"#)).await.unwrap();
+    let engine = daemon.engine();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), daemon.wait()).await.unwrap();
+    assert!(matches!(stopped.fatal, Fatal::Rejected { reason: RejectReason::Revoked, .. }));
+    assert!(std::net::TcpStream::connect(("127.0.0.1", site_port)).is_err(), "hosted service must stop on revoke");
+    assert!(!home.path().join("workspaces/g1").exists());
+    #[cfg(unix)]
+    assert_ne!(
+        engine.terminals().head(&term_id).await.unwrap().status,
+        gonggong::protocol::TerminalStatus::Running,
+        "terminal must stop on revoke"
+    );
+    let fatal = gonggong::config::LastFatal::load(home.path()).unwrap().expect("last-fatal.json recorded");
+    assert_eq!(fatal.reason, RejectReason::Revoked);
 }

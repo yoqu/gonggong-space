@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, BufWriter};
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
+mod win_job;
 
 pub const MAX_PER_BOT: usize = 5;
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -52,6 +53,7 @@ pub struct Services(Arc<Inner>);
 
 struct Inner {
     pids: PathBuf,
+    job: Option<win_job::Job>,
     list: Mutex<Vec<Hosted>>,
     /// Ended ones (stopped or exited), until their (group, bot, name) starts again: the server may still restart them.
     ended: Mutex<VecDeque<Hosted>>,
@@ -103,14 +105,53 @@ impl Hosted {
 impl Services {
     pub fn new(home: &Path) -> Self {
         let pids = home.join("services.pids");
-        if let Ok(left) = std::fs::read_to_string(&pids) {
-            for pid in left.lines().filter_map(|l| l.trim().parse::<u32>().ok()) {
-                kill_group(pid, true);
+        let job = match win_job::Job::new() {
+            Ok(job) => Some(job),
+            Err(e) => {
+                tracing::warn!("cannot create job object for hosted services: {e:#}");
+                None
             }
-            let _ = std::fs::remove_file(&pids);
-        }
-        let inner = Inner { pids, list: Mutex::default(), ended: Mutex::default() };
+        };
+        let inner = Inner { pids, job, list: Mutex::default(), ended: Mutex::default() };
         Services(Arc::new(inner))
+    }
+
+    /// Reaps orphaned hosted service process groups recorded by a previous locked daemon whose start times match.
+    pub fn sweep_orphans(&self, _lock: &crate::lock::Lock) {
+        let Ok(left) = std::fs::read_to_string(&self.0.pids) else {
+            return;
+        };
+        let entries: Vec<(u32, Option<u64>)> = left
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                if let Some((p, ts)) = trimmed.split_once(':') {
+                    Some((p.parse::<u32>().ok()?, Some(ts.parse::<u64>().ok()?)))
+                } else {
+                    Some((trimmed.parse::<u32>().ok()?, None))
+                }
+            })
+            .collect();
+        if !entries.is_empty() {
+            use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+            let spids: Vec<Pid> = entries.iter().map(|(pid, _)| Pid::from_u32(*pid)).collect();
+            let mut system = System::new();
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&spids), true, ProcessRefreshKind::nothing());
+            for (pid, expected_start) in entries {
+                let Some(proc) = system.process(Pid::from_u32(pid)) else {
+                    continue;
+                };
+                match expected_start {
+                    Some(ts) if proc.start_time() == ts => kill_group(pid, true),
+                    Some(_) => tracing::warn!(pid, "skipping recycled PID in services.pids"),
+                    None => tracing::warn!(pid, "skipping unverified legacy PID in services.pids"),
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&self.0.pids);
     }
 
     /// A name taken by this (group, bot) is restarted: the old one is ended first; then the per-bot limit applies.
@@ -192,6 +233,11 @@ impl Services {
         cmd.current_dir(&dir).envs(&args.env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let spawned = cmd.spawn().map_err(|e| format!("启动失败：{e}"));
         let (mut child, pid) = spawned.and_then(|c| c.id().map(|pid| (c, pid)).ok_or("启动失败：进程已退出".into()))?;
+        if let Some(job) = &self.0.job
+            && let Err(e) = job.assign(&child)
+        {
+            tracing::warn!(name = %args.name, pid, "cannot assign hosted service to job object: {e:#}");
+        }
         let info = ServiceInfo {
             id: uuid::Uuid::new_v4().to_string(),
             group_id: scope.group_id.clone(),
@@ -465,17 +511,30 @@ impl Inner {
     }
 
     fn save_pids(&self) {
-        let list = self.list.lock().unwrap();
-        let pids: String = list
-            .iter()
-            .filter(|h| h.live())
-            .filter_map(|h| match h.stop {
-                Stop::Group(pid) => Some(pid),
-                Stop::Task(_) => None,
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let pids: Vec<u32> = {
+            let list = self.list.lock().unwrap();
+            list.iter()
+                .filter(|h| h.live())
+                .filter_map(|h| match h.stop {
+                    Stop::Group(pid) => Some(pid),
+                    Stop::Task(_) => None,
+                })
+                .collect()
+        };
+        let mut system = System::new();
+        if !pids.is_empty() {
+            let spids: Vec<Pid> = pids.iter().map(|pid| Pid::from_u32(*pid)).collect();
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&spids), true, ProcessRefreshKind::nothing());
+        }
+        let content: String = pids
+            .into_iter()
+            .filter_map(|pid| {
+                let p = system.process(Pid::from_u32(pid))?;
+                Some(format!("{pid}:{}\n", p.start_time()))
             })
-            .map(|pid| format!("{pid}\n"))
             .collect();
-        if let Err(e) = std::fs::write(&self.pids, pids) {
+        if let Err(e) = std::fs::write(&self.pids, content) {
             tracing::warn!("cannot record hosted services: {e}");
         }
     }
@@ -680,5 +739,38 @@ mod tests {
         writer.await.unwrap();
         assert_eq!(std::fs::metadata(path.with_extension("log.1")).unwrap().len(), 4 * ((1 << 20) + 1));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "last\n");
+    }
+
+    #[test]
+    fn sweep_orphans_skips_recycled_pid_with_mismatched_start_time() {
+        let home = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let mut child = {
+            use std::os::unix::process::CommandExt;
+            let mut cmd = crate::proc::command("sh");
+            cmd.arg("-c").arg("sleep 30").process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            cmd.spawn().unwrap()
+        };
+        #[cfg(windows)]
+        let mut child = crate::proc::command("cmd")
+            .args(["/C", "timeout /t 30 >nul"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        std::fs::write(home.path().join("services.pids"), format!("{pid}:999999999999\n")).unwrap();
+
+        let services = Services::new(home.path());
+        let lock = crate::lock::Lock::acquire(home.path()).unwrap();
+        services.sweep_orphans(&lock);
+
+        assert!(!home.path().join("services.pids").exists(), "services.pids must be removed after sweep");
+        assert!(child.try_wait().unwrap().is_none(), "recycled PID with mismatched start time must not be killed");
+        #[cfg(unix)]
+        kill_group(pid, true);
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

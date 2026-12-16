@@ -852,12 +852,19 @@ impl Handler for Engine {
         self.0.tunnel.send_replace(tunnel);
         self.0.manage.connected();
         self.0.replicas.connected();
+        if let Err(e) = crate::config::LastFatal::clear(&self.0.config.home) {
+            tracing::warn!("cannot clear last-fatal.json after Welcome: {e:#}");
+        }
     }
 
     fn active_runs(&self) -> Vec<String> {
         let preparing = self.0.preparing.lock().unwrap().clone();
         let running = self.0.actors.lock().unwrap().values().flat_map(|a| a.shared.runs()).collect::<Vec<_>>();
         preparing.into_iter().chain(running).collect::<HashSet<_>>().into_iter().collect()
+    }
+
+    fn is_completely_idle(&self) -> bool {
+        Engine::is_completely_idle(self)
     }
 }
 
@@ -1232,5 +1239,6 @@ mod git_rpc;
 #[path = "engine/instance.rs"]
 mod instance_rpc;
 mod launch;
+mod lifecycle;
 mod probe;
 pub(crate) use launch::Process;

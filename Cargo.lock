@@ -1956,6 +1956,8 @@ dependencies = [
  "hyper-util",
  "libc",
  "machine-uid",
+ "objc2",
+ "objc2-foundation",
  "portable-pty",
  "rcgen",
  "regex",

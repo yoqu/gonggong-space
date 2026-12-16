@@ -79,14 +79,25 @@ fn set_path(home: &Path, kind: AgentKind, path: Option<PathBuf>) -> Result<()> {
 pub async fn pick_agent_path(kind: AgentKind, app: AppHandle, host: State<'_, Host>) -> Result<bool> {
     let title = tr!("选择 {agent} 可执行文件", agent = gonggong::bots::agent_label(kind));
     let Some(picked) = app.dialog().file().set_title(title).blocking_pick_file() else { return Ok(false) };
-    set_path(&host.home, kind, Some(picked.into_path().map_err(|e| e.to_string())?))?;
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    if let Some(res) = host.set_agent_path(kind, Some(path.clone())).await {
+        res?;
+        return Ok(true);
+    }
+    set_path(&host.home, kind, Some(path))?;
+    host.reload_providers().await;
     Ok(true)
 }
 
 /// 恢复自动检测: back to detection on PATH.
 #[tauri::command]
-pub fn reset_agent_path(kind: AgentKind, host: State<'_, Host>) -> Result<()> {
-    set_path(&host.home, kind, None)
+pub async fn reset_agent_path(kind: AgentKind, host: State<'_, Host>) -> Result<()> {
+    if let Some(res) = host.set_agent_path(kind, None).await {
+        return res;
+    }
+    set_path(&host.home, kind, None)?;
+    host.reload_providers().await;
+    Ok(())
 }
 
 /// Names of the groups this machine's bots are in, for the sessions a provider switch leaves behind; empty when the
@@ -114,18 +125,6 @@ pub async fn agent_login_start(
 ) -> Result<String> {
     let op_id = gonggong::agent_login::new_op_id();
     let home = host.home.clone();
-    let engine = host.engine().unwrap_or_else(|| {
-        gonggong::engine::Engine::new(gonggong::engine::EngineConfig {
-            home: home.clone(),
-            user_home: gonggong::config::user_home(),
-            adapter_cmd: None,
-            idle: std::time::Duration::from_secs(60),
-            reap: std::time::Duration::from_secs(60),
-            cancel_grace: std::time::Duration::from_secs(5),
-            continuation: Default::default(),
-            api: None,
-        })
-    });
     let open_browser = open_browser.unwrap_or(false);
     let emit_app = app.clone();
     let emit: Arc<dyn Fn(DaemonToServer) + Send + Sync> = Arc::new(move |msg| {
@@ -142,12 +141,15 @@ pub async fn agent_login_start(
             .await
             {
                 let host = done_app.state::<Host>();
-                host.report_agents(agents);
-                host.reprobe_agent(kind);
+                host.report_agents(agents).await;
+                host.reprobe_agent(kind).await;
             }
         })
     });
-    let config_fut = async move { engine.login_config(kind).await };
+    let login_home = home.clone();
+    let config_fut = async move {
+        gonggong::engine::Engine::standalone_login_config(&login_home, &gonggong::config::user_home(), kind).await
+    };
     host.agent_login().start(home, op_id.clone(), kind, method_id, open_browser, config_fut, emit, Some(on_success));
     Ok(op_id)
 }

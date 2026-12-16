@@ -3,8 +3,11 @@ use clap::{Parser, Subcommand};
 use gonggong::bind::machine_info;
 use gonggong::config::{self, Config, Trust};
 use gonggong::configure;
+use gonggong::control::DaemonOrigin;
+use gonggong::control::server::{ControlServer, ControlServerConfig};
 use gonggong::daemon::{Daemon, Options};
 use gonggong::diag::Status;
+use gonggong::lock::Lock;
 use gonggong::logs::LogLevel;
 use gonggong::protocol::AgentKind;
 use gonggong::protocol::RejectReason;
@@ -12,6 +15,7 @@ use gonggong::service::Fatal;
 use gonggong::t;
 use gonggong::workspace::{Entry, EntryKind, human_size};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Parser)]
 #[command(name = "gg", version, about = "Gonggong client: runs your team bots on this computer")]
@@ -71,6 +75,38 @@ enum Cmd {
         /// Replace the ACP adapter command for every agent (debugging / tests).
         #[arg(long, env = "GONGGONG_ADAPTER_CMD", hide = true)]
         adapter_cmd: Option<String>,
+        /// Process ownership origin passed by desktop launcher / service wrappers.
+        #[arg(long, hide = true)]
+        origin: Option<String>,
+        /// Desktop installation identifier matched against control IPC lifecycle requests.
+        #[arg(long, hide = true)]
+        install_id: Option<String>,
+        /// Initial runtime mode passed by desktop launcher (`persistent` or `companion`).
+        #[arg(long, hide = true)]
+        mode: Option<String>,
+        /// Candidate verification mode set by desktop supervisor on a newly switched version.
+        #[arg(long, hide = true)]
+        candidate_verify: bool,
+    },
+    /// Watchdog supervisor for the desktop-managed headless `gg` worker.
+    #[command(hide = true)]
+    Supervise {
+        #[arg(long)]
+        install_id: String,
+        #[arg(long)]
+        desktop_exe: Option<PathBuf>,
+        #[arg(long, env = "GONGGONG_ADAPTER_CMD")]
+        adapter_cmd: Option<String>,
+    },
+    /// Stop a desktop-managed `gg` worker cleanly on app uninstall without touching user data or external CLI daemons.
+    #[command(hide = true)]
+    DesktopUninstallCleanup {
+        #[arg(long)]
+        check_busy: bool,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        desktop_exe: Option<PathBuf>,
     },
     /// List the Bots bound to this computer (settings are managed on the Web).
     Bots,
@@ -242,11 +278,18 @@ async fn main() -> anyhow::Result<()> {
         gonggong::i18n::set_locale(gonggong::i18n::resolve(lang));
     }
     // The daemon logs to <home>/logs as well; one-shot commands only to stderr.
-    let _log_guard = match cli.cmd {
-        Cmd::Run { .. } => Some(gonggong::logs::init(&config::home())?.1),
+    let (daemon_logs, _log_guard) = match cli.cmd {
+        Cmd::Run { .. } => {
+            let (logs, guard) = gonggong::logs::init(&config::home())?;
+            (Some(logs), Some(guard))
+        }
+        Cmd::Supervise { .. } => {
+            let (_logs, guard) = gonggong::logs::init_with_prefix(&config::home(), "supervisor")?;
+            (None, Some(guard))
+        }
         _ => {
             tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_env("GONGGONG_LOG")).init();
-            None
+            (None, None)
         }
     };
     if let Err(e) = nofile {
@@ -333,14 +376,61 @@ async fn main() -> anyhow::Result<()> {
             let spec = gonggong::autostart::Spec::current()?;
             println!("service: {}", gonggong::autostart::state(&spec, &gonggong::autostart::System).as_str());
         }
-        Cmd::Run { adapter_cmd } => {
+        Cmd::Run { adapter_cmd, origin, install_id, mode, candidate_verify } => {
             let cfg = config()?;
-            let server = cfg.server.clone();
-            let options = Options { home: config::home(), config: cfg, adapter_cmd, self_upgrade: true };
-            let daemon = Daemon::start(options)?;
-            let services = daemon.services();
+            let server_url = cfg.server.clone();
+            let home = config::home();
+            let daemon_origin = match origin.as_deref() {
+                Some("desktop") => DaemonOrigin::DesktopManaged,
+                Some("service") => DaemonOrigin::CliService,
+                Some("cli") => DaemonOrigin::CliRun,
+                _ if std::env::var_os("GONGGONG_SERVICE").is_some_and(|v| v == "1") => DaemonOrigin::CliService,
+                _ => DaemonOrigin::CliRun,
+            };
+            let initial_mode = match mode.as_deref() {
+                Some("companion") => gonggong::control::RuntimeMode::Companion,
+                _ => gonggong::control::RuntimeMode::KeepAlive,
+            };
+            if candidate_verify {
+                tracing::info!("running candidate verification before promoting desktop-bin version");
+            }
+            let lock = match Lock::acquire(&home) {
+                Ok(lock) => lock,
+                Err(gonggong::lock::LockError::Held { pid })
+                    if daemon_origin == DaemonOrigin::DesktopManaged =>
+                {
+                    tracing::info!(?pid, "daemon.lock held; desktop-managed worker exiting");
+                    std::process::exit(gonggong::supervisor::EXIT_LOCK_HELD);
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let control = ControlServer::bind(
+                &home,
+                ControlServerConfig { origin: daemon_origin, install_id, initial_mode, ..Default::default() },
+            )
+            .await?;
+            if let Some(logs) = daemon_logs {
+                control.set_logs(logs);
+            }
+            let options = Options {
+                home,
+                config: cfg,
+                adapter_cmd,
+                self_upgrade: daemon_origin != DaemonOrigin::DesktopManaged,
+            };
+            let daemon = Arc::new(if daemon_origin == DaemonOrigin::DesktopManaged {
+                Daemon::start_desktop_with_lock(lock, options)?
+            } else {
+                Daemon::start_with_lock(lock, options)?
+            });
+            if daemon_origin == DaemonOrigin::DesktopManaged {
+                let d_switch = Arc::clone(&daemon);
+                control.set_switch_handler(Arc::new(move |ver| d_switch.request_version_switch(ver)));
+            }
+            control.attach_daemon(Arc::clone(&daemon));
+            let shutdown = daemon.shutdown_handle();
             let mut rx = daemon.subscribe();
-            eprintln!("{}", t!("正在连接服务器 {server}…", server = server));
+            eprintln!("{}", t!("正在连接服务器 {server}…", server = server_url));
             tokio::spawn(async move {
                 loop {
                     if matches!(rx.borrow_and_update().conn, gonggong::status::Conn::Online { .. }) {
@@ -352,13 +442,14 @@ async fn main() -> anyhow::Result<()> {
                     }
                 }
             });
-            let stopped = tokio::select! {
-                stopped = daemon.wait() => stopped,
-                _ = shutdown_signal() => {
-                    // Hosted services (dev servers) never outlive the daemon.
-                    services.stop_all().await;
-                    std::process::exit(0)
-                }
+            tokio::spawn(async move {
+                shutdown_signal().await;
+                shutdown.request();
+            });
+            let Some(stopped) = daemon.wait_shared().await else {
+                let switching = daemon.version_switch().is_some();
+                drop(control);
+                std::process::exit(if switching { gonggong::supervisor::EXIT_VERSION_SWITCH } else { 0 });
             };
             eprintln!("{}", stopped.fatal);
             let Fatal::Rejected { reason, .. } = &stopped.fatal;
@@ -368,7 +459,30 @@ async fn main() -> anyhow::Result<()> {
                     eprintln!("  {}", t!("已删除 {path}", path = path.display()));
                 }
             }
-            std::process::exit(1);
+            let code = if daemon_origin == DaemonOrigin::DesktopManaged {
+                match reason {
+                    RejectReason::Protocol => gonggong::supervisor::EXIT_PROTOCOL_REJECTED,
+                    RejectReason::Revoked | RejectReason::Unauthorized => gonggong::supervisor::EXIT_AUTH_REJECTED,
+                }
+            } else {
+                1
+            };
+            drop(control);
+            std::process::exit(code);
+        }
+        Cmd::Supervise { install_id, desktop_exe, adapter_cmd } => {
+            let mut cfg = gonggong::supervisor::SuperviseConfig::for_home(config::home(), install_id);
+            cfg.desktop_exe = desktop_exe;
+            if adapter_cmd.is_some() {
+                cfg.adapter_cmd = adapter_cmd;
+            }
+            let code = gonggong::supervisor::run_supervisor(cfg).await?;
+            std::process::exit(code);
+        }
+        Cmd::DesktopUninstallCleanup { check_busy, force, desktop_exe } => {
+            let exe = desktop_exe.unwrap_or_else(|| std::env::current_exe().unwrap_or_default());
+            let code = gonggong::supervisor::uninstall_cleanup(&config::home(), exe, check_busy, force).await?;
+            std::process::exit(code);
         }
         Cmd::Bots => gonggong::bots::list(&config()?).await?,
         Cmd::Net => {

@@ -131,7 +131,7 @@ impl Spec {
     }
 
     fn env(&self) -> Vec<(&'static str, &str)> {
-        let mut env = vec![("PATH", self.path.as_str())];
+        let mut env = vec![("PATH", self.path.as_str()), ("GONGGONG_SERVICE", "1")];
         env.extend(self.gonggong_home.as_deref().map(|h| ("GONGGONG_HOME", h)));
         env
     }

@@ -43,3 +43,4 @@ design/
 /.idea/modules.xml
 /.idea/vcs.xml
 .pnpm-store/
+apps/desktop/src-tauri/binaries/

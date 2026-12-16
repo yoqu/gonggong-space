@@ -3,6 +3,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub fn file_lock(home: &Path, name: &str) -> Result<std::fs::File> {
+    std::fs::create_dir_all(home)?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(home.join(name))?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Root of all local state (`~/.gonggong`); `GONGGONG_HOME` overrides it so several daemons can share a machine in tests.
 pub fn home() -> PathBuf {
     std::env::var_os("GONGGONG_HOME").map(PathBuf::from).unwrap_or_else(|| user_home().join(".gonggong"))
@@ -91,7 +98,11 @@ impl Config {
     }
 
     pub fn load() -> Result<Option<Config>> {
-        let path = Self::path();
+        Self::load_from(&home())
+    }
+
+    pub fn load_from(home_dir: &Path) -> Result<Option<Config>> {
+        let path = home_dir.join("config.json");
         match std::fs::read_to_string(&path) {
             Ok(s) => Ok(Some(serde_json::from_str(&s).with_context(|| {
                 crate::t!("配置文件 {path} 格式损坏，请检查或重新登录后绑定", path = path.display())
@@ -105,7 +116,8 @@ impl Config {
         let path = Self::path();
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, serde_json::to_vec_pretty(self)?)?;
-        restrict_permissions(&path)
+        restrict_permissions(&path)?;
+        LastFatal::clear(&home())
     }
 
     pub fn remove() -> Result<()> {
@@ -114,6 +126,68 @@ impl Config {
             _ => Ok(()),
         }
     }
+}
+
+/// Terminal server rejection written right before exiting so the next GUI launch shows it even if the daemon is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastFatal {
+    pub reason: crate::protocol::RejectReason,
+    pub message: String,
+    pub server: String,
+    pub version: String,
+    pub at_ms: u64,
+    #[serde(default)]
+    pub wiped: Vec<String>,
+}
+
+impl LastFatal {
+    pub fn path(home: &Path) -> PathBuf {
+        home.join("last-fatal.json")
+    }
+
+    pub fn load(home: &Path) -> Result<Option<Self>> {
+        let path = Self::path(home);
+        match std::fs::read_to_string(&path) {
+            Ok(s) => Ok(Some(serde_json::from_str(&s)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn save(&self, home: &Path) -> Result<()> {
+        std::fs::create_dir_all(home)?;
+        let path = Self::path(home);
+        let bytes = serde_json::to_vec_pretty(self)?;
+        let tmp = home.join(format!("last-fatal.{}.tmp", uuid::Uuid::new_v4()));
+        {
+            use std::io::Write;
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+        }
+        std::fs::rename(&tmp, &path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+        restrict_permissions(&path)
+    }
+
+    pub fn clear(home: &Path) -> Result<()> {
+        match std::fs::remove_file(Self::path(home)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Config {
 
     /// `http(s)://host` → `ws(s)://host/ws/daemon`
     pub fn ws_url(&self) -> String {
@@ -125,6 +199,10 @@ impl Config {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Local preferences kept across unbinding, in `<home>/settings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -133,6 +211,21 @@ pub struct Settings {
     pub auto_upgrade: bool,
     /// macOS: closing the window leaves only the menu-bar icon.
     pub hide_dock_on_close: bool,
+    /// Default on: quitting the desktop client leaves the headless `gg` daemon connected.
+    #[serde(default = "default_true")]
+    pub keep_alive_on_quit: bool,
+    /// Headless login startup preference (`None` until first bind or legacy migration decides).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_connect_at_login: Option<bool>,
+    /// Legacy GUI autostart migration version (`0` unmigrated, `>= 1` migrated).
+    #[serde(default)]
+    pub autostart_migration_version: u32,
+    /// True if reading the legacy OS autostart entry failed during upgrade migration.
+    #[serde(default)]
+    pub autostart_pending_verify: bool,
+    /// Stable desktop installation identifier persisted per `<home>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_id: Option<String>,
     /// Where Node and the agent CLIs are downloaded from.
     pub mirror: Mirror,
     /// Extra environment of the agent processes and npm.
@@ -141,7 +234,17 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { auto_upgrade: true, hide_dock_on_close: false, mirror: Mirror::default(), env: BTreeMap::new() }
+        Settings {
+            auto_upgrade: true,
+            hide_dock_on_close: false,
+            keep_alive_on_quit: true,
+            auto_connect_at_login: None,
+            autostart_migration_version: 0,
+            autostart_pending_verify: false,
+            install_id: None,
+            mirror: Mirror::default(),
+            env: BTreeMap::new(),
+        }
     }
 }
 
@@ -192,8 +295,25 @@ impl Settings {
 
     pub fn save(&self, home: &Path) -> Result<()> {
         std::fs::create_dir_all(home)?;
-        std::fs::write(home.join("settings.json"), serde_json::to_vec_pretty(self)?)?;
+        let path = home.join("settings.json");
+        let tmp = home.join(format!("settings.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(&tmp, &path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
         Ok(())
+    }
+
+    pub fn update(home: &Path, f: impl FnOnce(&mut Settings) -> Result<()>) -> Result<Settings> {
+        let _lock = file_lock(home, "settings.lock")?;
+        let mut settings = Settings::load(home)?;
+        f(&mut settings)?;
+        settings.save(home)?;
+        Ok(settings)
+    }
+
+    pub fn effective_auto_connect(&self) -> bool {
+        self.keep_alive_on_quit && self.auto_connect_at_login.unwrap_or(false)
     }
 
     /// The user's variables for child processes.
@@ -261,5 +381,32 @@ mod tests {
         std::fs::write(home.path().join("settings.json"), old).unwrap();
         let settings = Settings::load(home.path()).unwrap();
         assert_eq!(settings.child_env(), vec![("FOO".to_string(), "1".to_string())]);
+    }
+
+    #[test]
+    fn settings_keep_alive_defaults_true_and_effective_auto_connect_follows_master() {
+        let home = tempfile::tempdir().unwrap();
+        let def = Settings::load(home.path()).unwrap();
+        assert!(def.keep_alive_on_quit);
+        assert_eq!(def.auto_connect_at_login, None);
+        assert_eq!(def.autostart_migration_version, 0);
+        assert!(!def.autostart_pending_verify);
+        assert!(!def.effective_auto_connect());
+
+        let updated = Settings::update(home.path(), |s| {
+            s.auto_connect_at_login = Some(true);
+            s.keep_alive_on_quit = false;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!updated.effective_auto_connect(), "master off forces effective_auto_connect false");
+        assert_eq!(updated.auto_connect_at_login, Some(true), "child preference must remain preserved");
+
+        let restored = Settings::update(home.path(), |s| {
+            s.keep_alive_on_quit = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(restored.effective_auto_connect(), "turning master back on restores child preference");
     }
 }
