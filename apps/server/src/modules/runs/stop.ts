@@ -33,7 +33,7 @@ import { settleSchedule } from '../schedules/engine.js'
 import { forgetRedactors } from '../secrets/resolve.js'
 import { touchThread } from '../threads/service.js'
 import { settleWebhook } from '../webhooks/service.js'
-import { controlsRun, publishRun, type RunRow, UNFINISHED, WAITING } from './dto.js'
+import { controlsRun, LIVE, publishRun, type RunRow, UNFINISHED, WAITING } from './dto.js'
 import { schedule } from './scheduler.js'
 import { runStep } from './step.js'
 import { forgetStream } from './streams.js'
@@ -145,22 +145,48 @@ export async function stopRuns(ctx: Ctx, target: StopTarget, by: User): Promise<
   for (const { run, machineId } of targets) {
     const step = edited ? runStep(EDITED_STEP) : stopStep(by.name, run)
     const voidReason: VoidReason = chain || run.hop > 1 ? 'chain_stopped' : 'stopped'
-    // Marked before run.cancel goes out, so the daemon's run.done always finds who stopped it.
-    const live = !WAITING.includes(run.status) && !!machineId && ctx.hub.isOnline(machineId)
-    // Already winding down: a repeat click must not resend run.cancel or arm another grace timer.
-    if (live && run.stoppedBy) continue
-    const [row] = await ctx.db
+    let row: RunRow | undefined
+    let settledLive = false
+
+    const [waitingRow] = await ctx.db
       .update(runs)
-      .set(
-        live
-          ? { stoppedBy: by.id, ...(edited ? step : STOPPING_STEP) }
-          : { stoppedBy: by.id, status: 'interrupted', ...step, endedAt: ctx.now() },
-      )
-      .where(and(eq(runs.id, run.id), inArray(runs.status, UNFINISHED)))
+      .set({ stoppedBy: by.id, status: 'interrupted', ...step, endedAt: ctx.now() })
+      .where(and(eq(runs.id, run.id), inArray(runs.status, WAITING)))
       .returning()
+    if (waitingRow) {
+      row = waitingRow
+    } else {
+      const online = !!machineId && ctx.hub.isOnline(machineId)
+      if (!online) {
+        const [offlineRow] = await ctx.db
+          .update(runs)
+          .set({ stoppedBy: by.id, status: 'interrupted', ...step, endedAt: ctx.now() })
+          .where(and(eq(runs.id, run.id), inArray(runs.status, UNFINISHED)))
+          .returning()
+        row = offlineRow
+      } else {
+        const [liveRow] = await ctx.db
+          .update(runs)
+          .set({ stoppedBy: by.id, ...(edited ? step : STOPPING_STEP) })
+          .where(and(eq(runs.id, run.id), inArray(runs.status, LIVE), isNull(runs.stoppedBy)))
+          .returning()
+        if (liveRow) {
+          row = liveRow
+          settledLive = true
+        } else {
+          // Concurrent reconcileRuns could have just returned the run to WAITING before this update ran.
+          const [fallbackWaiting] = await ctx.db
+            .update(runs)
+            .set({ stoppedBy: by.id, status: 'interrupted', ...step, endedAt: ctx.now() })
+            .where(and(eq(runs.id, run.id), inArray(runs.status, WAITING)))
+            .returning()
+          row = fallbackWaiting
+        }
+      }
+    }
     if (!row) continue
-    if (live && machineId) {
-      ctx.hub.send(machineId, { t: 'run.cancel', runId: run.id })
+    if (settledLive && machineId) {
+      ctx.hub.send(machineId, { t: 'run.cancel', runId: row.id })
       setTimeout(
         () =>
           void forceStopped(ctx, row.id, edited ? step : forcedStep(by.name)).catch((e) =>

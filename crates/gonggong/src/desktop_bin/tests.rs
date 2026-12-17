@@ -164,12 +164,30 @@ fn write_handoff_with_requeue_rolls_back_on_handoff_error_and_merges_chains() {
         assert_eq!(mode, 0o600);
     }
     write_handoff_with_requeue(home.path(), &target, &[]).unwrap();
-    assert_eq!(load_requeue_runs(home.path()), vec!["r-1".to_string(), "r-2".to_string()]);
+    assert_eq!(load_requeue_runs(home.path()).unwrap(), vec!["r-1".to_string(), "r-2".to_string()]);
     write_handoff_with_requeue(home.path(), &target, &["r-2".into(), "r-3".into()]).unwrap();
     assert_eq!(
-        load_requeue_runs(home.path()),
+        load_requeue_runs(home.path()).unwrap(),
         vec!["r-1".to_string(), "r-2".to_string(), "r-3".to_string()]
     );
-    clear_requeue_runs(home.path());
-    assert!(load_requeue_runs(home.path()).is_empty());
+    clear_requeue_runs(home.path()).unwrap();
+    assert!(load_requeue_runs(home.path()).unwrap().is_empty());
+}
+
+#[test]
+fn load_and_clear_requeue_runs_fail_closed_on_corrupt_or_obstructed_files() {
+    let home = tempfile::tempdir().unwrap();
+    assert!(load_requeue_runs(home.path()).unwrap().is_empty());
+    clear_requeue_runs(home.path()).unwrap();
+
+    // Corrupt JSON must return Err rather than silently dropping pending handoff run IDs.
+    std::fs::create_dir_all(root(home.path())).unwrap();
+    std::fs::write(requeue_runs_path(home.path()), b"{not-valid-json").unwrap();
+    assert!(load_requeue_runs(home.path()).is_err());
+
+    // Directory occupying requeue-runs.json must fail both load and clear.
+    std::fs::remove_file(requeue_runs_path(home.path())).unwrap();
+    std::fs::create_dir_all(requeue_runs_path(home.path())).unwrap();
+    assert!(load_requeue_runs(home.path()).is_err());
+    assert!(clear_requeue_runs(home.path()).is_err());
 }

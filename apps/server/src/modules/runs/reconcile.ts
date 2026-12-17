@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, isNull, max, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, max, notExists, notInArray, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { bots, groupBots, messages, runs, threadSessions } from '../../db/schema.js'
+import { bots, groupBots, messages, runEvents, runs, threadSessions } from '../../db/schema.js'
 import { isUuid } from '../../lib/ids.js'
 import { publishBots } from '../bots/dto.js'
 import { requeueAppends } from '../messages/append.js'
@@ -48,6 +48,7 @@ export async function reconcileRuns(
           inArray(runs.id, toRequeue),
           inArray(runs.status, LIVE),
           isNull(runs.stoppedBy),
+          notExists(ctx.db.select({ id: runEvents.id }).from(runEvents).where(eq(runEvents.runId, runs.id))),
         ),
       )
       .orderBy(asc(messages.seq))
@@ -63,7 +64,16 @@ export async function reconcileRuns(
           const [row] = await tx
             .update(runs)
             .set({ status: 'queued', step: '', stepI18n: null, startedAt: null })
-            .where(and(eq(runs.id, cand.run.id), inArray(runs.status, LIVE), isNull(runs.stoppedBy)))
+            .where(
+              and(
+                eq(runs.id, cand.run.id),
+                inArray(runs.status, LIVE),
+                isNull(runs.stoppedBy),
+                notExists(
+                  tx.select({ id: runEvents.id }).from(runEvents).where(eq(runEvents.runId, runs.id)),
+                ),
+              ),
+            )
             .returning()
           if (!row) continue
           const meta = cand.meta as MessageMeta

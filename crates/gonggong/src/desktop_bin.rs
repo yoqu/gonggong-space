@@ -188,25 +188,32 @@ pub fn write_handoff(home: &Path, target: &HandoffTarget) -> Result<()> {
     write_handoff_with_requeue(home, target, &[])
 }
 
-pub fn load_requeue_runs(home: &Path) -> Vec<String> {
-    let Ok(_lock) = file_lock(home, "desktop-bin.lock") else {
-        return Vec::new();
-    };
-    load_requeue_runs_locked(home).unwrap_or_default()
+pub fn load_requeue_runs(home: &Path) -> Result<Vec<String>> {
+    match std::fs::symlink_metadata(home) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+        Ok(_) => {}
+    }
+    let _lock = file_lock(home, "desktop-bin.lock")?;
+    load_requeue_runs_locked(home)
 }
 
-pub fn clear_requeue_runs(home: &Path) {
-    let Ok(_lock) = file_lock(home, "desktop-bin.lock") else {
-        return;
-    };
-    let Ok(_) = ensure_safe_root(home) else {
-        return;
-    };
+pub fn clear_requeue_runs(home: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(home) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+        Ok(_) => {}
+    }
+    let _lock = file_lock(home, "desktop-bin.lock")?;
+    let _ = ensure_safe_root(home)?;
     let p = requeue_runs_path(home);
-    if let Ok(meta) = std::fs::symlink_metadata(&p)
-        && (meta.file_type().is_file() || meta.file_type().is_symlink())
-    {
-        let _ = std::fs::remove_file(&p);
+    match std::fs::symlink_metadata(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(meta) if meta.file_type().is_dir() => {
+            bail!("requeue-runs.json must not be a directory: {}", p.display())
+        }
+        Ok(_) => std::fs::remove_file(&p).with_context(|| format!("remove {}", p.display())),
     }
 }
 

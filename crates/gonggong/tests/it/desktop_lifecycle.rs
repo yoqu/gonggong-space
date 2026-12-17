@@ -196,6 +196,7 @@ struct MockWsState {
     reject_first_protocol: Arc<Mutex<Option<UpgradeInfo>>>,
     reject_next_revoked: Arc<AtomicBool>,
     auto_send_on_welcome: Arc<Mutex<Option<ServerToDaemon>>>,
+    on_hello_before_welcome: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
     download_bytes: Arc<Mutex<Vec<u8>>>,
     download_gate: Arc<Mutex<Option<(Arc<Notify>, Arc<Notify>)>>>,
 }
@@ -416,6 +417,10 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                         }
                     }
                     *live = kept;
+                }
+
+                if let Some(hook) = st.on_hello_before_welcome.lock().unwrap().take() {
+                    hook();
                 }
 
                 let welcome = serde_json::json!({
@@ -2317,7 +2322,7 @@ async fn deferred_protocol_switch_with_pending_run_completes_after_unlock_withou
     assert_eq!(handoff.rejected_version.as_deref(), Some(gonggong::upgrade::CURRENT));
 
     // Pending unstarted run must be persisted for the replacement binary's Hello.requeueRuns.
-    assert_eq!(desktop_bin::load_requeue_runs(home.path()), vec!["r-pending-proto".to_string()]);
+    assert_eq!(desktop_bin::load_requeue_runs(home.path()).unwrap(), vec!["r-pending-proto".to_string()]);
     assert!(desktop_bin::requeue_runs_path(home.path()).is_file());
 
     // Launch upgraded worker B (--candidate-verify) on the same home & mock server; B must hand back
@@ -2470,7 +2475,7 @@ async fn protocol_switch_excludes_cancelled_pending_run_and_preserves_requeue_ac
     client_a.cancel_companion_quit("app-1".into()).await.unwrap();
     assert_eq!(wait_exit(child_a).await, EXIT_VERSION_SWITCH);
     assert!(
-        desktop_bin::load_requeue_runs(home_a.path()).is_empty(),
+        desktop_bin::load_requeue_runs(home_a.path()).unwrap().is_empty(),
         "cancelled pending run must NOT be saved into requeue-runs.json"
     );
     let _ = desktop_bin::take_handoff(home_a.path());
@@ -2576,6 +2581,187 @@ async fn protocol_switch_excludes_cancelled_pending_run_and_preserves_requeue_ac
         ws_b.hello_requeue_runs_history.lock().unwrap().iter().any(|ids| ids == &["r-chained"]),
         "B must include r-chained in its Hello.requeueRuns even on initial protocol-reject handshake"
     );
+}
+
+#[tokio::test]
+async fn requeue_file_read_and_cleanup_errors_fail_closed_without_losing_or_duplicating_runs() {
+    let agent_cmd = mock_agent_cmd();
+
+    // Case 1: Unreadable / corrupt requeue-runs.json must block WS Hello until fixed and retry without losing r-read-recover.
+    let home1 = tempfile::tempdir().unwrap();
+    let work1 = tempfile::tempdir().unwrap();
+    let ws1 = MockWsState::default();
+    let mut r1 = sample_run("r-read-recover", "mock:say recovered-after-read");
+    r1.workspace.cd_path = Some(work1.path().to_string_lossy().into_owned());
+    ws1.dispatched_runs.lock().unwrap().insert("r-read-recover".into(), r1);
+    ws1.live_runs.lock().unwrap().push("r-read-recover".into());
+    let port1 = start_mock_server(ws1.clone()).await;
+    write_config(home1.path(), &format!("http://127.0.0.1:{port1}"));
+    save_state(
+        home1.path(),
+        &BinState {
+            current_version: Some(gonggong::upgrade::CURRENT.into()),
+            stage: Some(SwitchStage::Committed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    std::fs::write(desktop_bin::requeue_runs_path(home1.path()), b"{corrupt-json").unwrap();
+
+    let c1 = Command::new(gg_bin())
+        .args([
+            "run",
+            "--origin",
+            "desktop",
+            "--install-id",
+            "app-1",
+            "--mode",
+            "companion",
+            "--adapter-cmd",
+            &agent_cmd,
+        ])
+        .env("GONGGONG_HOME", home1.path())
+        .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ctrl1 = connect_control(home1.path()).await;
+    let _sub1 = ControlClient::connect(home1.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        ws1.hello_active_runs_history.lock().unwrap().is_empty(),
+        "corrupt requeue-runs.json must block sending Hello instead of wiping pending runs"
+    );
+    assert!(ws1.interrupted_by_reconcile.lock().unwrap().is_empty());
+
+    // Repair requeue-runs.json while worker retries -> next attempt sends Hello.requeueRuns and runs r-read-recover once.
+    std::fs::write(
+        desktop_bin::requeue_runs_path(home1.path()),
+        serde_json::to_vec(&serde_json::json!({ "runIds": ["r-read-recover"] })).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(wait_run_done(&ws1, "r-read-recover").await, "Completed");
+    assert_eq!(ws1.run_done_counts.lock().unwrap().get("r-read-recover").copied(), Some(1));
+    assert!(ws1.interrupted_by_reconcile.lock().unwrap().is_empty());
+    assert!(!desktop_bin::requeue_runs_path(home1.path()).exists());
+    ctrl1.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+    assert_eq!(wait_exit(c1).await, 0);
+
+    // Case 2: If removing requeue-runs.json fails on Welcome, worker must close WS before opening intake/executing runs;
+    // restarting once the obstruction clears executes r-unlink-recover once without duplicating it.
+    let home2 = tempfile::tempdir().unwrap();
+    let work2 = tempfile::tempdir().unwrap();
+    let ws2 = MockWsState::default();
+    let mut r2 = sample_run("r-unlink-recover", "mock:say clean-once");
+    r2.workspace.cd_path = Some(work2.path().to_string_lossy().into_owned());
+    ws2.dispatched_runs.lock().unwrap().insert("r-unlink-recover".into(), r2);
+    ws2.live_runs.lock().unwrap().push("r-unlink-recover".into());
+    let rq_path2 = desktop_bin::requeue_runs_path(home2.path());
+    std::fs::create_dir_all(rq_path2.parent().unwrap()).unwrap();
+    std::fs::write(&rq_path2, serde_json::to_vec(&serde_json::json!({ "runIds": ["r-unlink-recover"] })).unwrap())
+        .unwrap();
+    let rq_hook = rq_path2.clone();
+    *ws2.on_hello_before_welcome.lock().unwrap() = Some(Box::new(move || {
+        // Obstruct requeue-runs.json as a directory before Welcome arrives so clear_requeue_runs deterministically fails.
+        std::fs::remove_file(&rq_hook).unwrap();
+        std::fs::create_dir_all(&rq_hook).unwrap();
+    }));
+    let port2 = start_mock_server(ws2.clone()).await;
+    write_config(home2.path(), &format!("http://127.0.0.1:{port2}"));
+    save_state(
+        home2.path(),
+        &BinState {
+            current_version: Some(gonggong::upgrade::CURRENT.into()),
+            stage: Some(SwitchStage::Committed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let c2a = Command::new(gg_bin())
+        .args([
+            "run",
+            "--origin",
+            "desktop",
+            "--install-id",
+            "app-1",
+            "--mode",
+            "companion",
+            "--adapter-cmd",
+            &agent_cmd,
+        ])
+        .env("GONGGONG_HOME", home2.path())
+        .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ctrl2a = connect_control(home2.path()).await;
+    let _sub2a = ControlClient::connect(home2.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws2.hello_requeue_runs_history.lock().unwrap().is_empty() {
+            ws2.run_notify.notified().await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    assert!(
+        ws2.run_done.lock().unwrap().is_empty(),
+        "clear_requeue_runs failure on Welcome must refuse to open intake / execute RunStart"
+    );
+    ctrl2a.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+    assert_eq!(wait_exit(c2a).await, 0);
+
+    // Replace directory with the preserved requeue ID and restart -> succeeds once with zero duplication.
+    std::fs::remove_dir_all(&rq_path2).unwrap();
+    std::fs::write(&rq_path2, serde_json::to_vec(&serde_json::json!({ "runIds": ["r-unlink-recover"] })).unwrap())
+        .unwrap();
+    let c2b = Command::new(gg_bin())
+        .args([
+            "run",
+            "--origin",
+            "desktop",
+            "--install-id",
+            "app-1",
+            "--mode",
+            "companion",
+            "--adapter-cmd",
+            &agent_cmd,
+        ])
+        .env("GONGGONG_HOME", home2.path())
+        .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ctrl2b = connect_control(home2.path()).await;
+    let _sub2b = ControlClient::connect(home2.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    assert_eq!(wait_run_done(&ws2, "r-unlink-recover").await, "Completed");
+    assert_eq!(ws2.run_done_counts.lock().unwrap().get("r-unlink-recover").copied(), Some(1));
+    assert!(ws2.interrupted_by_reconcile.lock().unwrap().is_empty());
+    assert!(!rq_path2.exists());
+    ctrl2b.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+    assert_eq!(wait_exit(c2b).await, 0);
 }
 
 #[cfg(unix)]

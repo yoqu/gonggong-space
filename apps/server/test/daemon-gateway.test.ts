@@ -2,7 +2,8 @@ import { AgentState, PROTOCOL_VERSION } from '@gonggong/protocol'
 import { and, asc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { groupBots, machines, messages, runs, threadSessions } from '../src/db/schema.js'
-import { stopRuns } from '../src/modules/runs/stop.js'
+import { scheduleHook } from '../src/modules/runs/scheduler.js'
+import { stopGrace, stopRuns } from '../src/modules/runs/stop.js'
 import { triggerRuns } from '../src/modules/runs/trigger.js'
 import { createTestApp, inbox, type TestApp } from './support/app.js'
 import { client } from './support/http.js'
@@ -151,7 +152,12 @@ describe('daemon gateway requeue', () => {
   beforeEach(async () => {
     t = await createTestApp({ heartbeatSec: 15 })
   })
-  afterEach(() => t.close())
+  afterEach(async () => {
+    scheduleHook.afterReadWaiting = null
+    scheduleHook.beforeSend = null
+    stopGrace.ms = 10_000
+    await t.close()
+  })
 
   it('requeues unstarted deferred runs from Hello.requeueRuns once on the upgraded daemon with context, thread session, newSessionReason, and appends preserved', async () => {
     const u = await t.seed.user({ name: '王磊' })
@@ -416,5 +422,234 @@ describe('daemon gateway requeue', () => {
     expect(r2Row).toMatchObject({ status: 'interrupted', stoppedBy: stopper.id })
     expect(r2Row?.step).toContain('停止了运行')
     expect(fRow?.status).toBe('running')
+  })
+
+  it('does not dispatch a requeued run when stopRuns races between scheduler read and dispatch commit or before WS send', async () => {
+    const u = await t.seed.user({ name: '王磊' })
+    const stopper = await t.seed.user({ name: '赵敏' })
+    const { machine, token } = await t.seed.machine(u.id)
+    const bot = await t.seed.bot({
+      ownerId: u.id,
+      name: '小王的 Claude',
+      machineId: machine.id,
+      concurrency: 3,
+    })
+    const group1 = await t.seed.group({ createdBy: u.id, memberIds: [stopper.id], botIds: [bot.id] })
+    const group2 = await t.seed.group({ createdBy: u.id, memberIds: [stopper.id], botIds: [bot.id] })
+
+    const v1 = await connect(hello(token))
+    expect(await v1.box.next()).toMatchObject({ t: 'welcome' })
+
+    const [m1] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group1.id,
+        kind: 'user',
+        authorUserId: u.id,
+        body: '@小王的 Claude 竞争停止',
+        meta: { mentions: [bot.id] },
+      })
+      .returning()
+    const [m2] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group2.id,
+        kind: 'user',
+        authorUserId: u.id,
+        body: '@小王的 Claude 正常保留',
+        meta: { mentions: [bot.id] },
+      })
+      .returning()
+    await triggerRuns(t.ctx, m1!)
+    const s1 = await v1.box.next<{ runId: string }>()
+    const [r2RowInitial] = await t.db.select().from(runs).where(eq(runs.triggerMessageId, m2!.id))
+    // Keep m2 queued behind trigger or dispatch via triggerRuns on group2 after closing v1?
+    // Even simpler: trigger m2 right after triggering m1, let both reach v1 so both requeue onto v2!
+    await triggerRuns(t.ctx, m2!)
+    const s2 = await v1.box.next<{ runId: string }>()
+    void r2RowInitial
+
+    const offline = new Promise((r) => t.ctx.hub.once('offline', r))
+    v1.ws.close()
+    await offline
+
+    // Install deterministic barrier inside schedule(bot.id) right after reading WAITING rows `[s1.runId, s2.runId]`.
+    let stopRacePromise: Promise<unknown> | null = null
+    scheduleHook.afterReadWaiting = async (_bId, runIds) => {
+      if (!runIds.includes(s1.runId)) return
+      scheduleHook.afterReadWaiting = null
+      stopRacePromise = stopRuns(
+        t.ctx,
+        { groupId: group1.id, runId: s1.runId },
+        { id: stopper.id, name: stopper.name },
+      )
+      await vi.waitFor(async () => {
+        const [row] = await t.db.select().from(runs).where(eq(runs.id, s1.runId))
+        expect(row?.status).toBe('interrupted')
+      })
+    }
+
+    const v2 = await connect({ ...hello(token), daemonVersion: '0.2.0', requeueRuns: [s1.runId, s2.runId] })
+    expect(await v2.box.next()).toMatchObject({ t: 'welcome' })
+    const s2StartOnV2 = await v2.box.next<{ t: string; runId: string }>()
+    expect(s2StartOnV2).toMatchObject({ t: 'run.start', runId: s2.runId })
+    if (stopRacePromise) await stopRacePromise
+
+    const extraStart = await Promise.race([
+      v2.box.next().then((m) => m),
+      new Promise<null>((r) => setTimeout(() => r(null), 150)),
+    ])
+    expect(extraStart).toBeNull()
+
+    const [r1After] = await t.db.select().from(runs).where(eq(runs.id, s1.runId))
+    expect(r1After).toMatchObject({ status: 'interrupted', stoppedBy: stopper.id })
+    expect(r1After?.step).toContain('停止了运行')
+
+    // Complete s2 and also verify beforeSend stop race (stopRuns right after tx commits 'running', before hub.send).
+    v2.ws.send(
+      JSON.stringify({
+        t: 'run.done',
+        runId: s2.runId,
+        outcome: 'completed',
+        reply: 'ok',
+        filesChanged: 0,
+        usage: null,
+        sessionId: 's2',
+        newSessionReason: null,
+        error: null,
+        git: null,
+        patch: null,
+        appendsApplied: 0,
+      }),
+    )
+    await vi.waitFor(async () => {
+      const [row] = await t.db.select().from(runs).where(eq(runs.id, s2.runId))
+      expect(row?.status).toBe('completed')
+    })
+
+    const [m3] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group1.id,
+        kind: 'user',
+        authorUserId: u.id,
+        body: '@小王的 Claude 发送前停止',
+        meta: { mentions: [bot.id] },
+      })
+      .returning()
+    scheduleHook.beforeSend = async (runId) => {
+      scheduleHook.beforeSend = null
+      await stopRuns(t.ctx, { groupId: group1.id, runId }, { id: stopper.id, name: stopper.name })
+    }
+    await triggerRuns(t.ctx, m3!)
+    const s3Outbound = await Promise.race([
+      v2.box.next().then((m) => m),
+      new Promise<null>((r) => setTimeout(() => r(null), 150)),
+    ])
+    expect(s3Outbound).toBeNull()
+    const [r3Row] = await t.db.select().from(runs).where(eq(runs.triggerMessageId, m3!.id))
+    expect(r3Row).toMatchObject({ status: 'interrupted', stoppedBy: stopper.id })
+    expect(r3Row?.step).toContain('停止了运行')
+  })
+
+  it('handles duplicate Hello.requeueRuns idempotently and refuses to requeue runs that already emitted run_events', async () => {
+    const u = await t.seed.user({ name: '王磊' })
+    const { machine, token } = await t.seed.machine(u.id)
+    const bot = await t.seed.bot({
+      ownerId: u.id,
+      name: '小王的 Claude',
+      machineId: machine.id,
+      concurrency: 3,
+    })
+    const group1 = await t.seed.group({ createdBy: u.id, botIds: [bot.id] })
+    const group2 = await t.seed.group({ createdBy: u.id, botIds: [bot.id] })
+
+    const v1 = await connect(hello(token))
+    expect(await v1.box.next()).toMatchObject({ t: 'welcome' })
+
+    const [mUnstarted] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group1.id,
+        kind: 'user',
+        authorUserId: u.id,
+        body: '@小王的 Claude 未启动',
+        meta: { mentions: [bot.id] },
+      })
+      .returning()
+    const [mStarted] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group2.id,
+        kind: 'user',
+        authorUserId: u.id,
+        body: '@小王的 Claude 已产生事件',
+        meta: { mentions: [bot.id] },
+      })
+      .returning()
+    await triggerRuns(t.ctx, mUnstarted!)
+    const startUnstarted = await v1.box.next<{ runId: string }>()
+    await triggerRuns(t.ctx, mStarted!)
+    const startStarted = await v1.box.next<{ runId: string }>()
+
+    // Emit one run.event on mStarted -> persists into run_events; leave mUnstarted untouched.
+    v1.ws.send(
+      JSON.stringify({
+        t: 'run.event',
+        runId: startStarted.runId,
+        event: { kind: 'tool', toolCallId: 'tc-1', title: 'read', toolKind: 'read', status: 'completed' },
+      }),
+    )
+    await vi.waitFor(async () => {
+      const [ev] = await t.db.select().from(runs).where(eq(runs.id, startStarted.runId))
+      expect(ev?.step).toContain('read')
+    })
+
+    // First upgraded worker connects with [unstarted, started], receives them after welcome, then disconnects cleanly before running.
+    const v2a = await connect({
+      ...hello(token),
+      daemonVersion: '0.2.0',
+      requeueRuns: [startUnstarted.runId, startStarted.runId],
+    })
+    expect(await v1.box.closed).toBe(4002)
+    expect(await v2a.box.next()).toMatchObject({ t: 'welcome' })
+    expect(await v2a.box.next()).toMatchObject({ t: 'run.start', runId: startUnstarted.runId })
+    // mStarted must have been interrupted by reconcile (never redispatched to v2a).
+    const noStarted = await Promise.race([
+      v2a.box.next().then((m) => m),
+      new Promise<null>((r) => setTimeout(() => r(null), 120)),
+    ])
+    expect(noStarted).toBeNull()
+    const [startedAfterV2a] = await t.db.select().from(runs).where(eq(runs.id, startStarted.runId))
+    expect(startedAfterV2a?.status).toBe('interrupted')
+
+    // Simulated cleanup failure before v2a opened intake: v2b connects again with stale duplicate requeueRuns.
+    const off2a = new Promise((r) => t.ctx.hub.once('offline', r))
+    v2a.ws.close()
+    await off2a
+
+    const v2b = await connect({
+      ...hello(token),
+      daemonVersion: '0.2.0',
+      requeueRuns: [startUnstarted.runId, startStarted.runId],
+    })
+    expect(await v2b.box.next()).toMatchObject({ t: 'welcome' })
+    expect(await v2b.box.next()).toMatchObject({ t: 'run.start', runId: startUnstarted.runId })
+
+    // Reconnecting while v2b ALREADY executes mUnstarted (`activeRuns: [unstarted]`, stale `requeueRuns: [unstarted]`)
+    // must NOT requeue or duplicate mUnstarted!
+    const v2c = await connect({
+      ...hello(token),
+      daemonVersion: '0.2.0',
+      activeRuns: [startUnstarted.runId],
+      requeueRuns: [startUnstarted.runId, startStarted.runId],
+    })
+    expect(await v2b.box.closed).toBe(4002)
+    expect(await v2c.box.next()).toMatchObject({ t: 'welcome' })
+    const dupStart = await Promise.race([
+      v2c.box.next().then((m) => m),
+      new Promise<null>((r) => setTimeout(() => r(null), 120)),
+    ])
+    expect(dupStart).toBeNull()
   })
 })

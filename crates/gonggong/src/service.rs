@@ -593,6 +593,9 @@ impl<H: Handler> Service<H> {
         switch: &drain::DesktopSwitch,
         needs_reconcile: &mut bool,
     ) -> anyhow::Result<SessionEnd> {
+        // Fail closed on corrupted or locked handoff metadata BEFORE opening a WebSocket so Hello never
+        // drops unstarted runs as empty `requeueRuns`.
+        let raw_requeue = switch.hello_requeue_runs()?;
         let mut ws = tokio::select! {
             biased;
             _ = wait_shutdown(shutdown) => return Ok(SessionEnd::Shutdown),
@@ -606,8 +609,7 @@ impl<H: Handler> Service<H> {
         let mut agents = self.agents.clone();
         let active_runs =
             collect_hello_active_runs(self.handler.active_runs(), backlog.finished_runs(), intake.pending_run_ids());
-        let requeue_runs: Vec<String> =
-            switch.hello_requeue_runs().into_iter().filter(|id| !active_runs.contains(id)).collect();
+        let requeue_runs: Vec<String> = raw_requeue.into_iter().filter(|id| !active_runs.contains(id)).collect();
         // Ensure git worktree capability is probed asynchronously before building Hello.features.
         let _ = crate::git::supports_worktree().await;
         let hello = DaemonToServer::Hello {
@@ -641,13 +643,18 @@ impl<H: Handler> Service<H> {
             ServerToDaemon::Welcome { heartbeat_sec, machine_id, upgrade, tunnel, release } => {
                 tracing::info!(machine_id, "connected");
                 *needs_reconcile = false;
-                if let Err(e) = switch.on_welcome() {
-                    if intake.is_candidate_paused() {
-                        tracing::error!("candidate verification failed committing version after Welcome: {e:#}");
-                        let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
-                        return Ok(SessionEnd::CandidateVerifyFailed);
+                if let Err(err) = switch.on_welcome(intake.is_candidate_paused()) {
+                    let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                    match err {
+                        drain::WelcomeError::CommitVerified(e) => {
+                            tracing::error!("candidate verification failed committing version after Welcome: {e:#}");
+                            return Ok(SessionEnd::CandidateVerifyFailed);
+                        }
+                        drain::WelcomeError::ClearRequeue(e) => {
+                            tracing::error!("failed clearing desktop-bin requeue-runs.json after Welcome: {e:#}");
+                            return Err(e);
+                        }
                     }
-                    tracing::warn!("cannot commit desktop-bin verified state after Welcome: {e:#}");
                 }
                 intake.set_candidate_paused(false);
                 self.monitor.online(heartbeat_sec);

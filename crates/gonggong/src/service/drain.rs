@@ -8,6 +8,7 @@ use crate::tls::Ws;
 use crate::upgrade::{CURRENT, Upgrader};
 use futures_util::{SinkExt, StreamExt};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -54,12 +55,18 @@ pub(super) struct StagedProtocol {
     pub(super) fallback_fatal: Fatal,
 }
 
+#[derive(Debug)]
+pub enum WelcomeError {
+    CommitVerified(anyhow::Error),
+    ClearRequeue(anyhow::Error),
+}
+
 #[derive(Clone, Default)]
 pub struct DesktopSwitch {
     home: Option<PathBuf>,
     requested: Arc<Mutex<Option<String>>>,
     pub(super) protocol_staged: Arc<Mutex<Option<StagedProtocol>>>,
-    requeue_runs: Arc<Mutex<Vec<String>>>,
+    welcomed: Arc<AtomicBool>,
     notify: Arc<Notify>,
 }
 
@@ -69,18 +76,23 @@ impl DesktopSwitch {
     }
 
     pub fn enabled(home: PathBuf) -> Self {
-        let initial_requeue = desktop_bin::load_requeue_runs(&home);
         Self {
             home: Some(home),
             requested: Arc::new(Mutex::new(None)),
             protocol_staged: Arc::new(Mutex::new(None)),
-            requeue_runs: Arc::new(Mutex::new(initial_requeue)),
+            welcomed: Arc::new(AtomicBool::new(false)),
             notify: Arc::new(Notify::new()),
         }
     }
 
-    pub fn hello_requeue_runs(&self) -> Vec<String> {
-        self.requeue_runs.lock().unwrap().clone()
+    pub fn hello_requeue_runs(&self) -> anyhow::Result<Vec<String>> {
+        let Some(ref home) = self.home else {
+            return Ok(Vec::new());
+        };
+        if self.welcomed.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        desktop_bin::load_requeue_runs(home)
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -165,14 +177,19 @@ impl DesktopSwitch {
         Ok(handoff)
     }
 
-    pub fn on_welcome(&self) -> anyhow::Result<()> {
+    pub fn on_welcome(&self, is_candidate: bool) -> std::result::Result<(), WelcomeError> {
         let Some(ref home) = self.home else { return Ok(()) };
         if let Err(e) = LastFatal::clear(home) {
             tracing::warn!("cannot clear last-fatal.json after Welcome: {e:#}");
         }
-        desktop_bin::commit_verified(home, CURRENT)?;
-        self.requeue_runs.lock().unwrap().clear();
-        desktop_bin::clear_requeue_runs(home);
+        if let Err(e) = desktop_bin::commit_verified(home, CURRENT) {
+            if is_candidate {
+                return Err(WelcomeError::CommitVerified(e));
+            }
+            tracing::warn!("cannot commit desktop-bin verified state after Welcome: {e:#}");
+        }
+        desktop_bin::clear_requeue_runs(home).map_err(WelcomeError::ClearRequeue)?;
+        self.welcomed.store(true, Ordering::Release);
         Ok(())
     }
 

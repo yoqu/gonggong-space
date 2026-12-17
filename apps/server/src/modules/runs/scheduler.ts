@@ -73,7 +73,7 @@ import { splitExtras, unreadyGroups } from '../workspaces/state.js'
 import { fitBudget } from './context-budget.js'
 import { LIVE, publishRuns, type RunRow, WAITING } from './dto.js'
 import { runStep } from './step.js'
-import { interruptNote } from './stop.js'
+import { interruptNote, stoppedDone, teardownRun } from './stop.js'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 type Bot = typeof bots.$inferSelect
@@ -98,6 +98,15 @@ const WORKSPACE_WAIT = runStep('工作区准备中')
 /** The session a run is a turn of: its group's main one, or (asked in a thread) that thread's. */
 const sessionOf = (groupId: string, thread: string | null) => `${groupId}:${thread ?? 'main'}`
 
+/** Deterministic test hooks to interleave concurrent stopRuns during scheduler transactions / dispatch. */
+export const scheduleHook: {
+  afterReadWaiting: ((botId: string, runIds: string[]) => Promise<void>) | null
+  beforeSend: ((runId: string) => Promise<void>) | null
+} = {
+  afterReadWaiting: null,
+  beforeSend: null,
+}
+
 /**
  * Server-authoritative scheduling (plan D22): dispatches the bot's waiting runs in trigger order while its machine
  * is online and it has free slots; the rest wait as queued (with position) or offline_wait.
@@ -118,9 +127,15 @@ export async function schedule(ctx: Ctx, botId: string) {
       .from(runs)
       .innerJoin(messages, eq(messages.id, runs.triggerMessageId))
       .innerJoin(groups, eq(groups.id, runs.groupId))
-      .where(and(eq(runs.botId, botId), inArray(runs.status, WAITING)))
+      .where(and(eq(runs.botId, botId), inArray(runs.status, WAITING), isNull(runs.stoppedBy)))
       .orderBy(asc(messages.seq))
     if (!waiting.length) return { out: [], dispatches: [] }
+    if (scheduleHook.afterReadWaiting) {
+      await scheduleHook.afterReadWaiting(
+        botId,
+        waiting.map((w) => w.run.id),
+      )
+    }
     // A daemon that cannot sync runs its turns unsynced; nothing of force sync holds them.
     const unsynced = syncOutdated(ctx, bot.machineId)
     const held = unsynced ? new Map() : await syncHeld(tx, botId)
@@ -167,7 +182,13 @@ export async function schedule(ctx: Ctx, botId: string) {
       trustAsks: { pluginId: string; versionId: string }[]
     }[] = []
     const setRun = async (id: string, patch: Partial<RunRow>) =>
-      out.push(...(await tx.update(runs).set(patch).where(eq(runs.id, id)).returning()))
+      out.push(
+        ...(await tx
+          .update(runs)
+          .set(patch)
+          .where(and(eq(runs.id, id), inArray(runs.status, WAITING), isNull(runs.stoppedBy)))
+          .returning()),
+      )
     for (const { run, meta, thread, mode } of waiting) {
       const machineId = bot.machineId && ctx.hub.isOnline(bot.machineId) ? bot.machineId : null
       const session = keyOf({ groupId: run.groupId, thread, mode })
@@ -210,6 +231,12 @@ export async function schedule(ctx: Ctx, botId: string) {
         continue
       }
       if (machineId && busy < bot.concurrency) {
+        const [claimable] = await tx
+          .select({ id: runs.id })
+          .from(runs)
+          .where(and(eq(runs.id, run.id), inArray(runs.status, WAITING), isNull(runs.stoppedBy)))
+          .for('update')
+        if (!claimable) continue
         const at = ctx.now()
         const start = await buildRunStart(
           tx,
@@ -243,7 +270,7 @@ export async function schedule(ctx: Ctx, botId: string) {
             workspaceInstanceId: start.workspaceInstanceId,
             bindingVersion: start.bindingVersion,
           })
-          .where(eq(runs.id, run.id))
+          .where(and(eq(runs.id, run.id), inArray(runs.status, WAITING), isNull(runs.stoppedBy)))
           .returning()
         if (running) {
           busy += 1
@@ -271,6 +298,7 @@ export async function schedule(ctx: Ctx, botId: string) {
     return { out, dispatches }
   })
   const unsent = new Map<string, RunRow>()
+  let cancelledBeforeSend = false
   for (const {
     run,
     machineId,
@@ -284,6 +312,31 @@ export async function schedule(ctx: Ctx, botId: string) {
     await askPluginTrust(ctx, machineId, trustAsks)
     // A bot added to a group with a CLI connector since the daemon was last told: it watches it before the run.
     if (msg.cliProfiles.length) await syncConnectors(ctx, machineId)
+    if (scheduleHook.beforeSend) await scheduleHook.beforeSend(run.id)
+    const [fresh] = await ctx.db
+      .select({ status: runs.status, stoppedBy: runs.stoppedBy })
+      .from(runs)
+      .where(eq(runs.id, run.id))
+    if (!fresh || !LIVE.includes(fresh.status) || fresh.stoppedBy !== null) {
+      if (fresh && LIVE.includes(fresh.status) && fresh.stoppedBy !== null) {
+        const patch = await stoppedDone(
+          ctx,
+          { ...run, stoppedBy: fresh.stoppedBy },
+          { outcome: 'interrupted', filesChanged: 0, git: null, sync: null },
+        )
+        const [ended] = await ctx.db
+          .update(runs)
+          .set({ status: 'interrupted', endedAt: ctx.now(), ...patch })
+          .where(and(eq(runs.id, run.id), inArray(runs.status, LIVE), isNotNull(runs.stoppedBy)))
+          .returning()
+        if (ended) {
+          await teardownRun(ctx, ended, { voidReason: 'stopped', publishBot: false })
+          unsent.set(run.id, ended)
+          cancelledBeforeSend = true
+        }
+      }
+      continue
+    }
     if (ctx.hub.send(machineId, msg)) {
       // After the send: a cursor advanced for a start that never went out would drop that context for good.
       // A detached (scheduled) turn moves none of the conversation's cursors, nor uses up a pending /new.
@@ -321,15 +374,17 @@ export async function schedule(ctx: Ctx, botId: string) {
       const [back] = await ctx.db
         .update(runs)
         .set(OFFLINE)
-        .where(and(eq(runs.id, run.id), eq(runs.status, 'running')))
+        .where(and(eq(runs.id, run.id), eq(runs.status, 'running'), isNull(runs.stoppedBy)))
         .returning()
       if (back) unsent.set(run.id, back)
     }
   }
   const settled = changed.out.map((r) => unsent.get(r.id) ?? r)
   await publishRuns(ctx, settled)
-  if (settled.some((r) => r.status === 'running')) await publishBots(ctx, eq(bots.id, botId))
+  if (settled.some((r) => r.status === 'running') || cancelledBeforeSend)
+    await publishBots(ctx, eq(bots.id, botId))
   await sendDueInits(ctx, botId)
+  if (cancelledBeforeSend) await schedule(ctx, botId)
 }
 
 /** Tools left out of a session's list where they cannot work (still refused by the server if called). */
