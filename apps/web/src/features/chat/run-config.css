@@ -123,7 +123,7 @@
 }
 .task-device small {
   background: var(--group-bg);
-  border-radius: 10px;
+  border-radius: var(--radius-capsule);
   padding: 1px 7px;
 }
 .task-bot-row .task-bot-dot {
