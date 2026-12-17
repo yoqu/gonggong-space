@@ -102,9 +102,11 @@ const sessionOf = (groupId: string, thread: string | null) => `${groupId}:${thre
 export const scheduleHook: {
   afterReadWaiting: ((botId: string, runIds: string[]) => Promise<void>) | null
   beforeSend: ((runId: string) => Promise<void>) | null
+  afterFreshCheck: ((runId: string) => Promise<void>) | null
 } = {
   afterReadWaiting: null,
   beforeSend: null,
+  afterFreshCheck: null,
 }
 
 /**
@@ -313,11 +315,28 @@ export async function schedule(ctx: Ctx, botId: string) {
     // A bot added to a group with a CLI connector since the daemon was last told: it watches it before the run.
     if (msg.cliProfiles.length) await syncConnectors(ctx, machineId)
     if (scheduleHook.beforeSend) await scheduleHook.beforeSend(run.id)
-    const [fresh] = await ctx.db
-      .select({ status: runs.status, stoppedBy: runs.stoppedBy })
-      .from(runs)
-      .where(eq(runs.id, run.id))
-    if (!fresh || !LIVE.includes(fresh.status) || fresh.stoppedBy !== null) {
+    const sendOutcome = await ctx.db.transaction(async (tx) => {
+      const [fresh] = await tx
+        .select({ status: runs.status, stoppedBy: runs.stoppedBy })
+        .from(runs)
+        .where(eq(runs.id, run.id))
+        .for('update')
+      if (scheduleHook.afterFreshCheck) await scheduleHook.afterFreshCheck(run.id)
+      if (!fresh || !LIVE.includes(fresh.status) || fresh.stoppedBy !== null) {
+        return { kind: 'not_sent' as const, fresh: fresh ?? null }
+      }
+      if (!ctx.hub.send(machineId, msg)) {
+        const [back] = await tx
+          .update(runs)
+          .set(OFFLINE)
+          .where(and(eq(runs.id, run.id), eq(runs.status, 'running'), isNull(runs.stoppedBy)))
+          .returning()
+        return { kind: 'offline' as const, back: back ?? null }
+      }
+      return { kind: 'sent' as const }
+    })
+    if (sendOutcome.kind === 'not_sent') {
+      const { fresh } = sendOutcome
       if (fresh && LIVE.includes(fresh.status) && fresh.stoppedBy !== null) {
         const patch = await stoppedDone(
           ctx,
@@ -337,47 +356,40 @@ export async function schedule(ctx: Ctx, botId: string) {
       }
       continue
     }
-    if (ctx.hub.send(machineId, msg)) {
-      // After the send: a cursor advanced for a start that never went out would drop that context for good.
-      // A detached (scheduled) turn moves none of the conversation's cursors, nor uses up a pending /new.
-      if (thread && !detached)
-        await ctx.db
-          .insert(threadSessions)
-          .values({
-            rootMessageId: thread,
-            botId,
-            contextSeq: triggerSeq,
+    if (sendOutcome.kind === 'offline') {
+      if (sendOutcome.back) unsent.set(run.id, sendOutcome.back)
+      continue
+    }
+    // After the send: a cursor advanced for a start that never went out would drop that context for good.
+    // A detached (scheduled) turn moves none of the conversation's cursors, nor uses up a pending /new.
+    if (thread && !detached)
+      await ctx.db
+        .insert(threadSessions)
+        .values({
+          rootMessageId: thread,
+          botId,
+          contextSeq: triggerSeq,
+          ...(knowledgeAt && { memoryAt: knowledgeAt }),
+          updatedAt: ctx.now(),
+        })
+        .onConflictDoUpdate({
+          target: [threadSessions.rootMessageId, threadSessions.botId],
+          set: {
+            contextSeq: sql`greatest(${threadSessions.contextSeq}, ${triggerSeq})`,
+            newSessionReason: null,
             ...(knowledgeAt && { memoryAt: knowledgeAt }),
             updatedAt: ctx.now(),
-          })
-          .onConflictDoUpdate({
-            target: [threadSessions.rootMessageId, threadSessions.botId],
-            set: {
-              contextSeq: sql`greatest(${threadSessions.contextSeq}, ${triggerSeq})`,
-              newSessionReason: null,
-              ...(knowledgeAt && { memoryAt: knowledgeAt }),
-              updatedAt: ctx.now(),
-            },
-          })
-      else if (!detached)
-        await ctx.db
-          .update(groupBots)
-          .set({
-            contextSeq: sql`greatest(${groupBots.contextSeq}, ${triggerSeq})`,
-            newSessionReason: null,
-            ...(knowledgeAt && { knowledgeAt, memoryAt: knowledgeAt }),
-          })
-          .where(and(eq(groupBots.groupId, run.groupId), eq(groupBots.botId, botId)))
-    } else {
-      // The machine dropped since the transaction. (A crash between commit and send leaves a running run the
-      // daemon never got; its next hello lists no such run and reconcileRuns interrupts it.)
-      const [back] = await ctx.db
-        .update(runs)
-        .set(OFFLINE)
-        .where(and(eq(runs.id, run.id), eq(runs.status, 'running'), isNull(runs.stoppedBy)))
-        .returning()
-      if (back) unsent.set(run.id, back)
-    }
+          },
+        })
+    else if (!detached)
+      await ctx.db
+        .update(groupBots)
+        .set({
+          contextSeq: sql`greatest(${groupBots.contextSeq}, ${triggerSeq})`,
+          newSessionReason: null,
+          ...(knowledgeAt && { knowledgeAt, memoryAt: knowledgeAt }),
+        })
+        .where(and(eq(groupBots.groupId, run.groupId), eq(groupBots.botId, botId)))
   }
   const settled = changed.out.map((r) => unsent.get(r.id) ?? r)
   await publishRuns(ctx, settled)

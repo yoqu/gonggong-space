@@ -155,6 +155,7 @@ describe('daemon gateway requeue', () => {
   afterEach(async () => {
     scheduleHook.afterReadWaiting = null
     scheduleHook.beforeSend = null
+    scheduleHook.afterFreshCheck = null
     stopGrace.ms = 10_000
     await t.close()
   })
@@ -651,5 +652,70 @@ describe('daemon gateway requeue', () => {
       new Promise<null>((r) => setTimeout(() => r(null), 120)),
     ])
     expect(dupStart).toBeNull()
+  })
+
+  it('serializes final RunStart WS send against concurrent stopRuns occurring after the fresh status query', async () => {
+    const u = await t.seed.user({ name: '王磊' })
+    const stopper = await t.seed.user({ name: '赵敏' })
+    const { machine, token } = await t.seed.machine(u.id)
+    const bot = await t.seed.bot({
+      ownerId: u.id,
+      name: '小王的 Claude',
+      machineId: machine.id,
+      concurrency: 2,
+    })
+    const group = await t.seed.group({ createdBy: u.id, memberIds: [stopper.id], botIds: [bot.id] })
+
+    const v1 = await connect(hello(token))
+    expect(await v1.box.next()).toMatchObject({ t: 'welcome' })
+
+    const [m] = await t.db
+      .insert(messages)
+      .values({
+        groupId: group.id,
+        kind: 'user',
+        authorUserId: u.id,
+        body: '@小王的 Claude 最终发送竞争',
+        meta: { mentions: [bot.id] },
+      })
+      .returning()
+
+    let concurrentStop: Promise<unknown> | null = null
+    scheduleHook.afterFreshCheck = async (runId) => {
+      scheduleHook.afterFreshCheck = null
+      concurrentStop = stopRuns(t.ctx, { groupId: group.id, runId }, { id: stopper.id, name: stopper.name })
+      await new Promise((r) => setTimeout(r, 60))
+    }
+
+    await triggerRuns(t.ctx, m!)
+    expect(concurrentStop).not.toBeNull()
+    await concurrentStop
+
+    const frame1 = await v1.box.next<{ t: string; runId: string }>()
+    const frame2 = await v1.box.next<{ t: string; runId: string }>()
+    expect([frame1.t, frame2.t]).toEqual(['run.start', 'run.cancel'])
+    expect(frame1.runId).toBe(frame2.runId)
+
+    v1.ws.send(
+      JSON.stringify({
+        t: 'run.done',
+        runId: frame1.runId,
+        outcome: 'interrupted',
+        reply: '',
+        filesChanged: 0,
+        usage: null,
+        sessionId: null,
+        newSessionReason: null,
+        error: null,
+        git: null,
+        patch: null,
+        appendsApplied: 0,
+      }),
+    )
+    await vi.waitFor(async () => {
+      const [row] = await t.db.select().from(runs).where(eq(runs.id, frame1.runId))
+      expect(row).toMatchObject({ status: 'interrupted', stoppedBy: stopper.id })
+      expect(row?.step).toContain('停止了运行')
+    })
   })
 })
