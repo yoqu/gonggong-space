@@ -352,12 +352,22 @@ async fn shutdown_waits_for_active_agent_process_exit_before_releasing_lock() {
     assert!(tokio::time::timeout(Duration::from_secs(12), daemon.wait_shared()).await.is_ok());
 
     assert_eq!(engine.workload_summary().runs, 0, "active/cancelling runs must finish before daemon lock releases");
-    let ps = std::process::Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "stat="])
-        .output()
-        .unwrap();
-    let stat = String::from_utf8_lossy(&ps.stdout);
-    let alive = !stat.trim().is_empty() && !stat.trim().starts_with('Z');
+    // AcpAgent's kill_on_drop sends SIGKILL synchronously on drop; macOS may briefly report `E` (P_WEXIT, exiting)
+    // in `ps` for a few milliseconds while kernel exit teardown completes before entering `Z` or disappearing.
+    let mut stat = String::new();
+    let mut alive = true;
+    for _ in 0..50 {
+        let ps = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()
+            .unwrap();
+        stat = String::from_utf8_lossy(&ps.stdout).into_owned();
+        alive = !stat.trim().is_empty() && !stat.trim().starts_with('Z');
+        if !alive {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     if alive {
         let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
     }
