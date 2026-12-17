@@ -1,4 +1,5 @@
 export default {
+  未知设备: 'Unknown device',
   'Bot 回复中': 'Bot replying',
   回复了话题: 'Replied in thread',
   '关注#thread': 'Follow',

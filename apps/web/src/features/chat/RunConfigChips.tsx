@@ -8,7 +8,9 @@ import { cx } from '../../lib/cx'
 import { toastError } from '../../lib/errors'
 import { Icon, MenuButton, type MenuItem, useLeaving } from '../../ui'
 import { agentLabel, effortOptions, modelOptions, useBotCatalog, withModel } from '../bots/AgentConfig'
+import { BotAvatar } from '../bots/avatars'
 import { PRESENCE } from '../bots/model'
+import { DeviceArt } from './DeviceArt'
 import './run-config.css'
 
 export type Picks = Record<string, RunConfigPick>
@@ -45,6 +47,7 @@ export function TaskBotPicker({
   options: BotDto[]
   onPick: (id: string) => void
 }) {
+  const machines = useWorkspace((s) => s.machines)
   if (!options.length) {
     return (
       <span className="run-config">
@@ -56,6 +59,44 @@ export function TaskBotPicker({
   }
   const label = bot?.name ?? t('选择 Bot')
   const state = bot ? PRESENCE[bot.presence] : null
+  const groups = new Map<string | null, BotDto[]>()
+  for (const option of options) {
+    const key = option.machineId ?? (option.machineName && `name:${option.machineName}`)
+    const group = groups.get(key)
+    if (group) group.push(option)
+    else groups.set(key, [option])
+  }
+  const items: MenuItem[] = [{ header: t('执行的 Bot') }]
+  for (const [id, bots] of groups) {
+    const machine = machines.find((m) => m.id === id)
+    const name = bots[0]?.machineName || machine?.name || t('未知设备')
+    items.push({
+      header: (
+        <span className="task-device">
+          <DeviceArt name={`${name} ${machine?.hostname ?? ''}`} />
+          <span title={name}>{name}</span>
+          <small>{bots.length}</small>
+        </span>
+      ),
+    })
+    for (const b of bots) {
+      const presence = PRESENCE[b.presence]
+      items.push({
+        icon: <BotAvatar id={b.id} name={b.name} size={22} />,
+        label: (
+          <span className="task-bot-row">
+            <span>{b.name}</span>
+            <i className="task-bot-dot" style={{ background: presence.color }} />
+            <small>{presence.label}</small>
+          </span>
+        ),
+        title: `${b.name} · ${name}`,
+        value: b.id,
+        checked: b.id === bot?.id,
+        radio: true,
+      })
+    }
+  }
   return (
     <span className="run-config">
       <MenuButton
@@ -65,18 +106,7 @@ export function TaskBotPicker({
         portal
         placement="above"
         title={state ? `${label} · ${state.label}` : label}
-        items={[
-          { header: t('执行的 Bot') },
-          ...options.map((b) => ({
-            label: b.name,
-            value: b.id,
-            checked: b.id === bot?.id,
-            radio: true,
-            shortcut: b.machineName
-              ? `${b.machineName} · ${PRESENCE[b.presence].label}`
-              : PRESENCE[b.presence].label,
-          })),
-        ]}
+        items={items}
         onSelect={onPick}
       >
         {state ? (
