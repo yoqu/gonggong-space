@@ -418,7 +418,29 @@ impl IntakeGate {
     }
 }
 
-/// Combines active engine runs, finished runs awaiting ack in backlog, and deferred intake RunStarts cleanly.
+/// Returns deduplicated `RunStart` IDs in FIFO order that were deferred and not cancelled (`RunCancel` / `RunDiscard`)
+/// within the same unstarted batch.
+pub fn unstarted_requeue_run_ids(msgs: &VecDeque<ServerToDaemon>) -> Vec<String> {
+    let mut cancelled = HashSet::new();
+    for msg in msgs {
+        if let ServerToDaemon::RunCancel { run_id } | ServerToDaemon::RunDiscard { run_id } = msg {
+            cancelled.insert(run_id.as_str());
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for msg in msgs {
+        if let ServerToDaemon::RunStart(run) = msg
+            && !cancelled.contains(run.run_id.as_str())
+            && seen.insert(run.run_id.clone())
+        {
+            out.push(run.run_id.clone());
+        }
+    }
+    out
+}
+
+/// Keeps active engine runs, finished runs awaiting ack in backlog, and deferred intake RunStarts cleanly.
 pub fn collect_hello_active_runs(
     active: Vec<String>,
     finished: impl IntoIterator<Item = String>,
@@ -666,5 +688,23 @@ mod tests {
         gate_b.set_lease_paused(false);
         assert!(gate_b.is_shutting_down());
         assert!(gate_b.is_paused());
+    }
+
+    #[test]
+    fn unstarted_requeue_run_ids_excludes_cancelled_and_preserves_order() {
+        let mut q = VecDeque::new();
+        q.push_back(test_run("r1"));
+        q.push_back(test_run("r2"));
+        q.push_back(ServerToDaemon::RunCancel { run_id: "r1".into() });
+        q.push_back(ServerToDaemon::RunAppend {
+            run_id: "r2".into(),
+            text: "follow-up".into(),
+            from: "alice".into(),
+            attachments: vec![],
+        });
+        q.push_back(test_run("r2"));
+        q.push_back(test_run("r3"));
+        q.push_back(ServerToDaemon::RunDiscard { run_id: "r3".into() });
+        assert_eq!(unstarted_requeue_run_ids(&q), vec!["r2".to_string()]);
     }
 }

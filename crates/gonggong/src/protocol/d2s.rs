@@ -166,6 +166,8 @@ pub enum DaemonToServer {
         agents: Vec<AgentState>,
         #[serde(default)]
         active_runs: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        requeue_runs: Vec<String>,
         #[serde(default)]
         services: Vec<ServiceInfo>,
         /// Optional capabilities: [`FEATURE_TOOLS`], [`FEATURE_PROVIDERS`], [`FEATURE_CC_SWITCH`], [`FEATURE_SYNC`].

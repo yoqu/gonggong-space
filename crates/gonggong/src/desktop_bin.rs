@@ -48,6 +48,16 @@ pub fn handoff_path(home: &Path) -> PathBuf {
     root(home).join("handoff.json")
 }
 
+pub fn requeue_runs_path(home: &Path) -> PathBuf {
+    root(home).join("requeue-runs.json")
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RequeueRunsState {
+    run_ids: Vec<String>,
+}
+
 /// Validates a single-component semver-like desktop-bin version (e.g. `0.4.39` or `0.4.40-rc.1`).
 /// Rejects path separators, traversal segments, `v` prefixes, non-ASCII, and incomplete numeric cores.
 pub fn validate_version(version: &str) -> Result<&str> {
@@ -175,15 +185,129 @@ pub fn save_state(home: &Path, state: &BinState) -> Result<()> {
 }
 
 pub fn write_handoff(home: &Path, target: &HandoffTarget) -> Result<()> {
-    validate_version(&target.target_version)?;
-    let dir = ensure_safe_root(home)?;
-    std::fs::create_dir_all(&dir)?;
-    let p = handoff_path(home);
-    let tmp = dir.join(format!("handoff.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(target)?)?;
-    std::fs::rename(&tmp, &p).inspect_err(|_| {
+    write_handoff_with_requeue(home, target, &[])
+}
+
+pub fn load_requeue_runs(home: &Path) -> Vec<String> {
+    let Ok(_lock) = file_lock(home, "desktop-bin.lock") else {
+        return Vec::new();
+    };
+    load_requeue_runs_locked(home).unwrap_or_default()
+}
+
+pub fn clear_requeue_runs(home: &Path) {
+    let Ok(_lock) = file_lock(home, "desktop-bin.lock") else {
+        return;
+    };
+    let Ok(_) = ensure_safe_root(home) else {
+        return;
+    };
+    let p = requeue_runs_path(home);
+    if let Ok(meta) = std::fs::symlink_metadata(&p)
+        && (meta.file_type().is_file() || meta.file_type().is_symlink())
+    {
+        let _ = std::fs::remove_file(&p);
+    }
+}
+
+fn load_requeue_runs_locked(home: &Path) -> Result<Vec<String>> {
+    let _ = ensure_safe_root(home)?;
+    let p = requeue_runs_path(home);
+    match std::fs::symlink_metadata(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+        Ok(meta) if meta.file_type().is_symlink() => bail!("requeue-runs.json must not be a symlink: {}", p.display()),
+        Ok(meta) if !meta.file_type().is_file() => bail!("requeue-runs.json must be a regular file: {}", p.display()),
+        Ok(_) => {}
+    }
+    let text = std::fs::read_to_string(&p)?;
+    let parsed: RequeueRunsState = serde_json::from_str(&text)?;
+    Ok(dedupe_run_ids(&parsed.run_ids, &[]))
+}
+
+fn dedupe_run_ids(first: &[String], second: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for id in first.iter().chain(second.iter()) {
+        if !id.is_empty() && seen.insert(id.clone()) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+fn write_atomic_private(dir: &Path, path: &Path, prefix: &str, bytes: &[u8]) -> Result<()> {
+    let tmp = dir.join(format!("{prefix}.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
+    {
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+        }
+        #[cfg(not(unix))]
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create_new(true).write(true).open(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+        }
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })?;
+    Ok(())
+}
+
+pub fn write_handoff_with_requeue(home: &Path, target: &HandoffTarget, requeue_run_ids: &[String]) -> Result<()> {
+    validate_version(&target.target_version)?;
+    let _lock = file_lock(home, "desktop-bin.lock")?;
+    let dir = ensure_safe_root(home)?;
+    std::fs::create_dir_all(&dir)?;
+
+    let p = handoff_path(home);
+    if let Ok(meta) = std::fs::symlink_metadata(&p)
+        && meta.file_type().is_symlink()
+    {
+        bail!("handoff.json must not be a symlink: {}", p.display());
+    }
+
+    let existing = load_requeue_runs_locked(home)?;
+    let merged = dedupe_run_ids(&existing, requeue_run_ids);
+    let rq_path = requeue_runs_path(home);
+    let prev_bytes = if !merged.is_empty() && !requeue_run_ids.is_empty() {
+        std::fs::read(&rq_path).ok()
+    } else {
+        None
+    };
+    let wrote_new_requeue = if !merged.is_empty() && existing != merged {
+        let payload = serde_json::to_vec(&RequeueRunsState { run_ids: merged })?;
+        write_atomic_private(&dir, &rq_path, "requeue-runs", &payload)?;
+        true
+    } else {
+        false
+    };
+
+    let tmp = dir.join(format!("handoff.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
+    let ho_res = (|| -> Result<()> {
+        std::fs::write(&tmp, serde_json::to_vec_pretty(target)?)?;
+        std::fs::rename(&tmp, &p).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+        Ok(())
+    })();
+    if let Err(err) = ho_res {
+        if wrote_new_requeue {
+            if let Some(prev) = prev_bytes {
+                let _ = write_atomic_private(&dir, &rq_path, "requeue-runs-rollback", &prev);
+            } else {
+                let _ = std::fs::remove_file(&rq_path);
+            }
+        }
+        return Err(err);
+    }
     Ok(())
 }
 

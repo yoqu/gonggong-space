@@ -20,7 +20,7 @@ use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::pin::Pin;
@@ -183,8 +183,11 @@ struct MockWsState {
     ws_outbound: Arc<Mutex<Option<mpsc::UnboundedSender<Message>>>>,
     drop_ws: Arc<Notify>,
     live_runs: Arc<Mutex<Vec<String>>>,
+    dispatched_runs: Arc<Mutex<HashMap<String, RunStart>>>,
+    stopped_runs: Arc<Mutex<HashSet<String>>>,
     interrupted_by_reconcile: Arc<Mutex<Vec<String>>>,
     hello_active_runs_history: Arc<Mutex<Vec<Vec<String>>>>,
+    hello_requeue_runs_history: Arc<Mutex<Vec<Vec<String>>>>,
     tunnel_ws: Arc<Mutex<Option<mpsc::UnboundedSender<Message>>>>,
     tunnel_in: Arc<Mutex<Vec<Frame>>>,
     tunnel_notify: Arc<Notify>,
@@ -360,20 +363,13 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                     .and_then(|v| v.as_array())
                     .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                     .unwrap_or_default();
-                {
-                    let mut live = st.live_runs.lock().unwrap();
-                    let mut interrupted = st.interrupted_by_reconcile.lock().unwrap();
-                    let mut kept = Vec::new();
-                    for id in live.drain(..) {
-                        if active_runs.contains(&id) {
-                            kept.push(id);
-                        } else {
-                            interrupted.push(id);
-                        }
-                    }
-                    *live = kept;
-                }
-                st.hello_active_runs_history.lock().unwrap().push(active_runs);
+                let requeue_runs: Vec<String> = hello
+                    .get("requeueRuns")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                st.hello_active_runs_history.lock().unwrap().push(active_runs.clone());
+                st.hello_requeue_runs_history.lock().unwrap().push(requeue_runs.clone());
                 st.run_notify.notify_waiters();
 
                 let reject = st.reject_first_protocol.lock().unwrap().take();
@@ -399,6 +395,29 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                     return;
                 }
 
+                let mut to_redispatch: Vec<RunStart> = Vec::new();
+                {
+                    let mut live = st.live_runs.lock().unwrap();
+                    let mut interrupted = st.interrupted_by_reconcile.lock().unwrap();
+                    let stopped = st.stopped_runs.lock().unwrap();
+                    let dispatched = st.dispatched_runs.lock().unwrap();
+                    let mut kept = Vec::new();
+                    for id in live.drain(..) {
+                        if active_runs.contains(&id) {
+                            kept.push(id);
+                        } else if requeue_runs.contains(&id)
+                            && !stopped.contains(&id)
+                            && let Some(run) = dispatched.get(&id)
+                        {
+                            kept.push(id);
+                            to_redispatch.push(run.clone());
+                        } else {
+                            interrupted.push(id);
+                        }
+                    }
+                    *live = kept;
+                }
+
                 let welcome = serde_json::json!({
                     "t": "welcome",
                     "machineId": "m1",
@@ -408,6 +427,10 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                 });
                 ws.send(Message::text(welcome.to_string())).await.unwrap();
                 armed.store(true, Ordering::Release);
+                for run in to_redispatch {
+                    let msg = ServerToDaemon::RunStart(Box::new(run));
+                    let _ = ws.send(Message::text(serde_json::to_string(&msg).unwrap())).await;
+                }
                 let auto_msg = st.auto_send_on_welcome.lock().unwrap().take();
                 if let Some(msg) = auto_msg {
                     let _ = ws.send(Message::text(serde_json::to_string(&msg).unwrap())).await;
@@ -471,6 +494,13 @@ async fn start_mock_server(state: MockWsState) -> u16 {
 }
 
 async fn send_ws(state: &MockWsState, msg: &ServerToDaemon) {
+    if let ServerToDaemon::RunStart(run) = msg {
+        state.dispatched_runs.lock().unwrap().insert(run.run_id.clone(), run.as_ref().clone());
+        let mut live = state.live_runs.lock().unwrap();
+        if !live.iter().any(|id| id == &run.run_id) {
+            live.push(run.run_id.clone());
+        }
+    }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(tx) = state.ws_outbound.lock().unwrap().as_ref().cloned() {
@@ -2285,6 +2315,267 @@ async fn deferred_protocol_switch_with_pending_run_completes_after_unlock_withou
     assert_eq!(handoff.target_version, "99.9.9");
     assert!(handoff.protocol_reject);
     assert_eq!(handoff.rejected_version.as_deref(), Some(gonggong::upgrade::CURRENT));
+
+    // Pending unstarted run must be persisted for the replacement binary's Hello.requeueRuns.
+    assert_eq!(desktop_bin::load_requeue_runs(home.path()), vec!["r-pending-proto".to_string()]);
+    assert!(desktop_bin::requeue_runs_path(home.path()).is_file());
+
+    // Launch upgraded worker B (--candidate-verify) on the same home & mock server; B must hand back
+    // `r-pending-proto` via Hello.requeueRuns so reconcile does NOT mark it interrupted, execute it ONCE, and clear the handoff file.
+    let hellos_before = ws_state.hello_requeue_runs_history.lock().unwrap().len();
+    let mut cmd_b = Command::new(gg_bin());
+    cmd_b
+        .args([
+            "run",
+            "--origin",
+            "desktop",
+            "--install-id",
+            "app-1",
+            "--mode",
+            "companion",
+            "--candidate-verify",
+            "--adapter-cmd",
+            &agent_cmd,
+        ])
+        .env("GONGGONG_HOME", home.path())
+        .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let child_b = cmd_b.spawn().unwrap();
+    let mut client_b = connect_control(home.path()).await;
+    let mut sub_b = ControlClient::connect(home.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while client_b.get_state().await.unwrap().phase != ServerPhase::Ready {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    client_b.approve_candidate("app-1".into(), gonggong::upgrade::CURRENT.into()).await.unwrap();
+    while !matches!(sub_b.initial().1.as_ref().map(|s| &s.conn), Some(Conn::Online { .. })) {
+        let Ok((_, st)) = sub_b.next().await.unwrap() else { break };
+        if matches!(st.conn, Conn::Online { .. }) {
+            break;
+        }
+    }
+
+    assert_eq!(wait_run_done(&ws_state, "r-pending-proto").await, "Completed");
+    assert_eq!(ws_state.run_done_counts.lock().unwrap().get("r-pending-proto").copied(), Some(1));
+    assert!(
+        ws_state.interrupted_by_reconcile.lock().unwrap().is_empty(),
+        "server reconcile must NOT mark handed-off pending r-pending-proto interrupted"
+    );
+    let b_requeue_hello = ws_state.hello_requeue_runs_history.lock().unwrap()[hellos_before].clone();
+    assert_eq!(b_requeue_hello, vec!["r-pending-proto".to_string()]);
+    assert!(
+        !desktop_bin::requeue_runs_path(home.path()).exists(),
+        "requeue-runs.json must be removed after Welcome + commit_verified"
+    );
+
+    // Next WS reconnect on B must send empty requeueRuns.
+    ws_state.drop_ws.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws_state.hello_requeue_runs_history.lock().unwrap().len() <= hellos_before + 1 {
+            ws_state.run_notify.notified().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(ws_state.hello_requeue_runs_history.lock().unwrap()[hellos_before + 1].is_empty());
+
+    client_b.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+    assert_eq!(wait_exit(child_b).await, 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn protocol_switch_excludes_cancelled_pending_run_and_preserves_requeue_across_candidate_chain() {
+    use gonggong::supervisor::{SuperviseConfig, run_supervisor};
+    use std::os::unix::fs::PermissionsExt;
+
+    assert_ne!(
+        std::env::var("GONGGONG_NO_AUTO_UPGRADE").ok().as_deref(),
+        Some("1"),
+        "test requires auto-upgrade enabled for real gg candidate binary B"
+    );
+
+    // Part A: If a paused worker receives [RunStart, RunCancel] before committing a protocol switch,
+    // that run must NOT be requeued in requeue-runs.json, and B must let server reconcile interrupt it without running.
+    let home_a = tempfile::tempdir().unwrap();
+    let work_a = tempfile::tempdir().unwrap();
+    let ws_a = MockWsState::default();
+    let payload_a = b"#!/bin/sh\necho mock-gg-99.9.9\n".to_vec();
+    *ws_a.download_bytes.lock().unwrap() = payload_a.clone();
+    let digest_a = sha(&payload_a);
+    let port_a = start_mock_server(ws_a.clone()).await;
+    write_config(home_a.path(), &format!("http://127.0.0.1:{port_a}"));
+
+    let agent_cmd = mock_agent_cmd();
+    let mut cmd_a = Command::new(gg_bin());
+    cmd_a
+        .args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd])
+        .env("GONGGONG_HOME", home_a.path())
+        .env_remove("GONGGONG_NO_AUTO_UPGRADE")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY")
+        .env_remove("http_proxy")
+        .env_remove("https_proxy")
+        .env_remove("all_proxy")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let child_a = cmd_a.spawn().unwrap();
+    let mut client_a = connect_control(home_a.path()).await;
+    let mut sub_a = ControlClient::connect(home_a.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    while !matches!(sub_a.initial().1.as_ref().map(|s| &s.conn), Some(Conn::Online { .. })) {
+        let Ok((_, st)) = sub_a.next().await.unwrap() else { break };
+        if matches!(st.conn, Conn::Online { .. }) {
+            break;
+        }
+    }
+
+    let _prep = client_a.prepare_companion_quit("app-1".into()).await.unwrap();
+    let mut cancelled_run = sample_run("r-cancelled-before-switch", "mock:say must-never-run");
+    cancelled_run.workspace.cd_path = Some(work_a.path().to_string_lossy().into_owned());
+    send_ws(&ws_a, &ServerToDaemon::RunStart(Box::new(cancelled_run))).await;
+    send_ws(&ws_a, &ServerToDaemon::RunCancel { run_id: "r-cancelled-before-switch".into() }).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    *ws_a.reject_first_protocol.lock().unwrap() = Some(UpgradeInfo {
+        version: "99.9.9".into(),
+        url: "/downloads/gg-next".into(),
+        sha256: digest_a,
+        release_notes: None,
+    });
+    ws_a.drop_ws.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !desktop_bin::bin_path(home_a.path(), "99.9.9").is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    client_a.cancel_companion_quit("app-1".into()).await.unwrap();
+    assert_eq!(wait_exit(child_a).await, EXIT_VERSION_SWITCH);
+    assert!(
+        desktop_bin::load_requeue_runs(home_a.path()).is_empty(),
+        "cancelled pending run must NOT be saved into requeue-runs.json"
+    );
+    let _ = desktop_bin::take_handoff(home_a.path());
+
+    // Start replacement worker B on home_a -> reconcile interrupts r-cancelled-before-switch, agent never runs.
+    let child_a2 = Command::new(gg_bin())
+        .args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd])
+        .env("GONGGONG_HOME", home_a.path())
+        .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut client_a2 = connect_control(home_a.path()).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws_a.interrupted_by_reconcile.lock().unwrap().is_empty() {
+            ws_a.run_notify.notified().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ws_a.interrupted_by_reconcile.lock().unwrap().as_slice(), ["r-cancelled-before-switch"]);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(ws_a.run_done.lock().unwrap().is_empty(), "cancelled pending run must never run on replacement worker");
+    client_a2.shutdown_for_unbind(false, Some("app-1".into())).await.unwrap();
+    assert_eq!(wait_exit(child_a2).await, 0);
+
+    // Part B: A -> B (--candidate-verify hits RejectReason::Protocol) -> C preserves requeue-runs.json across the chain.
+    let home_b = tempfile::tempdir().unwrap();
+    let h = home_b.path();
+    let ws_b = MockWsState::default();
+    let seen_requeue = h.join("c-saw-requeue.json");
+    let current = gonggong::upgrade::CURRENT;
+    let c_state = serde_json::to_string(&BinState {
+        current_version: Some("99.9.9".into()),
+        previous_version: None,
+        candidate_version: None,
+        stage: Some(SwitchStage::Committed),
+        refused_versions: vec![],
+        protocol_rejected_versions: vec!["0.0.1".into(), current.into()],
+    })
+    .unwrap();
+    let c_script = format!(
+        "#!/bin/sh\ncp '{}' '{}'\ncat > '{}' <<'EOF'\n{c_state}\nEOF\nexit 0\n",
+        desktop_bin::requeue_runs_path(h).display(),
+        seen_requeue.display(),
+        desktop_bin::state_path(h).display(),
+    )
+    .into_bytes();
+    let c_digest = sha(&c_script);
+    *ws_b.download_bytes.lock().unwrap() = c_script;
+    *ws_b.reject_first_protocol.lock().unwrap() = Some(UpgradeInfo {
+        version: "99.9.9".into(),
+        url: "/downloads/gg-next".into(),
+        sha256: c_digest,
+        release_notes: None,
+    });
+    let port_b = start_mock_server(ws_b.clone()).await;
+    write_config(h, &format!("http://127.0.0.1:{port_b}"));
+
+    let a_bin = desktop_bin::bin_path(h, "0.0.1");
+    std::fs::create_dir_all(a_bin.parent().unwrap()).unwrap();
+    std::fs::write(
+        &a_bin,
+        format!(
+            "#!/bin/sh\ncat > '{}' <<'REQ'\n{{\"runIds\":[\"r-chained\"]}}\nREQ\ncat > '{}' <<'EOF'\n{{\"targetVersion\":\"{current}\",\"protocolReject\":true,\"rejectedVersion\":\"0.0.1\"}}\nEOF\nexit {EXIT_VERSION_SWITCH}\n",
+            desktop_bin::requeue_runs_path(h).display(),
+            desktop_bin::handoff_path(h).display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&a_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let b_bin = desktop_bin::bin_path(h, current);
+    std::fs::create_dir_all(b_bin.parent().unwrap()).unwrap();
+    std::fs::copy(gg_bin(), &b_bin).unwrap();
+    save_state(
+        h,
+        &BinState {
+            current_version: Some("0.0.1".into()),
+            stage: Some(SwitchStage::Committed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let mut cfg = SuperviseConfig::for_home(h.to_path_buf(), "app-1".into());
+    cfg.adapter_cmd = Some(agent_cmd);
+    cfg.candidate_timeout = Duration::from_secs(5);
+    cfg.lock_release_timeout = Duration::from_secs(5);
+    cfg.backoffs = vec![Duration::from_millis(5)];
+
+    let code = tokio::time::timeout(Duration::from_secs(10), run_supervisor(cfg))
+        .await
+        .expect("supervisor A -> B -> C chain with requeue-runs must not hang")
+        .unwrap();
+    assert_eq!(code, 0);
+
+    let saw_val: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&seen_requeue).unwrap()).unwrap();
+    assert_eq!(saw_val["runIds"], serde_json::json!(["r-chained"]));
+    assert!(
+        ws_b.hello_requeue_runs_history.lock().unwrap().iter().any(|ids| ids == &["r-chained"]),
+        "B must include r-chained in its Hello.requeueRuns even on initial protocol-reject handshake"
+    );
 }
 
 #[cfg(unix)]

@@ -204,7 +204,7 @@ async function forceStopped(ctx: Ctx, runId: string, step: Partial<RunRow>) {
 export async function stoppedDone(
   ctx: Ctx,
   run: RunRow,
-  done: RunDone,
+  done: Pick<RunDone, 'outcome' | 'filesChanged' | 'git' | 'sync'>,
   base?: { stepI18n: I18nText },
 ): Promise<Partial<RunRow>> {
   if (!run.stoppedBy || done.outcome === 'completed') return {}

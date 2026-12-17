@@ -59,6 +59,7 @@ pub struct DesktopSwitch {
     home: Option<PathBuf>,
     requested: Arc<Mutex<Option<String>>>,
     pub(super) protocol_staged: Arc<Mutex<Option<StagedProtocol>>>,
+    requeue_runs: Arc<Mutex<Vec<String>>>,
     notify: Arc<Notify>,
 }
 
@@ -68,12 +69,18 @@ impl DesktopSwitch {
     }
 
     pub fn enabled(home: PathBuf) -> Self {
+        let initial_requeue = desktop_bin::load_requeue_runs(&home);
         Self {
             home: Some(home),
             requested: Arc::new(Mutex::new(None)),
             protocol_staged: Arc::new(Mutex::new(None)),
+            requeue_runs: Arc::new(Mutex::new(initial_requeue)),
             notify: Arc::new(Notify::new()),
         }
+    }
+
+    pub fn hello_requeue_runs(&self) -> Vec<String> {
+        self.requeue_runs.lock().unwrap().clone()
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -126,15 +133,21 @@ impl DesktopSwitch {
         self.protocol_staged.lock().unwrap().take().map(|s| s.fallback_fatal)
     }
 
-    /// Writes `handoff.json` BEFORE clearing staged state; caller must invoke only after `IntakeGate` commit succeeds.
-    pub fn commit_handoff(&self, upgrader: Option<&Upgrader>, pending: PendingSwitch) -> anyhow::Result<HandoffTarget> {
+    /// Writes `requeue-runs.json` (if any) and `handoff.json` BEFORE clearing staged state; caller must invoke only
+    /// after `IntakeGate` commit succeeds.
+    pub fn commit_handoff(
+        &self,
+        upgrader: Option<&Upgrader>,
+        pending: PendingSwitch,
+        requeue_run_ids: &[String],
+    ) -> anyhow::Result<HandoffTarget> {
         let (protocol_reject, rejected_version) = match &pending.kind {
             PendingSwitchKind::ProtocolReject { rejected_version } => (true, Some(rejected_version.clone())),
             PendingSwitchKind::Explicit | PendingSwitchKind::StagedOffer => (false, None),
         };
         let handoff = HandoffTarget { target_version: pending.target_version, protocol_reject, rejected_version };
         if let Some(ref home) = self.home {
-            desktop_bin::write_handoff(home, &handoff)?;
+            desktop_bin::write_handoff_with_requeue(home, &handoff, requeue_run_ids)?;
         }
         match pending.kind {
             PendingSwitchKind::ProtocolReject { .. } => {
@@ -157,7 +170,10 @@ impl DesktopSwitch {
         if let Err(e) = LastFatal::clear(home) {
             tracing::warn!("cannot clear last-fatal.json after Welcome: {e:#}");
         }
-        desktop_bin::commit_verified(home, CURRENT)
+        desktop_bin::commit_verified(home, CURRENT)?;
+        self.requeue_runs.lock().unwrap().clear();
+        desktop_bin::clear_requeue_runs(home);
+        Ok(())
     }
 
     /// Downloads & verifies a protocol-rejected upgrade binary without writing `handoff.json`; commit is gated by

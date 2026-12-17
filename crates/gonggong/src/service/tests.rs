@@ -271,7 +271,7 @@ async fn protocol_reject_commit_blocks_lease_and_aborts_cleanly_on_write_error()
     std::fs::create_dir_all(crate::desktop_bin::handoff_path(home.path())).unwrap();
     assert!(intake.try_commit_switch(|| true));
     assert!(intake.is_shutting_down());
-    assert!(switch.commit_handoff(None, pending.clone()).is_err());
+    assert!(switch.commit_handoff(None, pending.clone(), &[]).is_err());
     intake.abort_switch();
     assert!(!intake.is_shutting_down());
     assert!(!intake.is_paused());
@@ -279,7 +279,7 @@ async fn protocol_reject_commit_blocks_lease_and_aborts_cleanly_on_write_error()
     // Normal atomic commit sets shutting_down BEFORE writing handoff.json and rejects subsequent lease/prepare.
     std::fs::remove_dir_all(crate::desktop_bin::handoff_path(home.path())).unwrap();
     assert!(intake.try_commit_switch(|| true));
-    let handoff = switch.commit_handoff(None, pending).unwrap();
+    let handoff = switch.commit_handoff(None, pending, &[]).unwrap();
     assert!(handoff.protocol_reject);
     assert_eq!(handoff.target_version, "99.9.9");
     assert_eq!(
@@ -383,7 +383,7 @@ async fn protocol_switch_commits_with_pending_work_and_candidate_pause_while_res
         target_version: "99.9.9".into(),
         kind: PendingSwitchKind::ProtocolReject { rejected_version: crate::upgrade::CURRENT.into() },
     };
-    assert!(switch.commit_handoff(None, pending.clone()).is_err());
+    assert!(switch.commit_handoff(None, pending.clone(), &[]).is_err());
     intake.abort_protocol_switch(dropped);
     assert!(!intake.is_shutting_down());
     assert!(intake.has_pending(), "pending must be preserved if disk write failed before handoff");

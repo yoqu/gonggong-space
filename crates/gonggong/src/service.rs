@@ -517,13 +517,8 @@ impl<H: Handler> Service<H> {
             let Some(dropped) = intake.try_commit_protocol_switch(|| self.handler.active_runs().is_empty()) else {
                 return SwitchCommit::NotReady;
             };
-            if !dropped.is_empty() {
-                tracing::info!(
-                    dropped = dropped.len(),
-                    "dropping unstarted deferred messages before protocol-upgrade switch"
-                );
-            }
-            return match switch.commit_handoff(self.upgrader.as_ref(), pending) {
+            let requeue_ids = intake::unstarted_requeue_run_ids(&dropped);
+            return match switch.commit_handoff(self.upgrader.as_ref(), pending, &requeue_ids) {
                 Ok(handoff) => SwitchCommit::Committed(handoff),
                 Err(e) => {
                     tracing::error!("failed to write protocol handoff.json: {e:#}");
@@ -543,7 +538,7 @@ impl<H: Handler> Service<H> {
         }) {
             return SwitchCommit::NotReady;
         }
-        match switch.commit_handoff(self.upgrader.as_ref(), pending) {
+        match switch.commit_handoff(self.upgrader.as_ref(), pending, &[]) {
             Ok(handoff) => SwitchCommit::Committed(handoff),
             Err(e) => {
                 tracing::error!("failed to write desktop-bin handoff: {e:#}");
@@ -611,6 +606,8 @@ impl<H: Handler> Service<H> {
         let mut agents = self.agents.clone();
         let active_runs =
             collect_hello_active_runs(self.handler.active_runs(), backlog.finished_runs(), intake.pending_run_ids());
+        let requeue_runs: Vec<String> =
+            switch.hello_requeue_runs().into_iter().filter(|id| !active_runs.contains(id)).collect();
         // Ensure git worktree capability is probed asynchronously before building Hello.features.
         let _ = crate::git::supports_worktree().await;
         let hello = DaemonToServer::Hello {
@@ -620,6 +617,7 @@ impl<H: Handler> Service<H> {
             machine: self.machine.clone(),
             agents: agents.borrow_and_update().clone(),
             active_runs,
+            requeue_runs,
             services: self.handler.services(),
             features: self.features(),
             terminals: self.handler.terminals(),

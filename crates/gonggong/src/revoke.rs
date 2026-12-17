@@ -489,6 +489,10 @@ pub fn wipe(home: &Path) -> Vec<PathBuf> {
     if std::fs::remove_file(&instances).is_ok() {
         removed.push(instances);
     }
+    let requeue_runs = crate::desktop_bin::requeue_runs_path(home);
+    if std::fs::remove_file(&requeue_runs).is_ok() {
+        removed.push(requeue_runs);
+    }
     let config = home.join("config.json");
     if std::fs::remove_file(&config).is_ok() {
         removed.push(config);

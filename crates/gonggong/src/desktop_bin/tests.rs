@@ -140,3 +140,36 @@ fn prepare_candidate_exec_and_commit_verified_reject_disallowed_and_mismatch() {
     assert!(prepare_candidate_exec(home.path(), "0.4.40").is_err());
     assert!(is_version_disallowed(home.path(), "0.4.40").unwrap());
 }
+
+#[test]
+fn write_handoff_with_requeue_rolls_back_on_handoff_error_and_merges_chains() {
+    let home = tempfile::tempdir().unwrap();
+    let target = HandoffTarget {
+        target_version: "0.4.41".into(),
+        protocol_reject: true,
+        rejected_version: Some("0.4.40".into()),
+    };
+    // Obstructed handoff.json rolls back newly written requeue-runs.json cleanly.
+    std::fs::create_dir_all(handoff_path(home.path())).unwrap();
+    assert!(write_handoff_with_requeue(home.path(), &target, &["r-1".into()]).is_err());
+    assert!(!requeue_runs_path(home.path()).exists());
+    std::fs::remove_dir_all(handoff_path(home.path())).unwrap();
+
+    // Normal write persists 0o600 requeue-runs.json; subsequent chain handoff merges without dropping prior IDs.
+    write_handoff_with_requeue(home.path(), &target, &["r-1".into(), "r-2".into()]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(requeue_runs_path(home.path())).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    write_handoff_with_requeue(home.path(), &target, &[]).unwrap();
+    assert_eq!(load_requeue_runs(home.path()), vec!["r-1".to_string(), "r-2".to_string()]);
+    write_handoff_with_requeue(home.path(), &target, &["r-2".into(), "r-3".into()]).unwrap();
+    assert_eq!(
+        load_requeue_runs(home.path()),
+        vec!["r-1".to_string(), "r-2".to_string(), "r-3".to_string()]
+    );
+    clear_requeue_runs(home.path());
+    assert!(load_requeue_runs(home.path()).is_empty());
+}
