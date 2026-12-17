@@ -106,6 +106,12 @@ export async function renameVersion(artifactId: string, versionId: string, label
   return updated
 }
 
+/** DELETE /api/artifacts/:id/versions/:vid — deletes a manual version milestone. */
+export async function deleteVersion(artifactId: string, versionId: string) {
+  await api.del<void>(`/artifacts/${artifactId}/versions/${versionId}`)
+  await loadArtifact(artifactId)
+}
+
 /** POST /api/artifacts/:id/versions/seal — seals an editing session's latest action into an auto-saved version. */
 export async function sealEditSession(
   artifactId: string,

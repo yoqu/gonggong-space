@@ -3,13 +3,14 @@ import { type AnimationEvent, useMemo, useRef, useState } from 'react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/cx'
 import { attempt } from '../../lib/errors'
-import { ago } from '../../lib/time'
 import { Avatar, Button, CloseButton, EmptyState, Icon, type PresenceState, Tag } from '../../ui'
 import {
+  formatVersionDateTime,
   groupVersionTimeline,
-  localizeVersionText,
   type VersionTimelineItem,
-  versionDisplayTitle,
+  versionEditorAvatar,
+  versionEditorName,
+  versionStepSummary,
 } from './versionTimeline'
 import './version-history.css'
 
@@ -77,21 +78,22 @@ function InlineRename({
 
 /**
  * Modao-style right-hand linear version history sidebar:
- * - displays manual milestones and auto-saved versions in one reverse-chronological timeline
- * - expands each auto-save session into its per-step action sequence
- * - clicks preview any version or step in-place on the canvas
- * - supports inline rename of manual milestones and safe 2-step restore
+ * - auto-saved records show date-time on top and human editor below, with all operations folded inside
+ * - manual records show custom filename on top, human editor + date-time below, with edit / delete / restore
+ * - clicks preview any version or folded operation in-place on the canvas
  */
 export function VersionHistoryPanel({
   versions,
   headId,
   shownId,
   canEdit,
+  fallbackEditorName,
   presenceState = 'open',
   onAnimationEnd,
   onSelect,
   onSaveManual,
   onRename,
+  onRequestDelete,
   onRequestRestore,
   onClose,
 }: {
@@ -99,11 +101,13 @@ export function VersionHistoryPanel({
   headId: string | null
   shownId: string | null
   canEdit: boolean
+  fallbackEditorName?: string | null
   presenceState?: PresenceState
   onAnimationEnd?: (e: AnimationEvent<HTMLElement>) => void
   onSelect: (versionId: string) => void
   onSaveManual: () => void
   onRename: (versionId: string, label: string) => Promise<void>
+  onRequestDelete: (version: ArtifactVersionDto) => void
   onRequestRestore: (version: ArtifactVersionDto) => void
   onClose: () => void
 }) {
@@ -190,12 +194,14 @@ export function VersionHistoryPanel({
                   headId={headId}
                   shownId={shownId}
                   canEdit={canEdit}
+                  fallbackEditorName={fallbackEditorName}
                   open={!!expanded[item.id]}
                   renaming={renamingId === item.version.id}
                   onToggleExpand={() => toggleExpand(item.id)}
                   onSelect={onSelect}
                   onStartRename={() => setRenamingId(item.version.id)}
                   onFinishRename={(next) => finishRename(item.version, next)}
+                  onRequestDelete={onRequestDelete}
                   onRequestRestore={onRequestRestore}
                 />
               ))}
@@ -218,33 +224,38 @@ function TimelineRow({
   headId,
   shownId,
   canEdit,
+  fallbackEditorName,
   open,
   renaming,
   onToggleExpand,
   onSelect,
   onStartRename,
   onFinishRename,
+  onRequestDelete,
   onRequestRestore,
 }: {
   item: VersionTimelineItem
   headId: string | null
   shownId: string | null
   canEdit: boolean
+  fallbackEditorName?: string | null
   open: boolean
   renaming: boolean
   onToggleExpand: () => void
   onSelect: (versionId: string) => void
   onStartRename: () => void
   onFinishRename: (next: string | null) => Promise<boolean>
+  onRequestDelete: (version: ArtifactVersionDto) => void
   onRequestRestore: (version: ArtifactVersionDto) => void
 }) {
   const v = item.version
-  const title = versionDisplayTitle(v)
-  const summary = v.summary ? localizeVersionText(v.summary) : ''
   const isManual = item.kind === 'manual'
+  const dateTime = formatVersionDateTime(v.createdAt)
+  const title = isManual ? (v.label ?? `v${v.n}`) : dateTime
   const isSelected = shownId === v.id
-  const hasSteps = item.actions.length > 0
-  const authorLabel = v.authorName ?? (v.source === 'run' ? 'AI' : t('系统'))
+  const hasSteps = !isManual && item.actions.length > 0
+  const editorLabel = versionEditorName(v, fallbackEditorName)
+  const editorAvatar = versionEditorAvatar(v)
 
   return (
     <li
@@ -269,13 +280,12 @@ function TimelineRow({
               <InlineRename initial={v.label ?? ''} onDone={onFinishRename} />
             </div>
             <div className="art-vh__meta">
-              <Avatar name={authorLabel} src={v.authorAvatar ?? undefined} size={18} />
-              <span className="art-vh__author">{authorLabel}</span>
+              <Avatar name={editorLabel} src={editorAvatar} size={18} />
+              <span className="art-vh__author">{editorLabel}</span>
               <span className="art-vh__sep">·</span>
               <time className="art-vh__time" dateTime={v.createdAt} title={formatFullTime(v.createdAt)}>
-                {ago(v.createdAt)}
+                {dateTime}
               </time>
-              <span className="art-vh__ver">v{v.n}</span>
             </div>
           </div>
         ) : (
@@ -286,9 +296,19 @@ function TimelineRow({
             onClick={() => onSelect(v.id)}
           >
             <div className="art-vh__top">
-              <strong className="art-vh__title" title={title}>
-                {title}
-              </strong>
+              {isManual ? (
+                <strong className="art-vh__title" title={title}>
+                  {title}
+                </strong>
+              ) : (
+                <time
+                  className="art-vh__title art-vh__title--time"
+                  dateTime={v.createdAt}
+                  title={formatFullTime(v.createdAt)}
+                >
+                  {dateTime}
+                </time>
+              )}
               <div className="art-vh__tags">
                 {item.isCurrent ? <Tag tone="green">{t('当前')}</Tag> : null}
                 {isManual ? <Tag tone="blue">{t('手动')}</Tag> : null}
@@ -296,19 +316,17 @@ function TimelineRow({
                 {v.thumbnailStale ? <Tag>{t('缩略图为旧版本')}</Tag> : null}
               </div>
             </div>
-            {!isManual && summary && summary !== title ? (
-              <div className="art-vh__summary" title={summary}>
-                {summary}
-              </div>
-            ) : null}
             <div className="art-vh__meta">
-              <Avatar name={authorLabel} src={v.authorAvatar ?? undefined} size={18} />
-              <span className="art-vh__author">{authorLabel}</span>
-              <span className="art-vh__sep">·</span>
-              <time className="art-vh__time" dateTime={v.createdAt} title={formatFullTime(v.createdAt)}>
-                {ago(v.createdAt)}
-              </time>
-              <span className="art-vh__ver">v{v.n}</span>
+              <Avatar name={editorLabel} src={editorAvatar} size={18} />
+              <span className="art-vh__author">{editorLabel}</span>
+              {isManual ? (
+                <>
+                  <span className="art-vh__sep">·</span>
+                  <time className="art-vh__time" dateTime={v.createdAt} title={formatFullTime(v.createdAt)}>
+                    {dateTime}
+                  </time>
+                </>
+              ) : null}
             </div>
           </button>
         )}
@@ -317,25 +335,37 @@ function TimelineRow({
           {hasSteps ? (
             <button type="button" className="art-vh__steps-btn" aria-expanded={open} onClick={onToggleExpand}>
               <Icon name="chevron-right" className="art-vh__steps-chev" size={11} weight={2} />
-              <span>{t('{n} 步改动', { n: item.actions.length })}</span>
+              <span>{t('查看 {n} 项操作', { n: item.actions.length })}</span>
             </button>
           ) : (
             <span />
           )}
           <div className="art-vh__ops">
             {canEdit && isManual && !renaming ? (
-              <button
-                type="button"
-                className="art-vh__op"
-                aria-label={t('重命名 {name}', { name: title })}
-                title={t('重命名')}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onStartRename()
-                }}
-              >
-                <Icon name="pencil" size={12} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="art-vh__op"
+                  aria-label={t('编辑 {name}', { name: title })}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onStartRename()
+                  }}
+                >
+                  {t('编辑')}
+                </button>
+                <button
+                  type="button"
+                  className="art-vh__op art-vh__op--danger"
+                  aria-label={t('删除 {name}', { name: title })}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRequestDelete(v)
+                  }}
+                >
+                  {t('删除')}
+                </button>
+              </>
             ) : null}
             {canEdit && v.id !== headId ? (
               <button
@@ -358,7 +388,7 @@ function TimelineRow({
             {item.actions.map((step) => {
               const stepSelected = shownId === step.id
               const stepIsHead = step.id === headId
-              const stepTitle = step.summary ? localizeVersionText(step.summary) : t('编辑画布')
+              const stepTitle = versionStepSummary(step)
               return (
                 <li key={step.id} className={cx('art-vh__step', stepSelected && 'art-vh__step--selected')}>
                   <button type="button" className="art-vh__step-main" onClick={() => onSelect(step.id)}>
@@ -366,7 +396,6 @@ function TimelineRow({
                     <span className="art-vh__step-text" title={stepTitle}>
                       {stepTitle}
                     </span>
-                    <span className="art-vh__step-ver">v{step.n}</span>
                   </button>
                   {canEdit && !stepIsHead ? (
                     <button

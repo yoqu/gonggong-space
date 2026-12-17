@@ -40,6 +40,7 @@ import {
   type ArtifactEntry,
   archiveArtifact,
   artifactFileUrl,
+  deleteVersion,
   duplicateArtifact,
   loadArtifact,
   openArtifact,
@@ -156,6 +157,7 @@ function PrototypeArtifactTab({
   const [sharing, setSharing] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [savingVersion, setSavingVersion] = useState(false)
+  const [deletingVersion, setDeletingVersion] = useState<ArtifactVersionDto | null>(null)
   const [restoringVersion, setRestoringVersion] = useState<ArtifactVersionDto | null>(null)
   const [request, setRequest] = useState<CanvasRequest | null>(null)
   const ask = (what: CanvasRequest['what']) => setRequest((r) => ({ what, n: (r?.n ?? 0) + 1 }))
@@ -184,6 +186,14 @@ function PrototypeArtifactTab({
   } = useArtifactPreview(tab.artifactId, viewing, !!head)
   const { detail, tokens: tokensCss } = useVersionDetail(tab.artifactId, shown)
   const readOnly = !!viewing || busy
+  const isSite = !!a.site
+  const canEdit = a.access !== 'view' && !isSite
+  const editSession = useEditSession({
+    artifactId: tab.artifactId,
+    enabled: canEdit && !!head,
+    active,
+    readOnly: !!viewing,
+  })
   const design = useDesignSystem({
     artifactId: tab.artifactId,
     groupId: a?.groupId,
@@ -195,6 +205,7 @@ function PrototypeArtifactTab({
     hasDesignMd: detail?.id === shown && !!detail?.files.some((f) => f.path === 'DESIGN.md'),
     readOnly,
     author: entry?.versions.findLast((v) => v.source === 'run')?.authorName ?? null,
+    onEdit: editSession.editWithSession,
   })
 
   // A focus request on a past version (a run card's 在画布中查看) shows that version; the canvas then focuses.
@@ -266,14 +277,6 @@ function PrototypeArtifactTab({
   const floatPresence = usePresence(floatOpen, { timeout: 180 })
   const historyPresence = usePresence(historyOpen, { timeout: 220 })
   const firstIn = useFirstArrival(head)
-  const isSite = !!a.site
-  const canEdit = a.access !== 'view' && !isSite
-  const editSession = useEditSession({
-    artifactId: tab.artifactId,
-    enabled: canEdit && !!head,
-    active,
-    readOnly: !!viewing,
-  })
   const siteFrame = useRef<HTMLIFrameElement>(null)
   // In front, the canvas has its own composer, talking to its AI 对话 and never to the group.
   const chatRoot = useFrontCanvasChat(
@@ -744,6 +747,7 @@ function PrototypeArtifactTab({
               headId={head}
               shownId={shown}
               canEdit={a.access !== 'view'}
+              fallbackEditorName={a.creatorName}
               presenceState={historyPresence.state}
               onAnimationEnd={historyPresence.onAnimationEnd}
               onSelect={(id) => setViewing(id === head ? null : id)}
@@ -751,6 +755,7 @@ function PrototypeArtifactTab({
               onRename={async (vid, label) => {
                 await renameVersion(tab.artifactId, vid, label)
               }}
+              onRequestDelete={(v) => setDeletingVersion(v)}
               onRequestRestore={(v) => setRestoringVersion(v)}
               onClose={() => setHistoryOpen(false)}
             />
@@ -766,6 +771,27 @@ function PrototypeArtifactTab({
             sessionId={editSession.getSessionId()}
             onSaved={editSession.onManualSaved}
             onClose={() => setSavingVersion(false)}
+          />
+        ) : null}
+      </Presence>
+      <Presence>
+        {deletingVersion ? (
+          <ConfirmActionDialog
+            title={t('要删除手动版本「{name}」吗？', {
+              name: deletingVersion.label ?? `v${deletingVersion.n}`,
+            })}
+            message={t('删除后将无法恢复该手动版本记录，不影响其他自动记录版本。')}
+            consequences={[]}
+            label={t('删除')}
+            done={t('已删除版本「{name}」', {
+              name: deletingVersion.label ?? `v${deletingVersion.n}`,
+            })}
+            run={async () => {
+              const vid = deletingVersion.id
+              await deleteVersion(a.id, vid)
+              if (viewing === vid) setViewing(null)
+            }}
+            onClose={() => setDeletingVersion(null)}
           />
         ) : null}
       </Presence>

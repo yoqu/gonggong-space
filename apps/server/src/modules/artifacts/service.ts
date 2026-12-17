@@ -21,6 +21,7 @@ import {
   TERMINAL_RUN_STATUS,
 } from '@gonggong/protocol'
 import { and, count, desc, eq, inArray, isNull, notInArray, or, type SQL, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { Ctx } from '../../context.js'
 import type { Db } from '../../db/client.js'
 import {
@@ -141,6 +142,8 @@ async function fallbacks(db: Read, vs: Version[]) {
   return out
 }
 
+const runOriginUser = alias(users, 'run_origin_user')
+
 const versionRows = (db: Read, where: SQL | undefined) =>
   db
     .select({
@@ -149,11 +152,15 @@ const versionRows = (db: Read, where: SQL | undefined) =>
       botAvatar: bots.avatarImage,
       user: users.name,
       userAvatar: users.avatar,
+      originUserId: runs.originUserId,
+      originUser: runOriginUser.name,
+      originUserAvatar: runOriginUser.avatar,
     })
     .from(artifactVersions)
     .leftJoin(runs, eq(runs.id, artifactVersions.runId))
     .leftJoin(bots, eq(bots.id, runs.botId))
     .leftJoin(users, eq(users.id, artifactVersions.userId))
+    .leftJoin(runOriginUser, eq(runOriginUser.id, runs.originUserId))
     .where(where)
 
 type VersionRow = Awaited<ReturnType<typeof versionRows>>[number]
@@ -161,7 +168,10 @@ type VersionRow = Awaited<ReturnType<typeof versionRows>>[number]
 const screenThumbUrl = (artifactId: string, versionId: string, screenId: string) =>
   `/api/artifacts/${artifactId}/versions/${versionId}/screens/${screenId}/thumbnail`
 
-function summary({ v, bot, botAvatar, user, userAvatar }: VersionRow, fb?: Fallback): ArtifactVersionSummary {
+function summary(
+  { v, bot, botAvatar, user, userAvatar, originUserId, originUser, originUserAvatar }: VersionRow,
+  fb?: Fallback,
+): ArtifactVersionSummary {
   const screens = [
     ...v.screenThumbs.map((x) => ({
       screenId: x.screenId,
@@ -194,6 +204,9 @@ function summary({ v, bot, botAvatar, user, userAvatar }: VersionRow, fb?: Fallb
     createdAt: v.createdAt.toISOString(),
     authorName: bot ?? user ?? null,
     authorAvatar: avatarUrl(botAvatar ?? userAvatar ?? null),
+    editorId: v.userId ?? originUserId ?? null,
+    editorName: user ?? originUser ?? null,
+    editorAvatar: avatarUrl(userAvatar ?? originUserAvatar ?? null),
   }
 }
 

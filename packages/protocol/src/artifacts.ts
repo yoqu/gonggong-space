@@ -115,6 +115,12 @@ export const ArtifactVersionDto = z.object({
   authorName: z.string().nullable(),
   /** Avatar URL of the author user or bot. */
   authorAvatar: z.string().nullable().optional(),
+  /** Human user id who performed the edit or initiated the AI run. */
+  editorId: z.string().nullable().optional(),
+  /** Human editor display name (resolves `runs.originUserId` for AI-assisted versions). */
+  editorName: z.string().nullable().optional(),
+  /** Avatar URL of the human editor. */
+  editorAvatar: z.string().nullable().optional(),
 })
 export type ArtifactVersionDto = z.infer<typeof ArtifactVersionDto>
 export const ArtifactVersionSummary = ArtifactVersionDto.omit({ files: true })

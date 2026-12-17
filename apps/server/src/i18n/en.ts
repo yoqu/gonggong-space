@@ -1378,6 +1378,8 @@ export const en = {
   '贮藏列表已变化，请刷新后重试': 'The stash list changed; refresh and try again',
   '改动已变化，请刷新后重试': 'The file changes have updated; refresh and try again',
   只能重命名手动保存的版本: 'Only manually saved versions can be renamed',
+  只能删除手动保存的版本: 'Only manually saved versions can be deleted',
+  不能删除唯一版本: 'Cannot delete the only version',
   // Personal mode
   个人任务: 'Personal task',
   个人任务不支持此操作: 'Not available in personal tasks',

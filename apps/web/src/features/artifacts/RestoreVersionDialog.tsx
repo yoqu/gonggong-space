@@ -198,9 +198,9 @@ export function RestoreVersionDialog({
               <ul className="art-restore__changes-list">
                 {shownChanges.map((ch) => (
                   <li key={ch.versionId} className="art-restore__change">
-                    <Avatar name={ch.authorName ?? 'AI'} src={ch.authorAvatar ?? undefined} size={20} />
+                    <Avatar name={ch.authorName ?? t('系统')} src={ch.authorAvatar ?? undefined} size={20} />
                     <span className="art-restore__change-text">
-                      <strong>{ch.authorName ?? 'AI'}</strong>
+                      <strong>{ch.authorName ?? t('系统')}</strong>
                       {' · '}
                       {ch.label
                         ? localizeVersionText(ch.label)

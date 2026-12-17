@@ -10,6 +10,7 @@ import { RestoreVersionDialog } from '../src/features/artifacts/RestoreVersionDi
 import { SaveVersionDialog } from '../src/features/artifacts/SaveVersionDialog'
 import { resetArtifacts } from '../src/features/artifacts/store'
 import {
+  formatVersionDateTime,
   groupVersionTimeline,
   localizeVersionText,
   versionDisplayTitle,
@@ -90,13 +91,23 @@ afterEach(() => {
 describe('groupVersionTimeline', () => {
   it('orders manual, sealed auto sessions (with nested actions), and unsealed interrupted sessions linearly', () => {
     const versions: ArtifactVersionDto[] = [
-      mkVer(1, { source: 'run', kind: 'auto', authorName: '设计助手' }),
+      mkVer(1, {
+        source: 'run',
+        kind: 'auto',
+        authorName: '设计助手',
+        editorId: 'u-init',
+        editorName: '周明',
+        createdAt: '2026-12-16T06:00:00Z',
+      }),
       mkVer(2, {
         source: 'edit',
         kind: 'action',
         sessionId: 's1',
         summary: '修改「首页」文字',
         authorName: '李建国',
+        editorId: 'u-li',
+        editorName: '李建国',
+        createdAt: '2026-12-16T07:00:00Z',
       }),
       mkVer(3, {
         source: 'edit',
@@ -104,14 +115,28 @@ describe('groupVersionTimeline', () => {
         sessionId: 's1',
         summary: '调整「首页」样式',
         authorName: '李建国',
+        editorId: 'u-li',
+        editorName: '李建国',
+        createdAt: '2026-12-16T07:05:00Z',
       }),
-      mkVer(4, { source: 'edit', kind: 'manual', label: '评审稿 v1', authorName: '陈明' }),
+      mkVer(4, {
+        source: 'edit',
+        kind: 'manual',
+        label: '评审稿 v1',
+        authorName: '陈明',
+        editorId: 'u-chen',
+        editorName: '陈明',
+        createdAt: '2026-12-16T07:10:00Z',
+      }),
       mkVer(5, {
         source: 'edit',
         kind: 'action',
         sessionId: 's2-crash',
         summary: '移动页面「详情页」位置',
         authorName: '王磊',
+        editorId: 'u-wang',
+        editorName: '王磊',
+        createdAt: '2026-12-16T08:00:00Z',
       }),
       mkVer(6, {
         source: 'edit',
@@ -119,6 +144,9 @@ describe('groupVersionTimeline', () => {
         sessionId: 's2-crash',
         summary: '添加「首页」跳转热区',
         authorName: '王磊',
+        editorId: 'u-wang',
+        editorName: '王磊',
+        createdAt: '2026-12-16T08:02:00Z',
       }),
     ]
 
@@ -129,17 +157,95 @@ describe('groupVersionTimeline', () => {
       { id: 'v6', kind: 'auto', unsealed: true, count: 2 },
       { id: 'v4', kind: 'manual', unsealed: false, count: 0 },
       { id: 'v3', kind: 'auto', unsealed: false, count: 2 },
-      { id: 'v1', kind: 'auto', unsealed: false, count: 0 },
+      { id: 'v1', kind: 'auto', unsealed: false, count: 1 },
     ])
     expect(timeline[0]?.isCurrent).toBe(true)
     expect(timeline[0]?.actions.map((a) => a.n)).toEqual([6, 5])
     expect(timeline[2]?.actions.map((a) => a.n)).toEqual([3, 2])
+    expect(timeline[3]?.actions.map((a) => a.n)).toEqual([1])
+  })
+
+  it('folds consecutive AI runs, mixed AI + canvas edits, and legacy auto rows by the same editor into one version', () => {
+    const versions: ArtifactVersionDto[] = [
+      mkVer(1, {
+        source: 'run',
+        kind: 'auto',
+        sessionId: null,
+        authorName: '设计助手',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T06:00:00Z',
+      }),
+      mkVer(2, {
+        source: 'run',
+        kind: 'auto',
+        sessionId: null,
+        authorName: '设计助手',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T06:03:00Z',
+      }),
+      mkVer(3, {
+        source: 'edit',
+        kind: 'action',
+        sessionId: 's-mix',
+        summary: '修改「首页」文字',
+        authorName: '蒋庆',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T06:05:00Z',
+      }),
+      mkVer(4, {
+        source: 'run',
+        kind: 'auto',
+        sessionId: null,
+        authorName: '设计助手',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T06:08:00Z',
+      }),
+      mkVer(5, {
+        source: 'edit',
+        kind: 'auto',
+        sessionId: 's-mix',
+        summary: '调整「首页」样式',
+        authorName: '蒋庆',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T06:10:00Z',
+      }),
+      // Later session after a 2-hour gap starts a new auto version.
+      mkVer(6, {
+        source: 'edit',
+        kind: 'auto',
+        sessionId: null,
+        summary: '更新页面规则',
+        authorName: '蒋庆',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T08:30:00Z',
+      }),
+    ]
+
+    const timeline = groupVersionTimeline(versions, 'v6')
+    expect(timeline.map((g) => ({ id: g.id, actions: g.actions.map((a) => a.n) }))).toEqual([
+      { id: 'v6', actions: [6] },
+      { id: 'v5', actions: [5, 4, 3, 2, 1] },
+    ])
   })
 })
 
 describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () => {
   const sampleVersions = (): ArtifactVersionDto[] => [
-    mkVer(1, { source: 'run', kind: 'auto', authorName: '设计助手' }),
+    mkVer(1, {
+      source: 'run',
+      kind: 'auto',
+      authorName: '设计助手',
+      editorId: 'u-wang',
+      editorName: '王磊',
+      editorAvatar: 'https://img.test/wang.png',
+      createdAt: '2026-12-16T06:00:00Z',
+    }),
     mkVer(2, {
       source: 'edit',
       kind: 'action',
@@ -147,6 +253,10 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
       summary: '修改「首页」文字',
       authorName: '李建国',
       authorAvatar: 'https://img.test/li.png',
+      editorId: 'u-li',
+      editorName: '李建国',
+      editorAvatar: 'https://img.test/li.png',
+      createdAt: '2026-12-16T07:10:00Z',
     }),
     mkVer(3, {
       source: 'edit',
@@ -155,6 +265,10 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
       summary: '调整「首页」样式',
       authorName: '李建国',
       authorAvatar: 'https://img.test/li.png',
+      editorId: 'u-li',
+      editorName: '李建国',
+      editorAvatar: 'https://img.test/li.png',
+      createdAt: '2026-12-16T07:15:00Z',
     }),
     mkVer(4, {
       source: 'edit',
@@ -162,6 +276,10 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
       label: '初版评审',
       authorName: '陈明',
       authorAvatar: 'https://img.test/jq.png',
+      editorId: 'u-chen',
+      editorName: '陈明',
+      editorAvatar: 'https://img.test/jq.png',
+      createdAt: '2026-12-16T07:30:00Z',
     }),
     mkVer(5, {
       source: 'edit',
@@ -169,13 +287,17 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
       label: '评审前定稿',
       authorName: '陈明',
       authorAvatar: 'https://img.test/jq.png',
+      editorId: 'u-chen',
+      editorName: '陈明',
+      editorAvatar: 'https://img.test/jq.png',
+      createdAt: '2026-12-16T08:00:00Z',
     }),
   ]
 
   const tab = { kind: 'artifact' as const, artifactId: 'a1', title: '订单审批原型' }
   const renderTab = () => render(<ArtifactTab tab={tab} tabKey="artifact:a1" active />)
 
-  it('opens the right-hand linear version panel, expands action sequences, previews in-place and returns to editing', async () => {
+  it('shows date-time header + human editor (no AI label) on auto records, filename + editor + time on manual records, and expands folded operations', async () => {
     const calls = mockApi({
       'GET /artifacts/a1': makeArtifact(),
       'GET /artifacts/a1/versions': sampleVersions(),
@@ -189,14 +311,35 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
     // Open right-hand version history panel from the top bar version button.
     fireEvent.click(screen.getByRole('button', { name: '版本' }))
     const panel = await screen.findByTestId('art-version-panel')
-    expect(within(panel).getByText('评审前定稿')).toBeTruthy()
-    expect(within(panel).getByText('初版评审')).toBeTruthy()
-    expect(within(panel).getByText('自动保存')).toBeTruthy()
 
-    // Expand the auto-save session's action sequence (2 steps) and click step v2.
-    fireEvent.click(within(panel).getByRole('button', { name: /2 步改动/ }))
-    expect(within(panel).getByText('修改「首页」文字')).toBeTruthy()
-    fireEvent.click(within(panel).getByText('修改「首页」文字'))
+    // Manual record: top is custom saved filename, bottom is editor name + YYYY-MM-DD HH:mm.
+    const v4Row = within(panel).getByTestId('art-vh-v4')
+    expect(within(v4Row).getByText('初版评审')).toBeTruthy()
+    expect(within(v4Row).getByText('陈明')).toBeTruthy()
+    expect(within(v4Row).getByText(formatVersionDateTime('2026-12-16T07:30:00Z'))).toBeTruthy()
+    expect(within(v4Row).getByRole('button', { name: '编辑 初版评审' })).toBeTruthy()
+    expect(within(v4Row).getByRole('button', { name: '删除 初版评审' })).toBeTruthy()
+    expect(within(v4Row).getByRole('button', { name: '还原 初版评审' })).toBeTruthy()
+
+    // Auto record from AI run: top is YYYY-MM-DD HH:mm, bottom shows human editor (王磊) instead of AI badge.
+    const v1Row = within(panel).getByTestId('art-vh-v1')
+    expect(within(v1Row).getByText(formatVersionDateTime('2026-12-16T06:00:00Z'))).toBeTruthy()
+    expect(within(v1Row).getByText('王磊')).toBeTruthy()
+    expect(within(v1Row).queryByText('AI 生成')).toBeNull()
+    expect(within(v1Row).queryByText('设计助手')).toBeNull()
+
+    // Auto record with 2 folded edits: top is YYYY-MM-DD HH:mm, bottom is 李建国, operations are folded until clicked.
+    const v3Row = within(panel).getByTestId('art-vh-v3')
+    expect(within(v3Row).getByText(formatVersionDateTime('2026-12-16T07:15:00Z'))).toBeTruthy()
+    expect(within(v3Row).getByText('李建国')).toBeTruthy()
+    expect(within(v3Row).queryByText('修改「首页」文字')).toBeNull()
+    expect(within(v3Row).queryByText('调整「首页」样式')).toBeNull()
+
+    // Expand the auto-save session's folded operations (2 steps) and click step v2.
+    fireEvent.click(within(v3Row).getByRole('button', { name: /查看 2 项操作/ }))
+    expect(within(v3Row).getByText('修改「首页」文字')).toBeTruthy()
+    expect(within(v3Row).getByText('调整「首页」样式')).toBeTruthy()
+    fireEvent.click(within(v3Row).getByText('修改「首页」文字'))
 
     // Preview switches in-place on the canvas with read-only banner & ← 返回编辑.
     expect(await screen.findByText(/正在查看 v2/)).toBeTruthy()
@@ -213,7 +356,7 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
     expect(screen.queryByText(/正在查看 v2/)).toBeNull()
   })
 
-  it('saves a named manual version and renames an existing manual version inline', async () => {
+  it('saves, edits (renames), and deletes a manual version from the right panel', async () => {
     const calls = mockApi({
       'GET /artifacts/a1': makeArtifact(),
       'GET /artifacts/a1/versions': sampleVersions(),
@@ -221,6 +364,7 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
       'PUT /artifacts/a1/presence': { ok: true },
       'POST /artifacts/a1/versions/manual': mkVer(6, { kind: 'manual', label: '上线封板' }),
       'PATCH /artifacts/a1/versions/v4': mkVer(4, { kind: 'manual', label: '二轮评审稿' }),
+      'DELETE /artifacts/a1/versions/v4': undefined,
     })
 
     renderTab()
@@ -236,10 +380,10 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/artifacts/a1/versions/manual')).toBe(true),
     )
 
-    // Open panel and rename manual version v4 inline.
+    // Open panel and rename manual version v4 inline via 编辑.
     fireEvent.click(screen.getByRole('button', { name: '版本' }))
     const panel = await screen.findByTestId('art-version-panel')
-    fireEvent.click(within(panel).getByRole('button', { name: '重命名 初版评审' }))
+    fireEvent.click(within(panel).getByRole('button', { name: '编辑 初版评审' }))
     const renameInput = within(panel).getByLabelText('修改版本名称')
     fireEvent.change(renameInput, { target: { value: '二轮评审稿' } })
     fireEvent.keyDown(renameInput, { key: 'Enter' })
@@ -248,6 +392,18 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
         method: 'PATCH',
         path: '/artifacts/a1/versions/v4',
         body: { label: '二轮评审稿' },
+      }),
+    )
+
+    // Delete manual version v4 with confirmation.
+    fireEvent.click(within(panel).getByRole('button', { name: '删除 初版评审' }))
+    const confirmDlg = await screen.findByRole('alertdialog')
+    fireEvent.click(within(confirmDlg).getByRole('button', { name: '删除' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'DELETE',
+        path: '/artifacts/a1/versions/v4',
+        body: undefined,
       }),
     )
   })

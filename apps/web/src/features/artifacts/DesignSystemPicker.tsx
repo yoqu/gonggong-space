@@ -1,4 +1,5 @@
 import {
+  type ArtifactEditOp,
   AUTO_DESIGN_SYSTEM,
   type BuiltinDesignSystemDto,
   type DesignSystemDto,
@@ -59,6 +60,7 @@ export function DesignSystemPicker({
   readOnly,
   bot,
   notify,
+  onEdit,
   onApplied,
 }: {
   header: (title: ReactNode) => ReactNode
@@ -76,6 +78,7 @@ export function DesignSystemPicker({
   readOnly: boolean
   bot: { id: string; name: string } | null
   notify: Notify
+  onEdit?: (baseVersionId: string, ops: ArtifactEditOp[]) => Promise<void>
   onApplied: () => void
 }) {
   const [busy, setBusy] = useState(false)
@@ -321,7 +324,9 @@ export function DesignSystemPicker({
           label={t('套用')}
           done={t('已套用预设')}
           run={async () => {
-            await editArtifact(artifactId, versionId, [{ kind: 'design-system', id: applyPreset.id }])
+            const ops: ArtifactEditOp[] = [{ kind: 'design-system', id: applyPreset.id }]
+            if (onEdit) await onEdit(versionId, ops)
+            else await editArtifact(artifactId, versionId, ops)
             onApplied()
           }}
           onClose={() => setApplyPreset(null)}

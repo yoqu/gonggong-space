@@ -10,6 +10,7 @@ import { ArtifactTab } from '../src/features/artifacts/ArtifactTab'
 import { MoveDialog } from '../src/features/artifacts/MoveDialog'
 import { QrDialog, resetShares, ShareDialog } from '../src/features/artifacts/share'
 import { resetArtifacts } from '../src/features/artifacts/store'
+import { formatVersionDateTime } from '../src/features/artifacts/versionTimeline'
 import { realtime } from '../src/lib/realtime'
 import { ORIGIN, versionAt } from './artifactFixtures'
 import { apiError, mockApi } from './mockApi'
@@ -64,7 +65,10 @@ const card = (o: Partial<ArtifactCard> = {}): ArtifactCard => ({
 
 const routes = (o: Record<string, unknown> = {}) => ({
   'GET /artifacts/a1': artifact(),
-  'GET /artifacts/a1/versions': [version(1), version(2)],
+  'GET /artifacts/a1/versions': [
+    version(1, { createdAt: '2026-10-29T09:00:00Z', editorId: 'u1', editorName: '陈明' }),
+    version(2, { editorId: 'u1', editorName: '陈明' }),
+  ],
   'POST /artifacts/a1/preview': { previewId: 'pw1', origin: ORIGIN, url: '/api/previews/pw1/open' },
   ...o,
 })
@@ -286,8 +290,10 @@ describe('artifact tab', () => {
     fireEvent.click(screen.getByRole('button', { name: '版本' }))
     const panel = await screen.findByTestId('art-version-panel')
     const v1Row = within(panel).getByTestId('art-vh-v1')
-    expect(v1Row.textContent).toContain('AI 生成')
-    expect(v1Row.textContent).toContain('设计助手')
+    expect(v1Row.textContent).toContain(formatVersionDateTime('2026-10-29T09:00:00Z'))
+    expect(v1Row.textContent).toContain('陈明')
+    expect(v1Row.textContent).not.toContain('AI 生成')
+    expect(v1Row.textContent).not.toContain('设计助手')
     fireEvent.click(within(v1Row).getByRole('button', { pressed: false }))
     expect(await screen.findByText('正在查看 v1（只读）')).toBeTruthy()
     await waitFor(() =>

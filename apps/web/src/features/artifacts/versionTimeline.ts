@@ -1,7 +1,7 @@
 import type { ArtifactVersionDto } from '@gonggong/protocol'
 import { t } from '../../i18n'
 
-/** Maximum gap between consecutive sessionless actions to group them into one auto-save cluster. */
+/** Maximum gap between consecutive sessionless operations to fold them into one auto-saved version. */
 const SESSIONLESS_GAP_MS = 30 * 60_000
 
 export interface VersionTimelineItem {
@@ -13,14 +13,57 @@ export interface VersionTimelineItem {
   unsealed: boolean
   /** True when `headId` is this version or one of its nested actions. */
   isCurrent: boolean
-  /** Per-step actions belonging to this auto-saved/unsealed session, newest first. */
+  /** All per-step operations folded into this auto version, newest first. */
   actions: ArtifactVersionDto[]
 }
 
+/** Formats a version timestamp as local `YYYY-MM-DD HH:mm`. */
+export function formatVersionDateTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const yyyy = d.getFullYear()
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`
+}
+
+/** Human editor name for a version (replaces AI bot labels with the person who edited or triggered it). */
+export function versionEditorName(
+  v: Pick<ArtifactVersionDto, 'editorName' | 'authorName' | 'source'>,
+  fallbackName?: string | null,
+): string {
+  return v.editorName ?? (v.source !== 'run' ? v.authorName : null) ?? fallbackName ?? t('系统')
+}
+
+/** Human editor avatar URL for a version. */
+export function versionEditorAvatar(
+  v: Pick<ArtifactVersionDto, 'editorAvatar' | 'authorAvatar' | 'source'>,
+): string | undefined {
+  const src = v.editorAvatar !== undefined ? v.editorAvatar : v.source !== 'run' ? v.authorAvatar : null
+  return src ?? undefined
+}
+
+function editorGroupKey(v: ArtifactVersionDto): string {
+  return v.editorId ?? v.userId ?? v.editorName ?? (v.source !== 'run' ? v.authorName : null) ?? ''
+}
+
+function isRestoreCheckpoint(v: ArtifactVersionDto): boolean {
+  return (v.kind ?? 'auto') !== 'manual' && Boolean(v.summary?.startsWith('还原自'))
+}
+
+function isBackupCheckpoint(v: ArtifactVersionDto): boolean {
+  return (v.kind ?? 'auto') !== 'manual' && v.label === '还原前自动备份'
+}
+
 /**
- * Collapses raw version rows into a linear timeline of manual milestones and auto-saved nodes,
- * nesting per-step `'action'` rows inside their session's auto-save entry (including unsealed
- * sessions from abnormal disconnects so nothing is ever lost).
+ * Collapses raw version rows into a linear timeline of manual milestones and auto-saved versions:
+ * - manual milestones stay distinct and act as hard boundaries
+ * - operations sharing an editing `sessionId` always fold into one auto version
+ * - contiguous sessionless operations (AI runs, legacy auto rows, or mixed AI + canvas edits)
+ *   by the same human editor within 30 minutes fold into one auto version instead of spawning
+ *   a standalone version record per operation
  */
 export function groupVersionTimeline(
   versions: readonly ArtifactVersionDto[],
@@ -48,60 +91,36 @@ export function groupVersionTimeline(
       continue
     }
 
-    if (kind === 'auto') {
-      const actions: ArtifactVersionDto[] = []
-      if (v.sessionId) {
-        actions.push(v)
-        for (let j = i + 1; j < ordered.length; j++) {
-          const cand = ordered[j]
-          if (!cand || consumed.has(cand.id)) continue
-          if ((cand.kind ?? 'auto') === 'action' && cand.sessionId === v.sessionId) {
-            consumed.add(cand.id)
-            actions.push(cand)
-          }
-        }
-      }
-      out.push({
-        id: v.id,
-        version: v,
-        kind: 'auto',
-        unsealed: false,
-        isCurrent: v.id === headId || actions.some((a) => a.id === headId),
-        actions,
-      })
-      continue
-    }
-
-    // Unsealed `'action'` row (active editing session or crashed/disconnected session).
     const actions: ArtifactVersionDto[] = [v]
-    let prevMs = Date.parse(v.createdAt)
-    for (let j = i + 1; j < ordered.length; j++) {
-      const cand = ordered[j]
-      if (!cand || consumed.has(cand.id)) continue
-      if ((cand.kind ?? 'auto') !== 'action') {
-        if (!v.sessionId) break
-        continue
-      }
-      if (v.sessionId) {
-        if (cand.sessionId === v.sessionId) {
-          consumed.add(cand.id)
-          actions.push(cand)
-        }
-      } else {
+    if (!isRestoreCheckpoint(v)) {
+      let groupSessionId = v.sessionId ?? null
+      const groupEditor = editorGroupKey(v)
+      let prevMs = Date.parse(v.createdAt)
+
+      for (let j = i + 1; j < ordered.length; j++) {
+        const cand = ordered[j]
+        if (!cand || consumed.has(cand.id)) continue
+        const candKind = cand.kind ?? 'auto'
+        if (candKind === 'manual') break
+        if (cand.stale !== v.stale) break
+        if (isRestoreCheckpoint(cand) || isBackupCheckpoint(cand)) break
+
+        const candSessionId = cand.sessionId ?? null
+        const candEditor = editorGroupKey(cand)
         const candMs = Date.parse(cand.createdAt)
-        if (
-          cand.sessionId === null &&
-          cand.userId === v.userId &&
-          Number.isFinite(prevMs) &&
-          Number.isFinite(candMs) &&
-          prevMs - candMs <= SESSIONLESS_GAP_MS
-        ) {
-          consumed.add(cand.id)
-          actions.push(cand)
-          prevMs = candMs
+        const withinGap =
+          Number.isFinite(prevMs) && Number.isFinite(candMs) && prevMs - candMs <= SESSIONLESS_GAP_MS
+
+        if (groupSessionId && candSessionId) {
+          if (candSessionId !== groupSessionId) break
         } else {
-          break
+          if (candEditor !== groupEditor || !withinGap) break
+          if (!groupSessionId && candSessionId) groupSessionId = candSessionId
         }
+
+        consumed.add(cand.id)
+        actions.push(cand)
+        if (Number.isFinite(candMs)) prevMs = candMs
       }
     }
 
@@ -109,7 +128,7 @@ export function groupVersionTimeline(
       id: v.id,
       version: v,
       kind: 'auto',
-      unsealed: true,
+      unsealed: kind === 'action',
       isCurrent: actions.some((a) => a.id === headId),
       actions,
     })
@@ -131,13 +150,25 @@ export function localizeVersionText(text: string | null | undefined): string {
   return text
 }
 
+/** Concise plain-language operation description shown inside an expanded version's step list. */
+export function versionStepSummary(
+  v: Pick<ArtifactVersionDto, 'summary' | 'label' | 'source' | 'kind'>,
+): string {
+  if (v.summary) return localizeVersionText(v.summary)
+  if (v.kind !== 'manual' && v.label) return localizeVersionText(v.label)
+  if (v.source === 'run') return t('更新原型内容')
+  if (v.source === 'local') return t('同步本地改动')
+  if (v.source === 'host') return t('上传新版本')
+  return t('编辑画布')
+}
+
 /** Human-readable display title for a version row or dialog target. */
 export function versionDisplayTitle(
-  v: Pick<ArtifactVersionDto, 'n' | 'kind' | 'label' | 'source' | 'summary'>,
+  v: Pick<ArtifactVersionDto, 'n' | 'kind' | 'label' | 'source' | 'summary'> & { createdAt?: string },
 ): string {
   if (v.label) return v.kind === 'manual' ? v.label : localizeVersionText(v.label)
-  if (v.source === 'run') return t('AI 生成')
   if (v.kind !== 'manual' && v.summary?.startsWith('还原自')) return localizeVersionText(v.summary)
+  if (v.createdAt) return formatVersionDateTime(v.createdAt)
   if (v.source === 'local') return t('本机改动')
   if (v.source === 'host') return t('托管上传')
   return t('自动保存')

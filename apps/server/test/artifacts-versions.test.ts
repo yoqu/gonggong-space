@@ -306,21 +306,23 @@ describe('prototype version management', () => {
     // Make Li the explicit owner so Wang (group member without edit grant) has view-only access.
     await t.db.update(artifacts).set({ createdBy: s.li.id }).where(eq(artifacts.id, s.a.id))
 
-    const endpoints: Array<{ method: 'POST' | 'PATCH' | 'GET'; url: string; payload?: unknown }> = [
-      { method: 'POST', url: `/api/artifacts/${s.a.id}/versions/manual`, payload: { label: '试图保存' } },
-      { method: 'POST', url: `/api/artifacts/${s.a.id}/versions/seal`, payload: { sessionId: 'x' } },
-      {
-        method: 'PATCH',
-        url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}`,
-        payload: { label: 'x' },
-      },
-      { method: 'GET', url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore-check` },
-      {
-        method: 'POST',
-        url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore`,
-        payload: { backup: true },
-      },
-    ]
+    const endpoints: Array<{ method: 'POST' | 'PATCH' | 'GET' | 'DELETE'; url: string; payload?: unknown }> =
+      [
+        { method: 'POST', url: `/api/artifacts/${s.a.id}/versions/manual`, payload: { label: '试图保存' } },
+        { method: 'POST', url: `/api/artifacts/${s.a.id}/versions/seal`, payload: { sessionId: 'x' } },
+        {
+          method: 'PATCH',
+          url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}`,
+          payload: { label: 'x' },
+        },
+        { method: 'DELETE', url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}` },
+        { method: 'GET', url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore-check` },
+        {
+          method: 'POST',
+          url: `/api/artifacts/${s.a.id}/versions/${s.v1.versionId}/restore`,
+          payload: { backup: true },
+        },
+      ]
     for (const ep of endpoints) {
       const res = await t.app.inject({
         method: ep.method,
@@ -330,5 +332,126 @@ describe('prototype version management', () => {
       })
       expect(res.statusCode, `${ep.method} ${ep.url}`).toBe(403)
     }
+  })
+
+  it('exposes the human editor name and avatar for AI run versions as well as direct edits', async () => {
+    const s = await setup()
+    await s.edit(
+      s.liCookie,
+      [{ kind: 'text', file: 'screens/home.html', ggId: ggId(HOME, '<h1'), text: '人工微调' }],
+      s.v1.versionId,
+      'sess-editor',
+    )
+
+    const list = await s.versions()
+    const v1 = list.find((v) => v.n === 1)
+    const v2 = list.find((v) => v.n === 2)
+    expect(v1).toMatchObject({
+      source: 'run',
+      authorName: s.bot.name,
+      editorId: s.wang.id,
+      editorName: '王磊',
+      editorAvatar: '/api/avatars/wang-1',
+    })
+    expect(v2).toMatchObject({
+      source: 'edit',
+      authorName: '李建国',
+      editorId: s.li.id,
+      editorName: '李建国',
+      editorAvatar: 'https://img.test/li.png',
+    })
+  })
+
+  it('deletes manual milestone versions safely, re-parenting children, shifting head and preserving threads', async () => {
+    const s = await setup()
+    const d2 = (
+      await s.edit(
+        s.liCookie,
+        [{ kind: 'text', file: 'screens/home.html', ggId: ggId(HOME, '<h1'), text: '改动一' }],
+        s.v1.versionId,
+        'sess-del',
+      )
+    ).json() as ArtifactDto
+
+    const saveV3 = (
+      await t.app.inject({
+        method: 'POST',
+        url: `/api/artifacts/${s.a.id}/versions/manual`,
+        headers: { cookie: s.liCookie },
+        payload: { label: '可删除里程碑', sessionId: 'sess-del' },
+      })
+    ).json() as ArtifactVersionSummary
+
+    // Create a comment thread pinned to v3 so we verify FK re-pointing on delete.
+    const thRes = await t.app.inject({
+      method: 'POST',
+      url: `/api/artifacts/${s.a.id}/threads`,
+      headers: { cookie: s.liCookie },
+      payload: {
+        versionId: saveV3.id,
+        anchor: {
+          kind: 'prototype',
+          file: 'screens/home.html',
+          ggId: null,
+          selector: 'h1',
+          rect: { x: 0, y: 0, w: 100, h: 32 },
+          snippet: '首页标题',
+        },
+        text: '评审意见',
+      },
+    })
+    expect(thRes.statusCode).toBe(200)
+
+    // Cannot delete a non-manual auto version.
+    const badDel = await t.app.inject({
+      method: 'DELETE',
+      url: `/api/artifacts/${s.a.id}/versions/${d2.headVersionId}`,
+      headers: { cookie: s.liCookie },
+    })
+    expect(badDel.statusCode).toBe(400)
+
+    // Deleting head manual version v3 shifts head back to v2 and keeps threads alive.
+    const delHead = await t.app.inject({
+      method: 'DELETE',
+      url: `/api/artifacts/${s.a.id}/versions/${saveV3.id}`,
+      headers: { cookie: s.liCookie },
+    })
+    expect(delHead.statusCode).toBe(204)
+
+    const afterHeadDel = await s.detail()
+    expect(afterHeadDel.headVersionId).toBe(d2.headVersionId)
+    expect((await s.versions()).some((v) => v.id === saveV3.id)).toBe(false)
+
+    // Create another manual version v4 followed by edit v5, then delete middle manual version v4.
+    const saveV4 = (
+      await t.app.inject({
+        method: 'POST',
+        url: `/api/artifacts/${s.a.id}/versions/manual`,
+        headers: { cookie: s.liCookie },
+        payload: { label: '中间手动版本' },
+      })
+    ).json() as ArtifactVersionSummary
+    const d5 = (
+      await s.edit(
+        s.liCookie,
+        [{ kind: 'manifest', op: 'rename', screenId: 'home', title: '新首页' }],
+        saveV4.id,
+        'sess-after',
+      )
+    ).json() as ArtifactDto
+    expect(d5.head?.parentVersionId).toBe(saveV4.id)
+
+    const delMid = await t.app.inject({
+      method: 'DELETE',
+      url: `/api/artifacts/${s.a.id}/versions/${saveV4.id}`,
+      headers: { cookie: s.liCookie },
+    })
+    expect(delMid.statusCode).toBe(204)
+
+    // v5 remains head and re-parents cleanly to v2 so undo still works.
+    const afterMidDel = await s.detail()
+    expect(afterMidDel.headVersionId).toBe(d5.headVersionId)
+    expect(afterMidDel.head?.parentVersionId).toBe(d2.headVersionId)
+    expect(afterMidDel.undoVersionId).toBe(d2.headVersionId)
   })
 })

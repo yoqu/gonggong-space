@@ -205,6 +205,10 @@
   white-space: nowrap;
 }
 
+.art-vh__title--time {
+  font-variant-numeric: tabular-nums;
+}
+
 .art-vh__tags {
   display: inline-flex;
   flex: none;
@@ -328,6 +332,10 @@
 
 .art-vh__op--restore:hover {
   color: var(--accent-fill);
+}
+
+.art-vh__op--danger:hover {
+  color: var(--tint-red-text, #d92d20);
 }
 
 .art-vh__steps {

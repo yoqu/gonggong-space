@@ -6,9 +6,20 @@ import type {
   ArtifactVersionSource,
   ArtifactVersionSummary,
 } from '@gonggong/protocol'
-import { and, desc, eq, gt, lte } from 'drizzle-orm'
+import { and, desc, eq, gt, lte, ne } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { Ctx } from '../../context.js'
-import { artifacts, artifactVersions, bots, runs, users } from '../../db/schema.js'
+import {
+  artifactAnnotations,
+  artifacts,
+  artifactThreads,
+  artifactVersions,
+  bots,
+  previewShares,
+  previews,
+  runs,
+  users,
+} from '../../db/schema.js'
 import { fail } from '../../lib/errors.js'
 import { avatarUrl } from '../users/dto.js'
 import { diffFileLists, publishArtifactFiles } from './events.js'
@@ -140,6 +151,76 @@ export async function renameManualVersion(
   return (await versionSummaryById(ctx, v.id)) ?? fail('not_found', '版本不存在')
 }
 
+/** Deletes a manual milestone version, re-parenting children and shifting references/head safely. */
+export async function deleteManualVersion(ctx: Ctx, a: Artifact, versionId: string): Promise<void> {
+  const v = await requireVersion(ctx.db, a, versionId)
+  if (v.kind !== 'manual') fail('invalid', '只能删除手动保存的版本')
+  const headMoved = await ctx.db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(artifacts).where(eq(artifacts.id, a.id)).for('update')
+    if (!locked) return fail('not_found', '产物不存在')
+    const [parentRow] = v.parentVersionId
+      ? await tx
+          .select()
+          .from(artifactVersions)
+          .where(and(eq(artifactVersions.id, v.parentVersionId), eq(artifactVersions.artifactId, a.id)))
+      : []
+    const [fallback] = parentRow
+      ? [parentRow]
+      : await tx
+          .select()
+          .from(artifactVersions)
+          .where(and(eq(artifactVersions.artifactId, a.id), ne(artifactVersions.id, v.id)))
+          .orderBy(desc(artifactVersions.n))
+          .limit(1)
+    if (!fallback) return fail('conflict', '不能删除唯一版本')
+
+    await tx
+      .update(artifactVersions)
+      .set({ parentVersionId: v.parentVersionId })
+      .where(and(eq(artifactVersions.artifactId, a.id), eq(artifactVersions.parentVersionId, v.id)))
+
+    await tx
+      .update(previews)
+      .set({ artifactVersionId: fallback.id })
+      .where(eq(previews.artifactVersionId, v.id))
+    await tx
+      .update(previewShares)
+      .set({ artifactVersionId: fallback.id })
+      .where(eq(previewShares.artifactVersionId, v.id))
+    await tx
+      .update(artifactThreads)
+      .set({ versionId: fallback.id })
+      .where(eq(artifactThreads.versionId, v.id))
+    await tx
+      .update(artifactAnnotations)
+      .set({ versionId: fallback.id })
+      .where(eq(artifactAnnotations.versionId, v.id))
+
+    let moved: {
+      versionId: string
+      n: number
+      changes: ReturnType<typeof diffFileLists>
+    } | null = null
+    if (locked.headVersionId === v.id) {
+      await tx
+        .update(artifacts)
+        .set({ headVersionId: fallback.id, updatedAt: ctx.now() })
+        .where(eq(artifacts.id, a.id))
+      clearBurst(a.id)
+      moved = {
+        versionId: fallback.id,
+        n: fallback.n,
+        changes: diffFileLists(v.files, fallback.files),
+      }
+    }
+
+    await tx.delete(artifactVersions).where(eq(artifactVersions.id, v.id))
+    return moved
+  })
+  await refreshCard(ctx, a.id)
+  if (headMoved) await publishArtifactFiles(ctx, a, headMoved)
+}
+
 /**
  * Pre-restore safety check: reports active online collaborators, any live AI run on this artifact,
  * and subsequent updates made by other collaborators after `versionId` up to the current head.
@@ -158,6 +239,7 @@ export async function checkRestoreConflicts(
   ])
   const target = targetOrNull ?? fail('not_found', '版本不存在')
 
+  const runOriginUser = alias(users, 'restore_origin_user')
   const headN = currentHead?.n ?? targetRow.n
   const laterRows =
     headN > targetRow.n
@@ -166,6 +248,9 @@ export async function checkRestoreConflicts(
             v: artifactVersions,
             userName: users.name,
             userAvatar: users.avatar,
+            originUserId: runs.originUserId,
+            originUserName: runOriginUser.name,
+            originUserAvatar: runOriginUser.avatar,
             botId: bots.id,
             botName: bots.name,
             botAvatar: bots.avatarImage,
@@ -174,6 +259,7 @@ export async function checkRestoreConflicts(
           .leftJoin(users, eq(users.id, artifactVersions.userId))
           .leftJoin(runs, eq(runs.id, artifactVersions.runId))
           .leftJoin(bots, eq(bots.id, runs.botId))
+          .leftJoin(runOriginUser, eq(runOriginUser.id, runs.originUserId))
           .where(
             and(
               eq(artifactVersions.artifactId, a.id),
@@ -186,7 +272,7 @@ export async function checkRestoreConflicts(
       : []
 
   const otherChanges: ArtifactSubsequentChangeDto[] = laterRows
-    .filter((r) => r.v.userId !== callerId)
+    .filter((r) => (r.v.userId ?? r.originUserId) !== callerId)
     .map((r) => ({
       versionId: r.v.id,
       n: r.v.n,
@@ -194,9 +280,9 @@ export async function checkRestoreConflicts(
       label: r.v.label,
       summary: r.v.summary,
       source: r.v.source as ArtifactVersionSource,
-      authorId: r.v.userId ?? r.botId ?? null,
-      authorName: r.botName ?? r.userName ?? null,
-      authorAvatar: avatarUrl(r.botAvatar ?? r.userAvatar ?? null),
+      authorId: r.v.userId ?? r.originUserId ?? r.botId ?? null,
+      authorName: r.userName ?? r.originUserName ?? r.botName ?? null,
+      authorAvatar: avatarUrl(r.userAvatar ?? r.originUserAvatar ?? r.botAvatar ?? null),
       createdAt: r.v.createdAt.toISOString(),
     }))
 

@@ -279,7 +279,7 @@ describe('nightly motion 2026-12-17: behavioral transitions', () => {
     expect(panel.getAttribute('data-state')).toBe('open')
 
     // Uses a single rotating chevron-right icon (no icon swap to chevron-down).
-    const stepsBtn = within(panel).getByRole('button', { name: /2 步改动/ })
+    const stepsBtn = within(panel).getByRole('button', { name: /查看 2 项操作/ })
     expect(stepsBtn.querySelector('.art-vh__steps-chev')).not.toBeNull()
     expect(stepsBtn.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(stepsBtn)

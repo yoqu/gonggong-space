@@ -130,6 +130,7 @@ import {
 import {
   checkRestoreConflicts,
   createManualVersion,
+  deleteManualVersion,
   renameManualVersion,
   sealEditingSession,
 } from './versions.js'
@@ -491,6 +492,16 @@ export function artifactRoutes(ctx: Ctx) {
         const a = await requireArtifact(ctx, req.params.id, me.id)
         const body = ArtifactRenameVersionReq.parse(req.body)
         return renameManualVersion(ctx, a, req.params.vid, body.label)
+      },
+    )
+
+    app.delete<{ Params: { id: string; vid: string } }>(
+      '/api/artifacts/:id/versions/:vid',
+      async (req, reply) => {
+        const me = await requireUser(ctx, req)
+        const a = await requireArtifact(ctx, req.params.id, me.id)
+        await deleteManualVersion(ctx, a, req.params.vid)
+        return reply.status(204).send()
       },
     )
 

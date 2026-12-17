@@ -1,4 +1,9 @@
-import { type DesignSystemDto, type GroupKind, teamDesignSystemKey } from '@gonggong/protocol'
+import {
+  type ArtifactEditOp,
+  type DesignSystemDto,
+  type GroupKind,
+  teamDesignSystemKey,
+} from '@gonggong/protocol'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { t } from '../../i18n'
 import { ApiError, errorText } from '../../lib/api'
@@ -109,6 +114,8 @@ export function useDesignSystem(o: {
   readOnly: boolean
   /** The latest AI version's author, to pick the bot for 「保存并让 AI 统一」. */
   author: string | null
+  /** Optional session-aware edit handler (defaults to sessionless `editArtifact`). */
+  onEdit?: (baseVersionId: string, ops: ArtifactEditOp[]) => Promise<void>
 }) {
   const md = useDesignMd(o.artifactId, o.versionId, o.hasDesignMd)
   const base = useMemo<DesignFiles | null>(
@@ -158,6 +165,7 @@ export function useDesignSystem(o: {
         setDraft={setDraft}
         readOnly={o.readOnly}
         bot={bot}
+        onEdit={o.onEdit}
         onGuard={guard}
         onClose={close}
       />
@@ -231,6 +239,7 @@ function DesignSystemPanel({
   readOnly,
   bot,
   notify,
+  onEdit,
   onGuard,
   onClose,
 }: {
@@ -248,6 +257,7 @@ function DesignSystemPanel({
   bot: { id: string; name: string } | null
   /** Says it saved, over the canvas (where it was done). */
   notify: Notify
+  onEdit?: (baseVersionId: string, ops: ArtifactEditOp[]) => Promise<void>
   onGuard: (proceed: () => void) => void
   onClose: () => void
 }) {
@@ -321,6 +331,7 @@ function DesignSystemPanel({
         readOnly={readOnly}
         bot={bot}
         notify={notify}
+        onEdit={onEdit}
         onApplied={() => setDraft(null)}
       />
     )
@@ -400,7 +411,9 @@ function DesignSystemPanel({
     const ops = designOps(base, files)
     try {
       if (ops.length) {
-        await editArtifact(artifactId, (draft?.base ?? base).versionId, ops)
+        const baseId = (draft?.base ?? base).versionId
+        if (onEdit) await onEdit(baseId, ops)
+        else await editArtifact(artifactId, baseId, ops)
         if (draft) setDraft({ ...draft, saved: true })
       }
       if (andApply && bot) {
@@ -806,7 +819,9 @@ function DesignSystemPanel({
           label={t('套用')}
           done={t('已套用预设')}
           run={async () => {
-            await editArtifact(artifactId, base.versionId, [{ kind: 'design-system', id: preset.id }])
+            const ops: ArtifactEditOp[] = [{ kind: 'design-system', id: preset.id }]
+            if (onEdit) await onEdit(base.versionId, ops)
+            else await editArtifact(artifactId, base.versionId, ops)
             setDraft(null)
           }}
           onClose={() => setPreset(null)}
