@@ -929,7 +929,7 @@ pub fn attachment_note(attachments: &[Attachment]) -> String {
     if attachments.is_empty() {
         return String::new();
     }
-    let paths: String = attachments.iter().map(|a| format!("- {}\n", crate::attachments::rel_path(a))).collect();
+    let paths: String = crate::attachments::rel_paths(attachments).into_iter().map(|p| format!("- {p}\n")).collect();
     format!("附件（已放入工作区）：\n{paths}")
 }
 

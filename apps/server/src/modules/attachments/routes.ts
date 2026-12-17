@@ -29,6 +29,7 @@ import { publishHtmlRender, serveHtmlRender } from './html-render.js'
 import {
   type AttachmentRow,
   inlineType,
+  nameDeduper,
   openStored,
   safeName,
   type Upload,
@@ -76,6 +77,8 @@ async function sendAgentAttachments(ctx: Ctx, req: FastifyRequest<{ Params: { ru
   const run = await machineRun(ctx, req, { live: true, missing: '运行不存在或已结束' })
   const params = await effectiveParams(ctx.db, run.groupId)
   const redact = (await runRedactors(ctx, run.id)).redact
+  const groupRedact = await groupRedactor(ctx, run.groupId)
+  const dedupe = nameDeduper()
   const messageId = randomUUID()
   const stored: { values: typeof attachments.$inferInsert; path: string }[] = []
   let text = ''
@@ -110,7 +113,7 @@ async function sendAgentAttachments(ctx: Ctx, req: FastifyRequest<{ Params: { ru
           uploaderId: run.originUserId,
           groupId: run.groupId,
           messageId,
-          name: safeName(part.filename, await groupRedactor(ctx, run.groupId)),
+          name: dedupe(safeName(part.filename, groupRedact)),
           size,
           mime: part.mimetype || 'application/octet-stream',
           storageKey,

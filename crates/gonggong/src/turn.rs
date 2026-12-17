@@ -1,5 +1,5 @@
 //! Pure per-turn logic: prompt composition, ACP update → RunEvent mapping, tier policies.
-use crate::attachments::rel_path;
+use crate::attachments::rel_paths;
 use crate::protocol::{
     self, AgentKind, CompactionStatus, CompactionTrigger, ContextMessage, ContextUsage, DiffRepo, GitStatus, McpCall,
     PlanItem, PlanStatus, RunBot, RunErrorKind, RunEvent, RunPrompt, RunSyncDone, RunSyncStart, SubagentState,
@@ -40,7 +40,7 @@ pub fn compose_prompt(prompt: &RunPrompt, history: &[ContextMessage], omitted: u
         };
         out.push_str(&format!("群聊上下文{more}：\n"));
         for m in history {
-            let files: Vec<String> = m.attachments.iter().map(rel_path).collect();
+            let files = rel_paths(&m.attachments);
             let files = if files.is_empty() { String::new() } else { format!("（附件：{}）", files.join("、")) };
             out.push_str(&format!("[#{} {}] {}: {}{files}\n", m.seq, short_time(&m.at), m.author, m.body));
         }
@@ -50,8 +50,8 @@ pub fn compose_prompt(prompt: &RunPrompt, history: &[ContextMessage], omitted: u
         out.push_str(&format!("引用 {}：{}\n\n", q.author, q.body));
     }
     out.push_str(&format!("{} 说：{}", prompt.triggered_by, prompt.text));
-    for a in &prompt.attachments {
-        out.push_str(&format!("\n附件：{}", rel_path(a)));
+    for path in rel_paths(&prompt.attachments) {
+        out.push_str(&format!("\n附件：{path}"));
     }
     out
 }

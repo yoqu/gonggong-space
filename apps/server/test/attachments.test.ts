@@ -331,6 +331,31 @@ describe('agent attachments', () => {
     expect(await media.text()).toBe('ovi')
   })
 
+  it('deduplicates same-name files sent by a bot in one message', async () => {
+    const w = await world()
+    const run = await liveRun(w)
+    const img1 = Buffer.concat([PNG, Buffer.from('-one')])
+    const img2 = Buffer.concat([PNG, Buffer.from('-two')])
+    const res = await sendAgentFiles(
+      run.id,
+      w.token,
+      [
+        { name: 'shot.png', data: img1, type: 'image/png' },
+        { name: 'shot.png', data: img2, type: 'image/png' },
+      ],
+      '两张同名图',
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.attachments.map((a) => a.name)).toEqual(['shot.png', 'shot-2.png'])
+    const contents = await Promise.all(
+      res.body.attachments.map(async (a) => {
+        const r = await fetch(t.url(`/api/attachments/${a.id}`), { headers: { cookie: w.cookies.li } })
+        return Buffer.from(await r.arrayBuffer())
+      }),
+    )
+    expect(contents).toEqual([img1, img2])
+  })
+
   it('refuses another machine, an ended run, empty text-only and oversized uploads', async () => {
     const w = await world()
     const run = await liveRun(w)
@@ -381,6 +406,67 @@ describe('sending attachments', () => {
     expect((await send(w.cookies.li, w.g.id, { body: 'x', attachmentIds: ids })).status).toBe(400)
     expect((await send(w.cookies.wang, w.g.id, { body: ' ' })).status).toBe(400)
     expect(await t.db.select().from(messages)).toHaveLength(0)
+  })
+
+  it('deduplicates same-name attachments within one message without overwriting', async () => {
+    const w = await world()
+    const png1 = Buffer.concat([PNG, Buffer.from('-111')])
+    const png2 = Buffer.concat([PNG, Buffer.from('-222')])
+    const png3 = Buffer.concat([PNG, Buffer.from('-33333')])
+    const png4 = Buffer.concat([PNG, Buffer.from('-444')])
+    const uploads = await Promise.all([
+      upload(w.cookies.wang, w.g.id, 'image.png', png1),
+      upload(w.cookies.wang, w.g.id, 'image.png', png2),
+      upload(w.cookies.wang, w.g.id, 'image.png', png3),
+      upload(w.cookies.wang, w.g.id, 'image.png', png4),
+    ])
+    const res = await send(w.cookies.wang, w.g.id, {
+      body: '',
+      attachmentIds: uploads.map((u) => u.body.id),
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.attachments.map((a) => a.name)).toEqual([
+      'image.png',
+      'image-2.png',
+      'image-3.png',
+      'image-4.png',
+    ])
+
+    const rows = await t.db.select().from(attachments).where(eq(attachments.messageId, res.body.id))
+    expect(rows.map((r) => r.name).sort()).toEqual(['image-2.png', 'image-3.png', 'image-4.png', 'image.png'])
+
+    const fetched = await Promise.all(
+      res.body.attachments.map(async (a) => {
+        const r = await fetch(t.url(`/api/attachments/${a.id}`), { headers: { cookie: w.cookies.li } })
+        return {
+          disposition: r.headers.get('content-disposition'),
+          body: Buffer.from(await r.arrayBuffer()),
+        }
+      }),
+    )
+    expect(fetched).toEqual([
+      { disposition: `inline; filename*=UTF-8''image.png`, body: png1 },
+      { disposition: `inline; filename*=UTF-8''image-2.png`, body: png2 },
+      { disposition: `inline; filename*=UTF-8''image-3.png`, body: png3 },
+      { disposition: `inline; filename*=UTF-8''image-4.png`, body: png4 },
+    ])
+
+    // A separate message still keeps the base filename without carrying counters across messages.
+    const nextMsgUpload = (await upload(w.cookies.wang, w.g.id, 'image.png', png1)).body
+    const nextRes = await send(w.cookies.wang, w.g.id, { body: '', attachmentIds: [nextMsgUpload.id] })
+    expect(nextRes.body.attachments.map((a) => a.name)).toEqual(['image.png'])
+
+    // Pre-existing -2 name and case collisions are both avoided within one message.
+    const mixed = await Promise.all([
+      upload(w.cookies.wang, w.g.id, 'image-2.png', png1),
+      upload(w.cookies.wang, w.g.id, 'Image.png', png2),
+      upload(w.cookies.wang, w.g.id, 'image.png', png3),
+    ])
+    const mixedRes = await send(w.cookies.wang, w.g.id, {
+      body: '',
+      attachmentIds: mixed.map((u) => u.body.id),
+    })
+    expect(mixedRes.body.attachments.map((a) => a.name)).toEqual(['image-2.png', 'Image.png', 'image-3.png'])
   })
 })
 

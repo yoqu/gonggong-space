@@ -61,6 +61,38 @@ export function safeName(raw: string, r: (text: string) => string = redact) {
   return (base === '.' || base === '..' ? '' : base).slice(0, 200) || 'file'
 }
 
+function splitExt(name: string): [string, string] {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 && dot < name.length - 1 ? [name.slice(0, dot), name.slice(dot)] : [name, '']
+}
+
+/** Stateful per-message name deduplicator (`image.png`, `image-2.png`, …), case-insensitive. */
+export function nameDeduper() {
+  const used = new Set<string>()
+  const next = new Map<string, number>()
+  return (base: string): string => {
+    const key = base.toLowerCase()
+    if (!used.has(key)) {
+      used.add(key)
+      return base
+    }
+    const [stem, ext] = splitExt(base)
+    let n = next.get(key) ?? 2
+    for (;;) {
+      const candidate = `${stem}-${n}${ext}`
+      n++
+      const candidateKey = candidate.toLowerCase()
+      if (!used.has(candidateKey)) {
+        next.set(key, n)
+        used.add(candidateKey)
+        return candidate
+      }
+    }
+  }
+}
+
+export const uniqueNames = (names: string[]) => names.map(nameDeduper())
+
 /** Browsers and agents often upload these untyped, and nosniff keeps an untyped file from playing or showing. */
 const TYPE_BY_EXT: Record<string, string> = {
   mp3: 'audio/mpeg',
@@ -116,5 +148,14 @@ export async function claimAttachments(
     .returning()
   if (rows.length !== ids.length) return fail('invalid', '附件无效或已发送过')
   const byId = new Map(rows.map((r) => [r.id, r]))
-  return ids.map((id) => ({ ...uploadDto(byId.get(id) as AttachmentRow), messageId: o.messageId }))
+  const ordered = ids.map((id) => byId.get(id) as AttachmentRow)
+  const names = uniqueNames(ordered.map((r) => r.name))
+  for (const [i, row] of ordered.entries()) {
+    const name = names[i] as string
+    if (name !== row.name) {
+      await tx.update(attachments).set({ name }).where(eq(attachments.id, row.id))
+      row.name = name
+    }
+  }
+  return ordered.map((row) => ({ ...uploadDto(row), messageId: o.messageId }))
 }

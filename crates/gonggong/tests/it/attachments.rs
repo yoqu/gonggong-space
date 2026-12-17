@@ -504,3 +504,117 @@ async fn does_not_retry_4xx_and_surfaces_root_cause_on_transport_failure() {
     let after_url = err.rsplit_once(')').map(|(_, tail)| tail).unwrap_or("");
     assert!(after_url.contains(": "), "expected full error cause chain in: {err}");
 }
+
+async fn slow_files_server(files: HashMap<String, Vec<u8>>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let files = files.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let id =
+                    req.split_whitespace().nth(1).unwrap_or_default().trim_start_matches("/api/daemon/attachments/");
+                let body = files.get(id).cloned().unwrap_or_default();
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                let (a, b) = body.split_at(body.len() / 2);
+                sock.write_all(head.as_bytes()).await.unwrap();
+                sock.write_all(a).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                sock.write_all(b).await.unwrap();
+            });
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn same_name_attachments_in_one_message_land_under_distinct_files_and_all_reach_the_agent() {
+    let img1 = [PNG, b"-one-111"].concat();
+    let img2 = [PNG, b"-two-222"].concat(); // Exact same length as img1 to catch size-only reuse bugs.
+    let img3 = [PNG, b"-three-33333"].concat();
+    let img4 = [PNG, b"-four-444"].concat();
+    assert_eq!(img1.len(), img2.len());
+    let files = HashMap::from([
+        ("a1".to_string(), img1.clone()),
+        ("a2".to_string(), img2.clone()),
+        ("a3".to_string(), img3.clone()),
+        ("a4".to_string(), img4.clone()),
+    ]);
+    let (url, hits) = file_server(files.clone()).await;
+    let mut r = rig(&url);
+    let ws = repo();
+    let list = vec![
+        att("a1", "m1", "image.png", "image/png", img1.len()),
+        att("a2", "m1", "image.png", "image/png", img2.len()),
+        att("a3", "m1", "image.png", "image/png", img3.len()),
+        att("a4", "m1", "image.png", "image/png", img4.len()),
+    ];
+    r.engine.handle(ServerToDaemon::RunStart(Box::new(start("r1", ws.path(), list.clone(), vec![]))), &r.out);
+    let done = r.done("r1").await;
+    assert_eq!(done.outcome, RunOutcome::Completed, "{:?}", done.error);
+
+    let dir = ws.path().join(".gonggong/attachments/m1");
+    let mut names: Vec<_> =
+        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["image-2.png", "image-3.png", "image-4.png", "image.png"]);
+    assert_eq!(std::fs::read(dir.join("image.png")).unwrap(), img1);
+    assert_eq!(std::fs::read(dir.join("image-2.png")).unwrap(), img2);
+    assert_eq!(std::fs::read(dir.join("image-3.png")).unwrap(), img3);
+    assert_eq!(std::fs::read(dir.join("image-4.png")).unwrap(), img4);
+
+    let echo: serde_json::Value = serde_json::from_str(&done.reply).unwrap();
+    let prompt = echo["prompt"].as_str().unwrap();
+    for expected in [
+        "附件：.gonggong/attachments/m1/image.png",
+        "附件：.gonggong/attachments/m1/image-2.png",
+        "附件：.gonggong/attachments/m1/image-3.png",
+        "附件：.gonggong/attachments/m1/image-4.png",
+    ] {
+        assert!(prompt.contains(expected), "missing {expected} in:\n{prompt}");
+    }
+    assert_eq!(
+        echo["blocks"],
+        serde_json::json!([
+            { "type": "text" },
+            { "type": "image", "mimeType": "image/png", "bytes": img1.len() },
+            { "type": "image", "mimeType": "image/png", "bytes": img2.len() },
+            { "type": "image", "mimeType": "image/png", "bytes": img3.len() },
+            { "type": "image", "mimeType": "image/png", "bytes": img4.len() },
+        ])
+    );
+
+    // Reusing all 4 deduplicated files on a second run must not re-fetch any of them.
+    r.engine.handle(ServerToDaemon::RunStart(Box::new(start("r2", ws.path(), list.clone(), vec![]))), &r.out);
+    assert_eq!(r.done("r2").await.outcome, RunOutcome::Completed);
+    assert_eq!(hits.lock().unwrap().len(), 4);
+
+    // Concurrent fetches for the same 4 same-name attachments must also succeed without .part races.
+    let slow = slow_files_server(files).await;
+    let api = Config {
+        server: slow,
+        token: TOKEN.into(),
+        machine_id: "mc1".into(),
+        owner_name: "王磊".into(),
+        tls_trust: None,
+    };
+    let cwd = tempfile::tempdir().unwrap();
+    let (first, second) = tokio::join!(
+        gonggong::attachments::fetch(&api, cwd.path(), &list),
+        gonggong::attachments::fetch(&api, cwd.path(), &list)
+    );
+    assert_eq!((first, second), (Ok(()), Ok(())));
+    let concurrent_dir = cwd.path().join(".gonggong/attachments/m1");
+    let mut concurrent_names: Vec<_> =
+        std::fs::read_dir(&concurrent_dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    concurrent_names.sort();
+    assert_eq!(concurrent_names, ["image-2.png", "image-3.png", "image-4.png", "image.png"]);
+    assert_eq!(std::fs::read(concurrent_dir.join("image.png")).unwrap(), img1);
+    assert_eq!(std::fs::read(concurrent_dir.join("image-2.png")).unwrap(), img2);
+    assert_eq!(std::fs::read(concurrent_dir.join("image-3.png")).unwrap(), img3);
+    assert_eq!(std::fs::read(concurrent_dir.join("image-4.png")).unwrap(), img4);
+}

@@ -6,7 +6,7 @@ use crate::t;
 use crate::tls;
 use agent_client_protocol::schema::v1::{ContentBlock, ImageContent, TextContent};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 use tokio::io::AsyncWriteExt;
@@ -27,9 +27,64 @@ fn last(s: &str) -> String {
     Path::new(s).file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned())
 }
 
+fn split_ext(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(i) if i > 0 && i < name.len() - 1 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    }
+}
+
+#[derive(Default)]
+struct FolderNames {
+    by_id: HashMap<String, String>,
+    used: HashSet<String>,
+    next: HashMap<String, usize>,
+}
+
+impl FolderNames {
+    fn assign(&mut self, id: &str, raw_name: &str) -> String {
+        if !id.is_empty()
+            && let Some(existing) = self.by_id.get(id)
+        {
+            return existing.clone();
+        }
+        let base = last(raw_name);
+        let key = base.to_lowercase();
+        let name = if self.used.insert(key.clone()) {
+            base
+        } else {
+            let (stem, ext) = split_ext(&base);
+            let n = self.next.entry(key).or_insert(2);
+            loop {
+                let candidate = format!("{stem}-{n}{ext}");
+                *n += 1;
+                if self.used.insert(candidate.to_lowercase()) {
+                    break candidate;
+                }
+            }
+        };
+        if !id.is_empty() {
+            self.by_id.insert(id.to_string(), name.clone());
+        }
+        name
+    }
+}
+
 /// Workspace-relative path. Names come sanitized from the server; only their last component is used regardless.
 pub fn rel_path(a: &Attachment) -> String {
     format!("{DIR}/{}/{}", last(&a.message_id), last(&a.name))
+}
+
+/// Workspace-relative paths for `list`, deduplicating same-name files within each message (`image.png`, `image-2.png`, …).
+pub fn rel_paths<'a>(list: impl IntoIterator<Item = &'a Attachment>) -> Vec<String> {
+    let mut by_folder: HashMap<String, FolderNames> = HashMap::new();
+    list.into_iter()
+        .map(|a| {
+            let folder = last(&a.message_id);
+            let file = by_folder.entry(folder.clone()).or_default().assign(&a.id, &a.name);
+            format!("{DIR}/{folder}/{file}")
+        })
+        .collect()
 }
 
 /// Whether an attachment also goes to the agent as ACP image content.
@@ -40,12 +95,17 @@ pub fn inline_image(a: &Attachment, supported: bool) -> bool {
 /// Downloads the attachments missing from `cwd`, then removes those unused for long; in a repo workspace `.gonggong/`
 /// goes into `.git/info/exclude`.
 pub async fn fetch<'a>(api: &Config, cwd: &Path, list: impl IntoIterator<Item = &'a Attachment>) -> Result<(), String> {
+    let items: Vec<&'a Attachment> = list.into_iter().collect();
+    let paths = rel_paths(items.iter().copied());
     let (mut seen, mut folders, mut reused) = (HashSet::new(), HashSet::new(), vec![]);
     let mut http = None;
-    for a in list.into_iter().filter(|a| seen.insert(&a.id)) {
+    for (a, rel) in items.into_iter().zip(paths) {
+        if !seen.insert(&a.id) {
+            continue;
+        }
         folders.insert(last(&a.message_id));
-        let path = cwd.join(rel_path(a));
-        if tokio::fs::metadata(&path).await.is_ok_and(|m| m.len() == a.size) {
+        let path = cwd.join(rel);
+        if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file() && m.len() == a.size) {
             reused.push(path);
             continue;
         }
@@ -159,8 +219,11 @@ async fn download_once(http: &reqwest::Client, url: &str, token: &str, path: &Pa
 /// The prompt text, then the trigger's images when the agent accepts image content.
 pub async fn prompt_blocks(cwd: &Path, text: String, attachments: &[Attachment], image: bool) -> Vec<ContentBlock> {
     let mut blocks = vec![ContentBlock::Text(TextContent::new(text))];
-    for a in attachments.iter().filter(|a| inline_image(a, image)) {
-        let path = cwd.join(rel_path(a));
+    for (a, rel) in attachments.iter().zip(rel_paths(attachments)) {
+        if !inline_image(a, image) {
+            continue;
+        }
+        let path = cwd.join(rel);
         // Up to 5 MB read and base64-encoded: off the async workers.
         let encoded = tokio::task::spawn_blocking(move || std::fs::read(path).map(|b| BASE64_STANDARD.encode(b))).await;
         match encoded {
@@ -186,6 +249,10 @@ mod tests {
         assert_eq!(rel_path(&att("../../etc/passwd", "text/plain", 1)), ".gonggong/attachments/m1/passwd");
     }
 
+    fn att_in(id: &str, msg: &str, name: &str) -> Attachment {
+        Attachment { id: id.into(), name: name.into(), size: 1, mime: "image/png".into(), message_id: msg.into() }
+    }
+
     #[test]
     fn only_supported_small_raster_images_are_inlined() {
         assert!(inline_image(&att("a.png", "image/png", IMAGE_INLINE_MAX), true));
@@ -193,5 +260,53 @@ mod tests {
         assert!(!inline_image(&att("a.png", "image/png", IMAGE_INLINE_MAX + 1), true));
         assert!(!inline_image(&att("a.svg", "image/svg+xml", 10), true));
         assert!(!inline_image(&att("a.log", "text/plain", 10), true));
+    }
+
+    #[test]
+    fn rel_paths_deduplicates_names_per_message() {
+        let list = [
+            att_in("1", "m1", "image.png"),
+            att_in("2", "m1", "image.png"),
+            att_in("3", "m1", "image.png"),
+            att_in("4", "m1", "image.png"),
+            att_in("5", "m2", "image.png"),
+        ];
+        assert_eq!(
+            rel_paths(&list),
+            [
+                ".gonggong/attachments/m1/image.png",
+                ".gonggong/attachments/m1/image-2.png",
+                ".gonggong/attachments/m1/image-3.png",
+                ".gonggong/attachments/m1/image-4.png",
+                ".gonggong/attachments/m2/image.png",
+            ]
+        );
+    }
+
+    #[test]
+    fn rel_paths_skips_existing_suffix_handles_edge_names_and_ignores_case() {
+        let collision = [
+            att_in("1", "m1", "image-2.png"),
+            att_in("2", "m1", "Image.png"),
+            att_in("3", "m1", "image.png"),
+            att_in("4", "m1", "README"),
+            att_in("5", "m1", "README"),
+            att_in("6", "m1", ".env"),
+            att_in("7", "m1", ".env"),
+            att_in("3", "m1", "image.png"),
+        ];
+        assert_eq!(
+            rel_paths(&collision),
+            [
+                ".gonggong/attachments/m1/image-2.png",
+                ".gonggong/attachments/m1/Image.png",
+                ".gonggong/attachments/m1/image-3.png",
+                ".gonggong/attachments/m1/README",
+                ".gonggong/attachments/m1/README-2",
+                ".gonggong/attachments/m1/.env",
+                ".gonggong/attachments/m1/.env-2",
+                ".gonggong/attachments/m1/image-3.png",
+            ]
+        );
     }
 }

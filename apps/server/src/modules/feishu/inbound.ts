@@ -20,7 +20,7 @@ import { translator } from '../../i18n/index.js'
 import { HttpError } from '../../lib/errors.js'
 import { sysParams } from '../admin/params.js'
 import { decideApproval } from '../approvals/service.js'
-import { safeName, writeSealedAttachment } from '../attachments/service.js'
+import { nameDeduper, safeName, writeSealedAttachment } from '../attachments/service.js'
 import { approveShareRequest, rejectShareRequest } from '../bots/share-requests.js'
 import { dmsOf, isSharedWith } from '../bots/shares.js'
 import { fullAccessForRun } from '../bots/tier.js'
@@ -201,6 +201,8 @@ async function fetchFiles(
   o: { uploaderId: string; groupId: string },
 ) {
   const { attachmentMaxMb, attachmentsPerMessage } = await sysParams(ctx.db)
+  const redact = await groupRedactor(ctx, o.groupId)
+  const dedupe = nameDeduper()
   const stored: Attachment[] = []
   for (const f of files.slice(0, attachmentsPerMessage)) {
     const data = await ctx.feishu.api.download(credsOf(app), messageId, f.key, f.type)
@@ -210,7 +212,7 @@ async function fetchFiles(
       id,
       uploaderId: o.uploaderId,
       groupId: o.groupId,
-      name: safeName(f.name, await groupRedactor(ctx, o.groupId)),
+      name: dedupe(safeName(f.name, redact)),
       size,
       mime: mimeOf(data, f),
       storageKey,

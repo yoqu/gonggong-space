@@ -553,6 +553,42 @@ describe('飞书 → 共工', () => {
     ])
   })
 
+  it('deduplicates multiple images in a single inbound Feishu post message', async () => {
+    const { ownerFs, group } = await setup()
+    const b1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 1, 1])
+    const b2 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 2, 2, 2])
+    const b3 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 3, 3, 3, 3])
+    const b4 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 4, 4])
+    t.feishu.files.set('img_1', b1)
+    t.feishu.files.set('img_2', b2)
+    t.feishu.files.set('img_3', b3)
+    t.feishu.files.set('img_4', b4)
+    await t.feishu.emit(BOT_APP, 'im.message.receive_v1', {
+      sender: { sender_id: { union_id: ownerFs.unionId, open_id: ownerFs.openId }, sender_type: 'user' },
+      message: {
+        message_id: 'om_post_multi',
+        create_time: '0',
+        chat_id: CHAT,
+        chat_type: 'group',
+        message_type: 'post',
+        content: JSON.stringify({
+          title: '',
+          content: [
+            [{ tag: 'text', text: '四张截图' }],
+            [{ tag: 'img', image_key: 'img_1' }],
+            [{ tag: 'img', image_key: 'img_2' }],
+            [{ tag: 'img', image_key: 'img_3' }],
+            [{ tag: 'img', image_key: 'img_4' }],
+          ],
+        }),
+      },
+    } as never)
+    const [m] = await t.db.select().from(messages).where(eq(messages.groupId, group.id))
+    const atts = (m!.meta as { attachments: { id: string; name: string; size: number }[] }).attachments
+    expect(atts.map((a) => a.name)).toEqual(['image.png', 'image-2.png', 'image-3.png', 'image-4.png'])
+    expect(atts.map((a) => a.size)).toEqual([b1.length, b2.length, b3.length, b4.length])
+  })
+
   it('ignores messages from apps and messages 共工 itself sent', async () => {
     const { group, ownerFs } = await setup()
     await t.db
