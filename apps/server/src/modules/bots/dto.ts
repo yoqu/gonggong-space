@@ -3,10 +3,11 @@ import {
   BOT_AVATARS,
   type BotAvatar,
   type BotDto,
+  type BotHealthError,
   type MachineDto,
   type SystemInfo,
 } from '@gonggong/protocol'
-import { and, asc, count, eq, inArray, isNull, ne, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
 import {
   botMemories,
@@ -68,10 +69,26 @@ function presence(
   return running ? 'running' : 'online'
 }
 
+const BILLING_ERROR_RE =
+  /(?:insufficient[_ -]?(?:quota|balance|credit|funds)|credit balance|billing|payment required|\b402\b|out of credits|quota exceeded|exceeded.*quota|plan.*expired|subscription.*expired|欠费|余额不足|额度(?:已用完|耗尽|不足)|套餐(?:已)?过期)/i
+const SUSPENDED_ERROR_RE =
+  /(?:account.*(?:suspended|disabled|banned|deactivated|terminated)|organization.*(?:suspended|disabled)|api[_ -]?key.*(?:revoked|disabled)|user.*(?:banned|suspended)|停用|已禁用|已封禁|封号)/i
+const AUTH_ERROR_RE =
+  /(?:authentication required|"category"\s*:\s*"auth"|尚未登录或登录已过期|invalid[_ -]?api[_ -]?key|unauthorized|\b401\b|token.*expired|登录已过期|鉴权失败)/i
+
+/** Classifies a terminal interrupted run's error text into a bot availability fault, or null for ordinary stops. */
+export function classifyRunHealthError(step: string): BotHealthError | null {
+  if (!step) return null
+  if (BILLING_ERROR_RE.test(step)) return 'billing'
+  if (SUSPENDED_ERROR_RE.test(step)) return 'suspended'
+  if (AUTH_ERROR_RE.test(step)) return 'auth'
+  return null
+}
+
 /** Live (non-deleted) bots matching `where`, with owner/machine names and derived presence. */
 export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
   const rows = await ctx.db
-    .select({ bot: bots, ownerName: users.name, machine: machines })
+    .select({ bot: bots, ownerName: users.name, ownerDisabled: users.disabledAt, machine: machines })
     .from(bots)
     .innerJoin(users, eq(users.id, bots.ownerId))
     .leftJoin(machines, eq(machines.id, bots.machineId))
@@ -79,11 +96,16 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
     .orderBy(asc(bots.createdAt))
   if (!rows.length) return []
   const ids = rows.map((r) => r.bot.id)
-  const [busy, memberships, shares, memCounts, mcpCounts, installCounts] = await Promise.all([
+  const [busy, latestEnded, memberships, shares, memCounts, mcpCounts, installCounts] = await Promise.all([
     ctx.db
       .selectDistinct({ botId: runs.botId })
       .from(runs)
       .where(and(inArray(runs.botId, ids), eq(runs.status, 'running'))),
+    ctx.db
+      .selectDistinctOn([runs.botId], { botId: runs.botId, status: runs.status, step: runs.step })
+      .from(runs)
+      .where(and(inArray(runs.botId, ids), inArray(runs.status, ['completed', 'interrupted'])))
+      .orderBy(runs.botId, sql`${runs.endedAt} desc nulls last`, desc(runs.queuedAt)),
     ctx.db
       .select({ botId: groupBots.botId, n: count() })
       .from(groupBots)
@@ -127,6 +149,10 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
       .groupBy(installs.scopeId, plugins.type),
   ])
   const running = new Set(busy.map((r) => r.botId))
+  const healthByBot = new Map<string, BotHealthError | null>()
+  for (const r of latestEnded) {
+    healthByBot.set(r.botId, r.status === 'interrupted' ? classifyRunHealthError(r.step) : null)
+  }
   const groupCount = new Map(memberships.map((r) => [r.botId, r.n]))
   const memoryCount = new Map(memCounts.map((r) => [r.botId, r.n]))
   const mcpCount = new Map(mcpCounts.flatMap((r) => (r.botId ? [[r.botId, r.n] as const] : [])))
@@ -136,10 +162,11 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
     if (r.type === 'skill') skillCount.set(r.botId, r.n)
     else connectorCount.set(r.botId, r.n)
   }
-  return rows.map(({ bot, ownerName, machine }) => {
+  return rows.map(({ bot, ownerName, ownerDisabled, machine }) => {
     const agent = machine
       ? machineAgents(machine).find((a) => a.kind === bot.agentKind && a.available)
       : undefined
+    const healthError: BotHealthError | null = ownerDisabled ? 'suspended' : (healthByBot.get(bot.id) ?? null)
     return {
       id: bot.id,
       teamId: bot.teamId,
@@ -154,6 +181,7 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
       machineName: machine ? machineDisplayName(machine) : null,
       binding: bot.binding as BotDto['binding'],
       presence: presence(ctx, bot, agent, running.has(bot.id)),
+      healthError,
       systemPrompt: bot.systemPrompt,
       tier: bot.tier as BotDto['tier'],
       triggerScope: bot.triggerScope as BotDto['triggerScope'],

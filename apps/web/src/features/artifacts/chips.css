@@ -258,3 +258,10 @@
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--system-gray);
 }
+.art-bot-dot--error {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tint-red-text);
+}

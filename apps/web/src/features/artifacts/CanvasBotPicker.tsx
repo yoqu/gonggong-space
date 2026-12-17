@@ -1,8 +1,9 @@
 import { ARTIFACT_BOT_NAMES, type BotDto } from '@gonggong/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
-import { Icon, MenuButton } from '../../ui'
+import { Icon, MenuButton, type MenuItem } from '../../ui'
 import '../chat/run-config.css'
 import './chips.css'
 
@@ -16,21 +17,99 @@ function stored(artifactId: string) {
   }
 }
 
-/** The Bots open for works (ARTIFACT_BOT_NAMES) in the team, whatever the group. */
-export function useArtifactBots() {
-  const all = useWorkspace((s) => s.bots)
-  return ARTIFACT_BOT_NAMES.flatMap((name) => all.filter((b) => b.name === name))
+export type BotUnavailableCode =
+  | 'billing'
+  | 'suspended'
+  | 'auth'
+  | 'unbound'
+  | 'agent_missing'
+  | 'forbidden'
+  | 'offline'
+
+export interface BotUnavailableReason {
+  code: BotUnavailableCode
+  label: string
+  /** Hard faults that prevent triggering; offline bots can still queue once back online. */
+  blocked: boolean
 }
 
-const isOnline = (b: BotDto) => b.presence === 'online' || b.presence === 'running'
+const UNAVAILABLE_ORDER: Record<BotUnavailableCode, number> = {
+  offline: 0,
+  billing: 1,
+  suspended: 2,
+  agent_missing: 2,
+  auth: 3,
+  unbound: 4,
+  forbidden: 5,
+}
 
-/** Picks the preferred Bot when present, else prefers an online Bot before falling back to the first option. */
-export function pickDefaultBot(options: BotDto[], preferredId?: string | null): BotDto | null {
+/** Why `bot` is unavailable right now for `meId`, or null when ready to run. */
+export function botUnavailableReason(bot: BotDto, meId?: string | null): BotUnavailableReason | null {
+  if (bot.healthError === 'billing') return { code: 'billing', label: t('欠费'), blocked: true }
+  if (bot.healthError === 'suspended') return { code: 'suspended', label: t('停用#status'), blocked: true }
+  if (bot.healthError === 'auth') return { code: 'auth', label: t('登录失效'), blocked: true }
+  if ((bot.binding ?? 'bound') !== 'bound') {
+    return { code: 'unbound', label: t('未绑定#status'), blocked: true }
+  }
+  if (bot.presence === 'agent_missing') {
+    return { code: 'agent_missing', label: t('停用#status'), blocked: true }
+  }
+  if (meId && bot.ownerId && bot.ownerId !== meId) {
+    const scope = bot.triggerScope ?? 'all'
+    if (scope === 'self' || (scope === 'list' && !(bot.triggerList ?? []).includes(meId))) {
+      return { code: 'forbidden', label: t('无权限'), blocked: true }
+    }
+  }
+  if (bot.presence === 'offline') return { code: 'offline', label: t('离线'), blocked: false }
+  return null
+}
+
+function botSortKey(bot: BotDto, meId?: string | null): [number, number, number] {
+  const reason = botUnavailableReason(bot, meId)
+  const pref = ARTIFACT_BOT_NAMES.indexOf(bot.name)
+  const prefRank = pref >= 0 ? pref : ARTIFACT_BOT_NAMES.length
+  if (!reason) {
+    // Available bots first: idle before busy, familiar team defaults first.
+    return [0, bot.presence === 'running' ? 1 : 0, prefRank]
+  }
+  return [1, UNAVAILABLE_ORDER[reason.code], prefRank]
+}
+
+/** Sorts all team Bots with available ones first, followed by offline and faulted/blocked ones. */
+export function sortArtifactBots(bots: BotDto[], meId?: string | null): BotDto[] {
+  return bots
+    .map((bot, index) => ({ bot, index, key: botSortKey(bot, meId) }))
+    .sort((a, b) => {
+      for (let i = 0; i < 3; i++) {
+        if (a.key[i]! !== b.key[i]!) return a.key[i]! - b.key[i]!
+      }
+      return a.index - b.index
+    })
+    .map((x) => x.bot)
+}
+
+/** All team Bots ordered with available ones first, whatever the group. */
+export function useArtifactBots() {
+  const all = useWorkspace((s) => s.bots)
+  const meId = useSession((s) => s.user?.id ?? null)
+  return useMemo(() => sortArtifactBots(all, meId), [all, meId])
+}
+
+/** Picks the preferred selectable Bot when present, else prefers an available Bot before an offline fallback. */
+export function pickDefaultBot(
+  options: BotDto[],
+  preferredId?: string | null,
+  meId?: string | null,
+): BotDto | null {
   if (preferredId) {
     const picked = options.find((b) => b.id === preferredId)
-    if (picked) return picked
+    if (picked && !botUnavailableReason(picked, meId)?.blocked) return picked
   }
-  return options.find(isOnline) ?? options[0] ?? null
+  return (
+    options.find((b) => !botUnavailableReason(b, meId)) ??
+    options.find((b) => !botUnavailableReason(b, meId)?.blocked) ??
+    null
+  )
 }
 
 const LAST_KEY = 'gg.works.newBot'
@@ -52,16 +131,17 @@ export function rememberCanvasBot(artifactId: string, botId: string) {
 }
 
 /**
- * The Bot the canvas's composer sends to: the member's last pick on this artifact, else an online Bot from
- * ARTIFACT_BOT_NAMES (which run there whatever the artifact's group).
+ * The Bot the canvas's composer sends to: the member's last pick on this artifact (when still usable),
+ * else the first available team Bot.
  */
 export function useCanvasBot(artifactId: string) {
   const options = useArtifactBots()
+  const meId = useSession((s) => s.user?.id ?? null)
   const [picked, setPicked] = useState(() => stored(artifactId))
   useEffect(() => {
     setPicked(stored(artifactId))
   }, [artifactId])
-  const bot = pickDefaultBot(options, picked)
+  const bot = pickDefaultBot(options, picked, meId)
   const pick = (id: string) => {
     setPicked(id)
     rememberCanvasBot(artifactId, id)
@@ -78,7 +158,10 @@ export function CanvasBotPicker({
   options: BotDto[]
   onPick: (id: string) => void
 }) {
-  if (!options.length) {
+  const meId = useSession((s) => s.user?.id ?? null)
+  const sorted = useMemo(() => sortArtifactBots(options, meId), [options, meId])
+
+  if (!sorted.length) {
     return (
       <span className="run-config">
         <button
@@ -93,29 +176,68 @@ export function CanvasBotPicker({
       </span>
     )
   }
-  const label = bot?.name ?? t('选择 Bot')
-  const offline = bot ? !isOnline(bot) : false
+
+  const available: BotDto[] = []
+  const unavailable: { bot: BotDto; reason: BotUnavailableReason }[] = []
+  for (const b of sorted) {
+    const reason = botUnavailableReason(b, meId)
+    if (reason) unavailable.push({ bot: b, reason })
+    else available.push(b)
+  }
+
+  const items: MenuItem[] = []
+  if (available.length) {
+    items.push({ header: unavailable.length ? t('可用') : t('执行的 Bot') })
+    for (const b of available) {
+      items.push({
+        label: b.name,
+        value: b.id,
+        checked: b.id === bot?.id,
+        radio: true,
+        shortcut: b.presence === 'running' ? t('运行中') : undefined,
+      })
+    }
+  }
+  if (unavailable.length) {
+    if (available.length) items.push({ separator: true })
+    items.push({ header: t('不可用') })
+    for (const { bot: b, reason } of unavailable) {
+      items.push({
+        label: b.name,
+        value: b.id,
+        checked: b.id === bot?.id,
+        radio: true,
+        disabled: reason.blocked,
+        shortcut: reason.label,
+        title: `${b.name}（${reason.label}）`,
+      })
+    }
+  }
+
+  const activeReason = bot ? botUnavailableReason(bot, meId) : null
+  const label = bot ? bot.name : t('暂无可用 Bot')
+  const dotClass =
+    !bot || activeReason?.blocked ? 'art-bot-dot--error' : activeReason ? 'art-bot-dot--offline' : null
+  const dotLabel = activeReason?.label ?? t('不可用')
+  const title = !bot
+    ? t('当前团队暂无可用于创作作品的 Bot')
+    : activeReason
+      ? `${label}（${activeReason.label}）`
+      : label
+
   return (
     <span className="run-config">
       <MenuButton
         className="run-config__chip"
         aria-label={t('执行的 Bot')}
         align="end"
+        portal
         placement="above"
-        title={offline ? `${label}（${t('离线')}）` : label}
-        items={[
-          { header: t('执行的 Bot') },
-          ...options.map((b) => ({
-            label: b.name,
-            value: b.id,
-            checked: b.id === bot?.id,
-            radio: true,
-            shortcut: isOnline(b) ? undefined : t('离线'),
-          })),
-        ]}
+        title={title}
+        items={items}
         onSelect={onPick}
       >
-        {offline ? <span className="art-bot-dot--offline" role="img" aria-label={t('离线')} /> : null}
+        {dotClass ? <span className={dotClass} role="img" aria-label={dotLabel} /> : null}
         <span className="run-config__label">{label}</span>
         <Icon name="chevron-updown" size={10} weight={2.2} />
       </MenuButton>

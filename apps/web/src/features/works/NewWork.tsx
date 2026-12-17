@@ -7,6 +7,7 @@ import {
 } from '@gonggong/protocol'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
+import { useSession } from '../../app/session'
 import { t } from '../../i18n'
 import { api } from '../../lib/api'
 import { toastError } from '../../lib/errors'
@@ -20,9 +21,10 @@ import { useTeamDesignSystems } from '../plugins/store'
 export function useNewWork(onCreated: () => Promise<unknown>) {
   const navigate = useNavigate()
   const options = useArtifactBots()
+  const meId = useSession((s) => s.user?.id ?? null)
   const [busy, setBusy] = useState(false)
   const create = async (type: NewWorkType = 'prototype', templateId?: string, designSystemId?: string) => {
-    const botId = pickDefaultBot(options, lastWorkBot())?.id
+    const botId = pickDefaultBot(options, lastWorkBot(), meId)?.id
     if (!botId) {
       toast({ type: 'error', message: t('当前团队暂无可用于创作作品的 Bot') })
       return false
@@ -81,7 +83,8 @@ export function NewWorkDialog({
 }) {
   const [choice, setChoice] = useState<NewChoice>(initial)
   const navigate = useNavigate()
-  const noBot = useArtifactBots().length === 0
+  const meId = useSession((s) => s.user?.id ?? null)
+  const noBot = !pickDefaultBot(useArtifactBots(), null, meId)
   const [starters, setStarters] = useState<WorkStarterDto[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)

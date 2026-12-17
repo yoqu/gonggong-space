@@ -104,10 +104,20 @@ describe('作品 新建 with an AI, no group', () => {
     expect(b!.groupId).toBe(space!.id)
   })
 
-  it('only takes the AIs open for works', async () => {
+  it('accepts any bound team AI and rejects unbound ones', async () => {
     const w = await world()
-    const other = await t.seed.bot({ ownerId: w.owner.id, name: '姜维川的 Codex', triggerScope: 'all' })
-    const res = await w.me.post<{ message: string }>('/api/works', { botId: other.id })
+    const boundOther = await t.seed.bot({
+      ownerId: w.owner.id,
+      name: '姜维川的 Codex',
+      machineId: w.gz.machineId,
+      binding: 'bound',
+      triggerScope: 'all',
+    })
+    const ok = await w.me.post<{ artifactId: string }>('/api/works', { botId: boundOther.id })
+    expect(ok.status).toBe(200)
+
+    const unbound = await t.seed.bot({ ownerId: w.owner.id, name: '未绑定 Codex', triggerScope: 'all' })
+    const res = await w.me.post<{ message: string }>('/api/works', { botId: unbound.id })
     expect(res.status).toBe(400)
     expect(res.body.message).toBe('这个 Bot 暂不支持创作作品，请从列表里选择可用的 Bot')
   })

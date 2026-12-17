@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { ARTIFACT_BOT_NAMES } from '@gonggong/protocol'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Ctx } from '../../context.js'
-import { bots, groupBots, messages } from '../../db/schema.js'
+import { bots, groupBots, messages, users } from '../../db/schema.js'
 import type { MessageMeta, MessageRow } from '../messages/service.js'
 import type { Artifact } from './service.js'
 
@@ -46,19 +45,21 @@ export async function artifactChatRoot(ctx: Ctx, a: Pick<Artifact, 'id' | 'group
 }
 
 /**
- * `botId` when it is one of the AIs open for works (ARTIFACT_BOT_NAMES) in `group`'s team, made a guest of `group` so it
- * can run in its 画布 AI 对话 without joining it; null for any other bot.
+ * `botId` when it is a live, bound Bot in `group`'s team with an active owner, made a guest of `group` so it can run
+ * in its 画布 AI 对话 without joining it; null for any other bot.
  */
 export async function artifactGuestBot(ctx: Ctx, group: { id: string; teamId: string }, botId: string) {
   const [bot] = await ctx.db
     .select({ id: bots.id, name: bots.name, machineId: bots.machineId })
     .from(bots)
+    .innerJoin(users, eq(users.id, bots.ownerId))
     .where(
       and(
         eq(bots.id, botId),
         eq(bots.teamId, group.teamId),
-        inArray(bots.name, ARTIFACT_BOT_NAMES),
+        eq(bots.binding, 'bound'),
         isNull(bots.deletedAt),
+        isNull(users.disabledAt),
       ),
     )
   if (!bot) return null

@@ -13,13 +13,14 @@ import {
 } from '@gonggong/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
+import { useSession } from '../../app/session'
 import { useWorkspace } from '../../app/workspace'
 import { t } from '../../i18n'
 import { ApiError, api, errorText } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
 import { toastError } from '../../lib/errors'
 import { toast } from '../../ui'
-import { pickDefaultBot, useArtifactBots } from './CanvasBotPicker'
+import { botUnavailableReason, pickDefaultBot, useArtifactBots } from './CanvasBotPicker'
 
 // R3 of docs/archive/2026-11/原型编辑器-Stitch对标-开发计划.md: direct edits, annotations and AI commands from the canvas.
 
@@ -39,6 +40,7 @@ export function useGroupBots(groupId: string): BotDto[] {
  */
 const usePicked = create<Record<string, string>>()(() => ({}))
 export function useArtifactBot(groupId: string, ownBotId?: string | null) {
+  const meId = useSession((s) => s.user?.id ?? null)
   const groupBots = useGroupBots(groupId)
   const artifactBots = useArtifactBots()
   const ownBot = useWorkspace((s) => (ownBotId ? s.bots.find((b) => b.id === ownBotId) : undefined))
@@ -52,7 +54,15 @@ export function useArtifactBot(groupId: string, ownBotId?: string | null) {
     return fallback
   }, [groupBots, ownBot, artifactBots])
   const picked = usePicked((s) => s[groupId])
-  const bot = bots.find((b) => b.id === picked) ?? bots.find((b) => b.id === ownBotId) ?? pickDefaultBot(bots)
+  const pickedBot = picked ? bots.find((b) => b.id === picked) : undefined
+  const ownUsable = ownBotId ? bots.find((b) => b.id === ownBotId) : undefined
+  const preferredId =
+    pickedBot && !botUnavailableReason(pickedBot, meId)?.blocked
+      ? pickedBot.id
+      : ownUsable && !botUnavailableReason(ownUsable, meId)?.blocked
+        ? ownUsable.id
+        : null
+  const bot = pickDefaultBot(bots, preferredId, meId)
   const pick = useCallback((id: string) => usePicked.setState({ [groupId]: id }), [groupId])
   return { bots, bot, pick }
 }

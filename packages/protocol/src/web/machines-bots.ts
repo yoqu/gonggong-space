@@ -207,6 +207,9 @@ export const BotPresence = z.enum([
   'offline',
   'agent_missing',
 ])
+/** Latest known availability fault derived from the bot's owner state or most recent ended run. */
+export const BotHealthError = z.enum(['billing', 'suspended', 'auth'])
+export type BotHealthError = z.infer<typeof BotHealthError>
 /** Built-in bot characters: 共字君 (the default) and twelve blended work personalities; art lives in the web app. */
 export const BOT_AVATARS = [
   'role-gong',
@@ -247,6 +250,8 @@ export const BotDto = z.object({
   machineName: z.string().nullable(),
   binding: BotBinding,
   presence: BotPresence,
+  /** Non-null when the bot's owner is disabled or its latest ended run failed due to billing, suspension, or auth. */
+  healthError: BotHealthError.nullable().optional(),
   systemPrompt: z.string(),
   tier: Tier,
   triggerScope: TriggerScope,

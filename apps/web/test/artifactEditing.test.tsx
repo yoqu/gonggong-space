@@ -115,7 +115,7 @@ const bots = [
 const setBots = (ids: string[]) =>
   useWorkspace.setState({
     groups: [{ id: 'g1', kind: 'group', members: [], botIds: ids } as unknown as GroupDto],
-    bots,
+    bots: ids.length ? bots : [],
   })
 
 const tab = { kind: 'artifact' as const, artifactId: 'a1', title: '读书会小程序' }
