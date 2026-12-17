@@ -365,7 +365,7 @@
   display: flex;
   flex: 1;
   min-width: 0;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   padding: 4px 5px;
   border: 0;
@@ -374,6 +374,7 @@
   color: var(--label);
   font: inherit;
   font-size: var(--text-caption-size);
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
   transition:
@@ -392,11 +393,13 @@
 }
 
 .art-vh__step-text {
+  display: -webkit-box;
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
 }
 
 .art-vh__step-ver {

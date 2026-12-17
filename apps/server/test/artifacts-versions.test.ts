@@ -10,7 +10,7 @@ import type {
 } from '@gonggong/protocol'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { artifacts, artifactVersions, users } from '../src/db/schema.js'
+import { artifacts, artifactVersions, messages, users } from '../src/db/schema.js'
 import { createTestApp, type TestApp } from './support/app.js'
 import { artifactWorld, L1 } from './support/artifacts.js'
 
@@ -453,5 +453,85 @@ describe('prototype version management', () => {
     expect(afterMidDel.headVersionId).toBe(d5.headVersionId)
     expect(afterMidDel.head?.parentVersionId).toBe(d2.headVersionId)
     expect(afterMidDel.undoVersionId).toBe(d2.headVersionId)
+  })
+
+  it('produces concise, distinguishable step summaries for text, style, rule, and AI run edits', async () => {
+    const s = await setup()
+    // AI run with a specific prompt produces a concise summary from the user instruction (stripped of @bot).
+    const rRun = await s.run([s.a.id], { status: 'succeeded' })
+    await t.db
+      .update(messages)
+      .set({ body: `@${s.bot.name} 把首页顶部改成蓝色渐变并增加审批入口\n首页` })
+      .where(eq(messages.id, rRun.triggerMessageId))
+    const vRun = (
+      await s.submit(
+        rRun.id,
+        s.a.id,
+        { ...FILES, 'screens/home.html': HOME.replace('首页标题', '蓝色顶部') },
+        { parent: s.v1.versionId },
+      )
+    ).json() as ArtifactSubmitRes
+
+    // Direct text edits with different values get distinct summaries.
+    const runHtml = HOME.replace('首页标题', '蓝色顶部')
+    const dText1 = (
+      await s.edit(
+        s.liCookie,
+        [{ kind: 'text', file: 'screens/home.html', ggId: ggId(runHtml, '<h1'), text: '立即审批' }],
+        vRun.versionId,
+        'sess-sum',
+      )
+    ).json() as ArtifactDto
+    const text1Html = runHtml.replace('蓝色顶部', '立即审批')
+    const dText2 = (
+      await s.edit(
+        s.liCookie,
+        [{ kind: 'text', file: 'screens/home.html', ggId: ggId(text1Html, '<p>'), text: '待办列表' }],
+        dText1.headVersionId!,
+        'sess-sum',
+      )
+    ).json() as ArtifactDto
+
+    // Style edits distinguish which CSS properties were adjusted.
+    const dStyle = (
+      await s.edit(
+        s.liCookie,
+        [
+          {
+            kind: 'style',
+            file: 'screens/home.html',
+            ggId: ggId(text1Html, '<h1'),
+            props: { color: '#1677ff', 'font-size': '20px' },
+          },
+        ],
+        dText2.headVersionId!,
+        'sess-sum',
+      )
+    ).json() as ArtifactDto
+
+    // Rule file edit names the specific page whose rules were updated.
+    const dRule = (
+      await s.edit(
+        s.liCookie,
+        [{ kind: 'file', path: 'rules/home.md', content: '# 审批规则\n点击提交后进入二级审批' }],
+        dStyle.headVersionId!,
+        'sess-sum',
+      )
+    ).json() as ArtifactDto
+
+    const list = await s.versions()
+    const byId = new Map(list.map((v) => [v.id, v]))
+    expect(byId.get(vRun.versionId)?.summary).toBe('把首页顶部改成蓝色渐变并增加审批入口')
+    expect(byId.get(dText1.headVersionId!)?.summary).toBe('修改「首页」文字为「立即审批」')
+    expect(byId.get(dText2.headVersionId!)?.summary).toBe('修改「首页」文字为「待办列表」')
+    expect(byId.get(dStyle.headVersionId!)?.summary).toBe('调整「首页」文字颜色、字号')
+    expect(byId.get(dRule.headVersionId!)?.summary).toBe('更新「首页」业务规则')
+
+    // Legacy null-summary AI run rows still fall back to their trigger message or file diff when listed.
+    await t.db.update(artifactVersions).set({ summary: null }).where(eq(artifactVersions.id, vRun.versionId))
+    const listedAfterNull = await s.versions()
+    expect(listedAfterNull.find((v) => v.id === vRun.versionId)?.summary).toBe(
+      '把首页顶部改成蓝色渐变并增加审批入口',
+    )
   })
 })

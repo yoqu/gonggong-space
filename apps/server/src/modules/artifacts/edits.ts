@@ -281,8 +281,9 @@ export async function applyEdits(ctx: Ctx, a: Artifact, userId: string, req: Art
       : null
     return parsed && 'manifest' in parsed ? parsed.manifest : null
   }
+  const prevManifest = await manifest()
   if (screens.length || refs.length || linkOps.length) {
-    const m = (await manifest()) ?? fail('invalid', '清单无效，不能调整屏幕')
+    const m = prevManifest ? structuredClone(prevManifest) : fail('invalid', '清单无效，不能调整屏幕')
     for (const op of screens) {
       if (op.kind === 'pages') {
         m.screens = pageList(m.screens, op)
@@ -402,7 +403,7 @@ export async function applyEdits(ctx: Ctx, a: Artifact, userId: string, req: Art
   }
   const list = ArtifactFiles.safeParse([...files.values()])
   if (!list.success) fail('invalid', '超出单版大小上限')
-  const summary = summarizeEditOps(req.ops, await manifest())
+  const summary = summarizeEditOps(req.ops, await manifest(), prevManifest)
   const out = await submitVersion(ctx, a, {
     parent: base.id,
     submitKey: null,

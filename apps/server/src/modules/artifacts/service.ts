@@ -60,6 +60,7 @@ import { pluginKit } from './kit.js'
 import { lintVersion, parseManifest } from './lint.js'
 import { clearBurst } from './publish.js'
 import { snapshotPending } from './snapshots.js'
+import { buildFallbackSummaries, resolveVersionSummary, summarizeRunPrompt } from './summary.js'
 import { resolveUndoRedo, restoreVersion } from './versions.js'
 
 export {
@@ -155,12 +156,14 @@ const versionRows = (db: Read, where: SQL | undefined) =>
       originUserId: runs.originUserId,
       originUser: runOriginUser.name,
       originUserAvatar: runOriginUser.avatar,
+      triggerBody: messages.body,
     })
     .from(artifactVersions)
     .leftJoin(runs, eq(runs.id, artifactVersions.runId))
     .leftJoin(bots, eq(bots.id, runs.botId))
     .leftJoin(users, eq(users.id, artifactVersions.userId))
     .leftJoin(runOriginUser, eq(runOriginUser.id, runs.originUserId))
+    .leftJoin(messages, eq(messages.id, runs.triggerMessageId))
     .where(where)
 
 type VersionRow = Awaited<ReturnType<typeof versionRows>>[number]
@@ -169,8 +172,19 @@ const screenThumbUrl = (artifactId: string, versionId: string, screenId: string)
   `/api/artifacts/${artifactId}/versions/${versionId}/screens/${screenId}/thumbnail`
 
 function summary(
-  { v, bot, botAvatar, user, userAvatar, originUserId, originUser, originUserAvatar }: VersionRow,
+  {
+    v,
+    bot,
+    botAvatar,
+    user,
+    userAvatar,
+    originUserId,
+    originUser,
+    originUserAvatar,
+    triggerBody,
+  }: VersionRow,
   fb?: Fallback,
+  fallbackSummary?: string | null,
 ): ArtifactVersionSummary {
   const screens = [
     ...v.screenThumbs.map((x) => ({
@@ -192,7 +206,13 @@ function summary(
     kind: v.kind as ArtifactVersionKind,
     label: v.label,
     sessionId: v.sessionId,
-    summary: v.summary,
+    summary: resolveVersionSummary({
+      summary: v.summary,
+      source: v.source,
+      triggerBody,
+      botName: bot,
+      fallback: fallbackSummary,
+    }),
     runId: v.runId,
     userId: v.userId,
     digest: v.digest,
@@ -388,7 +408,12 @@ export async function listVersions(ctx: Ctx, a: Artifact) {
     ctx.db,
     rows.map((r) => r.v),
   )
-  return rows.map((r) => summary(r, fb.get(r.v.id)))
+  const needsFallback = rows.some(
+    (r) => !r.v.summary && !(r.v.source === 'run' && summarizeRunPrompt(r.triggerBody, r.bot)),
+  )
+  const headRow = rows.find((r) => r.v.id === a.headVersionId)?.v ?? rows[0]?.v
+  const diffs = needsFallback ? buildFallbackSummaries(rows, await manifestOf(a, headRow)) : null
+  return rows.map((r) => summary(r, fb.get(r.v.id), diffs?.get(r.v.id)))
 }
 
 export async function requireVersion(db: Read, a: Artifact, versionId: string | null | undefined) {

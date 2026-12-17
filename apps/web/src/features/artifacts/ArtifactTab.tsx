@@ -57,7 +57,7 @@ import {
 } from './store'
 import { useEditSession } from './useEditSession'
 import { VersionHistoryPanel } from './VersionHistoryPanel'
-import { localizeVersionText } from './versionTimeline'
+import { localizeVersionText, scopedUndoRedo } from './versionTimeline'
 import './artifacts.css'
 import './art-bar-narrow.css'
 import './prototype.css'
@@ -241,7 +241,7 @@ function PrototypeArtifactTab({
     })
   }, [head, a?.head])
 
-  // Undo and redo move the head to the server's targets (ArtifactDto.undoVersionId / redoVersionId).
+  // Undo and redo step strictly within the current version record (never crossing into another record).
   const step = (to: string | null | undefined) =>
     to && !readOnly
       ? async () => {
@@ -250,8 +250,9 @@ function PrototypeArtifactTab({
           setBusy(false)
         }
       : null
-  const undo = step(a?.undoVersionId)
-  const redo = step(a?.redoVersionId)
+  const { undoId, redoId } = scopedUndoRedo(entry.versions, head, a?.undoVersionId, a?.redoVersionId)
+  const undo = step(undoId)
+  const redo = step(redoId)
   const adopt = async () => {
     if (!viewing) return
     setBusy(true)

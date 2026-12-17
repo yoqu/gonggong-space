@@ -137,6 +137,28 @@ export function groupVersionTimeline(
   return out
 }
 
+/**
+ * Restricts top-bar Undo/Redo targets to steps belonging to the current version record so
+ * stepping backward or forward never crosses into an earlier or later version record.
+ */
+export function scopedUndoRedo(
+  versions: readonly ArtifactVersionDto[],
+  headId: string | null,
+  serverUndoId: string | null | undefined,
+  serverRedoId: string | null | undefined,
+): { undoId: string | null; redoId: string | null } {
+  if (!headId) return { undoId: null, redoId: null }
+  const current = groupVersionTimeline(versions, headId).find((item) => item.isCurrent)
+  if (!current || current.kind === 'manual' || current.actions.length <= 1) {
+    return { undoId: null, redoId: null }
+  }
+  const members = new Set(current.actions.map((step) => step.id))
+  return {
+    undoId: serverUndoId && members.has(serverUndoId) ? serverUndoId : null,
+    redoId: serverRedoId && members.has(serverRedoId) ? serverRedoId : null,
+  }
+}
+
 /** Translates server-generated version labels and restore summaries to the current UI locale. */
 export function localizeVersionText(text: string | null | undefined): string {
   if (!text) return ''

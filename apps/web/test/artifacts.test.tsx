@@ -308,10 +308,14 @@ describe('artifact tab', () => {
     expect(screen.queryByText('正在查看 v1（只读）')).toBeNull()
   })
 
-  it('undoes and redoes to the server’s targets', async () => {
+  it('undoes and redoes within the current version record', async () => {
     const calls = mockApi(
       routes({
         'GET /artifacts/a1': artifact({ undoVersionId: 'v1', redoVersionId: null }),
+        'GET /artifacts/a1/versions': [
+          version(1, { createdAt: '2026-10-29T09:55:00Z', editorId: 'u1', editorName: '陈明' }),
+          version(2, { createdAt: '2026-10-29T10:00:00Z', editorId: 'u1', editorName: '陈明' }),
+        ],
         'POST /artifacts/a1/versions/v1/restore': artifact({ headVersionId: 'v1' }),
       }),
     )

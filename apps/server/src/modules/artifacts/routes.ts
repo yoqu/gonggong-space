@@ -61,7 +61,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { Ctx } from '../../context.js'
 import { requireMachine } from '../../daemon/auth.js'
-import { artifacts, artifactVersions, bots, groups, runs } from '../../db/schema.js'
+import { artifacts, artifactVersions, bots, groups, messages, runs } from '../../db/schema.js'
 import { t } from '../../i18n/index.js'
 import { QuotaExceeded } from '../../lib/blob-store.js'
 import { sha256 } from '../../lib/crypto.js'
@@ -117,6 +117,7 @@ import {
 } from './service.js'
 import { openArtifactPreview, setShare, shareState } from './share.js'
 import { snapshotPending } from './snapshots.js'
+import { summarizeRunPrompt } from './summary.js'
 import {
   createThread,
   deleteThread,
@@ -341,12 +342,22 @@ export function artifactRoutes(ctx: Ctx) {
           return fail('forbidden', '发起人只有该产物的查看权限，不能修改')
         const body = ArtifactSubmitReq.parse(req.body)
         const targets = body.source === 'run' ? await runTargets(ctx, run) : []
+        let runSummary: string | null = null
+        if (body.source === 'run') {
+          const [trigger] = await ctx.db
+            .select({ body: messages.body, botName: bots.name })
+            .from(messages)
+            .leftJoin(bots, eq(bots.id, run.botId))
+            .where(eq(messages.id, run.triggerMessageId))
+          runSummary = summarizeRunPrompt(trigger?.body, trigger?.botName)
+        }
         const out = await submitVersion(ctx, a, {
           candidateOnly: targets.length > 0 && !targets.includes(a.id),
           parent: body.parentVersionId,
           submitKey: body.submitKey,
           files: body.files,
           source: body.source,
+          summary: runSummary,
           runId: run.id,
           userId: null,
         })

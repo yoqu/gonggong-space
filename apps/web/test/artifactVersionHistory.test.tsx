@@ -13,6 +13,7 @@ import {
   formatVersionDateTime,
   groupVersionTimeline,
   localizeVersionText,
+  scopedUndoRedo,
   versionDisplayTitle,
   versionTargetRef,
 } from '../src/features/artifacts/versionTimeline'
@@ -232,6 +233,64 @@ describe('groupVersionTimeline', () => {
       { id: 'v6', actions: [6] },
       { id: 'v5', actions: [5, 4, 3, 2, 1] },
     ])
+  })
+
+  it('scopes undo and redo strictly within the current version record without crossing boundaries', () => {
+    const versions: ArtifactVersionDto[] = [
+      mkVer(1, {
+        source: 'run',
+        kind: 'auto',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T04:00:00Z',
+      }),
+      mkVer(2, {
+        source: 'edit',
+        kind: 'manual',
+        label: '一版评审',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T04:10:00Z',
+      }),
+      mkVer(3, {
+        source: 'edit',
+        kind: 'action',
+        sessionId: 's2',
+        summary: '修改「首页」文字为「提交」',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T06:00:00Z',
+      }),
+      mkVer(4, {
+        source: 'edit',
+        kind: 'action',
+        sessionId: 's2',
+        summary: '调整「首页」文字颜色',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T06:01:00Z',
+      }),
+      mkVer(5, {
+        source: 'edit',
+        kind: 'action',
+        sessionId: 's2',
+        summary: '更新「首页」业务规则',
+        editorId: 'u1',
+        editorName: '蒋庆',
+        createdAt: '2026-12-17T06:02:00Z',
+      }),
+    ]
+
+    // At newest step v5 of record [v5, v4, v3]: can undo to v4, cannot redo.
+    expect(scopedUndoRedo(versions, 'v5', 'v4', null)).toEqual({ undoId: 'v4', redoId: null })
+    // At middle step v4: can undo to v3 and redo to v5.
+    expect(scopedUndoRedo(versions, 'v4', 'v3', 'v5')).toEqual({ undoId: 'v3', redoId: 'v5' })
+    // At oldest step v3 of this record: undo MUST NOT cross into manual v2 or older v1; redo to v4 stays available.
+    expect(scopedUndoRedo(versions, 'v3', 'v2', 'v4')).toEqual({ undoId: null, redoId: 'v4' })
+    // When head is on manual version v2: neither undo (to v1) nor redo (to v3) may cross version records.
+    expect(scopedUndoRedo(versions, 'v2', 'v1', 'v3')).toEqual({ undoId: null, redoId: null })
+    // When head is on single-step older record v1: redo MUST NOT cross forward into v2.
+    expect(scopedUndoRedo(versions, 'v1', null, 'v2')).toEqual({ undoId: null, redoId: null })
   })
 })
 
@@ -548,6 +607,55 @@ describe('VersionHistoryPanel & Modao versioning workflow in ArtifactTab', () =>
     const secondSid = (seals[1]?.body as { sessionId?: string })?.sessionId
     expect(secondSid).toBeTruthy()
     expect(secondSid).not.toBe(firstSid)
+  })
+
+  it('disables top-bar undo/redo at the boundaries of the current version record in ArtifactTab', async () => {
+    const versions: ArtifactVersionDto[] = [
+      mkVer(1, {
+        source: 'run',
+        kind: 'auto',
+        editorId: 'u1',
+        editorName: '陈明',
+        createdAt: '2026-12-16T06:00:00Z',
+      }),
+      mkVer(2, {
+        source: 'edit',
+        kind: 'action',
+        sessionId: 's-cur',
+        summary: '修改「首页」文字为「提交」',
+        editorId: 'u1',
+        editorName: '陈明',
+        createdAt: '2026-12-16T08:00:00Z',
+      }),
+      mkVer(3, {
+        source: 'edit',
+        kind: 'action',
+        sessionId: 's-cur',
+        summary: '调整「首页」文字颜色',
+        editorId: 'u1',
+        editorName: '陈明',
+        createdAt: '2026-12-16T08:01:00Z',
+      }),
+    ]
+    // Head is at v2 (oldest step in session s-cur); server points undoVersionId to v1 (previous record) and redoVersionId to v3 (same record).
+    mockApi({
+      'GET /artifacts/a1': makeArtifact({
+        headVersionId: 'v2',
+        head: versions[1],
+        undoVersionId: 'v1',
+        redoVersionId: 'v3',
+      }),
+      'GET /artifacts/a1/versions': versions,
+      'POST /artifacts/a1/preview': { previewId: 'pw1', origin: ORIGIN, url: '/api/previews/pw1/open' },
+      'PUT /artifacts/a1/presence': { ok: true },
+    })
+
+    renderTab()
+    await screen.findByTitle('首页')
+
+    // Undo is disabled because v1 is in a different version record; Redo to v3 (same record) is enabled.
+    expect((screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '重做' }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
 
