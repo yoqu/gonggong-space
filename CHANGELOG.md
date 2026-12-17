@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.4.40 — 2026-12-17
+
+- 新增「个人 / 协作」双模式：个人模式按项目组织自己的对话，可指定 Bot、模型与本机工作目录，并支持一键分享到群、按范围搜索与归档管理。 / Add a Personal / Collaboration mode switch: Personal mode organizes your own chats by project with a chosen Bot, model and local working directory, plus one-click sharing to a group, scoped search and archive management.
+- 桌面端支持「退出客户端后保持连接」与「登录系统后自动连接」：关闭或退出窗口不再中断任务、网页终端与托管服务，退出前明确列出将被中断的工作，也可接管从命令行启动的后台服务。 / Desktop adds "Keep connected after quitting" and "Auto-connect at login": closing or quitting the window no longer interrupts tasks, web terminals or hosted services, quitting lists the work that will be interrupted, and desktop can take over a background service started from the CLI.
+- 作品新增「公开 / 项目组可见 / 部分人员可见」可见范围、成员文档权限与管理员回收站，卡片一眼看清归属人、可见人员与常用操作。 / Works gain Public / Project group / Selected people visibility scopes, member document permissions and a document-admin recycle bin, with work cards showing owner, people with access and key actions at a glance.
+- 设计系统升级为团队共享库：原型创作可选内置、团队或群内设计系统，群内设计系统可复制或升级为团队共享并实时预览视觉令牌。 / Design systems become a team-shared library: pick built-in, team or group design systems when creating prototypes, and copy or promote group design systems to the team with live token preview.
+- 原型画布新增版本记录：可手动保存并命名版本、自动保存编辑会话，还原前自动备份当前版本并提示协作成员与后续更新冲突；AI 对话栏可拖出独立显示与自由调整大小，Bot 选择器汇总团队全部 Bot 并标注可用状态。 / Prototype canvases gain version history with manual named saves, auto-saved edit sessions and an automatic backup before restoring that flags collaborators and later updates; the canvas AI chat panel can be popped out and resized, and the Bot picker lists every team Bot with availability labels.
+- 飞书接入更省事：新建 Bot 应用默认只申请免审权限、扫码即用，图文消息合并为一条发送，在共工话题内回复不再新建飞书话题，需求群建群可绑定 Git 工作树与工作分支。 / New Bot Feishu apps request only review-free permissions and work right after scanning, image-and-text messages merge into a single post, replying inside a Gonggong thread no longer opens a new Feishu topic, and requirement-group creation can bind a Git worktree and working branch.
+- 同一条消息里重名的附件不再互相覆盖；修复桌面端版本切换时的排空与重连竞态。 / Same-named attachments in one message no longer overwrite each other, and drain/reconnect races during a desktop version switch are fixed.
+
 ## v0.4.39 — 2026-12-13
 
 - 工作树体验全面升级：选择工作区弹窗、群顶栏 Git 状态与 `⋯` 菜单显性化工作树标识，并支持独立克隆一键迁移为工作树。 / Make Git worktrees visible across the workspace picker, group Git bar, and overflow menu, with one-click migration for legacy clones.
