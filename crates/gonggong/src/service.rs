@@ -189,7 +189,7 @@ fn format_rejected(reason: RejectReason, server: &str) -> String {
     crate::t!("服务器拒绝连接：{hint}", hint = hint)
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum Fatal {
     #[error("{}", format_rejected(*reason, server))]
     Rejected { reason: RejectReason, message: String, server: String },
@@ -333,6 +333,12 @@ pub struct Service<H: Handler> {
     pub monitor: Monitor,
 }
 
+enum SwitchCommit {
+    NotReady,
+    Committed(crate::desktop_bin::HandoffTarget),
+    ProtocolFailed(Fatal),
+}
+
 enum SessionEnd {
     Dropped,
     ProtocolSwitchDeferred,
@@ -394,10 +400,10 @@ impl<H: Handler> Service<H> {
             if *shutdown.borrow_and_update() {
                 return drain::ServiceExit::Shutdown;
             }
-            if let Some(handoff) =
-                self.try_commit_pending_switch(&rx, &backlog, &intake, &switch, needs_reconcile)
-            {
-                return drain::ServiceExit::VersionSwitch(handoff);
+            match self.try_commit_pending_switch(&rx, &backlog, &intake, &switch, needs_reconcile) {
+                SwitchCommit::NotReady => {}
+                SwitchCommit::Committed(handoff) => return drain::ServiceExit::VersionSwitch(handoff),
+                SwitchCommit::ProtocolFailed(fatal) => return drain::ServiceExit::Fatal(fatal),
             }
             let (protocol_deferred, error) = match self
                 .session(
@@ -445,10 +451,10 @@ impl<H: Handler> Service<H> {
             let wait = tokio::time::sleep(delay);
             tokio::pin!(wait);
             loop {
-                if let Some(handoff) =
-                    self.try_commit_pending_switch(&rx, &backlog, &intake, &switch, needs_reconcile)
-                {
-                    return drain::ServiceExit::VersionSwitch(handoff);
+                match self.try_commit_pending_switch(&rx, &backlog, &intake, &switch, needs_reconcile) {
+                    SwitchCommit::NotReady => {}
+                    SwitchCommit::Committed(handoff) => return drain::ServiceExit::VersionSwitch(handoff),
+                    SwitchCommit::ProtocolFailed(fatal) => return drain::ServiceExit::Fatal(fatal),
                 }
                 tokio::select! {
                     biased;
@@ -503,28 +509,46 @@ impl<H: Handler> Service<H> {
         intake: &IntakeGate,
         switch: &drain::DesktopSwitch,
         needs_reconcile: bool,
-    ) -> Option<crate::desktop_bin::HandoffTarget> {
-        let pending = switch.pending_target(self.upgrader.as_ref())?;
-        let is_protocol_reject = pending.is_protocol_reject();
-        if needs_reconcile && !is_protocol_reject {
-            return None;
-        }
-        let ok = intake.try_commit_switch(|| {
-            if is_protocol_reject {
-                self.handler.is_completely_idle()
-            } else {
-                rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
+    ) -> SwitchCommit {
+        let Some(pending) = switch.pending_target(self.upgrader.as_ref()) else {
+            return SwitchCommit::NotReady;
+        };
+        if pending.is_protocol_reject() {
+            let Some(dropped) = intake.try_commit_protocol_switch(|| self.handler.active_runs().is_empty()) else {
+                return SwitchCommit::NotReady;
+            };
+            if !dropped.is_empty() {
+                tracing::info!(
+                    dropped = dropped.len(),
+                    "dropping unstarted deferred messages before protocol-upgrade switch"
+                );
             }
-        });
-        if !ok {
-            return None;
+            return match switch.commit_handoff(self.upgrader.as_ref(), pending) {
+                Ok(handoff) => SwitchCommit::Committed(handoff),
+                Err(e) => {
+                    tracing::error!("failed to write protocol handoff.json: {e:#}");
+                    intake.abort_protocol_switch(dropped);
+                    match switch.take_protocol_fallback_fatal() {
+                        Some(fatal) => SwitchCommit::ProtocolFailed(fatal),
+                        None => SwitchCommit::NotReady,
+                    }
+                }
+            };
+        }
+        if needs_reconcile {
+            return SwitchCommit::NotReady;
+        }
+        if !intake.try_commit_switch(|| {
+            rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
+        }) {
+            return SwitchCommit::NotReady;
         }
         match switch.commit_handoff(self.upgrader.as_ref(), pending) {
-            Ok(handoff) => Some(handoff),
+            Ok(handoff) => SwitchCommit::Committed(handoff),
             Err(e) => {
                 tracing::error!("failed to write desktop-bin handoff: {e:#}");
                 intake.abort_switch();
-                None
+                SwitchCommit::NotReady
             }
         }
     }
@@ -551,10 +575,12 @@ impl<H: Handler> Service<H> {
         }
         *needs_reconcile = true;
         match drain::close_drain(ws, &self.handler, outbox, intake, Duration::from_secs(2)).await {
-            drain::DrainResult::ReadyToSwitch => self
-                .try_commit_pending_switch(rx, backlog, intake, switch, false)
-                .map(SessionEnd::VersionSwitch)
-                .or(Some(SessionEnd::Dropped)),
+            drain::DrainResult::ReadyToSwitch => match self.try_commit_pending_switch(rx, backlog, intake, switch, false)
+            {
+                SwitchCommit::Committed(handoff) => Some(SessionEnd::VersionSwitch(handoff)),
+                SwitchCommit::ProtocolFailed(fatal) => Some(SessionEnd::Rejected(fatal)),
+                SwitchCommit::NotReady => Some(SessionEnd::Dropped),
+            },
             drain::DrainResult::AbortAndReconnect => Some(SessionEnd::Dropped),
         }
     }
@@ -638,6 +664,7 @@ impl<H: Handler> Service<H> {
                 heartbeat_sec
             }
             ServerToDaemon::Reject { reason, message, upgrade, .. } => {
+                let fatal = Fatal::Rejected { reason, message, server: self.config.server.clone() };
                 if reason == RejectReason::Protocol
                     && let Some(info) = upgrade
                 {
@@ -648,24 +675,24 @@ impl<H: Handler> Service<H> {
                                 let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
                                 return Ok(SessionEnd::Shutdown);
                             }
-                            res = switch.stage_protocol_upgrade(self.upgrader.as_ref(), &info) => res,
+                            res = switch.stage_protocol_upgrade(self.upgrader.as_ref(), &info, fatal.clone()) => res,
                         };
                         if staged.is_some() {
                             let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
-                            if let Some(handoff) =
-                                self.try_commit_pending_switch(rx, backlog, intake, switch, false)
-                            {
-                                return Ok(SessionEnd::VersionSwitch(handoff));
-                            }
-                            if switch.has_protocol_staged() {
-                                return Ok(SessionEnd::ProtocolSwitchDeferred);
+                            match self.try_commit_pending_switch(rx, backlog, intake, switch, false) {
+                                SwitchCommit::Committed(handoff) => return Ok(SessionEnd::VersionSwitch(handoff)),
+                                SwitchCommit::ProtocolFailed(f) => return Ok(SessionEnd::Rejected(f)),
+                                SwitchCommit::NotReady if switch.has_protocol_staged() => {
+                                    return Ok(SessionEnd::ProtocolSwitchDeferred);
+                                }
+                                SwitchCommit::NotReady => {}
                             }
                         }
                     } else if let Some(up) = &self.upgrader {
                         up.apply_now(info).await;
                     }
                 }
-                return Ok(SessionEnd::Rejected(Fatal::Rejected { reason, message, server: self.config.server.clone() }));
+                return Ok(SessionEnd::Rejected(fatal));
             }
             other => {
                 tracing::warn!("unexpected first message {other:?}");

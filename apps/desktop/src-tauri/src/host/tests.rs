@@ -147,7 +147,7 @@ async fn inspect_daemon_for_unbind_distinguishes_stopped_starting_unsafe_and_rea
             gonggong::daemon::Options {
                 home: home.path().to_path_buf(),
                 config: cfg,
-                adapter_cmd: None,
+                adapter_cmd: Some("true".into()),
                 self_upgrade: false,
                 attach_gate: Some(server.attach_gate()),
                 candidate_verify: false,
@@ -172,7 +172,19 @@ async fn inspect_daemon_for_unbind_distinguishes_stopped_starting_unsafe_and_rea
     daemon.shutdown_handle().request();
     let _ = daemon.wait_shared().await;
     drop(server);
-    assert!(host.inspect_daemon_for_unbind().await.unwrap().is_none());
+    // A child forked by a sibling test thread may briefly share daemon.lock until it execs.
+    let mut stopped_state = None;
+    for attempt in 0..20 {
+        match host.inspect_daemon_for_unbind().await {
+            Ok(state) => {
+                stopped_state = Some(state);
+                break;
+            }
+            Err(_) if attempt < 19 => tokio::time::sleep(Duration::from_millis(20)).await,
+            Err(e) => panic!("expected Ok(None) after daemon shutdown, got Err: {e}"),
+        }
+    }
+    assert!(stopped_state.unwrap().is_none());
 }
 
 #[cfg(unix)]

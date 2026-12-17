@@ -2189,3 +2189,205 @@ async fn protocol_reject_upgrade_respects_lease_and_prepare_during_download() {
     assert!(handoff.protocol_reject);
     assert_eq!(handoff.rejected_version.as_deref(), Some(gonggong::upgrade::CURRENT));
 }
+
+#[tokio::test]
+async fn deferred_protocol_switch_with_pending_run_completes_after_unlock_without_running_on_old_binary() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let payload = b"#!/bin/sh\necho mock-gg-99.9.9\n".to_vec();
+    let digest = sha(&payload);
+    *ws_state.download_bytes.lock().unwrap() = payload;
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+    let agent_cmd = mock_agent_cmd();
+    let mut cmd = Command::new(gg_bin());
+    cmd.args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd])
+        .env("GONGGONG_HOME", home.path())
+        .env_remove("GONGGONG_NO_AUTO_UPGRADE")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY")
+        .env_remove("http_proxy")
+        .env_remove("https_proxy")
+        .env_remove("all_proxy")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+
+    let mut client = connect_control(home.path()).await;
+    let mut sub = ControlClient::connect(home.path())
+        .await
+        .unwrap()
+        .subscribe_status(Some("app-1".into()), true, None)
+        .await
+        .unwrap();
+    while !matches!(sub.initial().1.as_ref().map(|s| &s.conn), Some(Conn::Online { .. })) {
+        let Ok((_, st)) = sub.next().await.unwrap() else { break };
+        if matches!(st.conn, Conn::Online { .. }) {
+            break;
+        }
+    }
+
+    // Pause intake via PrepareCompanionQuit and buffer an incoming RunStart in IntakeGate.pending.
+    let _prep = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    let mut run = sample_run("r-pending-proto", "mock:say must-not-run-on-old-bin");
+    run.workspace.cd_path = Some(work.path().to_string_lossy().into_owned());
+    ws_state.live_runs.lock().unwrap().push("r-pending-proto".into());
+    send_ws(&ws_state, &ServerToDaemon::RunStart(Box::new(run))).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while client.get_state().await.unwrap().workload.runs != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("pending RunStart must appear in workload.runs");
+
+    // Reconnect hits RejectReason::Protocol with upgrade target while PrepareCompanionQuit + pending RunStart exist.
+    *ws_state.reject_first_protocol.lock().unwrap() = Some(UpgradeInfo {
+        version: "99.9.9".into(),
+        url: "/downloads/gg-next".into(),
+        sha256: digest,
+        release_notes: None,
+    });
+    ws_state.drop_ws.notify_waiters();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !desktop_bin::bin_path(home.path(), "99.9.9").is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("protocol upgrade binary 99.9.9 must download during deferred pause");
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    assert!(
+        !desktop_bin::handoff_path(home.path()).exists(),
+        "deferred protocol switch must wait while PrepareCompanionQuit is still held"
+    );
+    assert!(child.try_wait().unwrap().is_none());
+    assert_eq!(client.get_state().await.unwrap().workload.runs, 1);
+
+    // Releasing PrepareCompanionQuit must commit the protocol switch without deadlocking on non-empty `pending`
+    // and without executing `r-pending-proto` on the rejected old binary.
+    client.cancel_companion_quit("app-1".into()).await.unwrap();
+    let code = tokio::time::timeout(Duration::from_secs(6), wait_exit(child))
+        .await
+        .expect("worker must not deadlock in ProtocolSwitchDeferred after PrepareCompanionQuit is cancelled");
+    assert_eq!(code, EXIT_VERSION_SWITCH);
+    assert!(
+        ws_state.run_done.lock().unwrap().is_empty(),
+        "deferred RunStart must NOT execute on the protocol-rejected old binary"
+    );
+    let handoff = desktop_bin::take_handoff(home.path()).expect("handoff.json written after unlock");
+    assert_eq!(handoff.target_version, "99.9.9");
+    assert!(handoff.protocol_reject);
+    assert_eq!(handoff.rejected_version.as_deref(), Some(gonggong::upgrade::CURRENT));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn candidate_rejected_for_protocol_on_first_handshake_chains_upgrade_to_newer_version() {
+    use gonggong::supervisor::{SuperviseConfig, run_supervisor};
+    use std::os::unix::fs::PermissionsExt;
+
+    assert_ne!(
+        std::env::var("GONGGONG_NO_AUTO_UPGRADE").ok().as_deref(),
+        Some("1"),
+        "test requires auto-upgrade enabled for real gg candidate binary B"
+    );
+
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let ws_state = MockWsState::default();
+    let trace = h.join("chain-trace.log");
+    let current = gonggong::upgrade::CURRENT;
+
+    // Candidate C ("99.9.9"): marks itself Committed in current.json, records execution in trace, and exits 0.
+    let c_state = serde_json::to_string(&BinState {
+        current_version: Some("99.9.9".into()),
+        previous_version: None,
+        candidate_version: None,
+        stage: Some(SwitchStage::Committed),
+        refused_versions: vec![],
+        protocol_rejected_versions: vec!["0.0.1".into(), current.into()],
+    })
+    .unwrap();
+    let c_script = format!(
+        "#!/bin/sh\necho 'C:99.9.9' >> '{}'\ncat > '{}' <<'EOF'\n{c_state}\nEOF\nexit 0\n",
+        trace.display(),
+        desktop_bin::state_path(h).display()
+    )
+    .into_bytes();
+    let c_digest = sha(&c_script);
+    *ws_state.download_bytes.lock().unwrap() = c_script;
+    *ws_state.reject_first_protocol.lock().unwrap() = Some(UpgradeInfo {
+        version: "99.9.9".into(),
+        url: "/downloads/gg-next".into(),
+        sha256: c_digest,
+        release_notes: None,
+    });
+    let mut never_run = sample_run("r-never-on-b", "mock:say leaked");
+    never_run.workspace.cd_path = Some(h.to_string_lossy().into_owned());
+    *ws_state.auto_send_on_welcome.lock().unwrap() = Some(ServerToDaemon::RunStart(Box::new(never_run)));
+
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(h, &format!("http://127.0.0.1:{port}"));
+
+    // Binary A ("0.0.1") immediately issues a protocol-reject handoff to real candidate B (`CURRENT`).
+    let a_bin = desktop_bin::bin_path(h, "0.0.1");
+    std::fs::create_dir_all(a_bin.parent().unwrap()).unwrap();
+    std::fs::write(
+        &a_bin,
+        format!(
+            "#!/bin/sh\necho 'A:0.0.1' >> '{}'\ncat > '{}' <<'EOF'\n{{\"targetVersion\":\"{current}\",\"protocolReject\":true,\"rejectedVersion\":\"0.0.1\"}}\nEOF\nexit {EXIT_VERSION_SWITCH}\n",
+            trace.display(),
+            desktop_bin::handoff_path(h).display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&a_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Candidate B (`CURRENT`) is the real compiled `gg` binary launched with `--candidate-verify`.
+    let b_bin = desktop_bin::bin_path(h, current);
+    std::fs::create_dir_all(b_bin.parent().unwrap()).unwrap();
+    std::fs::copy(gg_bin(), &b_bin).unwrap();
+
+    save_state(
+        h,
+        &BinState {
+            current_version: Some("0.0.1".into()),
+            stage: Some(SwitchStage::Committed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let mut cfg = SuperviseConfig::for_home(h.to_path_buf(), "app-1".into());
+    cfg.adapter_cmd = Some(mock_agent_cmd());
+    cfg.candidate_timeout = Duration::from_secs(5);
+    cfg.lock_release_timeout = Duration::from_secs(5);
+    cfg.backoffs = vec![Duration::from_millis(5)];
+
+    let code = match tokio::time::timeout(Duration::from_secs(10), run_supervisor(cfg)).await {
+        Ok(res) => res.unwrap(),
+        Err(_) => {
+            if let Ok(mut c) = ControlClient::connect(h).await {
+                let _ = c.shutdown_for_unbind(false, Some("app-1".into())).await;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            panic!("supervisor A -> B (candidate protocol reject) -> C chain upgrade must not hang");
+        }
+    };
+    assert_eq!(code, 0);
+
+    let trace_lines: Vec<String> = std::fs::read_to_string(&trace).unwrap().lines().map(String::from).collect();
+    assert_eq!(trace_lines, ["A:0.0.1", "C:99.9.9"]);
+    let st = load_state(h).unwrap();
+    assert_eq!(st.current_version.as_deref(), Some("99.9.9"));
+    assert!(st.protocol_rejected_versions.iter().any(|v| v == "0.0.1"), "{st:?}");
+    assert!(st.protocol_rejected_versions.iter().any(|v| v == current), "{st:?}");
+    assert!(ws_state.run_done.lock().unwrap().is_empty(), "rejected candidate B must not execute runs");
+}

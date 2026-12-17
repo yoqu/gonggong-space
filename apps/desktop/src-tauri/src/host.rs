@@ -1,6 +1,6 @@
 //! Local control IPC client of the desktop app, replacing the former in-process Daemon.
 
-mod unbind;
+pub(crate) mod unbind;
 
 use crate::i18n::tr;
 use gonggong::config::{Config, LastFatal};
@@ -235,7 +235,7 @@ impl Host {
                     return Ok(());
                 }
                 let bound = Config::load_from(&self.home).map_or(true, |c| c.is_some());
-                let lock_held = Lock::acquire(&self.home).is_err();
+                let lock_held = unbind::acquire_lock_briefly(&self.home).is_none();
                 if bound || lock_held {
                     return Err(tr!("后台客户端未就绪，暂无法确认空闲状态").to_string());
                 }

@@ -38,8 +38,12 @@ impl IntakeGate {
         *self.previews.lock().unwrap() = Some(allow);
     }
 
+    fn is_control_paused_locked(s: &IntakeState) -> bool {
+        s.quit_paused || s.lease_paused || s.manual_paused
+    }
+
     fn is_paused_locked(s: &IntakeState) -> bool {
-        s.quit_paused || s.lease_paused || s.candidate_paused || s.manual_paused
+        Self::is_control_paused_locked(s) || s.candidate_paused
     }
 
     /// Gates non-WS live admission (e.g. PTY terminal spawns) under `IntakeGate.state` before `TerminalManager.lifecycle`.
@@ -67,6 +71,21 @@ impl IntakeGate {
         true
     }
 
+    /// Atomically commits a server-mandated protocol-reject version switch once no control hold (`PrepareCompanionQuit`,
+    /// upgrade lease, or manual pause) is active and active execution is idle. Allows unverified `--candidate-verify`
+    /// binaries (`candidate_paused == true`) to chain-upgrade and drops unstarted deferred messages for reconciliation.
+    pub fn try_commit_protocol_switch(&self, is_idle: impl FnOnce() -> bool) -> Option<VecDeque<ServerToDaemon>> {
+        let mut s = self.state.lock().unwrap();
+        if s.shutting_down || Self::is_control_paused_locked(&s) || !is_idle() {
+            return None;
+        }
+        let dropped = std::mem::take(&mut s.pending);
+        s.shutting_down = true;
+        s.manual_paused = true;
+        s.active_prepare_token = None;
+        Some(dropped)
+    }
+
     /// Reverts a provisional switch commit if writing `handoff.json` fails on disk.
     pub fn abort_switch(&self) {
         let should_notify = {
@@ -74,6 +93,26 @@ impl IntakeGate {
             s.shutting_down = false;
             s.manual_paused = false;
             !Self::is_paused_locked(&s)
+        };
+        if should_notify {
+            self.notify.notify_one();
+        }
+    }
+
+    /// Reverts a provisional protocol switch commit and restores previously dropped deferred messages.
+    pub fn abort_protocol_switch(&self, restored_pending: VecDeque<ServerToDaemon>) {
+        let should_notify = {
+            let mut s = self.state.lock().unwrap();
+            if s.pending.is_empty() {
+                s.pending = restored_pending;
+            } else {
+                for msg in restored_pending.into_iter().rev() {
+                    s.pending.push_front(msg);
+                }
+            }
+            s.shutting_down = false;
+            s.manual_paused = false;
+            !Self::is_control_paused_locked(&s)
         };
         if should_notify {
             self.notify.notify_one();
@@ -92,7 +131,7 @@ impl IntakeGate {
                 s.manual_paused = false;
             }
             s.active_prepare_token = None;
-            !Self::is_paused_locked(&s) && !s.shutting_down
+            !Self::is_control_paused_locked(&s) && !s.shutting_down
         };
         if should_notify {
             self.notify.notify_one();
@@ -105,7 +144,7 @@ impl IntakeGate {
             if s.active_prepare_token.as_deref() == Some(token) {
                 s.quit_paused = false;
                 s.active_prepare_token = None;
-                (true, !Self::is_paused_locked(&s) && !s.shutting_down)
+                (true, !Self::is_control_paused_locked(&s) && !s.shutting_down)
             } else {
                 (false, false)
             }
@@ -120,7 +159,7 @@ impl IntakeGate {
         let should_notify = {
             let mut s = self.state.lock().unwrap();
             s.lease_paused = paused;
-            !paused && !Self::is_paused_locked(&s) && !s.shutting_down
+            !paused && !Self::is_control_paused_locked(&s) && !s.shutting_down
         };
         if should_notify {
             self.notify.notify_one();

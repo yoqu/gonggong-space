@@ -218,6 +218,17 @@ pub fn is_protocol_rejected(home: &Path, version: &str) -> bool {
     load_state(home).is_ok_and(|s| s.protocol_rejected_versions.iter().any(|v| v == version))
 }
 
+pub fn record_protocol_rejected(home: &Path, version: &str) -> Result<()> {
+    validate_version(version)?;
+    let _lock = file_lock(home, "desktop-bin.lock")?;
+    let mut state = load_state(home)?;
+    if !state.protocol_rejected_versions.iter().any(|v| v == version) {
+        state.protocol_rejected_versions.push(version.to_string());
+        save_state(home, &state)?;
+    }
+    Ok(())
+}
+
 pub fn is_stub_binary(path: &Path) -> bool {
     let Ok(bytes) = std::fs::read(path) else {
         return true;
@@ -322,9 +333,7 @@ pub fn commit_verified(home: &Path, running_version: &str) -> Result<()> {
     }
     if state.current_version.as_deref() != Some(running_version) {
         let prev = state.current_version.take();
-        if prev.as_deref() != Some(running_version) {
-            state.previous_version = prev;
-        }
+        state.previous_version = prev.filter(|v| v != running_version && !version_disallowed(&state, v));
         state.current_version = Some(running_version.to_string());
     }
     state.candidate_version = None;

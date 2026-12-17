@@ -363,23 +363,32 @@ pub async fn run_supervisor_with_lock(cfg: SuperviseConfig, _lock_file: std::fs:
 
         let code = match early_exit {
             Some(c) => c,
-            None => tokio::task::spawn_blocking(move || child.wait()).await??.code().unwrap_or(1),
+            None => wait_child(&mut child).await?,
         };
 
-        if let Some(handoff) = take_handoff(&cfg.home)
-            && code == EXIT_VERSION_SWITCH
+        if code == EXIT_VERSION_SWITCH
+            && let Some(handoff) = take_handoff(&cfg.home)
         {
             wait_lock_release(&cfg.home, cfg.lock_release_timeout).await;
             pending_handoff = Some(handoff);
             continue;
         }
-        if is_candidate && !is_version_committed(&cfg.home, &version) && !matches!(code, 0 | EXIT_LOCK_HELD | EXIT_AUTH_REJECTED) {
+        if is_candidate
+            && !is_version_committed(&cfg.home, &version)
+            && !matches!(code, 0 | EXIT_LOCK_HELD | EXIT_AUTH_REJECTED)
+        {
             wait_lock_release(&cfg.home, cfg.lock_release_timeout).await;
+            if code == EXIT_PROTOCOL_REJECTED {
+                let _ = desktop_bin::record_protocol_rejected(&cfg.home, &version);
+            }
             let fallback = quarantine_and_rollback(&cfg.home, &version)?;
             pending_handoff = None;
-            if fallback.is_none() && (candidate_protocol_reject || has_protocol_rejects(&cfg.home)) {
+            if fallback.is_none()
+                && (code == EXIT_PROTOCOL_REJECTED || candidate_protocol_reject || has_protocol_rejects(&cfg.home))
+            {
                 return Ok(write_protocol_reject_fatal(&cfg, &version));
             }
+            let _ = LastFatal::clear(&cfg.home);
             continue;
         }
         pending_handoff = None;
@@ -525,6 +534,15 @@ async fn wait_candidate_ipc(
         tokio::time::sleep(Duration::from_millis(80)).await;
     }
     CandidateWait::TimedOut
+}
+
+async fn wait_child(child: &mut std::process::Child) -> Result<i32> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.code().unwrap_or(1));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn wait_lock_release(home: &Path, timeout: Duration) -> Option<Lock> {

@@ -52,14 +52,22 @@ impl Runner for AdoptionRunner {
             || line.starts_with("systemctl --user enable --now gonggong.service");
         if is_external_start
             && let Some(home) = &self.require_lock_free_on_external_bootstrap
-            && Lock::acquire(home).is_err()
         {
-            *self.saw_lock_held_on_external_bootstrap.lock().unwrap() = true;
-            return Ok(Output {
-                ok: false,
-                stdout: String::new(),
-                stderr: "daemon.lock still held during external service rollback!".into(),
+            let lock_still_held = (0..15).all(|i| {
+                let held = Lock::acquire(home).is_err();
+                if held && i < 14 {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                held
             });
+            if lock_still_held {
+                *self.saw_lock_held_on_external_bootstrap.lock().unwrap() = true;
+                return Ok(Output {
+                    ok: false,
+                    stdout: String::new(),
+                    stderr: "daemon.lock still held during external service rollback!".into(),
+                });
+            }
         }
         if args.contains(&"bootout")
             && let Some(home) = &self.remove_discovery_on_bootout
@@ -75,6 +83,17 @@ impl Runner for AdoptionRunner {
         }
         Ok(Output { ok: true, stdout: String::new(), stderr: String::new() })
     }
+}
+
+fn acquire_lock_retry(home: &Path) -> Lock {
+    (0..25)
+        .find_map(|_| {
+            Lock::acquire(home).ok().or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                None
+            })
+        })
+        .expect("acquire daemon.lock after release")
 }
 
 fn test_spec(home: &Path, user_home: &Path) -> DesktopSpec {
@@ -230,7 +249,7 @@ async fn set_keep_alive_commit_failure_rolls_back_runtime_mode_and_os_autostart(
             Options {
                 home: home.path().to_path_buf(),
                 config: Config::load_from(home.path()).unwrap().unwrap(),
-                adapter_cmd: None,
+                adapter_cmd: Some("true".into()),
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
@@ -313,7 +332,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
                 Options {
                     home: home.path().to_path_buf(),
                     config: test_cfg(),
-                    adapter_cmd: None,
+                    adapter_cmd: Some("true".into()),
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
@@ -383,7 +402,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
                 Options {
                     home: home.path().to_path_buf(),
                     config: test_cfg(),
-                    adapter_cmd: None,
+                    adapter_cmd: Some("true".into()),
                     self_upgrade: false,
                     attach_gate: Some(server1.attach_gate()),
                     candidate_verify: false,
@@ -406,7 +425,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
             let _ = daemon1.wait_shared().await;
             drop(server1);
 
-            let lock2 = Lock::acquire(&h_path).unwrap();
+            let lock2 = acquire_lock_retry(&h_path);
             let server2 = ControlServer::bind(
                 &h_path,
                 ControlServerConfig {
@@ -424,7 +443,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
                     Options {
                         home: h_path,
                         config: test_cfg(),
-                        adapter_cmd: None,
+                        adapter_cmd: Some("true".into()),
                         self_upgrade: false,
                         attach_gate: Some(server2.attach_gate()),
                         candidate_verify: false,
@@ -484,7 +503,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
                 Options {
                     home: home.path().to_path_buf(),
                     config: test_cfg(),
-                    adapter_cmd: None,
+                    adapter_cmd: Some("true".into()),
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
@@ -549,7 +568,7 @@ async fn concurrent_keep_alive_and_auto_connect_stay_consistent() {
                 Options {
                     home: home.path().to_path_buf(),
                     config: test_cfg(),
-                    adapter_cmd: None,
+                    adapter_cmd: Some("true".into()),
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
@@ -786,7 +805,7 @@ async fn adopt_external_service_rejects_non_service_origins_and_foreign_home() {
             daemon1.shutdown_handle().request();
             let _ = daemon1.wait_shared().await;
             drop(server1);
-            let lock2 = Lock::acquire(&h_path).unwrap();
+            let lock2 = acquire_lock_retry(&h_path);
             let s2 = ControlServer::bind(
                 &h_path,
                 ControlServerConfig {

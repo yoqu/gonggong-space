@@ -7,7 +7,7 @@ use gonggong::config::{Mirror, Settings};
 use gonggong::control::RuntimeMode;
 use gonggong::desktop_autostart::{
     DesktopSpec, LegacyAutostart, LegacyProbe, autostart_available, commit_mode_switch,
-    complete_external_service_adoption, external_service_installed, migrate_or_apply_on_startup,
+    external_service_installed, migrate_or_apply_on_startup,
     prepare_external_service_adoption, prepare_mode_switch_fields, restore_prepared_external_service,
     rollback_mode_switch, try_uninstall_external_os_service,
 };
@@ -330,8 +330,8 @@ where
         }
         Err(ConnectError::NotRunning) => {
             after_probe().await;
-            let lock = gonggong::lock::Lock::acquire(&host.home)
-                .map_err(|_| tr!("后台进程正在运行且暂不可达，请稍后重试接管").to_string())?;
+            let lock = crate::host::unbind::acquire_lock_briefly(&host.home)
+                .ok_or_else(|| tr!("后台进程正在运行且暂不可达，请稍后重试接管").to_string())?;
             if gonggong::control::discovery_path(&host.home).exists()
                 && ControlClient::connect(&host.home).await.is_ok()
             {

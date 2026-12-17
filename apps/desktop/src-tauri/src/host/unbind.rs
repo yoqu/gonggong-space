@@ -23,7 +23,7 @@ fn count_dir_entries(dir: &Path) -> Result<usize, String> {
     }
 }
 
-fn acquire_lock_briefly(home: &Path) -> Option<Lock> {
+pub(crate) fn acquire_lock_briefly(home: &Path) -> Option<Lock> {
     for attempt in 0..10 {
         if let Ok(lock) = Lock::acquire(home) {
             return Some(lock);

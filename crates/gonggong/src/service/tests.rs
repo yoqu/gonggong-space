@@ -288,3 +288,149 @@ async fn protocol_reject_commit_blocks_lease_and_aborts_cleanly_on_write_error()
     );
     assert!(intake.prepare_quit("inst-1", WorkloadSummary::default).is_err());
 }
+
+#[tokio::test]
+async fn protocol_switch_commits_with_pending_work_and_candidate_pause_while_respecting_leases() {
+    use crate::protocol::{
+        AgentKind, Approval, ContextMessage, RunBot, RunPrompt, RunStart, ServerToDaemon, Tier, WorkspaceSpec,
+    };
+    use crate::service::drain::{DesktopSwitch, PendingSwitch, PendingSwitchKind};
+    use crate::status::WorkloadSummary;
+    use std::collections::VecDeque;
+
+    let intake = IntakeGate::default();
+    let sample_start = ServerToDaemon::RunStart(Box::new(RunStart {
+        run_id: "r-queued".into(),
+        group_id: "g1".into(),
+        group_name: "G".into(),
+        thread_root_id: None,
+        bot: RunBot {
+            id: "b1".into(),
+            name: "Bot".into(),
+            agent_kind: AgentKind::Claude,
+            system_prompt: String::new(),
+            tier: Tier::Workspace,
+            model: None,
+            effort: None,
+            approval: Approval::Ask,
+            allowlist: vec![],
+            always_allow: vec![],
+            ai_review: false,
+            git: None,
+            agent_settings: Default::default(),
+        },
+        workspace: WorkspaceSpec::default(),
+        resume_session_id: None,
+        new_session_reason: None,
+        mcp_servers: vec![],
+        skills: vec![],
+        plugins: vec![],
+        hidden_tools: vec![],
+        cli_profiles: vec![],
+        artifacts: vec![],
+        artifact_exclude: vec![],
+        command: None,
+        sync: None,
+        env: Default::default(),
+        prompt: RunPrompt {
+            text: "hi".into(),
+            triggered_by: "u".into(),
+            context: vec![ContextMessage {
+                seq: 1,
+                author: "u".into(),
+                kind: "user".into(),
+                body: "hi".into(),
+                at: "2026-12-17T00:00:00Z".into(),
+                attachments: vec![],
+            }],
+            omitted: 0,
+            fallback_context: vec![],
+            attachments: vec![],
+            quote: None,
+        },
+    }));
+
+    // Buffer an unstarted RunStart under Quit pause + simulate unverified --candidate-verify mode.
+    let _prep = intake.prepare_quit("inst-1", WorkloadSummary::default).unwrap();
+    intake.dispatch_or_defer(sample_start, |_| panic!("paused intake must defer RunStart"));
+    assert!(intake.has_pending());
+    intake.set_candidate_paused(true);
+
+    // Normal switch must stay blocked while candidate_paused / pending / quit_paused hold gate.
+    assert!(!intake.try_commit_switch(|| true));
+    // Protocol switch must ALSO wait while control quit_paused holds gate.
+    assert!(intake.try_commit_protocol_switch(|| true).is_none());
+
+    // Add upgrade lease, cancel quit -> still blocked while lease is active.
+    intake.try_acquire_upgrade_lease(false, WorkloadSummary::default).unwrap();
+    intake.resume();
+    assert!(intake.try_commit_protocol_switch(|| true).is_none());
+
+    // Release lease -> even with candidate_paused == true and non-empty pending, protocol switch commits atomically!
+    intake.set_lease_paused(false);
+    let dropped: VecDeque<ServerToDaemon> =
+        intake.try_commit_protocol_switch(|| true).expect("protocol switch must succeed after lease release");
+    assert_eq!(dropped.len(), 1);
+    assert!(!intake.has_pending());
+    assert!(intake.is_shutting_down());
+    assert!(intake.is_candidate_paused(), "candidate_paused stays closed so business runs stay blocked");
+
+    // Failed handoff write restores pending + clears shutting_down while preserving candidate_paused.
+    let home = tempfile::tempdir().unwrap();
+    let switch = DesktopSwitch::enabled(home.path().to_path_buf());
+    std::fs::create_dir_all(crate::desktop_bin::handoff_path(home.path())).unwrap();
+    let pending = PendingSwitch {
+        target_version: "99.9.9".into(),
+        kind: PendingSwitchKind::ProtocolReject { rejected_version: crate::upgrade::CURRENT.into() },
+    };
+    assert!(switch.commit_handoff(None, pending.clone()).is_err());
+    intake.abort_protocol_switch(dropped);
+    assert!(!intake.is_shutting_down());
+    assert!(intake.has_pending(), "pending must be preserved if disk write failed before handoff");
+    assert!(intake.is_candidate_paused());
+
+    // Service-level helper returns ProtocolFailed(fatal) instead of spinning indefinitely on write error.
+    let (_out, mut rx) = Outbox::channel();
+    let backlog = Backlog::default();
+    let dummy_cfg = Config {
+        server: "http://127.0.0.1:1".into(),
+        token: "mt_1".into(),
+        machine_id: "m1".into(),
+        owner_name: "u".into(),
+        tls_trust: None,
+    };
+    let (_tx_agents, rx_agents) = watch::channel(Vec::new());
+    struct DummyHandler;
+    impl Handler for DummyHandler {
+        fn handle(&self, _msg: ServerToDaemon, _out: &Outbox) {}
+    }
+    let svc = Service {
+        config: dummy_cfg,
+        machine: crate::protocol::MachineInfo {
+            name: "m".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            hardware_id: None,
+            system: None,
+        },
+        agents: rx_agents,
+        handler: DummyHandler,
+        max_backoff: Duration::from_secs(1),
+        upgrader: None,
+        monitor: Default::default(),
+    };
+    *switch.protocol_staged.lock().unwrap() = Some(drain::StagedProtocol {
+        target_version: "99.9.9".into(),
+        rejected_version: crate::upgrade::CURRENT.into(),
+        fallback_fatal: Fatal::Rejected {
+            reason: RejectReason::Protocol,
+            message: "old".into(),
+            server: "http://127.0.0.1:1".into(),
+        },
+    });
+    assert!(matches!(
+        svc.try_commit_pending_switch(&rx, &backlog, &intake, &switch, false),
+        SwitchCommit::ProtocolFailed(Fatal::Rejected { reason: RejectReason::Protocol, .. })
+    ));
+    let _ = rx.try_recv();
+}

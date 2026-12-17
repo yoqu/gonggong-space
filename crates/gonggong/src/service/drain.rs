@@ -47,11 +47,18 @@ impl PendingSwitch {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct StagedProtocol {
+    pub(super) target_version: String,
+    pub(super) rejected_version: String,
+    pub(super) fallback_fatal: Fatal,
+}
+
 #[derive(Clone, Default)]
 pub struct DesktopSwitch {
     home: Option<PathBuf>,
     requested: Arc<Mutex<Option<String>>>,
-    protocol_staged: Arc<Mutex<Option<(String, String)>>>,
+    pub(super) protocol_staged: Arc<Mutex<Option<StagedProtocol>>>,
     notify: Arc<Notify>,
 }
 
@@ -101,10 +108,10 @@ impl DesktopSwitch {
         if !self.is_enabled() {
             return None;
         }
-        if let Some((target_version, rejected_version)) = self.protocol_staged.lock().unwrap().clone() {
+        if let Some(staged) = self.protocol_staged.lock().unwrap().clone() {
             return Some(PendingSwitch {
-                target_version,
-                kind: PendingSwitchKind::ProtocolReject { rejected_version },
+                target_version: staged.target_version,
+                kind: PendingSwitchKind::ProtocolReject { rejected_version: staged.rejected_version },
             });
         }
         if let Some(target_version) = self.requested.lock().unwrap().clone() {
@@ -115,7 +122,11 @@ impl DesktopSwitch {
             .map(|target_version| PendingSwitch { target_version, kind: PendingSwitchKind::StagedOffer })
     }
 
-    /// Writes `handoff.json` BEFORE clearing staged state; caller must invoke only after `IntakeGate::try_commit_switch`.
+    pub fn take_protocol_fallback_fatal(&self) -> Option<Fatal> {
+        self.protocol_staged.lock().unwrap().take().map(|s| s.fallback_fatal)
+    }
+
+    /// Writes `handoff.json` BEFORE clearing staged state; caller must invoke only after `IntakeGate` commit succeeds.
     pub fn commit_handoff(&self, upgrader: Option<&Upgrader>, pending: PendingSwitch) -> anyhow::Result<HandoffTarget> {
         let (protocol_reject, rejected_version) = match &pending.kind {
             PendingSwitchKind::ProtocolReject { rejected_version } => (true, Some(rejected_version.clone())),
@@ -150,8 +161,13 @@ impl DesktopSwitch {
     }
 
     /// Downloads & verifies a protocol-rejected upgrade binary without writing `handoff.json`; commit is gated by
-    /// `IntakeGate::try_commit_switch` so concurrent upgrade leases / quit tokens remain atomic.
-    pub async fn stage_protocol_upgrade(&self, upgrader: Option<&Upgrader>, info: &UpgradeInfo) -> Option<String> {
+    /// `IntakeGate::try_commit_protocol_switch` so concurrent upgrade leases / quit tokens remain atomic.
+    pub async fn stage_protocol_upgrade(
+        &self,
+        upgrader: Option<&Upgrader>,
+        info: &UpgradeInfo,
+        fallback_fatal: Fatal,
+    ) -> Option<String> {
         self.home.as_ref()?;
         let up = upgrader?;
         if !up.is_desktop_bin() {
@@ -159,7 +175,11 @@ impl DesktopSwitch {
         }
         match up.stage_desktop_protocol_upgrade(info).await {
             Ok(version) => {
-                *self.protocol_staged.lock().unwrap() = Some((version.clone(), CURRENT.to_string()));
+                *self.protocol_staged.lock().unwrap() = Some(StagedProtocol {
+                    target_version: version.clone(),
+                    rejected_version: CURRENT.to_string(),
+                    fallback_fatal,
+                });
                 self.notify.notify_waiters();
                 Some(version)
             }

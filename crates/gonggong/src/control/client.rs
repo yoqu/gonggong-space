@@ -105,7 +105,18 @@ impl StatusSubscription {
 }
 
 fn lock_is_held(home: &Path) -> bool {
-    home.join("daemon.lock").exists() && Lock::acquire(home).is_err()
+    if !home.join("daemon.lock").exists() {
+        return false;
+    }
+    for attempt in 0..8 {
+        if Lock::acquire(home).is_ok() {
+            return false;
+        }
+        if attempt < 7 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    true
 }
 
 #[derive(Debug, Clone)]
