@@ -165,28 +165,17 @@ describe('annotations', () => {
     ])
   })
 
-  it("refuse to send other artifacts' annotations or to an unbound/foreign bot", async () => {
+  it("refuse to send other artifacts' annotations or to a bot outside the group", async () => {
     const s = await setup()
     const other = await s.artifact()
     const n = (await s.annotate()).json() as AnnotationDto
-    const unbound = await t.seed.bot({ ownerId: s.outsider.id, name: '未绑定 Bot' })
-    const foreignUser = await t.seed.user({ name: '外队成员', teamId: null })
-    const foreignTeam = await t.seed.team({ ownerId: foreignUser.id, name: '别队' })
-    const foreignMachine = await t.seed.machine(foreignUser.id, { name: 'foreign-pc' })
-    const foreignBot = await t.seed.bot({
-      ownerId: foreignUser.id,
-      teamId: foreignTeam.id,
-      name: '外队 Claude',
-      machineId: foreignMachine.machine.id,
-    })
     const send = (artifactId: string, botId: string) =>
       s.req('POST', `/api/artifacts/${artifactId}/annotations/send`, s.liCookie, {
         annotationIds: [n.id],
         botId,
       })
     expect((await send(other.id, s.bot.id)).statusCode).toBe(404)
-    expect((await send(s.a.id, unbound.id)).statusCode).toBe(400)
-    expect((await send(s.a.id, foreignBot.id)).statusCode).toBe(400)
+    expect((await send(s.a.id, s.other.id)).statusCode).toBe(400)
   })
 })
 

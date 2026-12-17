@@ -27,7 +27,7 @@ beforeEach(async () => {
 afterEach(() => t.close())
 
 async function world() {
-  const owner = await t.seed.user({ name: '姜维川' })
+  const owner = await t.seed.user({ name: '姜维川', role: 'sysadmin' })
   const li = await t.seed.user({ name: '李建国' })
   const root = await t.seed.user({ name: '根', role: 'sysadmin', teamId: null })
   await saveSysParams(t.ctx, { pluginsEnabled: true }, root.id)
@@ -104,19 +104,30 @@ describe('作品 新建 with an AI, no group', () => {
     expect(b!.groupId).toBe(space!.id)
   })
 
-  it('accepts any bound team AI and rejects unbound ones', async () => {
+  it('accepts any bound platform (sysadmin) AI and rejects personal member or unbound ones', async () => {
     const w = await world()
-    const boundOther = await t.seed.bot({
+    const boundPlatform = await t.seed.bot({
       ownerId: w.owner.id,
-      name: '姜维川的 Codex',
+      name: '共字君Codex',
       machineId: w.gz.machineId,
       binding: 'bound',
       triggerScope: 'all',
     })
-    const ok = await w.me.post<{ artifactId: string }>('/api/works', { botId: boundOther.id })
+    const ok = await w.me.post<{ artifactId: string }>('/api/works', { botId: boundPlatform.id })
     expect(ok.status).toBe(200)
 
-    const unbound = await t.seed.bot({ ownerId: w.owner.id, name: '未绑定 Codex', triggerScope: 'all' })
+    const personal = await t.seed.bot({
+      ownerId: w.li.id,
+      name: '普通成员的 Codex',
+      machineId: w.gz.machineId,
+      binding: 'bound',
+      triggerScope: 'all',
+    })
+    const deniedPersonal = await w.me.post<{ message: string }>('/api/works', { botId: personal.id })
+    expect(deniedPersonal.status).toBe(400)
+    expect(deniedPersonal.body.message).toBe('这个 Bot 暂不支持创作作品，请从列表里选择可用的 Bot')
+
+    const unbound = await t.seed.bot({ ownerId: w.owner.id, name: '未绑定平台 Codex', triggerScope: 'all' })
     const res = await w.me.post<{ message: string }>('/api/works', { botId: unbound.id })
     expect(res.status).toBe(400)
     expect(res.body.message).toBe('这个 Bot 暂不支持创作作品，请从列表里选择可用的 Bot')

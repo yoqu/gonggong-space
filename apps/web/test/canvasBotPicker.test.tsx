@@ -17,6 +17,7 @@ const baseBot = (over: Partial<BotDto>): BotDto =>
     name: '共字君',
     ownerId: 'u1',
     ownerName: '姜维川',
+    ownerRole: 'sysadmin',
     agentKind: 'claude',
     avatar: 'role-gong',
     followAgent: false,
@@ -66,22 +67,40 @@ afterEach(() => {
   useSession.setState({ user: null })
 })
 
-describe('CanvasBotPicker: all team bots, available first, unavailable reasons labeled', () => {
-  it('includes every team bot and sorts available bots ahead of unavailable ones', () => {
+describe('CanvasBotPicker: platform bots only, available first, unavailable reasons labeled', () => {
+  it('includes platform (sysadmin) bots sorted available-first and excludes regular members personal bots', () => {
     useSession.setState({ user: { id: 'u-me', name: '蒋庆', role: 'member' } as never })
     useWorkspace.setState({
       bots: [
         baseBot({ id: 'b-bill', name: '欠费助手', presence: 'online', healthError: 'billing' }),
+        baseBot({
+          id: 'b-member',
+          name: '张三的 Claude Code',
+          ownerId: 'u-member',
+          ownerName: '张三',
+          ownerRole: 'member',
+          presence: 'online',
+        }),
         baseBot({ id: 'b-off', name: '离线助手', presence: 'offline' }),
         baseBot({ id: 'b-run', name: '运行中助手', presence: 'running' }),
         baseBot({ id: 'b-susp', name: '停用助手', presence: 'online', healthError: 'suspended' }),
-        baseBot({ id: 'b-extra', name: '团队 Codex', presence: 'online' }),
+        baseBot({ id: 'b-extra', name: '共字君Codex', presence: 'online' }),
         baseBot({ id: 'b-gz', name: '共字君', presence: 'online' }),
         baseBot({
           id: 'b-priv',
           name: '私有助手',
           ownerId: 'u-other',
+          ownerRole: 'sysadmin',
           triggerScope: 'self',
+          presence: 'online',
+        }),
+        baseBot({
+          id: 'b-list',
+          name: '名单助手',
+          ownerId: 'u-other',
+          ownerRole: 'sysadmin',
+          triggerScope: 'list',
+          triggerList: ['u-someone-else'],
           presence: 'online',
         }),
         baseBot({ id: 'b-unbind', name: '未绑助手', binding: 'pending_bind', presence: 'pending_bind' }),
@@ -105,7 +124,7 @@ describe('CanvasBotPicker: all team bots, available first, unavailable reasons l
       'b-susp',
       'b-auth',
       'b-unbind',
-      'b-priv',
+      'b-list',
     ])
   })
 

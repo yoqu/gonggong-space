@@ -88,11 +88,29 @@ export function sortArtifactBots(bots: BotDto[], meId?: string | null): BotDto[]
     .map((x) => x.bot)
 }
 
-/** All team Bots ordered with available ones first, whatever the group. */
+/**
+ * Whether a Bot belongs to the system/platform pool offered on the prototype canvas.
+ * Keeps platform-owned (sysadmin) Bots and built-in ARTIFACT_BOT_NAMES while excluding regular members' personal Bots.
+ */
+export function isPlatformCanvasBot(bot: BotDto, meId?: string | null): boolean {
+  const platform = bot.ownerRole === 'sysadmin' || ARTIFACT_BOT_NAMES.includes(bot.name)
+  if (!platform) return false
+  if (meId && bot.ownerId && bot.ownerId !== meId && bot.triggerScope === 'self') return false
+  return true
+}
+
+/** Platform/system Bots ordered with available ones first, whatever the group. */
 export function useArtifactBots() {
   const all = useWorkspace((s) => s.bots)
   const meId = useSession((s) => s.user?.id ?? null)
-  return useMemo(() => sortArtifactBots(all, meId), [all, meId])
+  return useMemo(
+    () =>
+      sortArtifactBots(
+        all.filter((b) => isPlatformCanvasBot(b, meId)),
+        meId,
+      ),
+    [all, meId],
+  )
 }
 
 /** Picks the preferred selectable Bot when present, else prefers an available Bot before an offline fallback. */

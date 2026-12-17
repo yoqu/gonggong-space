@@ -110,5 +110,23 @@ describe('Bot healthError derivation (GET /api/bots)', () => {
       },
     ])
     expect(stopped?.healthError).toBeNull()
+    expect(stopped?.ownerRole).toBe('member')
+  })
+
+  it('exposes ownerRole as sysadmin for platform bots', async () => {
+    const admin = await t.seed.user({ name: '平台超管', role: 'sysadmin' })
+    const viewer = await t.seed.user({ name: '同事' })
+    const m = await t.seed.machine(admin.id, { name: 'mac' })
+    const bot = await t.seed.bot({
+      ownerId: admin.id,
+      name: '共字君Codex',
+      machineId: m.machine.id,
+      binding: 'bound',
+      triggerScope: 'all',
+    })
+    const me = client(t, await t.seed.cookie(viewer.id))
+    const res = await me.get<BotDto[]>('/api/bots')
+    expect(res.status).toBe(200)
+    expect(res.body.find((b) => b.id === bot.id)?.ownerRole).toBe('sysadmin')
   })
 })

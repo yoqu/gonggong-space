@@ -88,7 +88,13 @@ export function classifyRunHealthError(step: string): BotHealthError | null {
 /** Live (non-deleted) bots matching `where`, with owner/machine names and derived presence. */
 export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
   const rows = await ctx.db
-    .select({ bot: bots, ownerName: users.name, ownerDisabled: users.disabledAt, machine: machines })
+    .select({
+      bot: bots,
+      ownerName: users.name,
+      ownerRole: users.role,
+      ownerDisabled: users.disabledAt,
+      machine: machines,
+    })
     .from(bots)
     .innerJoin(users, eq(users.id, bots.ownerId))
     .leftJoin(machines, eq(machines.id, bots.machineId))
@@ -162,7 +168,7 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
     if (r.type === 'skill') skillCount.set(r.botId, r.n)
     else connectorCount.set(r.botId, r.n)
   }
-  return rows.map(({ bot, ownerName, ownerDisabled, machine }) => {
+  return rows.map(({ bot, ownerName, ownerRole, ownerDisabled, machine }) => {
     const agent = machine
       ? machineAgents(machine).find((a) => a.kind === bot.agentKind && a.available)
       : undefined
@@ -173,6 +179,7 @@ export async function listBotDtos(ctx: Ctx, where?: SQL): Promise<BotDto[]> {
       name: bot.name,
       ownerId: bot.ownerId,
       ownerName,
+      ownerRole: ownerRole as BotDto['ownerRole'],
       agentKind: bot.agentKind as BotDto['agentKind'],
       avatar: botRole(bot.avatar),
       followAgent: bot.avatar === 'role-agent',

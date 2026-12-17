@@ -97,12 +97,13 @@ describe('canvas AI chat (画布 AI 对话)', () => {
     expect(m.mentions).toEqual([second.id])
   })
 
-  it('runs any bound team AI picked on the canvas without putting it in the group', async () => {
+  it('runs any bound platform (sysadmin) AI picked on the canvas without putting it in the group', async () => {
     const s = await setup()
-    const m = await t.seed.machine(s.outsider.id, { name: 'outsider-mac' })
+    const adminOwner = await t.seed.user({ name: '平台管理员', role: 'sysadmin' })
+    const m = await t.seed.machine(adminOwner.id, { name: 'platform-mac' })
     const codex = await t.seed.bot({
-      ownerId: s.outsider.id,
-      name: '路人的 Codex',
+      ownerId: adminOwner.id,
+      name: '共字君Codex',
       machineId: m.machine.id,
       binding: 'bound',
       triggerScope: 'all',
@@ -123,7 +124,7 @@ describe('canvas AI chat (画布 AI 对话)', () => {
     // Not a bot of the group: not listed, nothing about it in the group's messages, its owner not pulled in.
     const group = (await s.req('GET', `/api/groups/${s.g.id}`)).json() as GroupDto
     expect(group.botIds).toEqual([s.bot.id])
-    expect(group.members.map((u) => u.userId)).not.toContain(s.outsider.id)
+    expect(group.members.map((u) => u.userId)).not.toContain(adminOwner.id)
     expect(await s.timeline()).toEqual(before)
     // Pulled in later, it becomes a bot of the group like any other.
     const admin = await t.seed.cookie(s.wang.id)
@@ -131,22 +132,36 @@ describe('canvas AI chat (画布 AI 对话)', () => {
     expect((added.json() as GroupDto).botIds).toEqual([s.bot.id, codex.id])
   })
 
-  it('ignores a picked AI that is unbound or from another team', async () => {
+  it('ignores a picked AI that is a member personal bot, unbound, or from another team', async () => {
     const s = await setup()
-    const unbound = await t.seed.bot({ ownerId: s.outsider.id, name: '未绑定的 Codex', triggerScope: 'all' })
-    const otherUser = await t.seed.user({ name: '外队成员', teamId: null })
+    const memberMachine = await t.seed.machine(s.outsider.id, { name: 'outsider-mac' })
+    const personal = await t.seed.bot({
+      ownerId: s.outsider.id,
+      name: '路人的 Codex',
+      machineId: memberMachine.machine.id,
+      binding: 'bound',
+      triggerScope: 'all',
+    })
+    const adminOwner = await t.seed.user({ name: '平台管理员', role: 'sysadmin' })
+    const unbound = await t.seed.bot({
+      ownerId: adminOwner.id,
+      name: '未绑定的平台 Codex',
+      triggerScope: 'all',
+    })
+    const otherUser = await t.seed.user({ name: '外队超管', role: 'sysadmin', teamId: null })
     const otherTeam = await t.seed.team({ ownerId: otherUser.id, name: '别队' })
     const otherMachine = await t.seed.machine(otherUser.id, { name: 'other-mac' })
     const foreign = await t.seed.bot({
       ownerId: otherUser.id,
       teamId: otherTeam.id,
-      name: '外队 Bot',
+      name: '外队平台 Bot',
       machineId: otherMachine.machine.id,
       binding: 'bound',
       triggerScope: 'all',
     })
     const { rootId } = (await s.req('POST', `/api/artifacts/${s.a.id}/chat`)).json() as ArtifactChatDto
     for (const [cid, botId] of [
+      ['canvas-chat-personal', personal.id],
       ['canvas-chat-unbound', unbound.id],
       ['canvas-chat-foreign', foreign.id],
     ]) {

@@ -21,6 +21,7 @@ import {
   ToolsSettings,
 } from '../daemon.js'
 import { isGitRefName } from '../repo.js'
+import { Role } from './errors-auth.js'
 
 // ── Machines ────────────────────────────────────────────────────────────────
 /** `link` is the 接入链接 `gonggong://bind?server=…&code=…` the desktop app opens or parses. */
@@ -239,6 +240,7 @@ export const BotDto = z.object({
   name: z.string(),
   ownerId: z.string(),
   ownerName: z.string(),
+  ownerRole: Role.optional(),
   agentKind: AgentKind,
   /** `role-agent` reads as `role-gong` here: clients before it can't draw it. */
   avatar: BotAvatar,
