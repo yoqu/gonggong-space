@@ -569,7 +569,15 @@ impl<H: Handler> Service<H> {
             return None;
         }
         *needs_reconcile = true;
-        match drain::close_drain(ws, &self.handler, outbox, intake, Duration::from_secs(2)).await {
+        match drain::close_drain(
+            ws,
+            intake,
+            Duration::from_secs(2),
+            |m| self.dispatch_msg(outbox, m),
+            || self.handler.is_completely_idle(),
+        )
+        .await
+        {
             drain::DrainResult::ReadyToSwitch => match self.try_commit_pending_switch(rx, backlog, intake, switch, false)
             {
                 SwitchCommit::Committed(handoff) => Some(SessionEnd::VersionSwitch(handoff)),
@@ -602,13 +610,16 @@ impl<H: Handler> Service<H> {
             res = crate::tls::connect_ws(&self.config) => res?,
         };
         backlog.resend_unconfirmed();
+        // Sample running turns before draining Outbox: runs push RunDone while still listed in active_runs,
+        // so draining first could drop a run that completes right between try_recv() and active_runs().
+        let running_now = self.handler.active_runs();
         while let Ok(msg) = rx.try_recv() {
             self.queue(backlog, msg);
         }
         // Each connection reports what it saw at hello, then only later changes.
         let mut agents = self.agents.clone();
         let active_runs =
-            collect_hello_active_runs(self.handler.active_runs(), backlog.finished_runs(), intake.pending_run_ids());
+            collect_hello_active_runs(running_now, backlog.finished_runs(), intake.pending_run_ids());
         let requeue_runs: Vec<String> = raw_requeue.into_iter().filter(|id| !active_runs.contains(id)).collect();
         // Ensure git worktree capability is probed asynchronously before building Hello.features.
         let _ = crate::git::supports_worktree().await;

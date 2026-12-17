@@ -434,3 +434,258 @@ async fn protocol_switch_commits_with_pending_work_and_candidate_pause_while_res
     ));
     let _ = rx.try_recv();
 }
+
+fn test_server_run_start(run_id: &str) -> ServerToDaemon {
+    use crate::protocol::{
+        AgentKind, Approval, ContextMessage, RunBot, RunPrompt, RunStart, Tier, WorkspaceSpec,
+    };
+    ServerToDaemon::RunStart(Box::new(RunStart {
+        run_id: run_id.into(),
+        group_id: "g1".into(),
+        group_name: "G".into(),
+        thread_root_id: None,
+        bot: RunBot {
+            id: "b1".into(),
+            name: "Bot".into(),
+            agent_kind: AgentKind::Claude,
+            system_prompt: String::new(),
+            tier: Tier::Workspace,
+            model: None,
+            effort: None,
+            approval: Approval::Ask,
+            allowlist: vec![],
+            always_allow: vec![],
+            ai_review: false,
+            git: None,
+            agent_settings: Default::default(),
+        },
+        workspace: WorkspaceSpec::default(),
+        resume_session_id: None,
+        new_session_reason: None,
+        mcp_servers: vec![],
+        skills: vec![],
+        plugins: vec![],
+        hidden_tools: vec![],
+        cli_profiles: vec![],
+        artifacts: vec![],
+        artifact_exclude: vec![],
+        command: None,
+        sync: None,
+        env: Default::default(),
+        prompt: RunPrompt {
+            text: "hi".into(),
+            triggered_by: "u".into(),
+            context: vec![ContextMessage {
+                seq: 1,
+                author: "u".into(),
+                kind: "user".into(),
+                body: "hi".into(),
+                at: "2026-12-17T00:00:00Z".into(),
+                attachments: vec![],
+            }],
+            omitted: 0,
+            fallback_context: vec![],
+            attachments: vec![],
+            quote: None,
+        },
+    }))
+}
+
+fn test_service<H: Handler>(server: String, handler: H) -> Service<H> {
+    let (_tx_agents, rx_agents) = watch::channel(Vec::new());
+    Service {
+        config: Config {
+            server,
+            token: "mt_1".into(),
+            machine_id: "m1".into(),
+            owner_name: "u".into(),
+            tls_trust: None,
+        },
+        machine: crate::protocol::MachineInfo {
+            name: "m".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            hardware_id: None,
+            system: None,
+        },
+        agents: rx_agents,
+        handler,
+        max_backoff: Duration::from_secs(1),
+        upgrader: None,
+        monitor: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn desktop_switch_request_stores_wakeup_permit_before_notified_is_polled() {
+    let home = tempfile::tempdir().unwrap();
+    crate::desktop_bin::stage_verified_bytes(home.path(), "9.9.9", b"#!/bin/sh\nexit 0\n", None).unwrap();
+    let switch = drain::DesktopSwitch::enabled(home.path().to_path_buf());
+    switch.request("9.9.9".into()).unwrap();
+
+    tokio::time::timeout(Duration::from_millis(50), switch.notify().notified())
+        .await
+        .expect("DesktopSwitch::request before notified() must store a wakeup permit");
+}
+
+#[tokio::test]
+async fn close_drain_routes_run_start_through_service_dispatch_and_monitor() {
+    use std::sync::Mutex;
+
+    struct RecordingHandler(Arc<Mutex<Vec<String>>>);
+    impl Handler for RecordingHandler {
+        fn handle(&self, msg: ServerToDaemon, _out: &Outbox) {
+            if let ServerToDaemon::RunStart(run) = msg {
+                self.0.lock().unwrap().push(run.run_id);
+            }
+        }
+        fn active_runs(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let run_msg = serde_json::to_string(&test_server_run_start("r-drain")).unwrap();
+        ws.send(Message::text(run_msg)).await.unwrap();
+        ws.send(Message::Close(None)).await.unwrap();
+        while let Some(msg) = ws.next().await {
+            if matches!(msg, Ok(Message::Close(_))) {
+                break;
+            }
+        }
+    });
+
+    let home = tempfile::tempdir().unwrap();
+    crate::desktop_bin::stage_verified_bytes(home.path(), "9.9.9", b"#!/bin/sh\nexit 0\n", None).unwrap();
+    let switch = drain::DesktopSwitch::enabled(home.path().to_path_buf());
+    switch.request("9.9.9".into()).unwrap();
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let svc = test_service(format!("http://127.0.0.1:{port}"), RecordingHandler(Arc::clone(&seen)));
+    let mut ws = crate::tls::connect_ws(&svc.config).await.unwrap();
+    let (outbox, rx) = Outbox::channel();
+    let backlog = Backlog::default();
+    let intake = IntakeGate::default();
+    let mut needs_reconcile = false;
+
+    let end = svc
+        .maybe_drain_switch(&mut ws, &outbox, &rx, &backlog, &intake, &switch, &mut needs_reconcile)
+        .await;
+    assert!(matches!(end, Some(SessionEnd::Dropped)));
+    assert!(needs_reconcile);
+    assert_eq!(seen.lock().unwrap().as_slice(), ["r-drain"]);
+    assert!(
+        svc.monitor.snapshot().runs.iter().any(|r| r.run_id == "r-drain"),
+        "close_drain must dispatch through Service::dispatch_msg so Monitor::inbound tracks r-drain"
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn session_hello_keeps_run_that_finishes_concurrently_with_hello_sampling() {
+    use std::sync::Mutex;
+
+    struct FinishingOnSampleHandler {
+        outbox: Arc<Mutex<Option<Outbox>>>,
+        arm_finish: Arc<AtomicBool>,
+        emitted: AtomicBool,
+        report_ready: Arc<Notify>,
+    }
+    impl Handler for FinishingOnSampleHandler {
+        fn handle(&self, _msg: ServerToDaemon, _out: &Outbox) {}
+        fn report(&self, out: &Outbox) {
+            *self.outbox.lock().unwrap() = Some(out.clone());
+            self.report_ready.notify_waiters();
+        }
+        fn active_runs(&self) -> Vec<String> {
+            if self.arm_finish.load(Ordering::Acquire)
+                && let Some(out) = self.outbox.lock().unwrap().as_ref()
+                && !self.emitted.swap(true, Ordering::SeqCst)
+            {
+                out.send(failed("r-just-finished", "done".into()));
+            }
+            Vec::new()
+        }
+    }
+
+    let outbox_slot = Arc::new(Mutex::new(None));
+    let arm_finish = Arc::new(AtomicBool::new(false));
+    let report_ready = Arc::new(Notify::new());
+    let arm_for_server = Arc::clone(&arm_finish);
+    let ready_for_server = Arc::clone(&report_ready);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (hello2_tx, hello2_rx) = tokio::sync::oneshot::channel::<Vec<String>>();
+    let server = tokio::spawn(async move {
+        // Session 1: accept Hello, send Welcome, wait for report() to capture Outbox, then drop link.
+        let (s1, _) = listener.accept().await.unwrap();
+        let mut ws1 = tokio_tungstenite::accept_async(s1).await.unwrap();
+        let _hello1 = ws1.next().await.unwrap().unwrap();
+        let welcome = serde_json::json!({
+            "t": "welcome",
+            "machineId": "m1",
+            "heartbeatSec": 10,
+            "tunnel": false,
+            "release": false,
+        });
+        ws1.send(Message::text(welcome.to_string())).await.unwrap();
+        ready_for_server.notified().await;
+        arm_for_server.store(true, Ordering::Release);
+        let _ = ws1.close(None).await;
+        drop(ws1);
+
+        // Session 2: read reconnect Hello and report its activeRuns.
+        let (s2, _) = listener.accept().await.unwrap();
+        let mut ws2 = tokio_tungstenite::accept_async(s2).await.unwrap();
+        let Some(Ok(Message::Text(txt))) = ws2.next().await else {
+            panic!("expected reconnect Hello text frame");
+        };
+        let hello2: serde_json::Value = serde_json::from_str(&txt).unwrap();
+        let active: Vec<String> = hello2["activeRuns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        let _ = hello2_tx.send(active);
+    });
+
+    let svc = test_service(
+        format!("http://127.0.0.1:{port}"),
+        FinishingOnSampleHandler {
+            outbox: outbox_slot,
+            arm_finish,
+            emitted: AtomicBool::new(false),
+            report_ready,
+        },
+    );
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let svc_task = tokio::spawn(async move {
+        svc.run_with_desktop_controls(
+            shutdown_rx,
+            IntakeGate::default(),
+            Arc::new(Notify::new()),
+            drain::DesktopSwitch::disabled(),
+        )
+        .await
+    });
+
+    let hello2_active = tokio::time::timeout(Duration::from_secs(5), hello2_rx)
+        .await
+        .expect("timed out waiting for reconnect Hello")
+        .unwrap();
+    let _ = shutdown_tx.send(true);
+    let _ = svc_task.await;
+    server.await.unwrap();
+
+    assert_eq!(
+        hello2_active,
+        vec!["r-just-finished".to_string()],
+        "Hello.activeRuns must not lose a run whose RunDone enters Outbox right before active_runs() is sampled"
+    );
+}

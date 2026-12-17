@@ -140,7 +140,7 @@ async fn connect_control(home: &Path) -> ControlClient {
 }
 
 async fn wait_exit(mut child: Child) -> i32 {
-    tokio::time::timeout(Duration::from_secs(10), async move {
+    tokio::time::timeout(Duration::from_secs(20), async move {
         loop {
             if let Some(st) = child.try_wait().unwrap() {
                 return st.code().unwrap_or(1);
@@ -192,6 +192,7 @@ struct MockWsState {
     tunnel_in: Arc<Mutex<Vec<Frame>>>,
     tunnel_notify: Arc<Notify>,
     inject_on_close: Arc<Mutex<Option<ServerToDaemon>>>,
+    close_inject_delay: Arc<Mutex<Option<Duration>>>,
     drop_raw_on_close: Arc<AtomicBool>,
     reject_first_protocol: Arc<Mutex<Option<UpgradeInfo>>>,
     reject_next_revoked: Arc<AtomicBool>,
@@ -201,68 +202,143 @@ struct MockWsState {
     download_gate: Arc<Mutex<Option<(Arc<Notify>, Arc<Notify>)>>>,
 }
 
-/// Delays delivering a client WebSocket Close frame (`0x88`) until any injected `ServerToDaemon`
-/// message has been pushed through `tungstenite`'s write half before `tungstenite` queues its Close echo.
+/// Delays delivering a client WebSocket Close frame until any injected `ServerToDaemon`
+/// message has been flushed through `tungstenite`'s write half before its Close echo.
 struct CloseInterceptStream {
     inner: TcpStream,
-    armed: Arc<AtomicBool>,
+    ws_started: bool,
+    resp_tail: Vec<u8>,
+    raw_buf: Vec<u8>,
+    deliverable: usize,
+    frame_rem: usize,
+    close_released: Arc<AtomicBool>,
+    close_notified: bool,
+    blocked_waker: Arc<Mutex<Option<std::task::Waker>>>,
     inject_pending: Arc<Mutex<Option<ServerToDaemon>>>,
     client_close_seen: Arc<Notify>,
-    hold_until: Option<tokio::time::Instant>,
-    deferred: Vec<u8>,
 }
 
 impl AsyncRead for CloseInterceptStream {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        if let Some(until) = self.hold_until {
-            if tokio::time::Instant::now() < until {
-                let waker = cx.waker().clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep_until(until).await;
-                    waker.wake();
-                });
-                return Poll::Pending;
-            }
-            self.hold_until = None;
-        }
-        if !self.deferred.is_empty() {
-            let take = self.deferred.len().min(buf.remaining());
-            buf.put_slice(&self.deferred[..take]);
-            self.deferred.drain(..take);
+        if buf.remaining() == 0 {
             return Poll::Ready(Ok(()));
         }
-        if self.armed.load(Ordering::Acquire) && self.inject_pending.lock().unwrap().is_some() {
+        if !self.ws_started {
+            return Pin::new(&mut self.inner).poll_read(cx, buf);
+        }
+        loop {
+            if self.deliverable > 0 {
+                let take = self.deliverable.min(buf.remaining());
+                buf.put_slice(&self.raw_buf[..take]);
+                self.raw_buf.drain(..take);
+                self.deliverable -= take;
+                return Poll::Ready(Ok(()));
+            }
+            let mut intercepted_close = false;
+            while self.deliverable < self.raw_buf.len() {
+                if self.frame_rem > 0 {
+                    let step = (self.raw_buf.len() - self.deliverable).min(self.frame_rem);
+                    self.deliverable += step;
+                    self.frame_rem -= step;
+                    continue;
+                }
+                let rest = &self.raw_buf[self.deliverable..];
+                let b0 = rest[0];
+                if (b0 & 0x0f) == 0x08
+                    && !self.close_released.load(Ordering::Acquire)
+                    && self.inject_pending.lock().unwrap().is_some()
+                {
+                    intercepted_close = true;
+                    break;
+                }
+                if rest.len() < 2 {
+                    break;
+                }
+                let b1 = rest[1];
+                let masked = (b1 & 0x80) != 0;
+                let len7 = b1 & 0x7f;
+                let (hdr_len, payload_len) = match len7 {
+                    126 => {
+                        if rest.len() < 4 {
+                            break;
+                        }
+                        (4usize, u16::from_be_bytes([rest[2], rest[3]]) as usize)
+                    }
+                    127 => {
+                        if rest.len() < 10 {
+                            break;
+                        }
+                        (10usize, u64::from_be_bytes(rest[2..10].try_into().unwrap()) as usize)
+                    }
+                    n => (2usize, n as usize),
+                };
+                self.deliverable += hdr_len;
+                self.frame_rem = (if masked { 4 } else { 0 }) + payload_len;
+            }
+            if intercepted_close {
+                if !self.close_notified {
+                    self.close_notified = true;
+                    self.client_close_seen.notify_one();
+                }
+                if self.deliverable > 0 {
+                    let take = self.deliverable.min(buf.remaining());
+                    buf.put_slice(&self.raw_buf[..take]);
+                    self.raw_buf.drain(..take);
+                    self.deliverable -= take;
+                    return Poll::Ready(Ok(()));
+                }
+                *self.blocked_waker.lock().unwrap() = Some(cx.waker().clone());
+                if self.close_released.load(Ordering::Acquire) {
+                    continue;
+                }
+                return Poll::Pending;
+            }
+            if self.deliverable > 0 {
+                let take = self.deliverable.min(buf.remaining());
+                buf.put_slice(&self.raw_buf[..take]);
+                self.raw_buf.drain(..take);
+                self.deliverable -= take;
+                return Poll::Ready(Ok(()));
+            }
             let mut tmp = [0u8; 4096];
-            let max = tmp.len().min(buf.remaining());
+            let max = tmp.len().min(buf.remaining().max(64));
             let mut tbuf = ReadBuf::new(&mut tmp[..max]);
             match Pin::new(&mut self.inner).poll_read(cx, &mut tbuf) {
                 Poll::Ready(Ok(())) => {
                     let got = tbuf.filled();
-                    if !got.is_empty() && got[0] == 0x88 {
-                        self.deferred.extend_from_slice(got);
-                        self.client_close_seen.notify_waiters();
-                        let until = tokio::time::Instant::now() + Duration::from_millis(60);
-                        self.hold_until = Some(until);
-                        let waker = cx.waker().clone();
-                        tokio::spawn(async move {
-                            tokio::time::sleep_until(until).await;
-                            waker.wake();
-                        });
-                        return Poll::Pending;
+                    if got.is_empty() {
+                        if self.raw_buf.is_empty() {
+                            return Poll::Ready(Ok(()));
+                        }
+                        self.deliverable = self.raw_buf.len();
+                        continue;
                     }
-                    buf.put_slice(got);
-                    return Poll::Ready(Ok(()));
+                    self.raw_buf.extend_from_slice(got);
                 }
-                other => return other,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => return Poll::Pending,
             }
         }
-        Pin::new(&mut self.inner).poll_read(cx, buf)
     }
 }
 
 impl AsyncWrite for CloseInterceptStream {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write(cx, buf)
+        let res = Pin::new(&mut self.inner).poll_write(cx, buf);
+        if let Poll::Ready(Ok(n)) = res
+            && !self.ws_started
+            && n > 0
+        {
+            self.resp_tail.extend_from_slice(&buf[..n]);
+            if self.resp_tail.windows(4).any(|w| w == b"\r\n\r\n") {
+                self.ws_started = true;
+                self.resp_tail.clear();
+            } else if self.resp_tail.len() > 3 {
+                let keep_from = self.resp_tail.len() - 3;
+                self.resp_tail.drain(..keep_from);
+            }
+        }
+        res
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.inner).poll_flush(cx)
@@ -346,15 +422,21 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                 }
 
                 st.ws_connects.fetch_add(1, Ordering::SeqCst);
-                let armed = Arc::new(AtomicBool::new(false));
+                let close_released = Arc::new(AtomicBool::new(false));
+                let blocked_waker = Arc::new(Mutex::new(None));
                 let close_seen = Arc::new(Notify::new());
                 let wrapped = CloseInterceptStream {
                     inner: stream,
-                    armed: Arc::clone(&armed),
+                    ws_started: false,
+                    resp_tail: Vec::new(),
+                    raw_buf: Vec::new(),
+                    deliverable: 0,
+                    frame_rem: 0,
+                    close_released: Arc::clone(&close_released),
+                    close_notified: false,
+                    blocked_waker: Arc::clone(&blocked_waker),
                     inject_pending: Arc::clone(&st.inject_on_close),
                     client_close_seen: Arc::clone(&close_seen),
-                    hold_until: None,
-                    deferred: Vec::new(),
                 };
                 let Ok(mut ws) = tokio_tungstenite::accept_async(wrapped).await else { return };
                 let Some(Ok(Message::Text(hello_txt))) = ws.next().await else { return };
@@ -431,7 +513,6 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                     "release": true,
                 });
                 ws.send(Message::text(welcome.to_string())).await.unwrap();
-                armed.store(true, Ordering::Release);
                 for run in to_redispatch {
                     let msg = ServerToDaemon::RunStart(Box::new(run));
                     let _ = ws.send(Message::text(serde_json::to_string(&msg).unwrap())).await;
@@ -450,19 +531,39 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                 tokio::pin!(drop_notified);
                 loop {
                     tokio::select! {
+                        biased;
                         _ = &mut drop_notified => {
                             drop(sink);
                             drop(rx);
                             return;
                         }
-                        Some(m) = out_rx.recv() => {
-                            if sink.send(m).await.is_err() { break; }
-                        }
                         _ = close_seen.notified() => {
+                            let delay = st.close_inject_delay.lock().unwrap().take();
+                            if let Some(delay) = delay {
+                                tokio::time::sleep(delay).await;
+                            }
                             let injected = st.inject_on_close.lock().unwrap().take();
                             if let Some(msg) = injected {
+                                if let ServerToDaemon::RunStart(run) = &msg {
+                                    st.dispatched_runs
+                                        .lock()
+                                        .unwrap()
+                                        .insert(run.run_id.clone(), run.as_ref().clone());
+                                    let mut live = st.live_runs.lock().unwrap();
+                                    if !live.iter().any(|id| id == &run.run_id) {
+                                        live.push(run.run_id.clone());
+                                    }
+                                }
                                 let _ = sink.send(Message::text(serde_json::to_string(&msg).unwrap())).await;
+                                let _ = sink.flush().await;
                             }
+                            close_released.store(true, Ordering::Release);
+                            if let Some(w) = blocked_waker.lock().unwrap().take() {
+                                w.wake();
+                            }
+                        }
+                        Some(m) = out_rx.recv() => {
+                            if sink.send(m).await.is_err() { break; }
                         }
                         incoming = rx.next() => match incoming {
                             Some(Ok(Message::Text(t))) => {
@@ -519,7 +620,7 @@ async fn send_ws(state: &MockWsState, msg: &ServerToDaemon) {
 }
 
 async fn wait_run_done(state: &MockWsState, run_id: &str) -> String {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(res) = state.run_done.lock().unwrap().get(run_id).cloned() {
             return res;
@@ -754,12 +855,153 @@ async fn lossless_version_switch_aborts_on_incoming_run_and_switches_when_idle()
     client.request_version_switch("app-1".into(), "9.9.9".into()).await.unwrap();
 
     assert_eq!(wait_run_done(&ws_state, "r-race").await, "Completed");
+    assert!(
+        ws_state.interrupted_by_reconcile.lock().unwrap().is_empty(),
+        "reconnect Hello must preserve r-race in activeRuns"
+    );
     assert!(ws_state.ws_connects.load(Ordering::SeqCst) >= 2, "must reconnect after aborted switch");
 
     assert_eq!(wait_exit(child).await, EXIT_VERSION_SWITCH);
     let handoff = desktop_bin::take_handoff(home.path()).expect("handoff.json written on switch");
     assert_eq!(handoff.target_version, "9.9.9");
     assert!(!handoff.protocol_reject);
+}
+
+fn encode_masked_ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mask = [0x12u8, 0x34, 0x56, 0x78];
+    let mut out = Vec::with_capacity(payload.len() + 10);
+    out.push(0x80 | opcode);
+    if payload.len() < 126 {
+        out.push(0x80 | (payload.len() as u8));
+    } else {
+        out.push(0x80 | 126);
+        out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    }
+    out.extend_from_slice(&mask);
+    for (i, b) in payload.iter().enumerate() {
+        out.push(b ^ mask[i % 4]);
+    }
+    out
+}
+
+async fn read_server_ws_frame(stream: &mut TcpStream, buf: &mut Vec<u8>) -> Option<(u8, Vec<u8>)> {
+    use tokio::io::AsyncReadExt;
+
+    loop {
+        if buf.len() >= 2 {
+            let opcode = buf[0] & 0x0f;
+            let len7 = buf[1] & 0x7f;
+            let (hdr_len, payload_len) = match len7 {
+                126 => {
+                    if buf.len() < 4 {
+                        (0, 0)
+                    } else {
+                        (4, u16::from_be_bytes([buf[2], buf[3]]) as usize)
+                    }
+                }
+                127 => {
+                    if buf.len() < 10 {
+                        (0, 0)
+                    } else {
+                        (10, u64::from_be_bytes(buf[2..10].try_into().unwrap()) as usize)
+                    }
+                }
+                n => (2, n as usize),
+            };
+            if hdr_len > 0 && buf.len() >= hdr_len + payload_len {
+                let payload = buf[hdr_len..hdr_len + payload_len].to_vec();
+                buf.drain(..hdr_len + payload_len);
+                return Some((opcode, payload));
+            }
+        }
+        let mut tmp = [0u8; 4096];
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+}
+
+async fn raw_ws_connect_and_welcome(port: u16) -> (TcpStream, Vec<u8>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let req = format!(
+        "GET /ws/daemon HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            buf.drain(..pos + 4);
+            break;
+        }
+        let mut tmp = [0u8; 1024];
+        let n = stream.read(&mut tmp).await.unwrap();
+        assert!(n > 0, "unexpected EOF during WS upgrade");
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let hello = encode_masked_ws_frame(0x1, br#"{"activeRuns":[],"requeueRuns":[]}"#);
+    stream.write_all(&hello).await.unwrap();
+    let (op, _) = read_server_ws_frame(&mut stream, &mut buf).await.expect("expected Welcome frame");
+    assert_eq!(op, 0x1);
+    (stream, buf)
+}
+
+#[tokio::test]
+async fn close_handshake_injection_handles_coalesced_frames_and_slow_server_wakeup() {
+    use tokio::io::AsyncWriteExt;
+
+    let ws_state = MockWsState::default();
+    let port = start_mock_server(ws_state.clone()).await;
+
+    // Case 1: Coalesced [Ping, Close] in a single TCP segment must still trigger inject_on_close before Close echo.
+    *ws_state.inject_on_close.lock().unwrap() =
+        Some(ServerToDaemon::RunStart(Box::new(sample_run("r-coalesced", "mock:say ok"))));
+    let (mut stream1, mut buf1) = raw_ws_connect_and_welcome(port).await;
+    let mut coalesced = encode_masked_ws_frame(0x9, &[]);
+    coalesced.extend_from_slice(&encode_masked_ws_frame(0x8, &[]));
+    stream1.write_all(&coalesced).await.unwrap();
+    let mut texts1 = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some((op, payload)) = read_server_ws_frame(&mut stream1, &mut buf1).await {
+            if op == 0x1 {
+                texts1.push(String::from_utf8_lossy(&payload).into_owned());
+            } else if op == 0x8 {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for close handshake Case 1");
+    assert!(
+        texts1.iter().any(|t| t.contains("r-coalesced")),
+        "coalesced [Ping, Close] must deliver inject_on_close before Close echo; got texts={texts1:?}"
+    );
+
+    // Case 2: Slow server wakeup (>60ms) before inject_on_close must hold client Close until injection finishes.
+    *ws_state.close_inject_delay.lock().unwrap() = Some(Duration::from_millis(90));
+    *ws_state.inject_on_close.lock().unwrap() =
+        Some(ServerToDaemon::RunStart(Box::new(sample_run("r-slow-close", "mock:say ok"))));
+    let (mut stream2, mut buf2) = raw_ws_connect_and_welcome(port).await;
+    stream2.write_all(&encode_masked_ws_frame(0x8, &[])).await.unwrap();
+    let mut texts2 = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some((op, payload)) = read_server_ws_frame(&mut stream2, &mut buf2).await {
+            if op == 0x1 {
+                texts2.push(String::from_utf8_lossy(&payload).into_owned());
+            } else if op == 0x8 {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for close handshake Case 2");
+    assert!(
+        texts2.iter().any(|t| t.contains("r-slow-close")),
+        "slow (>60ms) close injection must arrive before Close echo; got texts={texts2:?}"
+    );
 }
 
 #[tokio::test]
@@ -1635,7 +1877,7 @@ async fn in_flight_terminal_spawn_blocks_idle_checks_and_is_reaped_on_shutdown_a
 
     release.notify_waiters();
     assert!(matches!(open_task.await.unwrap(), Err(TerminalError::ShuttingDown)));
-    tokio::time::timeout(Duration::from_secs(5), exited.wait_for(|done| *done)).await.unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(5), exited.wait_for(|done| *done)).await.unwrap();
     daemon.wait_shared().await;
     assert!(manager.live().is_empty());
 

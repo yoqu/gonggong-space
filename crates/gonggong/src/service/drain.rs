@@ -3,7 +3,7 @@
 use crate::config::LastFatal;
 use crate::desktop_bin::{self, HandoffTarget};
 use crate::protocol::{ServerToDaemon, UpgradeInfo};
-use crate::service::{Fatal, Handler, IntakeGate, Outbox};
+use crate::service::{Fatal, IntakeGate};
 use crate::tls::Ws;
 use crate::upgrade::{CURRENT, Upgrader};
 use futures_util::{SinkExt, StreamExt};
@@ -119,7 +119,7 @@ impl DesktopSwitch {
             return Err(format!("target desktop binary {target_version} is missing or stub at {}", path.display()));
         }
         *self.requested.lock().unwrap() = Some(target_version);
-        self.notify.notify_waiters();
+        self.notify.notify_one();
         Ok(())
     }
 
@@ -213,7 +213,7 @@ impl DesktopSwitch {
                     rejected_version: CURRENT.to_string(),
                     fallback_fatal,
                 });
-                self.notify.notify_waiters();
+                self.notify.notify_one();
                 Some(version)
             }
             Err(e) => {
@@ -226,12 +226,12 @@ impl DesktopSwitch {
 
 /// Sends WebSocket `Close` and reads remaining server frames until `Message::Close` echoes or timeout elapses.
 /// If any work message arrives before the peer's close echoes, it is handled normally and the switch aborts!
-pub async fn close_drain<H: Handler>(
+pub async fn close_drain(
     ws: &mut Ws,
-    handler: &H,
-    outbox: &Outbox,
     intake: &IntakeGate,
     timeout: Duration,
+    mut dispatch: impl FnMut(ServerToDaemon),
+    is_completely_idle: impl Fn() -> bool,
 ) -> DrainResult {
     if !matches!(tokio::time::timeout(timeout, ws.send(Message::Close(None))).await, Ok(Ok(()))) {
         return DrainResult::AbortAndReconnect;
@@ -247,7 +247,7 @@ pub async fn close_drain<H: Handler>(
             Ok(Some(Ok(Message::Text(t)))) => {
                 if let Ok(msg) = serde_json::from_str::<ServerToDaemon>(&t) {
                     saw_work = true;
-                    intake.dispatch_or_defer(msg, |m| handler.handle(m, outbox));
+                    intake.dispatch_or_defer(msg, &mut dispatch);
                 }
             }
             Ok(Some(Ok(Message::Close(_)))) => {
@@ -255,7 +255,7 @@ pub async fn close_drain<H: Handler>(
                     || intake.has_pending()
                     || intake.is_paused()
                     || intake.is_shutting_down()
-                    || !handler.is_completely_idle()
+                    || !is_completely_idle()
                 {
                     return DrainResult::AbortAndReconnect;
                 }
