@@ -5,14 +5,25 @@ use std::cell::RefCell;
 #[derive(Default)]
 struct FakeRunner {
     calls: RefCell<Vec<String>>,
+    fail_once_prefix: RefCell<Option<(String, String)>>,
     fail_prefix: RefCell<Option<(String, String)>>,
     fail_contains: RefCell<Option<(String, String)>>,
+    linux_active_state: RefCell<Option<&'static str>>,
 }
 
 impl Runner for FakeRunner {
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
         let line = format!("{program} {}", args.join(" "));
         self.calls.borrow_mut().push(line.clone());
+        if self
+            .fail_once_prefix
+            .borrow()
+            .as_ref()
+            .is_some_and(|(prefix, _)| line.starts_with(prefix))
+        {
+            let (_, err) = self.fail_once_prefix.borrow_mut().take().unwrap();
+            return Ok(Output { ok: false, stdout: String::new(), stderr: err });
+        }
         if let Some((ref prefix, ref err)) = *self.fail_prefix.borrow()
             && line.starts_with(prefix)
         {
@@ -22,6 +33,14 @@ impl Runner for FakeRunner {
             && line.contains(needle)
         {
             return Ok(Output { ok: false, stdout: String::new(), stderr: err.clone() });
+        }
+        if line.starts_with("systemctl --user show --property=LoadState,ActiveState") {
+            let active = self.linux_active_state.borrow().unwrap_or("active");
+            return Ok(Output {
+                ok: true,
+                stdout: format!("LoadState=loaded\nActiveState={active}\n"),
+                stderr: String::new(),
+            });
         }
         Ok(Output { ok: true, stdout: String::new(), stderr: String::new() })
     }
@@ -405,7 +424,39 @@ fn adopt_external_service_checks_uninstall_commands_and_rolls_back_on_settings_l
         assert!(s.external_unit_path().is_file(), "external unit must remain on disk when disable --now fails");
     }
 
-    // Case C: Linux systemctl daemon-reload failure -> abort and restore external unit!
+    // Case C1: Linux disable --now succeeds, initial daemon-reload fails -> must restore unit AND re-enable/start + verify active!
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let s = spec(Platform::Linux, dir.path());
+        std::fs::create_dir_all(s.external_unit_path().parent().unwrap()).unwrap();
+        std::fs::write(&s.external_unit_path(), "[Service]\n").unwrap();
+
+        let r = FakeRunner::default();
+        *r.fail_once_prefix.borrow_mut() = Some(("systemctl --user daemon-reload".into(), "bus offline".into()));
+        assert!(adopt_external_service(&s, &r).is_err(), "systemctl daemon-reload failure must fail adoption");
+        assert_eq!(
+            std::fs::read_to_string(&s.external_unit_path()).unwrap(),
+            "[Service]\n",
+            "external unit must be restored on disk if daemon-reload fails"
+        );
+        let calls = r.calls.borrow();
+        let enable_idx = calls
+            .iter()
+            .position(|c| c == "systemctl --user enable --now gonggong.service")
+            .expect("rollback MUST re-enable and restart disabled Linux service after daemon-reload failure");
+        assert!(
+            calls[..enable_idx].iter().filter(|c| *c == "systemctl --user daemon-reload").count() >= 2,
+            "rollback must run daemon-reload after failed uninstall reload and before enable --now: {calls:?}"
+        );
+        assert!(
+            calls[enable_idx..]
+                .iter()
+                .any(|c| c.starts_with("systemctl --user show --property=LoadState,ActiveState")),
+            "rollback must re-verify active systemd state after enable --now: {calls:?}"
+        );
+    }
+
+    // Case C2: Persistent daemon-reload failure breaks rollback too -> surface combined rollback error!
     {
         let dir = tempfile::tempdir().unwrap();
         let s = spec(Platform::Linux, dir.path());
@@ -414,11 +465,10 @@ fn adopt_external_service_checks_uninstall_commands_and_rolls_back_on_settings_l
 
         let r = FakeRunner::default();
         *r.fail_prefix.borrow_mut() = Some(("systemctl --user daemon-reload".into(), "bus offline".into()));
-        assert!(adopt_external_service(&s, &r).is_err(), "systemctl daemon-reload failure must fail adoption");
-        assert_eq!(
-            std::fs::read_to_string(&s.external_unit_path()).unwrap(),
-            "[Service]\n",
-            "external unit must be restored on disk if daemon-reload fails"
+        let err = adopt_external_service(&s, &r).unwrap_err().to_string();
+        assert!(
+            err.contains("external service rollback also failed"),
+            "persistent rollback daemon-reload error must be surfaced: {err}"
         );
     }
 
@@ -447,5 +497,23 @@ fn adopt_external_service_checks_uninstall_commands_and_rolls_back_on_settings_l
             "rollback must re-bootstrap external service: {:?}",
             *r.calls.borrow()
         );
+    }
+
+    // Case E: Rollback commands return ok=true, but service remains inactive -> verify_restored_external_service fails closed!
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let s = spec(Platform::Linux, dir.path());
+        std::fs::create_dir_all(s.external_unit_path().parent().unwrap()).unwrap();
+        std::fs::write(&s.external_unit_path(), "[Service]\n").unwrap();
+
+        let r = FakeRunner::default();
+        let prepared = prepare_external_service_adoption(&s, &r).unwrap();
+        uninstall_external_os_service(&s, &prepared, true, &r).unwrap();
+
+        *r.linux_active_state.borrow_mut() = Some("inactive");
+        let err = restore_prepared_external_service(&s, &prepared, true, &r)
+            .expect_err("rollback MUST fail if systemd still reports ActiveState=inactive")
+            .to_string();
+        assert!(err.contains("not active after rollback"), "{err}");
     }
 }

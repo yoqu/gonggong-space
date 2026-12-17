@@ -253,3 +253,38 @@ async fn the_channel_is_bounded_by_the_same_budget() {
     out.send(text("r1", "after"));
     assert!(rx.try_recv().is_ok(), "receiving released the budget");
 }
+
+#[tokio::test]
+async fn protocol_reject_commit_blocks_lease_and_aborts_cleanly_on_write_error() {
+    use crate::service::drain::{DesktopSwitch, PendingSwitch, PendingSwitchKind};
+    use crate::status::WorkloadSummary;
+
+    let home = tempfile::tempdir().unwrap();
+    let intake = IntakeGate::default();
+    let switch = DesktopSwitch::enabled(home.path().to_path_buf());
+    let pending = PendingSwitch {
+        target_version: "99.9.9".into(),
+        kind: PendingSwitchKind::ProtocolReject { rejected_version: crate::upgrade::CURRENT.into() },
+    };
+
+    // Obstructed handoff path causes commit_handoff error -> abort_switch restores open IntakeGate.
+    std::fs::create_dir_all(crate::desktop_bin::handoff_path(home.path())).unwrap();
+    assert!(intake.try_commit_switch(|| true));
+    assert!(intake.is_shutting_down());
+    assert!(switch.commit_handoff(None, pending.clone()).is_err());
+    intake.abort_switch();
+    assert!(!intake.is_shutting_down());
+    assert!(!intake.is_paused());
+
+    // Normal atomic commit sets shutting_down BEFORE writing handoff.json and rejects subsequent lease/prepare.
+    std::fs::remove_dir_all(crate::desktop_bin::handoff_path(home.path())).unwrap();
+    assert!(intake.try_commit_switch(|| true));
+    let handoff = switch.commit_handoff(None, pending).unwrap();
+    assert!(handoff.protocol_reject);
+    assert_eq!(handoff.target_version, "99.9.9");
+    assert_eq!(
+        intake.try_acquire_upgrade_lease(true, WorkloadSummary::default),
+        Err(LeaseAcquireError::ShuttingDown)
+    );
+    assert!(intake.prepare_quit("inst-1", WorkloadSummary::default).is_err());
+}

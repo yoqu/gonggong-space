@@ -258,27 +258,73 @@ pub fn prepare_external_service_adoption(spec: &DesktopSpec, run: &dyn Runner) -
     Ok(PreparedExternalAdoption { install_id, backup_file, was_service_active })
 }
 
+fn verify_restored_external_service(spec: &DesktopSpec, should_start: bool, run: &dyn Runner) -> Result<()> {
+    let active = verify_external_service_queryable(spec, run)?;
+    if should_start && !active {
+        bail!("restored external service is not active after rollback");
+    }
+    Ok(())
+}
+
+/// Uninstalls the external OS service in staged steps; returns `Err((unloaded, err))` where `unloaded == true` means
+/// the OS service was already unloaded/disabled and must be rolled back by the caller.
+pub fn try_uninstall_external_os_service(
+    spec: &DesktopSpec,
+    run: &dyn Runner,
+) -> std::result::Result<(), (bool, anyhow::Error)> {
+    let cli_spec = cli_spec_for(spec);
+    match spec.platform {
+        Platform::Macos => {
+            let out = run
+                .run("launchctl", &["bootout", &format!("{}/{}", cli_spec.target(), crate::autostart::LABEL)])
+                .context("launchctl bootout")
+                .map_err(|e| (false, e))?;
+            if !out.ok
+                && !(crate::autostart::is_launchd_not_loaded(&out)
+                    && crate::autostart::state(&cli_spec, run) != crate::autostart::State::Running)
+            {
+                return Err((false, anyhow::anyhow!("launchctl bootout failed: {}", out.stderr.trim())));
+            }
+            super::remove_if_exists(&spec.external_plist_path()).map_err(|e| (true, e))?;
+            Ok(())
+        }
+        Platform::Linux => {
+            let unit_path = spec.external_unit_path();
+            let out = run
+                .run("systemctl", &["--user", "disable", "--now", crate::autostart::UNIT])
+                .context("systemctl --user disable --now")
+                .map_err(|e| (false, e))?;
+            if !out.ok && !(!unit_path.exists() && crate::autostart::is_systemd_not_loaded(&out)) {
+                return Err((false, anyhow::anyhow!("systemctl --user disable --now failed: {}", out.stderr.trim())));
+            }
+            super::remove_if_exists(&unit_path).map_err(|e| (true, e))?;
+            let reload = run
+                .run("systemctl", &["--user", "daemon-reload"])
+                .context("systemctl --user daemon-reload")
+                .map_err(|e| (true, e))?;
+            if !reload.ok {
+                return Err((true, anyhow::anyhow!("systemctl --user daemon-reload failed: {}", reload.stderr.trim())));
+            }
+            Ok(())
+        }
+        Platform::Windows | Platform::Other => Err((false, anyhow::anyhow!("unsupported platform"))),
+    }
+}
+
 pub fn uninstall_external_os_service(
     spec: &DesktopSpec,
     prepared: &PreparedExternalAdoption,
     was_running: bool,
     run: &dyn Runner,
 ) -> Result<()> {
-    let cli_spec = cli_spec_for(spec);
-    if let Err(e) = crate::autostart::uninstall(&cli_spec, run) {
-        if prepared.backup_file.as_ref().is_some_and(|(src, _)| !src.exists()) {
-            if let Err(re) = restore_external_os_service(
-                spec,
-                prepared.backup_file.as_ref(),
-                was_running || prepared.was_service_active,
-                run,
-            ) {
-                return Err(e.context(format!("external service rollback also failed: {re:#}")));
-            }
-        }
-        return Err(e);
+    match try_uninstall_external_os_service(spec, run) {
+        Ok(()) => Ok(()),
+        Err((false, e)) => Err(e),
+        Err((true, e)) => match restore_prepared_external_service(spec, prepared, was_running, run) {
+            Ok(()) => Err(e),
+            Err(re) => Err(e.context(format!("external service rollback also failed: {re:#}"))),
+        },
     }
-    Ok(())
 }
 
 pub fn restore_prepared_external_service(
@@ -289,18 +335,14 @@ pub fn restore_prepared_external_service(
 ) -> Result<()> {
     let cleanup_err = apply_headless_autostart(spec, false, run).err();
     clear_registration_record(&spec.home);
-    restore_external_os_service(
-        spec,
-        prepared.backup_file.as_ref(),
-        was_running || prepared.was_service_active,
-        run,
-    )?;
+    let should_start = was_running || prepared.was_service_active;
+    restore_external_os_service(spec, prepared.backup_file.as_ref(), should_start, run)?;
     if let Some((ref src, _)) = prepared.backup_file
         && !src.is_file()
     {
         bail!("restored external service file {} is missing", src.display());
     }
-    let _ = verify_external_service_queryable(spec, run)?;
+    verify_restored_external_service(spec, should_start, run)?;
     if let Some(err) = cleanup_err {
         return Err(err);
     }

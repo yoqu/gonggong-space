@@ -194,6 +194,7 @@ struct MockWsState {
     reject_next_revoked: Arc<AtomicBool>,
     auto_send_on_welcome: Arc<Mutex<Option<ServerToDaemon>>>,
     download_bytes: Arc<Mutex<Vec<u8>>>,
+    download_gate: Arc<Mutex<Option<(Arc<Notify>, Arc<Notify>)>>>,
 }
 
 /// Delays delivering a client WebSocket Close frame (`0x88`) until any injected `ServerToDaemon`
@@ -295,8 +296,16 @@ async fn start_mock_server(state: MockWsState) -> u16 {
                         .serve_connection(
                             TokioIo::new(stream),
                             service_fn(move |_req: Request<Incoming>| {
-                                let body = st.download_bytes.lock().unwrap().clone();
-                                async move { Ok::<_, std::convert::Infallible>(Response::new(Full::new(Bytes::from(body)))) }
+                                let gate = st.download_gate.lock().unwrap().take();
+                                let st = st.clone();
+                                async move {
+                                    if let Some((entered, release)) = gate {
+                                        entered.notify_waiters();
+                                        release.notified().await;
+                                    }
+                                    let body = st.download_bytes.lock().unwrap().clone();
+                                    Ok::<_, std::convert::Infallible>(Response::new(Full::new(Bytes::from(body))))
+                                }
                             }),
                         )
                         .await;
@@ -1888,4 +1897,295 @@ async fn version_switch_and_control_leases_are_mutually_exclusive_in_both_orders
         assert!(daemon.wait_shared().await.is_none());
         drop(server);
     }
+}
+
+#[cfg(unix)]
+struct RestoreDirMode {
+    dir: std::path::PathBuf,
+    mode: u32,
+}
+
+#[cfg(unix)]
+impl Drop for RestoreDirMode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(self.mode));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pre_persisted_pty_sid_protects_workspaces_after_double_write_failure_and_daemon_exit() {
+    use gonggong::protocol::TerminalOpenAction;
+    use gonggong::revoke::UncleanShutdown;
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let ws = h.join("workspaces/g1/b1");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join("keep.txt"), "precious-work").unwrap();
+    let pty_pid_file = h.join("pty.pid");
+    let ws_state = MockWsState::default();
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(h, &format!("http://127.0.0.1:{port}"));
+
+    let mut child = spawn_gg(
+        h,
+        &["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion"],
+    );
+    let _client = connect_control(h).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let tunnel_tx = loop {
+        if let Some(tx) = ws_state.tunnel_ws.lock().unwrap().as_ref().cloned() {
+            break tx;
+        }
+        tokio::time::timeout_at(deadline, ws_state.tunnel_notify.notified()).await.unwrap();
+    };
+
+    let open = TunnelOpen {
+        target: TunnelTarget::Terminal {
+            terminal: Box::new(TerminalOpen {
+                action: TerminalOpenAction::Create,
+                session_id: "pty-prepersist-1".into(),
+                group_id: "g1".into(),
+                bot_id: "b1".into(),
+                workspace: WorkspaceSpec {
+                    cd_path: Some(ws.to_string_lossy().into_owned()),
+                    ..Default::default()
+                },
+                cols: 80,
+                rows: 24,
+                after: 0,
+                cwd: None,
+            }),
+        },
+        method: String::new(),
+        path: String::new(),
+        headers: vec![],
+        upgrade: false,
+    };
+    tunnel_tx
+        .send(Message::Binary(
+            Frame { stream_id: 77, kind: FrameType::Open, payload: Bytes::from(serde_json::to_vec(&open).unwrap()) }
+                .encode(),
+        ))
+        .unwrap();
+
+    // Wait for Head frame confirming the PTY is open, then instruct shell to trap HUP and record its root PID (= SID).
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let found = ws_state
+                .tunnel_in
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|f| f.stream_id == 77 && f.kind == FrameType::Head);
+            if found {
+                break;
+            }
+            ws_state.tunnel_notify.notified().await;
+        }
+    })
+    .await
+    .expect("timed out waiting for PTY Head");
+
+    let cmd = format!("exec sh -c 'trap \"\" HUP TERM; echo $$ > \"{}\"; exec sleep 30'\r", pty_pid_file.display());
+    tunnel_tx
+        .send(Message::Binary(Frame { stream_id: 77, kind: FrameType::Data, payload: Bytes::from(cmd) }.encode()))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !pty_pid_file.is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for PTY shell pid file");
+    let pty_pid: u32 = std::fs::read_to_string(&pty_pid_file).unwrap().trim().parse().unwrap();
+
+    // Simulate an un-writable home at shutdown (blocking both unclean-shutdown.json updates and .poison creation)
+    // followed by the worker process exiting and releasing daemon.lock while the PTY session process remains alive.
+    let mode_guard = RestoreDirMode { dir: h.to_path_buf(), mode: 0o755 };
+    std::fs::set_permissions(h, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(mode_guard);
+
+    assert!(Lock::acquire(h).is_ok(), "daemon.lock must be released once worker process exits");
+    assert!(!UncleanShutdown::poison_path(h).exists(), "poison sentinel could not be written on 0o555 home");
+
+    std::fs::remove_file(h.join("config.json")).unwrap();
+    UnbindIntent::write(h, true).unwrap();
+    UnbindIntent::sweep_if_unbound(h);
+
+    assert!(
+        ws.join("keep.txt").is_file(),
+        "pre-persisted active PTY SID MUST block workspace wipe even after double write failure and daemon exit"
+    );
+
+    unsafe {
+        libc::kill(pty_pid as i32, libc::SIGKILL);
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if unsafe { libc::kill(pty_pid as i32, 0) } != 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    UnbindIntent::sweep_if_unbound(h);
+    assert!(!ws.join("keep.txt").exists(), "workspaces must wipe once lingering PTY SID actually exits");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn terminal_open_fails_closed_and_reaps_pty_when_pre_work_marker_write_fails() {
+    use gonggong::daemon::{Daemon, Options};
+    use gonggong::protocol::TerminalOpenAction;
+    use gonggong::terminal::TerminalError;
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+    let cfg = Config::load_from(home.path()).unwrap().unwrap();
+    let daemon = Daemon::start(Options {
+        home: home.path().to_path_buf(),
+        config: cfg,
+        adapter_cmd: Some("true".into()),
+        self_upgrade: false,
+        attach_gate: None,
+        candidate_verify: false,
+    })
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while ws_state.ws_connects.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let mode_guard = RestoreDirMode { dir: home.path().to_path_buf(), mode: 0o755 };
+    std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let res = daemon
+        .engine()
+        .terminals()
+        .open(TerminalOpen {
+            action: TerminalOpenAction::Create,
+            session_id: "pty-fail-closed".into(),
+            group_id: "g1".into(),
+            bot_id: "b1".into(),
+            workspace: WorkspaceSpec { cd_path: Some(work.path().to_string_lossy().into_owned()), ..Default::default() },
+            cols: 80,
+            rows: 24,
+            after: 0,
+            cwd: None,
+        })
+        .await;
+    drop(mode_guard);
+
+    assert!(
+        matches!(res, Err(TerminalError::Io(_))),
+        "TerminalManager::open MUST fail closed when active SID marker cannot be persisted"
+    );
+    assert_eq!(daemon.engine().terminals().active_count(), 0);
+    daemon.shutdown_handle().request();
+    assert!(daemon.wait_shared().await.is_none());
+}
+
+#[tokio::test]
+async fn protocol_reject_upgrade_respects_lease_and_prepare_during_download() {
+    let home = tempfile::tempdir().unwrap();
+    let ws_state = MockWsState::default();
+    let payload = b"#!/bin/sh\necho mock-gg-99.9.9\n".to_vec();
+    let digest = sha(&payload);
+    *ws_state.download_bytes.lock().unwrap() = payload;
+    let download_entered = Arc::new(Notify::new());
+    let download_release = Arc::new(Notify::new());
+    *ws_state.download_gate.lock().unwrap() = Some((Arc::clone(&download_entered), Arc::clone(&download_release)));
+    *ws_state.reject_first_protocol.lock().unwrap() = Some(UpgradeInfo {
+        version: "99.9.9".into(),
+        url: "/downloads/gg-next".into(),
+        sha256: digest,
+        release_notes: None,
+    });
+    let port = start_mock_server(ws_state.clone()).await;
+    write_config(home.path(), &format!("http://127.0.0.1:{port}"));
+
+    let mut cmd = Command::new(gg_bin());
+    cmd.args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion"])
+        .env("GONGGONG_HOME", home.path())
+        .env_remove("GONGGONG_NO_AUTO_UPGRADE")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY")
+        .env_remove("http_proxy")
+        .env_remove("https_proxy")
+        .env_remove("all_proxy")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+
+    // Pause mid-download inside stage_protocol_upgrade / try_protocol_upgrade.
+    tokio::time::timeout(Duration::from_secs(5), download_entered.notified())
+        .await
+        .expect("timed out waiting for protocol upgrade download to start");
+
+    // Acquire an upgrade lease while the protocol upgrade binary download is in flight.
+    let mut client = connect_control(home.path()).await;
+    client
+        .acquire_upgrade_lease("app-1".into(), 60_000, Some("gui-1".into()), true)
+        .await
+        .expect("upgrade lease during download must succeed");
+
+    // Allow the download & verification to finish: the active upgrade lease MUST block committing handoff.json / exiting.
+    download_release.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !desktop_bin::bin_path(home.path(), "99.9.9").is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("staged protocol binary 99.9.9 must land on disk");
+    tokio::time::sleep(Duration::from_millis(180)).await;
+
+    assert!(
+        !desktop_bin::handoff_path(home.path()).exists(),
+        "protocol switch MUST NOT write handoff.json while an upgrade lease holds IntakeGate"
+    );
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "worker MUST NOT exit for protocol switch while an upgrade lease is active"
+    );
+    let st = client.get_state().await.unwrap();
+    assert_eq!(st.phase, ServerPhase::Ready, "worker control IPC must remain Ready while lease blocks protocol switch");
+
+    // Also acquire PrepareCompanionQuit before releasing the lease -> cancelling the lease still stays paused.
+    let _prep = client.prepare_companion_quit("app-1".into()).await.unwrap();
+    client.cancel_upgrade_lease("app-1".into()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(
+        !desktop_bin::handoff_path(home.path()).exists(),
+        "PrepareCompanionQuit must continue blocking protocol handoff after lease is cancelled"
+    );
+    assert!(child.try_wait().unwrap().is_none());
+
+    // Cancelling PrepareCompanionQuit releases IntakeGate -> staged protocol upgrade immediately commits & exits 75.
+    client.cancel_companion_quit("app-1".into()).await.unwrap();
+    let code = wait_exit(child).await;
+    assert_eq!(code, EXIT_VERSION_SWITCH, "worker must exit cleanly into staged protocol upgrade after gates clear");
+    let handoff = desktop_bin::take_handoff(home.path()).expect("handoff.json written once gates clear");
+    assert_eq!(handoff.target_version, "99.9.9");
+    assert!(handoff.protocol_reject);
+    assert_eq!(handoff.rejected_version.as_deref(), Some(gonggong::upgrade::CURRENT));
 }

@@ -335,6 +335,7 @@ pub struct Service<H: Handler> {
 
 enum SessionEnd {
     Dropped,
+    ProtocolSwitchDeferred,
     Rejected(Fatal),
     Shutdown,
     VersionSwitch(crate::desktop_bin::HandoffTarget),
@@ -393,20 +394,12 @@ impl<H: Handler> Service<H> {
             if *shutdown.borrow_and_update() {
                 return drain::ServiceExit::Shutdown;
             }
-            if !needs_reconcile
-                && let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
-                && intake.try_commit_switch(|| {
-                    rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
-                })
+            if let Some(handoff) =
+                self.try_commit_pending_switch(&rx, &backlog, &intake, &switch, needs_reconcile)
             {
-                return drain::ServiceExit::VersionSwitch(switch.commit_handoff(
-                    self.upgrader.as_ref(),
-                    explicit,
-                    target,
-                    false,
-                ));
+                return drain::ServiceExit::VersionSwitch(handoff);
             }
-            let error = match self
+            let (protocol_deferred, error) = match self
                 .session(
                     &outbox,
                     &mut rx,
@@ -423,44 +416,52 @@ impl<H: Handler> Service<H> {
                 Ok(SessionEnd::Shutdown) => return drain::ServiceExit::Shutdown,
                 Ok(SessionEnd::VersionSwitch(handoff)) => return drain::ServiceExit::VersionSwitch(handoff),
                 Ok(SessionEnd::CandidateVerifyFailed) => return drain::ServiceExit::CandidateVerifyFailed,
+                Ok(SessionEnd::ProtocolSwitchDeferred) => {
+                    backoff = Duration::from_secs(1);
+                    (true, crate::t!("连接已断开").to_string())
+                }
                 Ok(SessionEnd::Dropped) => {
                     needs_reconcile = true;
                     backoff = Duration::from_secs(1);
-                    crate::t!("连接已断开").to_string()
+                    (false, crate::t!("连接已断开").to_string())
                 }
                 Err(e) => {
                     needs_reconcile = true;
                     tracing::warn!("connection failed: {e:#}");
-                    format!("{e:#}")
+                    (false, format!("{e:#}"))
                 }
             };
             if *shutdown.borrow_and_update() {
                 return drain::ServiceExit::Shutdown;
             }
-            let delay = jitter(backoff);
-            tracing::info!("reconnecting in {delay:?}");
-            self.monitor.offline(delay, error);
+            let delay = if protocol_deferred || switch.has_protocol_staged() {
+                Duration::from_millis(200)
+            } else {
+                let d = jitter(backoff);
+                tracing::info!("reconnecting in {d:?}");
+                self.monitor.offline(d, error);
+                d
+            };
             let wait = tokio::time::sleep(delay);
             tokio::pin!(wait);
             loop {
-                if !needs_reconcile
-                    && let Some((target, explicit)) = switch.pending_target(self.upgrader.as_ref())
-                    && intake.try_commit_switch(|| {
-                        rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
-                    })
+                if let Some(handoff) =
+                    self.try_commit_pending_switch(&rx, &backlog, &intake, &switch, needs_reconcile)
                 {
-                    return drain::ServiceExit::VersionSwitch(switch.commit_handoff(
-                        self.upgrader.as_ref(),
-                        explicit,
-                        target,
-                        false,
-                    ));
+                    return drain::ServiceExit::VersionSwitch(handoff);
                 }
                 tokio::select! {
                     biased;
                     _ = wait_shutdown(&mut shutdown) => return drain::ServiceExit::Shutdown,
+                    _ = intake.notified() => {}
                     _ = switch.notify().notified() => {}
-                    _ = &mut wait => break,
+                    _ = &mut wait => {
+                        if switch.has_protocol_staged() {
+                            wait.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(200));
+                        } else {
+                            break;
+                        }
+                    }
                     Some(msg) = rx.recv() => self.queue(&mut backlog, msg),
                 }
             }
@@ -495,6 +496,39 @@ impl<H: Handler> Service<H> {
         }
     }
 
+    fn try_commit_pending_switch(
+        &self,
+        rx: &OutboxRx,
+        backlog: &Backlog,
+        intake: &IntakeGate,
+        switch: &drain::DesktopSwitch,
+        needs_reconcile: bool,
+    ) -> Option<crate::desktop_bin::HandoffTarget> {
+        let pending = switch.pending_target(self.upgrader.as_ref())?;
+        let is_protocol_reject = pending.is_protocol_reject();
+        if needs_reconcile && !is_protocol_reject {
+            return None;
+        }
+        let ok = intake.try_commit_switch(|| {
+            if is_protocol_reject {
+                self.handler.is_completely_idle()
+            } else {
+                rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
+            }
+        });
+        if !ok {
+            return None;
+        }
+        match switch.commit_handoff(self.upgrader.as_ref(), pending) {
+            Ok(handoff) => Some(handoff),
+            Err(e) => {
+                tracing::error!("failed to write desktop-bin handoff: {e:#}");
+                intake.abort_switch();
+                None
+            }
+        }
+    }
+
     async fn maybe_drain_switch(
         &self,
         ws: &mut Ws,
@@ -505,7 +539,7 @@ impl<H: Handler> Service<H> {
         switch: &drain::DesktopSwitch,
         needs_reconcile: &mut bool,
     ) -> Option<SessionEnd> {
-        let (target, explicit) = switch.pending_target(self.upgrader.as_ref())?;
+        let _pending = switch.pending_target(self.upgrader.as_ref())?;
         if !rx.is_empty()
             || !backlog.is_idle_for_switch()
             || intake.has_pending()
@@ -517,14 +551,11 @@ impl<H: Handler> Service<H> {
         }
         *needs_reconcile = true;
         match drain::close_drain(ws, &self.handler, outbox, intake, Duration::from_secs(2)).await {
-            drain::DrainResult::ReadyToSwitch
-                if intake.try_commit_switch(|| {
-                    rx.is_empty() && backlog.is_idle_for_switch() && self.handler.is_completely_idle()
-                }) =>
-            {
-                Some(SessionEnd::VersionSwitch(switch.commit_handoff(self.upgrader.as_ref(), explicit, target, false)))
-            }
-            _ => Some(SessionEnd::Dropped),
+            drain::DrainResult::ReadyToSwitch => self
+                .try_commit_pending_switch(rx, backlog, intake, switch, false)
+                .map(SessionEnd::VersionSwitch)
+                .or(Some(SessionEnd::Dropped)),
+            drain::DrainResult::AbortAndReconnect => Some(SessionEnd::Dropped),
         }
     }
 
@@ -611,11 +642,24 @@ impl<H: Handler> Service<H> {
                     && let Some(info) = upgrade
                 {
                     if switch.is_enabled() {
-                        if let Some(handoff) =
-                            switch.try_protocol_upgrade(&self.config, self.upgrader.as_ref(), &info).await
-                        {
-                            intake.mark_shutting_down();
-                            return Ok(SessionEnd::VersionSwitch(handoff));
+                        let staged = tokio::select! {
+                            biased;
+                            _ = wait_shutdown(shutdown) => {
+                                let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                                return Ok(SessionEnd::Shutdown);
+                            }
+                            res = switch.stage_protocol_upgrade(self.upgrader.as_ref(), &info) => res,
+                        };
+                        if staged.is_some() {
+                            let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                            if let Some(handoff) =
+                                self.try_commit_pending_switch(rx, backlog, intake, switch, false)
+                            {
+                                return Ok(SessionEnd::VersionSwitch(handoff));
+                            }
+                            if switch.has_protocol_staged() {
+                                return Ok(SessionEnd::ProtocolSwitchDeferred);
+                            }
                         }
                     } else if let Some(up) = &self.upgrader {
                         up.apply_now(info).await;

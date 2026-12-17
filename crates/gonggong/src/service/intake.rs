@@ -67,6 +67,19 @@ impl IntakeGate {
         true
     }
 
+    /// Reverts a provisional switch commit if writing `handoff.json` fails on disk.
+    pub fn abort_switch(&self) {
+        let should_notify = {
+            let mut s = self.state.lock().unwrap();
+            s.shutting_down = false;
+            s.manual_paused = false;
+            !Self::is_paused_locked(&s)
+        };
+        if should_notify {
+            self.notify.notify_one();
+        }
+    }
+
     pub fn pause(&self) {
         self.state.lock().unwrap().manual_paused = true;
     }

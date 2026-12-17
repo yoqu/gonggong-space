@@ -17,6 +17,7 @@ use tokio::net::TcpListener;
 struct AdoptionRunner {
     calls: StdMutex<Vec<String>>,
     fail_disable: bool,
+    fail_once_prefix: StdMutex<Option<(String, String)>>,
     fail_contains: Option<(String, String)>,
     remove_discovery_on_bootout: Option<std::path::PathBuf>,
     require_lock_free_on_external_bootstrap: Option<std::path::PathBuf>,
@@ -27,6 +28,16 @@ impl Runner for AdoptionRunner {
     fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
         let line = format!("{program} {}", args.join(" "));
         self.calls.lock().unwrap().push(line.clone());
+        if self
+            .fail_once_prefix
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(prefix, _)| line.starts_with(prefix))
+        {
+            let (_, err) = self.fail_once_prefix.lock().unwrap().take().unwrap();
+            return Ok(Output { ok: false, stdout: String::new(), stderr: err });
+        }
         if self.fail_disable && (args.contains(&"bootout") || args.contains(&"disable")) {
             return Ok(Output { ok: false, stdout: String::new(), stderr: "os rollback denied".into() });
         }
@@ -35,9 +46,11 @@ impl Runner for AdoptionRunner {
         {
             return Ok(Output { ok: false, stdout: String::new(), stderr: err.clone() });
         }
-        if program == "launchctl"
+        let is_external_start = (program == "launchctl"
             && args.first().copied() == Some("bootstrap")
-            && line.contains("com.gonggong.daemon.plist")
+            && line.contains("com.gonggong.daemon.plist"))
+            || line.starts_with("systemctl --user enable --now gonggong.service");
+        if is_external_start
             && let Some(home) = &self.require_lock_free_on_external_bootstrap
             && Lock::acquire(home).is_err()
         {
@@ -52,6 +65,13 @@ impl Runner for AdoptionRunner {
             && let Some(home) = &self.remove_discovery_on_bootout
         {
             let _ = std::fs::remove_file(gonggong::control::discovery_path(home));
+        }
+        if line.starts_with("systemctl --user show --property=LoadState,ActiveState") {
+            return Ok(Output {
+                ok: true,
+                stdout: "LoadState=loaded\nActiveState=active\n".into(),
+                stderr: String::new(),
+            });
         }
         Ok(Output { ok: true, stdout: String::new(), stderr: String::new() })
     }
@@ -949,5 +969,42 @@ async fn adopt_external_service_rolls_back_after_corrupt_settings_and_releases_d
 
         let _ = daemon.wait_shared().await;
         drop(server);
+    }
+
+    // Case C: Linux NotRunning adoption holds daemon.lock, fails on initial daemon-reload -> drops daemon.lock
+    // BEFORE restoring & re-enabling external systemd unit.
+    {
+        let home = tempfile::tempdir().unwrap();
+        let user_home = tempfile::tempdir().unwrap();
+        let mut spec = test_spec(home.path(), user_home.path());
+        spec.platform = Platform::Linux;
+        std::fs::create_dir_all(spec.external_unit_path().parent().unwrap()).unwrap();
+        std::fs::write(&spec.external_unit_path(), "[Service]\n").unwrap();
+        Settings::update(home.path(), |s| {
+            s.install_id = Some("app-1".into());
+            Ok(())
+        })
+        .unwrap();
+        test_cfg().save_to(home.path()).unwrap();
+
+        let host = Host::new(home.path().to_path_buf(), Arc::new(|_| {}));
+        let runner = AdoptionRunner {
+            fail_once_prefix: StdMutex::new(Some(("systemctl --user daemon-reload".into(), "transient reload fail".into()))),
+            require_lock_free_on_external_bootstrap: Some(home.path().to_path_buf()),
+            ..Default::default()
+        };
+        set_last_reg_error(None);
+        let err = adopt_external_service_with_hook(&host, &spec, &runner, || async {})
+            .await
+            .expect_err("initial daemon-reload failure must abort adoption");
+        assert!(err.contains("transient reload fail"), "{err}");
+        assert!(
+            !*runner.saw_lock_held_on_external_bootstrap.lock().unwrap(),
+            "daemon.lock MUST be dropped before restarting restored Linux external service"
+        );
+        assert_eq!(std::fs::read_to_string(spec.external_unit_path()).unwrap(), "[Service]\n");
+        let calls = runner.calls.lock().unwrap();
+        assert!(calls.iter().any(|c| c == "systemctl --user enable --now gonggong.service"), "{calls:?}");
+        assert!(last_reg_error().is_none(), "clean rollback must not leave registration error: {:?}", last_reg_error());
     }
 }

@@ -9,7 +9,7 @@ use gonggong::desktop_autostart::{
     DesktopSpec, LegacyAutostart, LegacyProbe, autostart_available, commit_mode_switch,
     complete_external_service_adoption, external_service_installed, migrate_or_apply_on_startup,
     prepare_external_service_adoption, prepare_mode_switch_fields, restore_prepared_external_service,
-    rollback_mode_switch, uninstall_external_os_service,
+    rollback_mode_switch, try_uninstall_external_os_service,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -342,7 +342,25 @@ where
         Err(e) => return Err(e.to_string()),
     };
 
-    uninstall_external_os_service(spec, &prepared, was_daemon_running, runner).map_err(|e| e.to_string())?;
+    match try_uninstall_external_os_service(spec, runner) {
+        Ok(()) => {}
+        Err((false, e)) => return Err(e.to_string()),
+        Err((true, e)) => {
+            drop(held_lock);
+            return match restore_prepared_external_service(spec, &prepared, was_daemon_running, runner) {
+                Ok(()) => Err(format!("{e:#}")),
+                Err(re) => {
+                    let msg = tr!(
+                        "接管外部服务失败（{err}），且恢复原服务失败：{rollback}",
+                        err = e,
+                        rollback = re
+                    );
+                    set_last_reg_error(Some(msg.clone()));
+                    Err(msg)
+                }
+            };
+        }
+    }
 
     if held_lock.is_none() {
         for _ in 0..60 {

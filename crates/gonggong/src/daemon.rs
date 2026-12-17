@@ -126,11 +126,18 @@ impl Daemon {
         });
         engine.watch_agents(agents.clone());
         let services = engine.services();
-        // Hold `daemon.lock` before cleaning up any crashed predecessor's hosted services.
+        let unclean_instance_id = uuid::Uuid::new_v4().to_string();
+        // Hold `daemon.lock` before cleaning up any crashed predecessor's hosted services and pre-persist this worker's
+        // running marker before accepting any runs, services, or PTY descendants.
         {
             let lock_guard = lock.lock().unwrap();
             if let Some(lock_ref) = lock_guard.as_ref() {
                 services.sweep_orphans(lock_ref);
+                crate::revoke::UncleanShutdown::register_running_instance(
+                    &opts.home,
+                    &unclean_instance_id,
+                    lock_ref,
+                )?;
             }
         }
         let intake = IntakeGate::default();
@@ -139,7 +146,10 @@ impl Daemon {
         }
         intake.set_previews_allow(engine.previews());
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        engine.terminals().set_intake_gate(intake.clone());
+        {
+            engine.terminals().set_intake_gate(intake.clone());
+            engine.terminals().set_unclean_instance_id(unclean_instance_id.clone());
+        }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let tunnel = crate::tunnel::run(
             opts.config.clone(),
@@ -191,6 +201,7 @@ impl Daemon {
         let (task_switch, task_version_switch) = (switch.clone(), Arc::clone(&version_switch));
         let task_candidate_failed = Arc::clone(&candidate_failed);
         let candidate_verify = opts.candidate_verify;
+        let task_unclean_id = unclean_instance_id;
         let task = tokio::spawn(async move {
             // Complete startup turn-pin sweep, git version probe, and control attach gate BEFORE connecting so live turns
             // and pre-attach unbind/uninstall shutdown requests cannot race.
@@ -247,16 +258,17 @@ impl Daemon {
                 let lingering = bg_engine.terminals().lingering_sids();
                 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                 let lingering = Vec::new();
-                if let Err(e) = crate::revoke::UncleanShutdown::record_current_process(&home, lingering) {
+                if let Err(e) = crate::revoke::UncleanShutdown::record_unclean_instance(&home, &task_unclean_id, lingering)
+                {
                     tracing::error!("cannot persist unclean-shutdown.json: {e:#}");
                     crate::revoke::UncleanShutdown::poison(&home);
-                    // Fail closed if even poison sentinel cannot be read back on disk: hold daemon.lock for process lifetime.
+                    // Fail closed only when no persisted protection (pre-registered marker or poison) remains on disk.
                     if crate::revoke::UncleanShutdown::is_settled_readonly(&home) {
                         std::mem::forget(task_lock.lock().unwrap().take());
                     }
                 }
             } else if let Some(ref lock_ref) = *task_lock.lock().unwrap() {
-                let _ = crate::revoke::UncleanShutdown::settle_under_lock(&home, lock_ref);
+                crate::revoke::UncleanShutdown::complete_clean_instance(&home, &task_unclean_id, lock_ref);
             }
             // Release daemon.lock and App Nap guard BEFORE acquiring bind.lock inside revocation/fatal persistence,
             // preserving the global `bind.lock -> daemon.lock` acquisition order.

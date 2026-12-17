@@ -130,6 +130,7 @@ pub struct TerminalManager {
     lifecycle: Arc<Mutex<Lifecycle>>,
     creating_done: Arc<tokio::sync::Notify>,
     intake: Arc<Mutex<Option<crate::service::IntakeGate>>>,
+    unclean_instance_id: Arc<Mutex<Option<String>>>,
     lingering_sids: Arc<Mutex<Vec<u32>>>,
     post_spawn_hook: Arc<Mutex<Option<PostSpawnHook>>>,
     _reaper: Arc<Reaper>,
@@ -150,6 +151,7 @@ impl TerminalManager {
             lifecycle: Arc::default(),
             creating_done: Arc::new(tokio::sync::Notify::new()),
             intake: Arc::default(),
+            unclean_instance_id: Arc::default(),
             lingering_sids: Arc::default(),
             post_spawn_hook: Arc::default(),
             _reaper: Arc::new(reaper),
@@ -158,6 +160,10 @@ impl TerminalManager {
 
     pub fn set_intake_gate(&self, gate: crate::service::IntakeGate) {
         *self.intake.lock().unwrap() = Some(gate);
+    }
+
+    pub fn set_unclean_instance_id(&self, instance_id: String) {
+        *self.unclean_instance_id.lock().unwrap() = Some(instance_id);
     }
 
     pub fn close(&self) {
@@ -236,6 +242,22 @@ impl TerminalManager {
                     return Err(TerminalError::WorkspaceUnavailable);
                 }
                 let session = Session::spawn(open.clone(), cwd).await?;
+                let unclean_inst = self.unclean_instance_id.lock().unwrap().clone();
+                if let Err(err) = crate::revoke::UncleanShutdown::register_active_sid(
+                    &self.home,
+                    unclean_inst.as_deref(),
+                    std::process::id(),
+                    session.root_pid,
+                ) {
+                    if session.terminate(TerminalEndReason::Error).await.is_err() {
+                        let mut lingering = self.lingering_sids.lock().unwrap();
+                        if !lingering.contains(&session.root_pid) {
+                            lingering.push(session.root_pid);
+                        }
+                        crate::revoke::UncleanShutdown::poison(&self.home);
+                    }
+                    return Err(TerminalError::Io(format!("cannot persist terminal session marker: {err:#}")));
+                }
                 let hook = self.post_spawn_hook.lock().unwrap().take();
                 if let Some(hook) = hook {
                     hook(session.root_pid).await;
@@ -308,8 +330,21 @@ impl TerminalManager {
         Ok(session.head())
     }
 
+    async fn terminate_session(&self, session: Arc<Session>, reason: TerminalEndReason) -> Result<TerminalHead, TerminalError> {
+        let root_pid = session.root_pid;
+        let head = session.terminate(reason).await?;
+        let unclean_inst = self.unclean_instance_id.lock().unwrap().clone();
+        crate::revoke::UncleanShutdown::unregister_exited_sid(
+            &self.home,
+            unclean_inst.as_deref(),
+            std::process::id(),
+            root_pid,
+        );
+        Ok(head)
+    }
+
     pub async fn terminate(&self, session_id: &str) -> Result<TerminalHead, TerminalError> {
-        self.session(session_id)?.terminate(TerminalEndReason::User).await
+        self.terminate_session(self.session(session_id)?, TerminalEndReason::User).await
     }
 
     /// Closes creation intake, waits for in-flight spawns, and terminates every running PTY session cleanly.
@@ -348,7 +383,7 @@ impl TerminalManager {
 
     /// The `terminate` open action: the session must belong to the opener's group and bot, like an attach.
     pub async fn terminate_open(&self, open: &TerminalOpen) -> Result<TerminalHead, TerminalError> {
-        self.session_in(open)?.terminate(TerminalEndReason::User).await
+        self.terminate_session(self.session_in(open)?, TerminalEndReason::User).await
     }
 
     pub async fn control(&self, control: TerminalClientControl) -> Result<TerminalHead, TerminalError> {

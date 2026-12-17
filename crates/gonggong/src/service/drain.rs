@@ -1,6 +1,6 @@
 //! RFC 6455 close-drain handshake and desktop-bin switching state for lossless desktop sidecar upgrades.
 
-use crate::config::{Config, LastFatal};
+use crate::config::LastFatal;
 use crate::desktop_bin::{self, HandoffTarget};
 use crate::protocol::{ServerToDaemon, UpgradeInfo};
 use crate::service::{Fatal, Handler, IntakeGate, Outbox};
@@ -28,10 +28,30 @@ pub enum ServiceExit {
     CandidateVerifyFailed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingSwitchKind {
+    Explicit,
+    StagedOffer,
+    ProtocolReject { rejected_version: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSwitch {
+    pub target_version: String,
+    pub kind: PendingSwitchKind,
+}
+
+impl PendingSwitch {
+    pub fn is_protocol_reject(&self) -> bool {
+        matches!(self.kind, PendingSwitchKind::ProtocolReject { .. })
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct DesktopSwitch {
     home: Option<PathBuf>,
     requested: Arc<Mutex<Option<String>>>,
+    protocol_staged: Arc<Mutex<Option<(String, String)>>>,
     notify: Arc<Notify>,
 }
 
@@ -41,11 +61,20 @@ impl DesktopSwitch {
     }
 
     pub fn enabled(home: PathBuf) -> Self {
-        Self { home: Some(home), requested: Arc::new(Mutex::new(None)), notify: Arc::new(Notify::new()) }
+        Self {
+            home: Some(home),
+            requested: Arc::new(Mutex::new(None)),
+            protocol_staged: Arc::new(Mutex::new(None)),
+            notify: Arc::new(Notify::new()),
+        }
     }
 
     pub fn is_enabled(&self) -> bool {
         self.home.is_some()
+    }
+
+    pub fn has_protocol_staged(&self) -> bool {
+        self.protocol_staged.lock().unwrap().is_some()
     }
 
     pub fn notify(&self) -> &Notify {
@@ -68,35 +97,48 @@ impl DesktopSwitch {
         Ok(())
     }
 
-    pub fn pending_target(&self, upgrader: Option<&Upgrader>) -> Option<(String, bool)> {
+    pub fn pending_target(&self, upgrader: Option<&Upgrader>) -> Option<PendingSwitch> {
         if !self.is_enabled() {
             return None;
         }
-        if let Some(target) = self.requested.lock().unwrap().clone() {
-            return Some((target, true));
+        if let Some((target_version, rejected_version)) = self.protocol_staged.lock().unwrap().clone() {
+            return Some(PendingSwitch {
+                target_version,
+                kind: PendingSwitchKind::ProtocolReject { rejected_version },
+            });
         }
-        upgrader.and_then(Upgrader::peek_desktop_staged).map(|v| (v, false))
+        if let Some(target_version) = self.requested.lock().unwrap().clone() {
+            return Some(PendingSwitch { target_version, kind: PendingSwitchKind::Explicit });
+        }
+        upgrader
+            .and_then(Upgrader::peek_desktop_staged)
+            .map(|target_version| PendingSwitch { target_version, kind: PendingSwitchKind::StagedOffer })
     }
 
-    pub fn commit_handoff(
-        &self,
-        upgrader: Option<&Upgrader>,
-        explicit: bool,
-        target_version: String,
-        protocol_reject: bool,
-    ) -> HandoffTarget {
-        if explicit {
-            self.requested.lock().unwrap().take();
-        } else if let Some(u) = upgrader {
-            u.take_desktop_staged();
+    /// Writes `handoff.json` BEFORE clearing staged state; caller must invoke only after `IntakeGate::try_commit_switch`.
+    pub fn commit_handoff(&self, upgrader: Option<&Upgrader>, pending: PendingSwitch) -> anyhow::Result<HandoffTarget> {
+        let (protocol_reject, rejected_version) = match &pending.kind {
+            PendingSwitchKind::ProtocolReject { rejected_version } => (true, Some(rejected_version.clone())),
+            PendingSwitchKind::Explicit | PendingSwitchKind::StagedOffer => (false, None),
+        };
+        let handoff = HandoffTarget { target_version: pending.target_version, protocol_reject, rejected_version };
+        if let Some(ref home) = self.home {
+            desktop_bin::write_handoff(home, &handoff)?;
         }
-        let handoff = HandoffTarget { target_version, protocol_reject, rejected_version: None };
-        if let Some(ref home) = self.home
-            && let Err(e) = desktop_bin::write_handoff(home, &handoff)
-        {
-            tracing::warn!("failed to write desktop-bin handoff: {e:#}");
+        match pending.kind {
+            PendingSwitchKind::ProtocolReject { .. } => {
+                self.protocol_staged.lock().unwrap().take();
+            }
+            PendingSwitchKind::Explicit => {
+                self.requested.lock().unwrap().take();
+            }
+            PendingSwitchKind::StagedOffer => {
+                if let Some(u) = upgrader {
+                    u.take_desktop_staged();
+                }
+            }
         }
-        handoff
+        Ok(handoff)
     }
 
     pub fn on_welcome(&self) -> anyhow::Result<()> {
@@ -107,29 +149,19 @@ impl DesktopSwitch {
         desktop_bin::commit_verified(home, CURRENT)
     }
 
-    pub async fn try_protocol_upgrade(
-        &self,
-        _config: &Config,
-        upgrader: Option<&Upgrader>,
-        info: &UpgradeInfo,
-    ) -> Option<HandoffTarget> {
-        let home = self.home.as_ref()?;
+    /// Downloads & verifies a protocol-rejected upgrade binary without writing `handoff.json`; commit is gated by
+    /// `IntakeGate::try_commit_switch` so concurrent upgrade leases / quit tokens remain atomic.
+    pub async fn stage_protocol_upgrade(&self, upgrader: Option<&Upgrader>, info: &UpgradeInfo) -> Option<String> {
+        self.home.as_ref()?;
         let up = upgrader?;
         if !up.is_desktop_bin() {
             return None;
         }
         match up.stage_desktop_protocol_upgrade(info).await {
             Ok(version) => {
-                let handoff = HandoffTarget {
-                    target_version: version,
-                    protocol_reject: true,
-                    rejected_version: Some(CURRENT.to_string()),
-                };
-                if let Err(e) = desktop_bin::write_handoff(home, &handoff) {
-                    tracing::error!("cannot write protocol handoff.json: {e:#}");
-                    return None;
-                }
-                Some(handoff)
+                *self.protocol_staged.lock().unwrap() = Some((version.clone(), CURRENT.to_string()));
+                self.notify.notify_waiters();
+                Some(version)
             }
             Err(e) => {
                 tracing::error!(version = info.version, "desktop-bin protocol upgrade failed: {e}");

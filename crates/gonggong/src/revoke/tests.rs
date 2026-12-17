@@ -255,3 +255,64 @@ fn unclean_shutdown_preserves_prior_live_generation_and_blocks_on_write_failure(
     crate::supervisor::UnbindIntent::sweep_if_unbound(h3);
     assert!(ws3.join("keep.txt").exists(), "obstructed unclean-shutdown path must block destructive sweep");
 }
+
+#[cfg(unix)]
+#[test]
+fn double_write_failure_at_shutdown_still_protects_pre_persisted_sid_after_worker_exit() {
+    use std::os::unix::process::CommandExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let ws = h.join("workspaces/g1/b1");
+    fs::create_dir_all(&ws).unwrap();
+    fs::write(ws.join("keep.txt"), "precious").unwrap();
+
+    let mut dead_proc = std::process::Command::new("true").spawn().unwrap();
+    let _ = dead_proc.wait();
+    let mut sid_cmd = std::process::Command::new("sleep");
+    sid_cmd
+        .arg("30")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: setsid is async-signal-safe and isolates this test child in its own session ID.
+    unsafe {
+        sid_cmd.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut sid_child = KillGuard(sid_cmd.spawn().unwrap());
+    let sid = sid_child.0.id();
+
+    UncleanShutdown::register_active_sid(h, Some("inst-dw"), dead_proc.id(), sid).unwrap();
+
+    // Simulate double write failure at shutdown (both record_unclean_instance and poison fail), then worker exits
+    // releasing daemon.lock while `sid_child` remains alive.
+    UncleanShutdown::set_fail_all_writes_for_test(h, true);
+    assert!(UncleanShutdown::record_unclean_instance(h, "inst-dw", vec![sid]).is_err());
+    UncleanShutdown::poison(h);
+    assert!(!UncleanShutdown::poison_path(h).exists(), "poison write also failed in double-failure test");
+    UncleanShutdown::set_fail_all_writes_for_test(h, false);
+
+    assert!(crate::lock::Lock::acquire(h).is_ok(), "daemon.lock is released after dead worker exits");
+    assert!(
+        !UncleanShutdown::is_settled_readonly(h),
+        "pre-persisted SID must still block settlement after double write failure and worker exit"
+    );
+
+    crate::supervisor::UnbindIntent::write(h, true).unwrap();
+    crate::supervisor::UnbindIntent::sweep_if_unbound(h);
+    assert!(
+        ws.join("keep.txt").is_file(),
+        "workspaces MUST NOT be wiped while pre-persisted lingering SID lives"
+    );
+
+    let _ = sid_child.0.kill();
+    let _ = sid_child.0.wait();
+    crate::supervisor::UnbindIntent::sweep_if_unbound(h);
+    assert!(!ws.join("keep.txt").exists(), "workspaces must wipe once lingering SID exits");
+    assert!(!UncleanShutdown::path(h).exists());
+}
