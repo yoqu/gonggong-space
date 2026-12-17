@@ -2075,7 +2075,7 @@ export const feishuMessageLinks = pgTable(
     runId: uuid('run_id').references(() => runs.id),
     /** question_sets / approvals / previews / secret_requests row a card stands for. */
     refId: uuid('ref_id'),
-    /** Feishu id paired with it: a streaming run card's CardKit card_id, a reaction's message. */
+    /** Feishu id paired with it: a streaming run card's CardKit card_id, a reaction's message, or a JSON array of inline image_keys on a post message. */
     feishuRef: text('feishu_ref'),
     createdAt: createdAt(),
   },

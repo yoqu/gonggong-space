@@ -37,6 +37,7 @@ const withUrl = (text: string, url: string | null) => (url ? `${text} ${url}` : 
 /** Feishu takes images up to 10 MB in these formats; anything else goes as a file of at most 30 MB. */
 const IMAGE_MAX_BYTES = 10 * 1024 * 1024
 const FILE_MAX_BYTES = 30 * 1024 * 1024
+const POST_MAX_BYTES = 30 * 1024
 const IMAGE_MIMES = [
   'image/jpeg',
   'image/png',
@@ -56,7 +57,81 @@ const FILE_TYPES: Record<string, FeishuFileType> = {
   pptx: 'ppt',
 }
 
+type PostElement =
+  | { tag: 'text'; text: string }
+  | { tag: 'at'; user_id: string; user_name?: string }
+  | { tag: 'img'; image_key: string }
+
+const FEISHU_AT = /<at user_id="([^"]+)">([^<]*)<\/at>/g
+
 const textBody = (text: string): FeishuBody => ({ msgType: 'text', content: JSON.stringify({ text }) })
+const imageBody = (image_key: string): FeishuBody => ({
+  msgType: 'image',
+  content: JSON.stringify({ image_key }),
+})
+const isInlineImage = (a: AttachmentRow) => IMAGE_MIMES.includes(a.mime) && a.size <= IMAGE_MAX_BYTES
+
+function postLine(line: string): PostElement[] {
+  if (!line.trim()) return []
+  const out: PostElement[] = []
+  let last = 0
+  for (const m of line.matchAll(FEISHU_AT)) {
+    const idx = m.index
+    const [, userId, userName] = m
+    if (idx > last) out.push({ tag: 'text', text: line.slice(last, idx) })
+    if (userId) out.push({ tag: 'at', user_id: userId, ...(userName && { user_name: userName }) })
+    last = idx + m[0].length
+  }
+  if (last < line.length) out.push({ tag: 'text', text: line.slice(last) })
+  return out
+}
+
+/** Combined Feishu rich-text (`post`) body with inline images; null when empty or over Feishu's 30 KB limit. */
+function postBody(text: string, imageKeys: string[]): FeishuBody | null {
+  const content: PostElement[][] = [
+    ...text
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map(postLine)
+      .filter((l) => l.length > 0),
+    ...imageKeys.map((image_key): PostElement[] => [{ tag: 'img', image_key }]),
+  ]
+  if (!content.length) return null
+  const json = JSON.stringify({ zh_cn: { title: '', content } })
+  if (Buffer.byteLength(json) > POST_MAX_BYTES) return null
+  return { msgType: 'post', content: json }
+}
+
+function parseImageKeys(raw: string | null): string[] {
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** Picks a standalone `image`, a combined `post`, or a plain `text` fallback when `post` exceeds 30 KB. */
+function composeBody(text: string, fallbackText: string, imageKeys: string[]) {
+  const [singleKey] = imageKeys
+  if (imageKeys.length > 0) {
+    if (!text.trim() && imageKeys.length === 1 && singleKey) {
+      return {
+        body: imageBody(singleKey) as FeishuBody | null,
+        postKeys: [] as string[],
+        usedInline: true,
+      }
+    }
+    const post = postBody(text, imageKeys)
+    if (post) return { body: post, postKeys: imageKeys, usedInline: true }
+  }
+  return {
+    body: fallbackText.trim() ? textBody(fallbackText) : null,
+    postKeys: [] as string[],
+    usedInline: false,
+  }
+}
 
 async function appById(ctx: Ctx, appId: string) {
   const [row] = await ctx.db.select().from(feishuApps).where(eq(feishuApps.appId, appId))
@@ -87,6 +162,15 @@ async function withFeishuAts(ctx: Ctx, body: string, userIds: string[]) {
     .reduce((text, u) => text.split(`@${u.name}`).join(`<at user_id="${u.unionId}">${u.name}</at>`), body)
 }
 
+async function formatMentions(
+  ctx: Ctx,
+  body: string,
+  meta?: Pick<MessageMeta, 'mentionsAll' | 'userMentions'>,
+) {
+  const text = meta?.mentionsAll ? body.split('@所有人').join('<at user_id="all">所有人</at>') : body
+  return withFeishuAts(ctx, text, meta?.userMentions ?? [])
+}
+
 /** The message's attachment rows, in the order it lists them. */
 async function filesOf(ctx: Ctx, meta: MessageMeta) {
   const ids = (meta.attachments ?? []).map((a) => a.id)
@@ -95,9 +179,47 @@ async function filesOf(ctx: Ctx, meta: MessageMeta) {
   return ids.flatMap((id) => rows.filter((r) => r.id === id))
 }
 
+/**
+ * Pre-uploads inline-eligible images so they can share one `post` message with the text. Stops attempting direct
+ * image uploads if the app lacks `im:resource`, leaving those and any non-image files in `restFiles` for `sendFiles`
+ * to proxy or turn into link notices.
+ */
+async function uploadInlineImages(ctx: Ctx, app: FeishuCreds, files: AttachmentRow[]) {
+  const imageKeys: string[] = []
+  const preUploaded = new Map<string, string>()
+  const restFiles: AttachmentRow[] = []
+  const allFiles: AttachmentRow[] = []
+  let noScope = false
+  for (const file of files) {
+    if (!isInlineImage(file) || noScope) {
+      restFiles.push(file)
+      allFiles.push(file)
+      continue
+    }
+    try {
+      const data = Buffer.concat((await (await openStored(file)).toArray()) as Buffer[])
+      const key = await ctx.feishu.api.uploadImage(app, data)
+      imageKeys.push(key)
+      preUploaded.set(file.id, key)
+      allFiles.push(file)
+    } catch (err) {
+      if (isFeishuNoScope(err)) {
+        noScope = true
+        restFiles.push(file)
+        allFiles.push(file)
+      } else if (err instanceof FeishuError) {
+        console.error('feishu attachment:', file.name, `${err.code} ${err.message}`)
+      } else {
+        throw err
+      }
+    }
+  }
+  return { imageKeys, preUploaded, restFiles, allFiles }
+}
+
 /** A 共工 attachment as a Feishu message; one over Feishu's limits is named with a link to the 共工 message. */
 async function attachmentBody(ctx: Ctx, app: FeishuCreds, a: AttachmentRow, url: string | null) {
-  const image = IMAGE_MIMES.includes(a.mime) && a.size <= IMAGE_MAX_BYTES
+  const image = isInlineImage(a)
   if (!image && a.size > FILE_MAX_BYTES)
     return textBody(
       withUrl(
@@ -109,11 +231,7 @@ async function attachmentBody(ctx: Ctx, app: FeishuCreds, a: AttachmentRow, url:
       ),
     )
   const data = Buffer.concat((await (await openStored(a)).toArray()) as Buffer[])
-  if (image)
-    return {
-      msgType: 'image',
-      content: JSON.stringify({ image_key: await ctx.feishu.api.uploadImage(app, data) }),
-    } satisfies FeishuBody
+  if (image) return imageBody(await ctx.feishu.api.uploadImage(app, data))
   const type = FILE_TYPES[a.name.split('.').pop()?.toLowerCase() ?? ''] ?? 'stream'
   const key = await ctx.feishu.api.uploadFile(app, a.name, type, data)
   return { msgType: 'file', content: JSON.stringify({ file_key: key }) } satisfies FeishuBody
@@ -129,7 +247,10 @@ async function resolveAttachment(
   file: AttachmentRow,
   url: string | null,
   getProxy: () => Promise<{ appId: string; creds: FeishuCreds } | null>,
+  preUploaded?: ReadonlyMap<string, string>,
 ): Promise<{ sender: { appId: string; creds: FeishuCreds }; body: FeishuBody; allowAsUser: boolean }> {
+  const cachedKey = preUploaded?.get(file.id)
+  if (cachedKey) return { sender: from, body: imageBody(cachedKey), allowAsUser: true }
   try {
     return { sender: from, body: await attachmentBody(ctx, from.creds, file, url), allowAsUser: true }
   } catch (err) {
@@ -174,6 +295,7 @@ async function sendFiles(
     as?: { userId: string; token: string } | null
     /** The first file stands for the message (it had no text): a run card replies to it. */
     first?: boolean
+    preUploaded?: ReadonlyMap<string, string>
   },
 ) {
   let first = o.first ?? false
@@ -187,7 +309,14 @@ async function sendFiles(
   }
   for (const file of files) {
     try {
-      const { sender, body, allowAsUser } = await resolveAttachment(ctx, from, file, o.url, getProxy)
+      const { sender, body, allowAsUser } = await resolveAttachment(
+        ctx,
+        from,
+        file,
+        o.url,
+        getProxy,
+        o.preUploaded,
+      )
       const asUser =
         allowAsUser &&
         o.as &&
@@ -273,13 +402,13 @@ async function threadRootFeishuId(
   if (dm) return undefined
 
   const rootMeta = root.meta as MessageMeta
-  const text =
+  const files = root.recalledAt === null ? await filesOf(ctx, rootMeta) : []
+  const rawBody =
     root.recalledAt !== null
       ? (rootMeta.threadTitle ?? zt('（原消息已撤回）'))
-      : root.body.trim() ||
-        rootMeta.threadTitle ||
-        (rootMeta.attachments ?? []).map((a) => a.name).join('、') ||
-        zt('话题')
+      : await formatMentions(ctx, root.body, rootMeta)
+  const baseText = rawBody.trim() || (root.recalledAt === null ? (rootMeta.threadTitle ?? '') : rawBody)
+  const fallbackName = baseText || (rootMeta.attachments ?? []).map((a) => a.name).join('、') || zt('话题')
   const mainCreds = credsOf(mainFrom)
 
   try {
@@ -289,15 +418,29 @@ async function threadRootFeishuId(
         appOfBot(ctx, root.authorBotId),
       ])
       const own = botFrom && botFrom.botId === root.authorBotId ? botFrom : null
-      const asBot =
-        own &&
-        (await ctx.feishu.api.send(credsOf(own), chatId, textBody(text)).catch((err) => {
-          if (!(err instanceof FeishuError)) throw err
-          return null
-        }))
-      const sent =
-        asBot ||
-        (await ctx.feishu.api.send(mainCreds, chatId, textBody(bot?.name ? `${bot.name}：${text}` : text)))
+      let asBot: { messageId: string } | null = null
+      let postKeys: string[] = []
+      if (own) {
+        const ownUp = files.length ? await uploadInlineImages(ctx, credsOf(own), files) : null
+        const ownComposed = composeBody(baseText, fallbackName, ownUp?.imageKeys ?? [])
+        postKeys = ownComposed.postKeys
+        if (ownComposed.body) {
+          asBot = await ctx.feishu.api.send(credsOf(own), chatId, ownComposed.body).catch((err) => {
+            if (!(err instanceof FeishuError)) throw err
+            return null
+          })
+        }
+      }
+      let sent = asBot
+      if (!sent) {
+        const mainUp = files.length ? await uploadInlineImages(ctx, mainCreds, files) : null
+        const prefix = bot?.name ? `${bot.name}：` : ''
+        const mainText = baseText ? `${prefix}${baseText}` : prefix
+        const mainFallback = `${prefix}${fallbackName}`
+        const mainComposed = composeBody(mainText, mainFallback, mainUp?.imageKeys ?? [])
+        postKeys = mainComposed.postKeys
+        sent = await ctx.feishu.api.send(mainCreds, chatId, mainComposed.body ?? textBody(mainFallback))
+      }
       await ctx.db.insert(feishuMessageLinks).values({
         feishuMessageId: sent.messageId,
         chatId,
@@ -305,6 +448,7 @@ async function threadRootFeishuId(
         direction: 'out',
         kind: 'message',
         messageId: root.id,
+        ...(postKeys.length && { feishuRef: JSON.stringify(postKeys) }),
       })
       return sent.messageId
     }
@@ -314,15 +458,28 @@ async function threadRootFeishuId(
       : []
     const displayName = rootMeta.webhook?.name ?? author?.name ?? rootMeta.feishu?.name ?? ''
     const token = root.authorUserId && !rootMeta.webhook ? await userToken(ctx, root.authorUserId) : null
+    const up = files.length ? await uploadInlineImages(ctx, mainCreds, files) : null
+    const imageKeys = up?.imageKeys ?? []
+    const userComposed = composeBody(baseText, fallbackName, imageKeys)
     const asUser =
-      token &&
-      (await ctx.feishu.api.send(mainCreds, chatId, textBody(text), { userToken: token }).catch((err) => {
-        if (!(err instanceof FeishuError)) throw err
-        return null
-      }))
-    const sent =
-      asUser ||
-      (await ctx.feishu.api.send(mainCreds, chatId, textBody(displayName ? `${displayName}：${text}` : text)))
+      token && userComposed.body
+        ? await ctx.feishu.api
+            .send(mainCreds, chatId, userComposed.body, { userToken: token })
+            .catch((err) => {
+              if (!(err instanceof FeishuError)) throw err
+              return null
+            })
+        : null
+    let sent = asUser
+    let postKeys = userComposed.postKeys
+    if (!sent) {
+      const prefix = displayName ? `${displayName}：` : ''
+      const appText = baseText ? `${prefix}${baseText}` : prefix
+      const appFallback = `${prefix}${fallbackName}`
+      const appComposed = composeBody(appText, appFallback, imageKeys)
+      postKeys = appComposed.postKeys
+      sent = await ctx.feishu.api.send(mainCreds, chatId, appComposed.body ?? textBody(appFallback))
+    }
     await ctx.db.insert(feishuMessageLinks).values({
       feishuMessageId: sent.messageId,
       chatId,
@@ -331,6 +488,7 @@ async function threadRootFeishuId(
       kind: 'message',
       messageId: root.id,
       ...(asUser && root.authorUserId && { refId: root.authorUserId }),
+      ...(postKeys.length && { feishuRef: JSON.stringify(postKeys) }),
     })
     return sent.messageId
   } catch (err) {
@@ -342,8 +500,8 @@ async function threadRootFeishuId(
 
 /**
  * A web message that @-s bots or members goes to the bound chat through the main app: as its author when they authorized
- * Feishu, otherwise as 「名字：…」; its attachments follow as images and files. A DM's single chat only has the bot app
- * in it, which sends as 「名字：…」.
+ * Feishu, otherwise as 「名字：…」; inline images share one `post` message with the text while other files follow. A
+ * DM's single chat only has the bot app in it, which sends as 「名字：…」.
  */
 export async function mirrorUserMessage(
   ctx: Ctx,
@@ -367,11 +525,7 @@ export async function mirrorUserMessage(
     const token = dm || meta.webhook ? null : await userToken(ctx, author.id)
     const displayName = meta.webhook?.name ?? author.name
     const files = await filesOf(ctx, meta)
-    const body = await withFeishuAts(
-      ctx,
-      meta.mentionsAll ? message.body.split('@所有人').join('<at user_id="all">所有人</at>') : message.body,
-      meta.userMentions ?? [],
-    )
+    const body = await formatMentions(ctx, message.body, meta)
     const replyTo = message.threadRootId
       ? await threadRootFeishuId(ctx, chat.chatId, from, dm, message.threadRootId)
       : opts?.replyToRunId
@@ -380,17 +534,10 @@ export async function mirrorUserMessage(
     // Only a reply in a 共工 topic (or an actions answer on a run card) joins a Feishu topic.
     const thread = { replyTo, replyInThread: !!replyTo }
     let sent: { messageId: string } | null = null
-    if (token && body.trim())
-      sent = await ctx.feishu.api
-        .send(app, chat.chatId, textBody(body), { userToken: token, ...thread })
-        .catch((err) => {
-          if (!(err instanceof FeishuError)) throw err
-          return null
-        })
-    const byUser = !!sent
-    // Without text, a proxied message still needs the author's name in front of its files.
-    const proxied = body.trim() || files.map((f) => f.name).join('、')
-    if (!sent && meta.webhook && meta.webhookCard)
+    let byUser = false
+    let postKeys: string[] = []
+    if (meta.webhook && meta.webhookCard) {
+      const proxied = body.trim() || files.map((f) => f.name).join('、')
       sent = await ctx.feishu.api
         .send(
           app,
@@ -402,8 +549,39 @@ export async function mirrorUserMessage(
           if (!(err instanceof FeishuError)) throw err
           return null
         })
-    if (!sent && (body.trim() || !token))
-      sent = await ctx.feishu.api.send(app, chat.chatId, textBody(`${displayName}：${proxied}`), thread)
+    }
+    const { imageKeys, preUploaded, restFiles, allFiles } = sent
+      ? { imageKeys: [], preUploaded: new Map<string, string>(), restFiles: files, allFiles: files }
+      : await uploadInlineImages(ctx, app, files)
+    let pendingFiles = sent ? files : allFiles
+    if (!sent && token) {
+      const userComposed = composeBody(body, body.trim() ? body : '', imageKeys)
+      if (userComposed.body) {
+        sent = await ctx.feishu.api
+          .send(app, chat.chatId, userComposed.body, { userToken: token, ...thread })
+          .catch((err) => {
+            if (!(err instanceof FeishuError)) throw err
+            return null
+          })
+        if (sent) {
+          byUser = true
+          postKeys = userComposed.postKeys
+          pendingFiles = userComposed.usedInline ? restFiles : allFiles
+        }
+      }
+    }
+    if (!sent) {
+      const appText = body.trim() ? `${displayName}：${body}` : `${displayName}：`
+      // Without text, a proxied message still needs the author's name in front of its files.
+      const proxied = body.trim() || allFiles.map((f) => f.name).join('、')
+      const fallbackText = body.trim() || (!token && allFiles.length > 0) ? `${displayName}：${proxied}` : ''
+      const appComposed = composeBody(appText, fallbackText, imageKeys)
+      if (appComposed.body) {
+        sent = await ctx.feishu.api.send(app, chat.chatId, appComposed.body, thread)
+        postKeys = appComposed.postKeys
+        pendingFiles = appComposed.usedInline ? restFiles : allFiles
+      }
+    }
     if (sent)
       await ctx.db.insert(feishuMessageLinks).values({
         feishuMessageId: sent.messageId,
@@ -413,15 +591,17 @@ export async function mirrorUserMessage(
         kind: 'message',
         messageId: message.id,
         ...(byUser && { refId: author.id }),
+        ...(postKeys.length && { feishuRef: JSON.stringify(postKeys) }),
       })
     const link = await cardUrl(ctx)
-    await sendFiles(ctx, { appId: from.appId, creds: app }, chat.chatId, files, {
+    await sendFiles(ctx, { appId: from.appId, creds: app }, chat.chatId, pendingFiles, {
       groupId: message.groupId,
       messageId: message.id,
       url: link?.(`/g/${message.groupId}?msg=${message.id}`) ?? null,
       ...thread,
       as: token ? { userId: author.id, token } : null,
       first: !sent,
+      preUploaded,
     })
   })
 }
@@ -450,9 +630,14 @@ export async function mirrorBotAttachments(ctx: Ctx, message: MessageRow) {
     const app = credsOf(from)
     const files = await filesOf(ctx, message.meta as MessageMeta)
     const opts = { replyTo: trigger.feishuMessageId, replyInThread: true }
-    if (message.body.trim()) {
-      const text = from.botId === row.botId ? message.body : `${row.bot}：${message.body}`
-      const sent = await ctx.feishu.api.send(app, trigger.chatId, textBody(text), opts)
+    const { imageKeys, preUploaded, restFiles, allFiles } = await uploadInlineImages(ctx, app, files)
+    const hasText = message.body.trim().length > 0
+    const prefix = from.botId === row.botId ? '' : `${row.bot}：`
+    const text = hasText ? `${prefix}${message.body}` : prefix
+    const fallbackText = hasText ? `${prefix}${message.body}` : ''
+    const composed = composeBody(text, fallbackText, imageKeys)
+    if (composed.body) {
+      const sent = await ctx.feishu.api.send(app, trigger.chatId, composed.body, opts)
       await ctx.db.insert(feishuMessageLinks).values({
         feishuMessageId: sent.messageId,
         chatId: trigger.chatId,
@@ -463,12 +648,19 @@ export async function mirrorBotAttachments(ctx: Ctx, message: MessageRow) {
       })
     }
     const link = await cardUrl(ctx)
-    await sendFiles(ctx, { appId: from.appId, creds: app }, trigger.chatId, files, {
-      groupId: message.groupId,
-      messageId: message.id,
-      url: link?.(`/g/${message.groupId}?msg=${message.id}`) ?? null,
-      ...opts,
-    })
+    await sendFiles(
+      ctx,
+      { appId: from.appId, creds: app },
+      trigger.chatId,
+      composed.usedInline ? restFiles : allFiles,
+      {
+        groupId: message.groupId,
+        messageId: message.id,
+        url: link?.(`/g/${message.groupId}?msg=${message.id}`) ?? null,
+        ...opts,
+        preUploaded,
+      },
+    )
   })
 }
 
@@ -507,9 +699,10 @@ export async function mirrorEdit(
   message: { id: string; groupId: string; body: string; userMentions?: string[] },
   authorName: string,
 ) {
-  const [link] = await ctx.db
-    .select()
+  const [row] = await ctx.db
+    .select({ link: feishuMessageLinks, meta: messages.meta })
     .from(feishuMessageLinks)
+    .innerJoin(messages, eq(messages.id, feishuMessageLinks.messageId))
     .where(
       and(
         eq(feishuMessageLinks.messageId, message.id),
@@ -517,12 +710,18 @@ export async function mirrorEdit(
         eq(feishuMessageLinks.kind, 'message'),
       ),
     )
-  if (!link) return
+  if (!row) return
+  const { link, meta } = row
   enqueue(ctx, message.groupId, async () => {
     const sender = await asSender(ctx, link)
     if (!sender) return
-    const body = await withFeishuAts(ctx, message.body, message.userMentions ?? [])
+    const body = await formatMentions(ctx, message.body, {
+      mentionsAll: (meta as MessageMeta).mentionsAll,
+      userMentions: message.userMentions,
+    })
+    const imageKeys = parseImageKeys(link.feishuRef)
     const text = link.refId ? body : `${authorName}：${body}`
-    await ctx.feishu.api.edit(sender.app, link.feishuMessageId, textBody(text), sender.token)
+    const next = imageKeys.length ? (postBody(text, imageKeys) ?? textBody(text)) : textBody(text)
+    await ctx.feishu.api.edit(sender.app, link.feishuMessageId, next, sender.token)
   })
 }
