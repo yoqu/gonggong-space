@@ -43,7 +43,9 @@ it('does not show the macOS dock preference on other platforms', async () => {
 
 it('shows local paths and the server, toggles preferences and unbinds after confirmation', async () => {
   render(<SettingsPage go={() => {}} />)
-  expect(screen.getByRole('navigation', { name: '~/.gonggong/workspaces' })).toBeTruthy()
+  const workspaces = screen.getByRole('navigation', { name: '~/gonggong/workspaces' })
+  fireEvent.click(within(workspaces).getByRole('button', { name: 'workspaces' }))
+  expect(m.reveal).toHaveBeenCalledWith('/Users/wl/gonggong/workspaces')
   const backups = screen.getByRole('navigation', { name: '~/.gonggong/backups' })
   fireEvent.click(within(backups).getByRole('button', { name: 'backups' }))
   expect(m.reveal).toHaveBeenCalledWith('/Users/wl/.gonggong/backups')
@@ -219,4 +221,17 @@ it('immediately makes the unbind AlertDialog inert and ignores activation after 
   expect(screen.queryByRole('alertdialog')).toBeNull()
   fireEvent.click(danger)
   expect(m.unbind).not.toHaveBeenCalled()
+})
+
+it('shows <home>/named and <home>/backups when GONGGONG_HOME is customized', () => {
+  useDaemon.setState({
+    info: {
+      ...INFO,
+      workspacesDir: '/opt/gg-home/named',
+      backupsDir: '/opt/gg-home/backups',
+    },
+  })
+  render(<SettingsPage go={() => {}} />)
+  expect(screen.getByRole('navigation', { name: '/opt/gg-home/named' })).toBeTruthy()
+  expect(screen.getByRole('navigation', { name: '/opt/gg-home/backups' })).toBeTruthy()
 })

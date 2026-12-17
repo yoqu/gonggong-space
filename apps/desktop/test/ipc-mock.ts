@@ -108,7 +108,7 @@ export const INFO: AppInfo = {
   machine: { name: 'wanglei-mbp', os: 'macos', arch: 'aarch64' },
   ownerName: '王磊',
   server: 'https://gonggong.corp.cn',
-  workspacesDir: '/Users/wl/.gonggong/workspaces',
+  workspacesDir: '/Users/wl/gonggong/workspaces',
   backupsDir: '/Users/wl/.gonggong/backups',
   adapters: [
     { kind: 'claude', package: '@agentclientprotocol/claude-agent-acp', version: '0.81.0' },

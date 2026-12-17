@@ -31,19 +31,23 @@ pub struct Adapter {
 #[tauri::command]
 pub fn app_info(host: State<'_, Host>) -> Result<AppInfo> {
     let config = Config::load().map_err(|e| e.to_string())?;
-    Ok(AppInfo {
+    Ok(build_app_info(&host.home, config.as_ref()))
+}
+
+fn build_app_info(home: &std::path::Path, config: Option<&Config>) -> AppInfo {
+    AppInfo {
         version: gonggong::upgrade::CURRENT,
         protocol: PROTOCOL_VERSION,
         machine: gonggong::bind::machine_info(),
-        owner_name: config.as_ref().map(|c| c.owner_name.clone()),
-        server: config.as_ref().map(|c| c.server.clone()),
-        workspaces_dir: host.home.join("workspaces").display().to_string(),
-        backups_dir: host.home.join("backups").display().to_string(),
+        owner_name: config.map(|c| c.owner_name.clone()),
+        server: config.map(|c| c.server.clone()),
+        workspaces_dir: gonggong::layout::root(home).display().to_string(),
+        backups_dir: home.join("backups").display().to_string(),
         adapters: gonggong::engine::ADAPTERS
             .iter()
             .map(|&(kind, package, version)| Adapter { kind, package, version })
             .collect(),
-    })
+    }
 }
 
 /// The frontend's language (`gg.locale`), sent at startup: native texts and the in-process daemon follow it.
@@ -95,5 +99,21 @@ mod tests {
         assert!(validate_external_url("https://example.com/a b").is_err());
         assert!(validate_external_url("https://example.com/\r\ncalc").is_err());
         assert!(validate_external_url("https://example.com/\"&calc").is_err());
+    }
+
+    #[test]
+    fn app_info_uses_layout_root_for_workspaces_and_keeps_backups_in_home() {
+        use std::path::Path;
+
+        let user = Path::new("/Users/wl");
+        let default_home = user.join(".gonggong");
+        let info = super::build_app_info(&default_home, None);
+        assert_eq!(info.workspaces_dir, user.join("gonggong").join("workspaces").display().to_string());
+        assert_eq!(info.backups_dir, default_home.join("backups").display().to_string());
+
+        let custom_home = Path::new("/tmp").join("gg-custom-home");
+        let custom_info = super::build_app_info(&custom_home, None);
+        assert_eq!(custom_info.workspaces_dir, custom_home.join("named").display().to_string());
+        assert_eq!(custom_info.backups_dir, custom_home.join("backups").display().to_string());
     }
 }
