@@ -273,20 +273,28 @@ describe('run engine', () => {
     for (const body of ['一', '二', '三', '四']) await w.mention(`@bot ${body}`)
     const rows = await w.runsOf()
     expect(rows).toHaveLength(4)
+    // Warm per-group caches once, then count only queries executed through the Proxy db passed to publishRuns.
+    await publishRuns(t.ctx, rows.slice(0, 1))
     const count = async (batch: typeof rows) => {
-      const select = vi.spyOn(t.ctx.db, 'select')
-      await publishRuns(t.ctx, batch)
-      const n = select.mock.calls.length
-      select.mockRestore()
+      let n = 0
+      const db = new Proxy(t.ctx.db, {
+        get(target, prop, receiver) {
+          const val = Reflect.get(target, prop, receiver)
+          if (prop === 'select' && typeof val === 'function') {
+            return (...args: unknown[]) => {
+              n++
+              return val.apply(target, args)
+            }
+          }
+          return typeof val === 'function' ? val.bind(target) : val
+        },
+      })
+      await Promise.all([publishRuns({ ...t.ctx, db }, batch), w.runsOf()])
       return n
     }
-    // The app's background engines share ctx.db and can only add to a count: the quietest run is publishRuns' own.
-    const queries = async (batch: typeof rows) => {
-      const runs: number[] = []
-      for (let i = 0; i < 3; i++) runs.push(await count(batch))
-      return Math.min(...runs)
-    }
-    expect(await queries(rows)).toBe(await queries(rows.slice(0, 1)))
+    const n4 = await count(rows)
+    expect(n4).toBeGreaterThan(0)
+    expect(n4).toBe(await count(rows.slice(0, 1)))
     const web = watch(w.bob.id)
     await publishRuns(t.ctx, rows)
     expect(

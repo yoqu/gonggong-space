@@ -123,6 +123,7 @@ fn spawn_gg(home: &Path, args: &[&str]) -> Child {
     cmd.args(args)
         .env("GONGGONG_HOME", home)
         .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -607,7 +608,7 @@ async fn send_ws(state: &MockWsState, msg: &ServerToDaemon) {
             live.push(run.run_id.clone());
         }
     }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
         if let Some(tx) = state.ws_outbound.lock().unwrap().as_ref().cloned() {
             tx.send(Message::text(serde_json::to_string(msg).unwrap())).unwrap();
@@ -760,6 +761,7 @@ async fn companion_quit_handshake_rechecks_workload_and_respects_upgrade_lease()
     cmd.args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd])
         .env("GONGGONG_HOME", home.path())
         .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .env("GONGGONG_COMPANION_GRACE_MS", "150")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1077,6 +1079,7 @@ async fn candidate_welcome_commits_and_protocol_reject_triggers_desktop_bin_hand
     child2
         .args(["run", "--origin", "desktop", "--install-id", "app-2", "--mode", "persistent"])
         .env("GONGGONG_HOME", home.path())
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .env_remove("GONGGONG_NO_AUTO_UPGRADE")
         .env_remove("HTTP_PROXY")
         .env_remove("HTTPS_PROXY")
@@ -1129,6 +1132,7 @@ async fn unbind_intent_defers_wipe_until_lock_free_and_uninstall_cli_handles_bus
         .args(["desktop-uninstall-cleanup", "--check-busy"])
         .env("GONGGONG_HOME", home.path())
         .env("GONGGONG_NO_OS_AUTOSTART", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .status()
         .unwrap();
     assert_eq!(status_busy.code(), Some(UNINSTALL_BUSY_EXIT));
@@ -1138,6 +1142,7 @@ async fn unbind_intent_defers_wipe_until_lock_free_and_uninstall_cli_handles_bus
         .args(["desktop-uninstall-cleanup", "--force"])
         .env("GONGGONG_HOME", home.path())
         .env("GONGGONG_NO_OS_AUTOSTART", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .status()
         .unwrap();
     assert_eq!(status_force.code(), Some(0));
@@ -1182,7 +1187,7 @@ async fn cancel_companion_quit_immediately_resumes_deferred_run_and_preserves_ca
     );
     let mut client = connect_control(home.path()).await;
     let _sub = ControlClient::connect(home.path()).await.unwrap().subscribe_status(Some("app-1".into()), true, None).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(15), async {
         while ws_state.ws_connects.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -1497,6 +1502,7 @@ async fn candidate_with_mismatched_identity_never_commits_version_or_accepts_run
         ])
         .env("GONGGONG_HOME", home.path())
         .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .env("GONGGONG_CANDIDATE_APPROVE_TIMEOUT_MS", "350")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1555,11 +1561,12 @@ async fn candidate_with_mismatched_identity_never_commits_version_or_accepts_run
 
     let mut cfg = SuperviseConfig::for_home(home.path().to_path_buf(), "app-1".into());
     cfg.adapter_cmd = Some(agent_cmd);
-    cfg.candidate_timeout = Duration::from_secs(5);
+    cfg.no_agent_probe = true;
+    cfg.candidate_timeout = Duration::from_secs(15);
     cfg.lock_release_timeout = Duration::from_secs(5);
     cfg.backoffs = vec![Duration::from_millis(5)];
 
-    let code = tokio::time::timeout(Duration::from_secs(10), run_supervisor(cfg))
+    let code = tokio::time::timeout(Duration::from_secs(20), run_supervisor(cfg))
         .await
         .expect("supervisor must finish rollback cleanly")
         .unwrap();
@@ -1801,6 +1808,7 @@ async fn in_flight_terminal_spawn_blocks_idle_checks_and_is_reaped_on_shutdown_a
                 self_upgrade: false,
                 attach_gate: Some(server.attach_gate()),
                 candidate_verify: false,
+                skip_agent_probe: true,
             },
         )
         .unwrap(),
@@ -1909,6 +1917,7 @@ async fn in_flight_terminal_spawn_blocks_idle_checks_and_is_reaped_on_shutdown_a
             self_upgrade: false,
             attach_gate: None,
             candidate_verify: false,
+            skip_agent_probe: true,
         })
         .unwrap(),
     );
@@ -2015,6 +2024,7 @@ async fn clean_daemon_exit_preserves_prior_generation_lingering_sid_until_sessio
             self_upgrade: false,
             attach_gate: None,
             candidate_verify: false,
+            skip_agent_probe: true,
         })
         .unwrap(),
     );
@@ -2073,6 +2083,7 @@ async fn version_switch_and_control_leases_are_mutually_exclusive_in_both_orders
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -2131,6 +2142,7 @@ async fn version_switch_and_control_leases_are_mutually_exclusive_in_both_orders
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -2339,6 +2351,7 @@ async fn terminal_open_fails_closed_and_reaps_pty_when_pre_work_marker_write_fai
         self_upgrade: false,
         attach_gate: None,
         candidate_verify: false,
+        skip_agent_probe: true,
     })
     .unwrap();
 
@@ -2401,6 +2414,7 @@ async fn protocol_reject_upgrade_respects_lease_and_prepare_during_download() {
     let mut cmd = Command::new(gg_bin());
     cmd.args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion"])
         .env("GONGGONG_HOME", home.path())
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .env_remove("GONGGONG_NO_AUTO_UPGRADE")
         .env_remove("HTTP_PROXY")
         .env_remove("HTTPS_PROXY")
@@ -2482,6 +2496,7 @@ async fn deferred_protocol_switch_with_pending_run_completes_after_unlock_withou
     let mut cmd = Command::new(gg_bin());
     cmd.args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd])
         .env("GONGGONG_HOME", home.path())
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .env_remove("GONGGONG_NO_AUTO_UPGRADE")
         .env_remove("HTTP_PROXY")
         .env_remove("HTTPS_PROXY")
@@ -2586,6 +2601,7 @@ async fn deferred_protocol_switch_with_pending_run_completes_after_unlock_withou
         ])
         .env("GONGGONG_HOME", home.path())
         .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -2668,6 +2684,7 @@ async fn protocol_switch_excludes_cancelled_pending_run_and_preserves_requeue_ac
     cmd_a
         .args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd])
         .env("GONGGONG_HOME", home_a.path())
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .env_remove("GONGGONG_NO_AUTO_UPGRADE")
         .env_remove("HTTP_PROXY")
         .env_remove("HTTPS_PROXY")
@@ -2727,6 +2744,7 @@ async fn protocol_switch_excludes_cancelled_pending_run_and_preserves_requeue_ac
         .args(["run", "--origin", "desktop", "--install-id", "app-1", "--mode", "companion", "--adapter-cmd", &agent_cmd])
         .env("GONGGONG_HOME", home_a.path())
         .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -2807,11 +2825,12 @@ async fn protocol_switch_excludes_cancelled_pending_run_and_preserves_requeue_ac
 
     let mut cfg = SuperviseConfig::for_home(h.to_path_buf(), "app-1".into());
     cfg.adapter_cmd = Some(agent_cmd);
-    cfg.candidate_timeout = Duration::from_secs(5);
+    cfg.no_agent_probe = true;
+    cfg.candidate_timeout = Duration::from_secs(15);
     cfg.lock_release_timeout = Duration::from_secs(5);
     cfg.backoffs = vec![Duration::from_millis(5)];
 
-    let code = tokio::time::timeout(Duration::from_secs(10), run_supervisor(cfg))
+    let code = tokio::time::timeout(Duration::from_secs(20), run_supervisor(cfg))
         .await
         .expect("supervisor A -> B -> C chain with requeue-runs must not hang")
         .unwrap();
@@ -2864,6 +2883,7 @@ async fn requeue_file_read_and_cleanup_errors_fail_closed_without_losing_or_dupl
         ])
         .env("GONGGONG_HOME", home1.path())
         .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -2941,6 +2961,7 @@ async fn requeue_file_read_and_cleanup_errors_fail_closed_without_losing_or_dupl
         ])
         .env("GONGGONG_HOME", home2.path())
         .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -2986,6 +3007,7 @@ async fn requeue_file_read_and_cleanup_errors_fail_closed_without_losing_or_dupl
         ])
         .env("GONGGONG_HOME", home2.path())
         .env("GONGGONG_NO_AUTO_UPGRADE", "1")
+        .env("GONGGONG_NO_AGENT_PROBE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -3086,11 +3108,12 @@ async fn candidate_rejected_for_protocol_on_first_handshake_chains_upgrade_to_ne
 
     let mut cfg = SuperviseConfig::for_home(h.to_path_buf(), "app-1".into());
     cfg.adapter_cmd = Some(mock_agent_cmd());
-    cfg.candidate_timeout = Duration::from_secs(5);
+    cfg.no_agent_probe = true;
+    cfg.candidate_timeout = Duration::from_secs(15);
     cfg.lock_release_timeout = Duration::from_secs(5);
     cfg.backoffs = vec![Duration::from_millis(5)];
 
-    let code = match tokio::time::timeout(Duration::from_secs(10), run_supervisor(cfg)).await {
+    let code = match tokio::time::timeout(Duration::from_secs(20), run_supervisor(cfg)).await {
         Ok(res) => res.unwrap(),
         Err(_) => {
             if let Ok(mut c) = ControlClient::connect(h).await {

@@ -222,6 +222,7 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
+                skip_agent_probe: true,
             },
         )
         .unwrap(),
@@ -264,6 +265,7 @@ async fn uninstall_cleanup_stops_desktop_daemon_and_leaves_cli_and_data_intact()
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
+                skip_agent_probe: true,
             },
         )
         .unwrap(),
@@ -499,6 +501,7 @@ async fn candidate_verification_requires_ready_phase_and_ignores_post_commit_cra
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
+                skip_agent_probe: true,
             },
         )
         .unwrap(),
@@ -648,6 +651,7 @@ async fn uninstall_cleanup_refuses_missing_install_id_and_fails_closed_when_lock
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
+                skip_agent_probe: true,
             },
         )
         .unwrap(),
@@ -787,6 +791,7 @@ async fn uninstall_cleanup_fails_when_autostart_removal_fails_and_checks_idle_at
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
+                skip_agent_probe: true,
             },
         )
         .unwrap(),

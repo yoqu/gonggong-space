@@ -26,6 +26,7 @@ fn options(home: &Path, port: u16) -> Options {
         self_upgrade: false,
         attach_gate: None,
         candidate_verify: false,
+        skip_agent_probe: true,
     }
 }
 
@@ -361,4 +362,21 @@ async fn shutdown_waits_for_active_agent_process_exit_before_releasing_lock() {
         let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
     }
     assert!(!alive, "agent process {pid} was still running (stat={stat:?}) after Daemon shutdown returned");
+}
+
+#[tokio::test]
+async fn skip_agent_probe_omits_host_cli_detection_and_background_probes() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let opts = options(home.path(), port);
+    assert!(opts.skip_agent_probe);
+    let daemon = Daemon::start(opts).unwrap();
+    let (s, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+    let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+    let hello = text(&mut ws).await;
+    assert_eq!(hello["t"], "hello");
+    assert_eq!(hello["agents"].as_array().unwrap().len(), 0);
+    assert!(!home.path().join("adapters").exists());
+    daemon.stop();
 }

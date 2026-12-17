@@ -151,6 +151,7 @@ async fn inspect_daemon_for_unbind_distinguishes_stopped_starting_unsafe_and_rea
                 self_upgrade: false,
                 attach_gate: Some(server.attach_gate()),
                 candidate_verify: false,
+                skip_agent_probe: true,
             },
         )
         .unwrap(),

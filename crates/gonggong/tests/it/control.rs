@@ -23,10 +23,11 @@ fn options(home: &Path, port: u16) -> Options {
             owner_name: "王磊".into(),
             tls_trust: None,
         },
-        adapter_cmd: None,
+        adapter_cmd: Some("true".into()),
         self_upgrade: false,
         attach_gate: None,
         candidate_verify: false,
+        skip_agent_probe: true,
     }
 }
 
@@ -685,8 +686,17 @@ async fn shutdown_for_unbind_during_starting_prevents_ws_connect_and_releases_lo
             0,
             "daemon must NEVER connect to WS after ShutdownForUnbind during Starting (mode={mode:?})"
         );
+        // A concurrent test's fork may briefly hold an inherited fd until exec closes O_CLOEXEC.
+        let mut lock_released = false;
+        for _ in 0..50 {
+            if Lock::acquire(home.path()).is_ok() {
+                lock_released = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         assert!(
-            Lock::acquire(home.path()).is_ok(),
+            lock_released,
             "daemon.lock must be released after pre-attach ShutdownForUnbind (mode={mode:?})"
         );
         drop(sub);

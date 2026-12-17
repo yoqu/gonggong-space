@@ -1,7 +1,37 @@
 import { z } from 'zod'
 import { ArtifactKind } from './artifact-kind.js'
-import { ArtifactDir, ArtifactFile, ArtifactFiles } from './artifacts.js'
-import { SyncHash } from './sync.js'
+import { SyncHash, SyncPath } from './sync.js'
+
+export const ARTIFACT_FILE_MAX_BYTES = 10 * 1024 * 1024
+export const ARTIFACT_VERSION_MAX_BYTES = 200 * 1024 * 1024
+export const ARTIFACT_MAX_FILES = 500
+
+/** `design/<slug>`, unique in the group. */
+export const ArtifactDir = z.string().regex(/^design\/[a-z0-9][a-z0-9-]{0,63}$/)
+
+/** No dot-file segment and no `node_modules`: the daemon never uploads them and refuses to check them out. */
+const ArtifactPath = SyncPath.refine(
+  (p) => p.split('/').every((s) => !s.startsWith('.') && s !== 'node_modules'),
+  {
+    message: '路径无效',
+  },
+)
+export const ArtifactFile = z.object({
+  path: ArtifactPath,
+  hash: SyncHash,
+  size: z.number().int().min(0).max(ARTIFACT_FILE_MAX_BYTES),
+})
+export type ArtifactFile = z.infer<typeof ArtifactFile>
+/** At most ARTIFACT_MAX_FILES unique paths totalling ARTIFACT_VERSION_MAX_BYTES. */
+export const ArtifactFiles = z
+  .array(ArtifactFile)
+  .max(ARTIFACT_MAX_FILES)
+  .superRefine((files, ctx) => {
+    if (new Set(files.map((f) => f.path)).size !== files.length)
+      ctx.addIssue({ code: 'custom', message: '路径重复' })
+    if (files.reduce((n, f) => n + f.size, 0) > ARTIFACT_VERSION_MAX_BYTES)
+      ctx.addIssue({ code: 'custom', message: '超出单版大小上限' })
+  })
 
 /** An artifact a run checks out before the agent starts (RunStart.artifacts). */
 export const DaemonArtifactRef = z.object({

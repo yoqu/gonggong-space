@@ -253,6 +253,7 @@ async fn set_keep_alive_commit_failure_rolls_back_runtime_mode_and_os_autostart(
                 self_upgrade: false,
                 attach_gate: None,
                 candidate_verify: false,
+                skip_agent_probe: true,
             },
         )
         .unwrap(),
@@ -336,6 +337,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -406,6 +408,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
                     self_upgrade: false,
                     attach_gate: Some(server1.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -447,6 +450,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
                         self_upgrade: false,
                         attach_gate: Some(server2.attach_gate()),
                         candidate_verify: false,
+                        skip_agent_probe: true,
                     },
                 )
                 .unwrap(),
@@ -507,6 +511,7 @@ async fn adopt_external_service_validates_idle_and_shuts_down_before_os_uninstal
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -572,6 +577,7 @@ async fn concurrent_keep_alive_and_auto_connect_stay_consistent() {
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -651,6 +657,7 @@ async fn adopt_external_service_rejects_non_service_origins_and_foreign_home() {
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -722,6 +729,7 @@ async fn adopt_external_service_rejects_non_service_origins_and_foreign_home() {
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -788,6 +796,7 @@ async fn adopt_external_service_rejects_non_service_origins_and_foreign_home() {
                     self_upgrade: false,
                     attach_gate: Some(server1.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -827,6 +836,7 @@ async fn adopt_external_service_rejects_non_service_origins_and_foreign_home() {
                         self_upgrade: false,
                         attach_gate: Some(s2.attach_gate()),
                         candidate_verify: false,
+                        skip_agent_probe: true,
                     },
                 )
                 .unwrap(),
@@ -885,6 +895,7 @@ async fn adopt_external_service_rolls_back_after_corrupt_settings_and_releases_d
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),
@@ -961,6 +972,7 @@ async fn adopt_external_service_rolls_back_after_corrupt_settings_and_releases_d
                     self_upgrade: false,
                     attach_gate: Some(server.attach_gate()),
                     candidate_verify: false,
+                    skip_agent_probe: true,
                 },
             )
             .unwrap(),

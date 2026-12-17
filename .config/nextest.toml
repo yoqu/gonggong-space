@@ -1,0 +1,11 @@
+# Caps host Rust test concurrency alongside the Docker Vitest + PostgreSQL CI container on an 18-core (6P + 12E) node,
+# and throttles PTY/process-spawning suites whose assertions use wall-clock timeouts.
+[profile.default]
+test-threads = 8
+
+[test-groups]
+heavy-lifecycle = { max-threads = 4 }
+
+[[profile.default.overrides]]
+filter = "test(tunnel::terminal_tests::) | (binary(it) & test(desktop_lifecycle::)) | binary(terminal)"
+test-group = "heavy-lifecycle"

@@ -459,6 +459,7 @@ async fn main() -> anyhow::Result<()> {
                 self_upgrade: daemon_origin != DaemonOrigin::DesktopManaged,
                 attach_gate: Some(control.attach_gate()),
                 candidate_verify: daemon_origin == DaemonOrigin::DesktopManaged && candidate_verify,
+                skip_agent_probe: false,
             };
             let daemon = Arc::new(if daemon_origin == DaemonOrigin::DesktopManaged {
                 Daemon::start_desktop_with_lock(lock, options)?

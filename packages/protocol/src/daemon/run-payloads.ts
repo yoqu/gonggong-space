@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { AgentSettingValues } from '../agent-settings.js'
-import { DaemonArtifactRef } from '../artifact-daemon.js'
-import { ArtifactDir } from '../artifacts.js'
+import { ArtifactDir, DaemonArtifactRef } from '../artifact-daemon.js'
 import {
   AgentKind,
   Approval,

@@ -36,9 +36,16 @@ while IFS= read -r f; do
     apps/desktop/src-tauri/*) cargo=true ;;
     apps/desktop/*) desktop=true ;;
     apps/server/*) server=true ;;
-    packages/protocol/src/web/*) full_ts=true web=true desktop=true server=true protocol=true ;;
+    packages/protocol/src/web/* | packages/protocol/src/web.ts | packages/protocol/test/* | packages/protocol/src/*.test.ts \
+      | packages/protocol/src/artifacts.ts | packages/protocol/src/artifact-versions.ts | packages/protocol/src/artifact-threads.ts \
+      | packages/protocol/src/artifact-members.ts | packages/protocol/src/artifact-broker.ts | packages/protocol/src/design-systems.ts \
+      | packages/protocol/src/works.ts | packages/protocol/src/market.ts | packages/protocol/src/feishu.ts | packages/protocol/src/feishu-errors.ts \
+      | packages/protocol/src/schedules.ts | packages/protocol/src/webhooks.ts | packages/protocol/src/live-run.ts \
+      | packages/protocol/src/notification-view.ts | packages/protocol/src/ui-blocks.ts | packages/protocol/src/styles.ts \
+      | packages/protocol/src/mentions.ts | packages/protocol/src/i18n.ts | packages/protocol/src/i18n-en.ts | packages/protocol/src/translate.ts)
+      full_ts=true web=true desktop=true server=true protocol=true ;;
     packages/protocol/*) all=true ;; # every side speaks the protocol, the daemon through its fixtures
-    crates/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | rustfmt.toml) cargo=true ;;
+    crates/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | rustfmt.toml | .config/nextest.toml) cargo=true ;;
     tools/*.mjs) tools=true ;;
     tools/*) cargo=true ;; # the daemon's tests drive tools/mock-agent and tools/mcp-echo
     *) all=true ;; # lockfile, root config, scripts: no telling what they reach

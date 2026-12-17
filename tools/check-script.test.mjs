@@ -35,6 +35,7 @@ function checkFixture({ role = '', slots = '1', peerExit = 0 } = {}) {
   mkdirSync(join(work, 'apps/desktop/src'), { recursive: true })
   mkdirSync(join(work, 'packages/protocol/src/web'), { recursive: true })
   mkdirSync(join(work, 'packages/protocol/src/daemon'), { recursive: true })
+  mkdirSync(join(work, 'packages/protocol/test'), { recursive: true })
   mkdirSync(join(work, 'packages/protocol/fixtures'), { recursive: true })
   mkdirSync(join(work, 'crates/gonggong/src'), { recursive: true })
   mkdirSync(join(work, 'tools'), { recursive: true })
@@ -48,7 +49,11 @@ function checkFixture({ role = '', slots = '1', peerExit = 0 } = {}) {
   writeFileSync(join(work, 'apps/server/test/chat.test.ts'), '// stub\n')
   writeFileSync(join(work, 'apps/desktop/src/main.ts'), 'export {}\n')
   writeFileSync(join(work, 'packages/protocol/src/web/messages.ts'), 'export {}\n')
+  writeFileSync(join(work, 'packages/protocol/src/web/artifacts.ts'), 'export {}\n')
+  writeFileSync(join(work, 'packages/protocol/src/design-systems.ts'), 'export {}\n')
+  writeFileSync(join(work, 'packages/protocol/src/artifact-daemon.ts'), 'export {}\n')
   writeFileSync(join(work, 'packages/protocol/src/daemon/d2s.ts'), 'export {}\n')
+  writeFileSync(join(work, 'packages/protocol/test/artifacts.test.ts'), '// stub\n')
   writeFileSync(join(work, 'packages/protocol/fixtures/d2s.hello.json'), '{}\n')
   writeFileSync(join(work, 'packages/protocol/gonggong-daemon-tools.json'), '[]\n')
   writeFileSync(join(work, 'crates/gonggong/src/lib.rs'), 'pub fn ok() {}\n')
@@ -242,9 +247,44 @@ test('packages/protocol/src/web/* on light offloads typecheck,web,server without
   assert.doesNotMatch(peer[0], /\bcargo\b/)
 })
 
-test('other packages/protocol/* paths (daemon, fixtures, daemon-tools, common) still trigger all including cargo', () => {
+test('web/server protocol DTOs and protocol tests run full TS suites without cargo', () => {
+  for (const rel of [
+    'packages/protocol/src/web/artifacts.ts',
+    'packages/protocol/src/design-systems.ts',
+    'packages/protocol/test/artifacts.test.ts',
+  ]) {
+    const f = checkFixture({ role: 'heavy', slots: '2', peerExit: 0 })
+    writeFileSync(join(f.work, rel), 'export const v = 1\n')
+    const res = f.execCheck()
+    assert.equal(res.status, 0, `${rel}: ${res.stderr + res.stdout}`)
+    const local = f.calls()
+    assert.ok(
+      local.some((c) => c.includes('@gonggong/protocol test')),
+      `${rel}: missing protocol`,
+    )
+    assert.ok(
+      local.some((c) => c.includes('@gonggong/desktop test')),
+      `${rel}: missing desktop`,
+    )
+    assert.ok(
+      local.some((c) => c.includes('@gonggong/web test')),
+      `${rel}: missing web`,
+    )
+    assert.ok(
+      local.some((c) => c.includes('@gonggong/server test')),
+      `${rel}: missing server`,
+    )
+    assert.ok(
+      !local.some((c) => c.startsWith('cargo ')),
+      `${rel}: cargo should be skipped: ${local.join('; ')}`,
+    )
+  }
+})
+
+test('other packages/protocol/* paths (daemon, artifact-daemon, fixtures, daemon-tools, common) still trigger all including cargo', () => {
   for (const rel of [
     'packages/protocol/src/daemon/d2s.ts',
+    'packages/protocol/src/artifact-daemon.ts',
     'packages/protocol/fixtures/d2s.hello.json',
     'packages/protocol/gonggong-daemon-tools.json',
     'packages/protocol/src/common.ts',

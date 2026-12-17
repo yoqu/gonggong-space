@@ -1,4 +1,5 @@
 export * from './web/admin.js'
+export * from './web/artifacts.js'
 export * from './web/errors-auth.js'
 export * from './web/git.js'
 export * from './web/groups.js'

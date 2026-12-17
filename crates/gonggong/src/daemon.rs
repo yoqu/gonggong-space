@@ -43,6 +43,13 @@ pub struct Options {
     pub attach_gate: Option<watch::Receiver<bool>>,
     /// Require supervisor candidate approval via IPC before opening business run intake / dialing server WS.
     pub candidate_verify: bool,
+    /// Skips host CLI detection, npm latest checks, and background catalog probing (for lifecycle tests).
+    pub skip_agent_probe: bool,
+}
+
+/// Returns true when host CLI detection and background catalog probing are disabled via `GONGGONG_NO_AGENT_PROBE=1`.
+pub fn agent_probe_disabled() -> bool {
+    std::env::var_os("GONGGONG_NO_AGENT_PROBE").is_some_and(|v| v == "1")
 }
 
 pub struct Stopped {
@@ -113,7 +120,8 @@ impl Daemon {
         let switch = if desktop { DesktopSwitch::enabled(opts.home.clone()) } else { DesktopSwitch::disabled() };
         let version_switch = Arc::new(Mutex::new(None));
         let monitor = Monitor::default();
-        let (agents, rx) = watch::channel(detect(&opts.home)?);
+        let skip_probe = opts.skip_agent_probe || agent_probe_disabled();
+        let (agents, rx) = watch::channel(if skip_probe { Vec::new() } else { detect(&opts.home)? });
         let engine = Engine::new(EngineConfig {
             home: opts.home.clone(),
             user_home: crate::config::user_home(),
@@ -162,12 +170,14 @@ impl Daemon {
         let tunnel =
             crate::tunnel::run(opts.config.clone(), engine.previews(), opts.home.clone(), engine.tunnel_offered());
         let mut background = vec![
-            tokio::spawn(redetect(opts.home.clone(), agents.clone())),
-            tokio::spawn(probe_catalogs(opts.home.clone(), engine.clone(), agents.clone())),
-            tokio::spawn(probe_profiles(opts.home.clone(), engine.clone(), agents.clone())),
             tokio::spawn(tunnel),
             tokio::spawn(crate::janitor::run_with_store(opts.home.clone(), opts.config.clone(), engine.store())),
         ];
+        if !skip_probe {
+            background.push(tokio::spawn(redetect(opts.home.clone(), agents.clone())));
+            background.push(tokio::spawn(probe_catalogs(opts.home.clone(), engine.clone(), agents.clone())));
+            background.push(tokio::spawn(probe_profiles(opts.home.clone(), engine.clone(), agents.clone())));
+        }
         if let Some(up) = &upgrader
             && let Some(source) = GithubSource::from_env()
         {

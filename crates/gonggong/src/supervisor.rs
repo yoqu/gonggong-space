@@ -170,6 +170,7 @@ pub struct SuperviseConfig {
     pub max_failures: usize,
     pub candidate_timeout: Duration,
     pub lock_release_timeout: Duration,
+    pub no_agent_probe: bool,
 }
 
 impl SuperviseConfig {
@@ -183,8 +184,9 @@ impl SuperviseConfig {
             backoffs: vec![Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(30)],
             circuit_window: Duration::from_secs(300),
             max_failures: 5,
-            candidate_timeout: Duration::from_secs(5),
+            candidate_timeout: Duration::from_secs(15),
             lock_release_timeout: Duration::from_secs(6),
+            no_agent_probe: crate::daemon::agent_probe_disabled(),
         }
     }
 }
@@ -300,6 +302,9 @@ pub async fn run_supervisor_with_lock(cfg: SuperviseConfig, _lock_file: std::fs:
             .stderr(Stdio::null());
         if let Some(ref adapter) = cfg.adapter_cmd {
             cmd.env("GONGGONG_ADAPTER_CMD", adapter);
+        }
+        if cfg.no_agent_probe {
+            cmd.env("GONGGONG_NO_AGENT_PROBE", "1");
         }
         #[cfg(windows)]
         {
