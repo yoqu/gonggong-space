@@ -55,7 +55,11 @@ jobs:
             echo "::error::set the TAURI_SIGNING_PRIVATE_KEY (and _PASSWORD) repository secrets: the updater feed is signed"
             exit 1
           fi
-          pnpm --filter @gonggong/desktop tauri build --bundles nsis
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          cargo build --release --locked -p gonggong
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp target/release/gg.exe "apps/desktop/src-tauri/binaries/gg-${host}.exe"
+          GONGGONG_REQUIRE_SIDECAR=1 pnpm --filter @gonggong/desktop tauri build --bundles nsis
       # ASCII names: GitHub release assets do not keep the Chinese product name.
       - name: Collect
         run: |

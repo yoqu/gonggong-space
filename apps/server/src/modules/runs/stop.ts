@@ -33,7 +33,7 @@ import { settleSchedule } from '../schedules/engine.js'
 import { forgetRedactors } from '../secrets/resolve.js'
 import { touchThread } from '../threads/service.js'
 import { settleWebhook } from '../webhooks/service.js'
-import { controlsRun, publishRun, type RunRow, UNFINISHED, WAITING } from './dto.js'
+import { controlsRun, LIVE, publishRun, type RunRow, UNFINISHED, WAITING } from './dto.js'
 import { schedule } from './scheduler.js'
 import { runStep } from './step.js'
 import { forgetStream } from './streams.js'
@@ -145,22 +145,44 @@ export async function stopRuns(ctx: Ctx, target: StopTarget, by: User): Promise<
   for (const { run, machineId } of targets) {
     const step = edited ? runStep(EDITED_STEP) : stopStep(by.name, run)
     const voidReason: VoidReason = chain || run.hop > 1 ? 'chain_stopped' : 'stopped'
-    // Marked before run.cancel goes out, so the daemon's run.done always finds who stopped it.
-    const live = !WAITING.includes(run.status) && !!machineId && ctx.hub.isOnline(machineId)
-    // Already winding down: a repeat click must not resend run.cancel or arm another grace timer.
-    if (live && run.stoppedBy) continue
-    const [row] = await ctx.db
-      .update(runs)
-      .set(
-        live
-          ? { stoppedBy: by.id, ...(edited ? step : STOPPING_STEP) }
-          : { stoppedBy: by.id, status: 'interrupted', ...step, endedAt: ctx.now() },
-      )
-      .where(and(eq(runs.id, run.id), inArray(runs.status, UNFINISHED)))
-      .returning()
+    // Serialize the row transition + run.cancel send against scheduler's FOR UPDATE final RunStart send.
+    const { row, settledLive } = await ctx.db.transaction(async (tx) => {
+      const [waitingRow] = await tx
+        .update(runs)
+        .set({ stoppedBy: by.id, status: 'interrupted', ...step, endedAt: ctx.now() })
+        .where(and(eq(runs.id, run.id), inArray(runs.status, WAITING)))
+        .returning()
+      if (waitingRow) {
+        return { row: waitingRow, settledLive: false }
+      }
+      const online = !!machineId && ctx.hub.isOnline(machineId)
+      if (!online) {
+        const [offlineRow] = await tx
+          .update(runs)
+          .set({ stoppedBy: by.id, status: 'interrupted', ...step, endedAt: ctx.now() })
+          .where(and(eq(runs.id, run.id), inArray(runs.status, UNFINISHED)))
+          .returning()
+        return { row: offlineRow, settledLive: false }
+      }
+      const [liveRow] = await tx
+        .update(runs)
+        .set({ stoppedBy: by.id, ...(edited ? step : STOPPING_STEP) })
+        .where(and(eq(runs.id, run.id), inArray(runs.status, LIVE), isNull(runs.stoppedBy)))
+        .returning()
+      if (liveRow && machineId) {
+        ctx.hub.send(machineId, { t: 'run.cancel', runId: liveRow.id })
+        return { row: liveRow, settledLive: true }
+      }
+      // Concurrent reconcileRuns could have just returned the run to WAITING before this update ran.
+      const [fallbackWaiting] = await tx
+        .update(runs)
+        .set({ stoppedBy: by.id, status: 'interrupted', ...step, endedAt: ctx.now() })
+        .where(and(eq(runs.id, run.id), inArray(runs.status, WAITING)))
+        .returning()
+      return { row: fallbackWaiting, settledLive: false }
+    })
     if (!row) continue
-    if (live && machineId) {
-      ctx.hub.send(machineId, { t: 'run.cancel', runId: run.id })
+    if (settledLive && machineId) {
       setTimeout(
         () =>
           void forceStopped(ctx, row.id, edited ? step : forcedStep(by.name)).catch((e) =>
@@ -168,14 +190,18 @@ export async function stopRuns(ctx: Ctx, target: StopTarget, by: User): Promise<
           ),
         stopGrace.ms,
       ).unref()
-      await publishRun(ctx, row)
+      const [latest] = await ctx.db.select().from(runs).where(eq(runs.id, row.id))
+      if (latest && LIVE.includes(latest.status)) {
+        await publishRun(ctx, latest)
+      }
       // Also republishes the run, as running again while the daemon winds the turn down.
       await voidApprovals(ctx, row.id, voidReason)
       await voidQuestions(ctx, row.id)
+      stopped.push(latest ?? row)
     } else {
       await teardownRun(ctx, row, { voidReason, publishBot: false, notifyChain: false })
+      stopped.push(row)
     }
-    stopped.push(row)
   }
   const ended = stopped.filter((r) => r.status === 'interrupted')
   for (const botId of new Set(ended.map((r) => r.botId))) {
@@ -204,7 +230,7 @@ async function forceStopped(ctx: Ctx, runId: string, step: Partial<RunRow>) {
 export async function stoppedDone(
   ctx: Ctx,
   run: RunRow,
-  done: RunDone,
+  done: Pick<RunDone, 'outcome' | 'filesChanged' | 'git' | 'sync'>,
   base?: { stepI18n: I18nText },
 ): Promise<Partial<RunRow>> {
   if (!run.stoppedBy || done.outcome === 'completed') return {}

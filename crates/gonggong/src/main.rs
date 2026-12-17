@@ -3,8 +3,11 @@ use clap::{Parser, Subcommand};
 use gonggong::bind::machine_info;
 use gonggong::config::{self, Config, Trust};
 use gonggong::configure;
+use gonggong::control::DaemonOrigin;
+use gonggong::control::server::{ControlServer, ControlServerConfig};
 use gonggong::daemon::{Daemon, Options};
 use gonggong::diag::Status;
+use gonggong::lock::Lock;
 use gonggong::logs::LogLevel;
 use gonggong::protocol::AgentKind;
 use gonggong::protocol::RejectReason;
@@ -12,6 +15,7 @@ use gonggong::service::Fatal;
 use gonggong::t;
 use gonggong::workspace::{Entry, EntryKind, human_size};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Parser)]
 #[command(name = "gg", version, about = "Gonggong client: runs your team bots on this computer")]
@@ -75,6 +79,38 @@ enum Cmd {
         /// Replace the ACP adapter command for every agent (debugging / tests).
         #[arg(long, env = "GONGGONG_ADAPTER_CMD", hide = true)]
         adapter_cmd: Option<String>,
+        /// Process ownership origin passed by desktop launcher / service wrappers.
+        #[arg(long, hide = true)]
+        origin: Option<String>,
+        /// Desktop installation identifier matched against control IPC lifecycle requests.
+        #[arg(long, hide = true)]
+        install_id: Option<String>,
+        /// Initial runtime mode passed by desktop launcher (`persistent` or `companion`).
+        #[arg(long, hide = true)]
+        mode: Option<String>,
+        /// Candidate verification mode set by desktop supervisor on a newly switched version.
+        #[arg(long, hide = true)]
+        candidate_verify: bool,
+    },
+    /// Watchdog supervisor for the desktop-managed headless `gg` worker.
+    #[command(hide = true)]
+    Supervise {
+        #[arg(long)]
+        install_id: String,
+        #[arg(long)]
+        desktop_exe: Option<PathBuf>,
+        #[arg(long, env = "GONGGONG_ADAPTER_CMD")]
+        adapter_cmd: Option<String>,
+    },
+    /// Stop a desktop-managed `gg` worker cleanly on app uninstall without touching user data or external CLI daemons.
+    #[command(hide = true)]
+    DesktopUninstallCleanup {
+        #[arg(long)]
+        check_busy: bool,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        desktop_exe: Option<PathBuf>,
     },
     /// List the Bots bound to this computer (settings are managed on the Web).
     Bots,
@@ -139,6 +175,29 @@ enum ConfigCmd {
         #[arg(long)]
         path: String,
     },
+}
+
+fn config_from(home: &Path) -> anyhow::Result<Config> {
+    Config::load_from(home)?.context(config::unbound_hint())
+}
+
+enum LockedRunOutcome {
+    Ready(Lock, Config),
+    LockHeld,
+}
+
+fn load_locked_run_config(home: &Path, origin: DaemonOrigin) -> anyhow::Result<LockedRunOutcome> {
+    gonggong::supervisor::UnbindIntent::sweep_if_unbound(home);
+    let _bind = config::bind_lock(home)?;
+    let lock = match Lock::acquire(home) {
+        Ok(lock) => lock,
+        Err(gonggong::lock::LockError::Held { .. }) if origin == DaemonOrigin::DesktopManaged => {
+            return Ok(LockedRunOutcome::LockHeld);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let cfg = config_from(home)?;
+    Ok(LockedRunOutcome::Ready(lock, cfg))
 }
 
 fn config() -> anyhow::Result<Config> {
@@ -245,14 +304,10 @@ async fn main() -> anyhow::Result<()> {
     if let Some(lang) = &cli.lang {
         gonggong::i18n::set_locale(gonggong::i18n::resolve(lang));
     }
-    // The daemon logs to <home>/logs as well; one-shot commands only to stderr.
-    let _log_guard = match cli.cmd {
-        Cmd::Run { .. } => Some(gonggong::logs::init(&config::home())?.1),
-        _ => {
-            tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_env("GONGGONG_LOG")).init();
-            None
-        }
-    };
+    // File logs are initialized only after daemon.lock / supervisor.lock succeeds, keeping early lock exits side-effect free.
+    if !matches!(cli.cmd, Cmd::Run { .. } | Cmd::Supervise { .. }) {
+        tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_env("GONGGONG_LOG")).init();
+    }
     if let Err(e) = nofile {
         tracing::warn!("failed to raise open-file limit: {e}");
     }
@@ -276,9 +331,13 @@ async fn main() -> anyhow::Result<()> {
             let machine = machine_info();
             let home = config::home();
             let opts = gonggong::bind::Connect { home: &home, code_only, open_browser: true };
-            let gonggong::bind::Login { config, restored, bot } =
-                gonggong::bind::connect(&server, code.as_deref(), machine.clone(), trust, create_bot, opts).await?;
-            config.save()?;
+            let config = gonggong::bind::connect(&server, code.as_deref(), machine.clone(), trust, create_bot, opts).await?;
+            let gonggong::bind::Login { config, restored, bot } = config;
+            {
+                let _bind_lock = gonggong::config::bind_lock(&home)?;
+                config.save_to(&home)?;
+                gonggong::supervisor::UnbindIntent::clear(&home);
+            }
             if restored {
                 println!(
                     "{}",
@@ -315,7 +374,8 @@ async fn main() -> anyhow::Result<()> {
             println!("service: {}", gonggong::autostart::state(&spec, &run).as_str());
         }
         Cmd::Logout { yes } => {
-            let Some(config) = Config::load()? else {
+            let home = config::home();
+            let Some(config) = Config::load_from(&home)? else {
                 println!("{}", t!("当前未绑定任何服务器，无需退出登录"));
                 return Ok(());
             };
@@ -340,7 +400,9 @@ async fn main() -> anyhow::Result<()> {
                     )
                 );
             }
-            Config::remove()?;
+            let token_hash = config::token_hash(&config.token);
+            let _bind = config::bind_lock(&home)?;
+            let _ = Config::remove_if_token_matches(&home, &token_hash)?;
             println!("{}", t!("已退出登录；再次 gg login 会恢复这台电脑及其 Bot"));
         }
         Cmd::Status => {
@@ -351,14 +413,66 @@ async fn main() -> anyhow::Result<()> {
             let spec = gonggong::autostart::Spec::current()?;
             println!("service: {}", gonggong::autostart::state(&spec, &gonggong::autostart::System).as_str());
         }
-        Cmd::Run { adapter_cmd } => {
-            let cfg = config()?;
-            let server = cfg.server.clone();
-            let options = Options { home: config::home(), config: cfg, adapter_cmd, self_upgrade: true };
-            let daemon = Daemon::start(options)?;
-            let services = daemon.services();
+        Cmd::Run { adapter_cmd, origin, install_id, mode, candidate_verify } => {
+            let home = config::home();
+            let daemon_origin = match origin.as_deref() {
+                Some("desktop") => DaemonOrigin::DesktopManaged,
+                Some("service") => DaemonOrigin::CliService,
+                Some("cli") => DaemonOrigin::CliRun,
+                _ if std::env::var_os("GONGGONG_SERVICE").is_some_and(|v| v == "1") => DaemonOrigin::CliService,
+                _ => DaemonOrigin::CliRun,
+            };
+            let initial_mode = match mode.as_deref() {
+                Some("companion") => gonggong::control::RuntimeMode::Companion,
+                _ => gonggong::control::RuntimeMode::KeepAlive,
+            };
+            let (lock, cfg) = match load_locked_run_config(&home, daemon_origin)? {
+                LockedRunOutcome::Ready(lock, cfg) => (lock, cfg),
+                LockedRunOutcome::LockHeld => std::process::exit(gonggong::supervisor::EXIT_LOCK_HELD),
+            };
+            let server_url = cfg.server.clone();
+            let (daemon_logs, _log_guard) = gonggong::logs::init(&home)?;
+            if candidate_verify {
+                tracing::info!("running candidate verification before promoting desktop-bin version");
+            }
+            let companion_grace = std::env::var("GONGGONG_COMPANION_GRACE_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(std::time::Duration::from_millis)
+                .unwrap_or(gonggong::control::DEFAULT_COMPANION_GRACE);
+            let control = ControlServer::bind(
+                &home,
+                ControlServerConfig {
+                    origin: daemon_origin,
+                    install_id,
+                    companion_grace,
+                    initial_mode,
+                    ..Default::default()
+                },
+            )
+            .await?;
+            control.set_logs(daemon_logs);
+            let options = Options {
+                home,
+                config: cfg,
+                adapter_cmd,
+                self_upgrade: daemon_origin != DaemonOrigin::DesktopManaged,
+                attach_gate: Some(control.attach_gate()),
+                candidate_verify: daemon_origin == DaemonOrigin::DesktopManaged && candidate_verify,
+            };
+            let daemon = Arc::new(if daemon_origin == DaemonOrigin::DesktopManaged {
+                Daemon::start_desktop_with_lock(lock, options)?
+            } else {
+                Daemon::start_with_lock(lock, options)?
+            });
+            if daemon_origin == DaemonOrigin::DesktopManaged {
+                let d_switch = Arc::clone(&daemon);
+                control.set_switch_handler(Arc::new(move |ver| d_switch.request_version_switch(ver)));
+            }
+            control.attach_daemon(Arc::clone(&daemon));
+            let shutdown = daemon.shutdown_handle();
             let mut rx = daemon.subscribe();
-            eprintln!("{}", t!("正在连接服务器 {server}…", server = server));
+            eprintln!("{}", t!("正在连接服务器 {server}…", server = server_url));
             tokio::spawn(async move {
                 loop {
                     if matches!(rx.borrow_and_update().conn, gonggong::status::Conn::Online { .. }) {
@@ -370,13 +484,21 @@ async fn main() -> anyhow::Result<()> {
                     }
                 }
             });
-            let stopped = tokio::select! {
-                stopped = daemon.wait() => stopped,
-                _ = shutdown_signal() => {
-                    // Hosted services (dev servers) never outlive the daemon.
-                    services.stop_all().await;
-                    std::process::exit(0)
-                }
+            tokio::spawn(async move {
+                shutdown_signal().await;
+                shutdown.request();
+            });
+            let Some(stopped) = daemon.wait_shared().await else {
+                let switching = daemon.version_switch().is_some();
+                let cand_failed = daemon.candidate_verification_failed();
+                drop(control);
+                std::process::exit(if switching {
+                    gonggong::supervisor::EXIT_VERSION_SWITCH
+                } else if cand_failed {
+                    1
+                } else {
+                    0
+                });
             };
             eprintln!("{}", stopped.fatal);
             let Fatal::Rejected { reason, .. } = &stopped.fatal;
@@ -386,7 +508,35 @@ async fn main() -> anyhow::Result<()> {
                     eprintln!("  {}", t!("已删除 {path}", path = path.display()));
                 }
             }
-            std::process::exit(1);
+            let code = if daemon_origin == DaemonOrigin::DesktopManaged {
+                match reason {
+                    RejectReason::Protocol => gonggong::supervisor::EXIT_PROTOCOL_REJECTED,
+                    RejectReason::Revoked | RejectReason::Unauthorized => gonggong::supervisor::EXIT_AUTH_REJECTED,
+                }
+            } else {
+                1
+            };
+            drop(control);
+            std::process::exit(code);
+        }
+        Cmd::Supervise { install_id, desktop_exe, adapter_cmd } => {
+            let home = config::home();
+            let Some(sup_lock) = gonggong::supervisor::acquire_supervisor_lock(&home)? else {
+                std::process::exit(0);
+            };
+            let (_logs, _log_guard) = gonggong::logs::init_with_prefix(&home, "supervisor")?;
+            let mut cfg = gonggong::supervisor::SuperviseConfig::for_home(home, install_id);
+            cfg.desktop_exe = desktop_exe;
+            if adapter_cmd.is_some() {
+                cfg.adapter_cmd = adapter_cmd;
+            }
+            let code = gonggong::supervisor::run_supervisor_with_lock(cfg, sup_lock).await?;
+            std::process::exit(code);
+        }
+        Cmd::DesktopUninstallCleanup { check_busy, force, desktop_exe } => {
+            let exe = desktop_exe.unwrap_or_else(|| std::env::current_exe().unwrap_or_default());
+            let code = gonggong::supervisor::uninstall_cleanup(&config::home(), exe, check_busy, force).await?;
+            std::process::exit(code);
         }
         Cmd::Bots => gonggong::bots::list(&config()?).await?,
         Cmd::Net => {
@@ -594,185 +744,5 @@ fn confirm_workspace_delete<R: std::io::BufRead, W: std::io::Write>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use gonggong::workspace::{Changes, Entry, EntryState};
-
-    fn sample_entry() -> Entry {
-        Entry {
-            group_id: "g1".into(),
-            group_name: Some("支付".into()),
-            dm: false,
-            bot_id: "b1".into(),
-            bot_name: Some("Claude".into()),
-            kind: EntryKind::Managed,
-            path: PathBuf::from("/tmp/ws/pay/claude"),
-            size: Some(2048),
-            state: EntryState::Removed,
-            last_used_at: None,
-            changes: None,
-            backing: None,
-            cache_key: None,
-        }
-    }
-
-    #[test]
-    fn status_names_the_computer_and_says_how_to_bind() {
-        let c = Config {
-            server: "https://gg.example".into(),
-            token: "t".into(),
-            machine_id: "8f2c0d6e-uuid".into(),
-            owner_name: "王磊".into(),
-            tls_trust: None,
-        };
-        let bound = status_text(Some(&c), "wl-mbp");
-        assert!(bound.contains("电脑 wl-mbp") && bound.contains("电脑主人 王磊"), "{bound}");
-        assert!(!bound.contains("8f2c0d6e"), "{bound}");
-        let unbound = status_text(None, "wl-mbp");
-        assert_eq!(
-            unbound,
-            "尚未绑定：请在 Web 端「电脑与 Bot → 绑定新电脑」复制接入链接，再执行 gg login '<接入链接>'"
-        );
-    }
-
-    #[test]
-    fn workspace_delete_prints_dirty_status_and_requires_confirmation_or_yes() {
-        let entry = sample_entry();
-        let items = vec![(&entry, Ok(Some(Changes { uncommitted: 2, unpushed: 1 })))];
-
-        let mut out = Vec::new();
-        assert!(confirm_workspace_delete(&items, false, false, &b""[..], &mut out).is_err());
-        let printed = String::from_utf8(out).unwrap();
-        assert!(printed.contains("/tmp/ws/pay/claude"), "{printed}");
-        assert!(printed.contains("有 2 处未提交改动、1 个未推送提交"), "{printed}");
-
-        let mut out = Vec::new();
-        assert!(!confirm_workspace_delete(&items, false, true, &b"n\n"[..], &mut out).unwrap());
-        assert!(!confirm_workspace_delete(&items, false, true, &b"\n"[..], &mut out).unwrap());
-        assert!(confirm_workspace_delete(&items, false, true, &b"y\n"[..], &mut out).unwrap());
-        assert!(confirm_workspace_delete(&items, true, false, &b""[..], &mut out).unwrap());
-    }
-
-    #[test]
-    fn workspaces_delete_parses_without_value_and_with_yes() {
-        use clap::Parser;
-        let cli = Cli::try_parse_from(["gg", "workspaces", "--delete"]).unwrap();
-        assert!(matches!(cli.cmd, Cmd::Workspaces { delete: Some(None), yes: false, .. }));
-
-        let cli_yes = Cli::try_parse_from(["gg", "workspaces", "--delete", "--yes"]).unwrap();
-        assert!(matches!(cli_yes.cmd, Cmd::Workspaces { delete: Some(None), yes: true, .. }));
-
-        let cli_yes_first = Cli::try_parse_from(["gg", "workspaces", "--yes", "--delete"]).unwrap();
-        assert!(matches!(
-            cli_yes_first.cmd,
-            Cmd::Workspaces { delete: Some(None), yes: true, .. }
-        ));
-
-        let cli_empty = Cli::try_parse_from(["gg", "workspaces", "--delete", "", "--yes"]).unwrap();
-        assert!(matches!(
-            cli_empty.cmd,
-            Cmd::Workspaces { delete: Some(Some(ref d)), yes: true, .. } if d.is_empty()
-        ));
-
-        let cli_target = Cli::try_parse_from(["gg", "workspaces", "--delete=支付/Claude", "--yes"]).unwrap();
-        assert!(matches!(
-            cli_target.cmd,
-            Cmd::Workspaces { delete: Some(Some(ref d)), yes: true, .. } if d == "支付/Claude"
-        ));
-    }
-
-    #[test]
-    fn select_deletable_handles_bare_and_rejects_empty_and_ambiguous_target() {
-        let removed = sample_entry();
-        let active = Entry {
-            group_id: "g2".into(),
-            group_name: Some("研发".into()),
-            bot_id: "b2".into(),
-            bot_name: Some("Codex".into()),
-            path: PathBuf::from("/tmp/ws/rd/codex"),
-            size: None,
-            state: EntryState::Idle,
-            ..sample_entry()
-        };
-        let entries = vec![removed, active];
-
-        assert_eq!(select_deletable_workspaces(&entries, None).unwrap().len(), 1);
-        assert_eq!(select_deletable_workspaces(&entries, Some("支付 × Claude")).unwrap().len(), 1);
-        assert_eq!(select_deletable_workspaces(&entries, Some("/tmp/ws/pay/claude")).unwrap().len(), 1);
-        assert!(select_deletable_workspaces(&entries, Some("")).is_err());
-        assert!(select_deletable_workspaces(&entries, Some("   ")).is_err());
-        let bad = select_deletable_workspaces(&entries, Some("支付")).unwrap_err().to_string();
-        assert!(bad.contains("gg workspaces --delete") && bad.contains("×"), "{bad}");
-
-        let no_size = Entry { size: None, ..sample_entry() };
-        assert_eq!(format_deleted_workspace(&no_size), "已删除 /tmp/ws/pay/claude");
-    }
-
-    #[test]
-    fn reset_cd_target_rejects_ambiguous_shared_path_and_accepts_unique_ids() {
-        let shared = PathBuf::from("/tmp/shared-cd");
-        let e1 = Entry {
-            group_id: "g1".into(),
-            group_name: Some("群A".into()),
-            bot_id: "b1".into(),
-            bot_name: Some("Claude".into()),
-            kind: EntryKind::Cd,
-            path: shared.clone(),
-            ..sample_entry()
-        };
-        let e2 = Entry {
-            group_id: "g2".into(),
-            group_name: Some("群B".into()),
-            bot_id: "b2".into(),
-            bot_name: Some("Codex".into()),
-            kind: EntryKind::Cd,
-            path: shared,
-            ..sample_entry()
-        };
-        let entries = vec![e1, e2];
-
-        let err = resolve_reset_cd_target(&entries, "/tmp/shared-cd").unwrap_err().to_string();
-        assert!(err.contains("g1/b1") && err.contains("g2/b2"), "{err}");
-        assert_eq!(resolve_reset_cd_target(&entries, "g2/b2").unwrap().group_id, "g2");
-    }
-
-    #[test]
-    fn logout_parses_with_and_without_yes() {
-        use clap::Parser;
-        let cli = Cli::try_parse_from(["gg", "logout"]).unwrap();
-        assert!(matches!(cli.cmd, Cmd::Logout { yes: false }));
-
-        let cli_yes = Cli::try_parse_from(["gg", "logout", "--yes"]).unwrap();
-        assert!(matches!(cli_yes.cmd, Cmd::Logout { yes: true }));
-
-        let cli_short = Cli::try_parse_from(["gg", "logout", "-y"]).unwrap();
-        assert!(matches!(cli_short.cmd, Cmd::Logout { yes: true }));
-    }
-
-    #[test]
-    fn logout_requires_confirmation_or_yes() {
-        let mut out = Vec::new();
-        let err =
-            confirm_logout("https://gg.example", "王磊", false, false, &b""[..], &mut out).unwrap_err().to_string();
-        assert!(err.contains("--yes"), "{err}");
-        assert!(out.is_empty());
-
-        let mut out = Vec::new();
-        assert!(confirm_logout("https://gg.example", "王磊", true, false, &b""[..], &mut out).unwrap());
-        assert!(out.is_empty());
-
-        let mut out = Vec::new();
-        assert!(!confirm_logout("https://gg.example", "王磊", false, true, &b"n\n"[..], &mut out).unwrap());
-        assert!(!confirm_logout("https://gg.example", "王磊", false, true, &b"\n"[..], &mut out).unwrap());
-        assert!(!confirm_logout("https://gg.example", "王磊", false, true, &b"no\n"[..], &mut out).unwrap());
-
-        let mut out = Vec::new();
-        assert!(confirm_logout("https://gg.example", "王磊", false, true, &b"y\n"[..], &mut out).unwrap());
-        let prompt = String::from_utf8(out).unwrap();
-        assert!(prompt.contains("https://gg.example") && prompt.contains("王磊"), "{prompt}");
-        assert!(!prompt.ends_with('\n'), "{prompt}");
-
-        let mut out = Vec::new();
-        assert!(confirm_logout("https://gg.example", "王磊", false, true, &b" YES \n"[..], &mut out).unwrap());
-    }
-}
+#[path = "main/tests.rs"]
+mod tests;

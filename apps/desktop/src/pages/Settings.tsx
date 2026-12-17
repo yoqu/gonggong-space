@@ -4,6 +4,7 @@ import { MirrorRows } from '@web/features/machines/MirrorRows'
 import { SaveStatus, useSaves } from '@web/features/machines/save'
 import {
   Alert,
+  AlertDialog,
   Button,
   GroupBox,
   GroupRow,
@@ -14,6 +15,7 @@ import {
   TextField,
 } from '@web/ui'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import logo from '../assets/logo.svg'
 import { locale, setLocale, t } from '../i18n'
 import { ipc, type Mirror, type Settings } from '../ipc'
 import { formatEnv, parseEnv } from '../lib/env'
@@ -207,22 +209,37 @@ function VersionRow({ version }: { version: string | undefined }) {
 
 export function SettingsPage(_: PageProps) {
   const info = useDaemon((s) => s.info)
+  const snapshot = useDaemon((s) => s.snapshot)
   const settingsQ = useIpc(ipc.settings)
   const [patch, setPatch] = useState<Partial<Settings>>({})
   const settings: Settings | null = settingsQ.data ? { ...settingsQ.data, ...patch } : null
   const [theme, setThemeState] = useState<ThemePreference>(() => getTheme())
   const [glass, setGlassState] = useState<GlassPreference>(() => getGlass())
   const [diagOpen, setDiagOpen] = useState(false)
+  const [retryingReg, setRetryingReg] = useState(false)
+  const [adoptOpen, setAdoptOpen] = useState(false)
+  const [adoptError, setAdoptError] = useState('')
+  const [adopting, setAdopting] = useState(false)
+  const [cleanupOpen, setCleanupOpen] = useState(false)
+  const [cleaningUp, setCleaningUp] = useState(false)
+  const [cleanupError, setCleanupError] = useState('')
   const [savingToggles, setSavingToggles] = useState<Record<string, boolean>>({})
 
   const toggle =
-    (key: 'autoUpgrade' | 'launchAtLogin' | 'hideDockOnClose', save: (on: boolean) => Promise<void>) =>
+    (
+      key: 'autoUpgrade' | 'keepAliveOnQuit' | 'autoConnectAtLogin' | 'hideDockOnClose',
+      save: (on: boolean) => Promise<void>,
+    ) =>
     async (on: boolean) => {
       if (savingToggles[key]) return
       setSavingToggles((s) => ({ ...s, [key]: true }))
       try {
         await save(on)
-        setPatch((p) => ({ ...p, [key]: on }))
+        setPatch((p) => ({
+          ...p,
+          [key]: on,
+          ...(key === 'autoConnectAtLogin' ? { registrationError: null, autostartPendingVerify: false } : {}),
+        }))
         if (key === 'autoUpgrade') {
           useUpdate.setState({ auto: on })
           if (on) void checkForUpdate()
@@ -233,6 +250,63 @@ export function SettingsPage(_: PageProps) {
         setSavingToggles((s) => ({ ...s, [key]: false }))
       }
     }
+
+  const externalOrigin =
+    snapshot.phase === 'running' && snapshot.origin && snapshot.origin !== 'desktopManaged'
+      ? snapshot.origin
+      : null
+  const externalBlocked = Boolean(externalOrigin || settings?.externalServiceDetected)
+  const autostartAvailable = settings?.autostartAvailable ?? true
+
+  const retryRegistration = async () => {
+    if (retryingReg) return
+    setRetryingReg(true)
+    try {
+      await ipc.retryAutostartRegistration()
+      setPatch((p) => ({ ...p, registrationError: null, autostartPendingVerify: false }))
+      await settingsQ.reload()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setRetryingReg(false)
+    }
+  }
+
+  const adoptExternal = async () => {
+    if (adopting) return
+    setAdopting(true)
+    setAdoptError('')
+    try {
+      await ipc.adoptExternalService()
+      setPatch((p) => ({
+        ...p,
+        externalServiceDetected: false,
+        keepAliveOnQuit: true,
+        autoConnectAtLogin: true,
+        registrationError: null,
+      }))
+      setAdoptOpen(false)
+      await settingsQ.reload()
+    } catch (e) {
+      setAdoptError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setAdopting(false)
+    }
+  }
+
+  const runCleanup = async () => {
+    if (cleaningUp) return
+    setCleaningUp(true)
+    setCleanupError('')
+    try {
+      await ipc.uninstallCleanup(true)
+      setCleanupOpen(false)
+    } catch (e) {
+      setCleanupError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setCleaningUp(false)
+    }
+  }
 
   const unbind = useUnbind()
 
@@ -313,15 +387,67 @@ export function SettingsPage(_: PageProps) {
             />
           </span>
         </GroupRow>
-        <GroupRow label={t('开机启动')} description={t('登录系统后在后台运行')}>
+        <GroupRow
+          label={t('退出客户端后保持连接')}
+          description={t('关闭或退出客户端窗口后，后台服务继续保持在线')}
+        >
           <Switch
-            aria-label={t('开机启动')}
-            checked={settings?.launchAtLogin ?? false}
-            disabled={!settings}
-            loading={Boolean(savingToggles.launchAtLogin)}
-            onChange={toggle('launchAtLogin', ipc.setLaunchAtLogin)}
+            aria-label={t('退出客户端后保持连接')}
+            checked={settings?.keepAliveOnQuit ?? true}
+            disabled={!settings || Boolean(externalOrigin)}
+            loading={Boolean(savingToggles.keepAliveOnQuit)}
+            onChange={toggle('keepAliveOnQuit', ipc.setKeepAliveOnQuit)}
           />
         </GroupRow>
+        <GroupRow
+          label={t('登录系统后自动连接')}
+          description={
+            !autostartAvailable
+              ? t('当前环境不支持用户级后台自启')
+              : (settings?.keepAliveOnQuit ?? true)
+                ? t('系统登录后静默启动后台服务，不弹出客户端窗口')
+                : t('需先开启「退出客户端后保持连接」')
+          }
+        >
+          <Switch
+            aria-label={t('登录系统后自动连接')}
+            checked={Boolean((settings?.keepAliveOnQuit ?? true) && settings?.autoConnectAtLogin)}
+            disabled={
+              !settings || !(settings.keepAliveOnQuit ?? true) || externalBlocked || !autostartAvailable
+            }
+            loading={Boolean(savingToggles.autoConnectAtLogin)}
+            onChange={toggle('autoConnectAtLogin', ipc.setAutoConnectAtLogin)}
+          />
+        </GroupRow>
+        {settings && (settings.registrationError || settings.autostartPendingVerify) ? (
+          <Alert
+            variant="warning"
+            description={settings.registrationError ?? t('无法确认旧版自启设置，请手动开启或点击重试注册')}
+            retrying={retryingReg}
+            retryLabel={t('重试注册')}
+            onRetry={() => void retryRegistration()}
+          />
+        ) : null}
+        {externalBlocked ? (
+          <Alert
+            variant="info"
+            description={
+              externalOrigin === 'cliService' || settings?.externalServiceDetected
+                ? t('当前由外部终端服务（gg service）管理运行与自启，退出客户端不会中断它')
+                : t('当前由外部终端（gg run）运行，退出客户端不会中断它')
+            }
+            retrying={adopting}
+            retryLabel={t('切换为客户端管理')}
+            onRetry={
+              settings?.externalServiceDetected
+                ? () => {
+                    setAdoptError('')
+                    setAdoptOpen(true)
+                  }
+                : undefined
+            }
+          />
+        ) : null}
         {info?.machine.os === 'macos' ? (
           <GroupRow
             label={t('关闭窗口后隐藏程序坞图标')}
@@ -384,10 +510,47 @@ export function SettingsPage(_: PageProps) {
         <GroupRow label={t('连接诊断')} onClick={() => setDiagOpen(true)} />
       </GroupBox>
       <GroupBox>
+        <GroupRow label={t('卸载前清理后台服务…')} onClick={() => setCleanupOpen(true)} />
         <GroupRow label={t('解除绑定…')} destructive onClick={unbind.request} />
       </GroupBox>
       <p className="dk-footnote">{t('解除绑定后清除团队密钥与托管工作区，本机备份保留。')}</p>
       <ConnectionDiagnosticsDialog open={diagOpen} onClose={() => setDiagOpen(false)} />
+      <AlertDialog
+        open={adoptOpen}
+        onClose={() => !adopting && setAdoptOpen(false)}
+        icon={<img src={logo} alt="" width={48} height={48} />}
+        title={t('要改为由客户端管理后台服务吗？')}
+        message={t('将卸载外部终端服务，改由共工桌面端统一管理后台连接与开机自启。')}
+        detail={adoptError ? <Alert variant="error" description={adoptError} /> : null}
+        actions={[
+          { label: t('取消'), disabled: adopting, onClick: () => setAdoptOpen(false) },
+          {
+            label: t('确认接管'),
+            variant: 'primary',
+            disabled: adopting,
+            loading: adopting,
+            onClick: () => void adoptExternal(),
+          },
+        ]}
+      />
+      <AlertDialog
+        open={cleanupOpen}
+        onClose={() => !cleaningUp && setCleanupOpen(false)}
+        icon={<img src={logo} alt="" width={48} height={48} />}
+        title={t('要清理桌面端后台服务吗？')}
+        message={t('将停止桌面端托管的后台服务并取消登录自动连接，保留登录凭据、托管工作区与本地备份。')}
+        detail={cleanupError ? <Alert variant="error" description={cleanupError} /> : null}
+        actions={[
+          { label: t('取消'), disabled: cleaningUp, onClick: () => setCleanupOpen(false) },
+          {
+            label: t('清理后台服务'),
+            variant: 'destructive',
+            disabled: cleaningUp,
+            loading: cleaningUp,
+            onClick: () => void runCleanup(),
+          },
+        ]}
+      />
       {unbind.dialog}
     </>
   )

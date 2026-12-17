@@ -2,7 +2,7 @@ use super::Result;
 use crate::host::Host;
 use gonggong::bind::Link;
 use gonggong::config::Trust;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 /// The 接入链接 or `gg login` command pasted, opened or found on the clipboard; binding waits for 绑定 (plan J3).
 #[tauri::command]
@@ -12,11 +12,25 @@ pub fn parse_link(input: String) -> Result<Link> {
 
 /// Exchanges the bind code for this machine's token, like `gg login`.
 #[tauri::command]
-pub async fn login(server: String, code: String, fingerprint: Option<String>) -> Result<()> {
+pub async fn login(app: AppHandle, host: State<'_, Host>, server: String, code: String, fingerprint: Option<String>) -> Result<()> {
     let machine = gonggong::bind::machine_info();
     let trust = fingerprint.map_or(Ok(Trust::System), |fp| Trust::fingerprint(&fp)).map_err(|e| format!("{e:#}"))?;
     let (config, _) = gonggong::bind::login(&server, &code, machine, trust).await.map_err(|e| format!("{e:#}"))?;
-    config.save().map_err(|e| e.to_string())
+    {
+        let _bind = gonggong::config::bind_lock(&host.home).map_err(|e| e.to_string())?;
+        config.save_to(&host.home).map_err(|e| e.to_string())?;
+        gonggong::supervisor::SupervisorPaused::clear(&host.home);
+        gonggong::supervisor::UnbindIntent::clear(&host.home);
+        let _ = gonggong::config::LastFatal::clear(&host.home);
+    }
+    if let Ok(spec) = super::settings::desktop_spec() {
+        let legacy = super::settings::TauriLegacyAutostart(&app);
+        if let Ok(outcome) = gonggong::desktop_autostart::apply_after_first_bind(&spec, &legacy, &gonggong::autostart::System) {
+            super::settings::set_last_reg_error(outcome.registration_error);
+        }
+    }
+    crate::quit::refresh_tray_quit(&app);
+    Ok(())
 }
 
 /// Connecting reports the detected agents in hello. Async so it runs inside the runtime the daemon needs.

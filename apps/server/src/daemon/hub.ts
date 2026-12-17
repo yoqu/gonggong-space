@@ -41,6 +41,15 @@ export class DaemonHub extends EventEmitter<HubEvents> {
     })
   }
 
+  evictReplaced(machineId: string) {
+    const old = this.conns.get(machineId)
+    if (!old) return false
+    this.conns.delete(machineId)
+    this.caps.delete(machineId)
+    old.close(4002, 'replaced by a newer connection')
+    return true
+  }
+
   register(machineId: string, conn: DaemonConn, features: string[] = []) {
     this.conns.get(machineId)?.close(4002, 'replaced by a newer connection')
     this.conns.set(machineId, conn)

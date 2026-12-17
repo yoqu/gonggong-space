@@ -229,6 +229,74 @@ impl Manage {
         });
     }
 
+    /// Executes a `providers.cmd` synchronously and returns the `ProvidersResult`, notifying probes/server on success.
+    pub fn run_providers_sync(&self, cmd: ProvidersCmd) -> ProvidersResult {
+        let changes = matches!(
+            cmd.action,
+            ProvidersAction::Save | ProvidersAction::Remove | ProvidersAction::Use | ProvidersAction::ImportLink
+        );
+        let (request_id, action) = (cmd.request_id.clone(), cmd.action);
+        let agents = self.0.agents.get().map(|tx| tx.borrow().clone()).unwrap_or_default();
+        let result = providers_op(&self.0.home, &self.0.user_home, cmd, &agents)
+            .unwrap_or_else(|e| ProvidersResult { ok: false, error: Some(format!("{e:#}")), ..answer(request_id) });
+        if result.ok
+            && (changes || matches!(action, ProvidersAction::List | ProvidersAction::Catalog | ProvidersAction::BotCatalog))
+        {
+            self.0.profiles.notify_one();
+        }
+        result
+    }
+
+    pub fn ccswitch_preview_sync(&self) -> Result<Vec<ccswitch::CandidateView>> {
+        let candidates = ccswitch::read(&self.0.cc_switch())?;
+        Ok(ccswitch::preview(&candidates, &Store::load(&self.0.home)?))
+    }
+
+    pub fn ccswitch_apply_sync(
+        &self,
+        keys: Vec<String>,
+        set_default: bool,
+    ) -> Result<(Vec<String>, providers::StoreView)> {
+        let candidates = ccswitch::read(&self.0.cc_switch())?;
+        let (home, user_home) = (&self.0.home, &self.0.user_home);
+        Store::update(home, |s| Ok((ccswitch::apply(&candidates, &keys, set_default, s)?, s.view_with_cli(home, user_home))))
+    }
+
+    pub async fn run_providers_async(&self, cmd: ProvidersCmd) -> ProvidersResult {
+        if cmd.action == ProvidersAction::Models {
+            let request_id = cmd.request_id.clone();
+            let home = self.0.home.clone();
+            return async move {
+                let protocol = cmd.protocol.context(t!("缺少协议"))?;
+                let base_url = cmd.base_url.context(t!("缺少 Base URL"))?;
+                let models = providers::fetch_models(
+                    &home,
+                    providers::FetchModelsInput {
+                        id: cmd.id,
+                        protocol,
+                        base_url,
+                        api_key: cmd.api_key,
+                        proxy: cmd.proxy,
+                        api_key_field: cmd.api_key_field,
+                    },
+                )
+                .await?;
+                Ok::<_, anyhow::Error>(ProvidersResult { models: Some(models), ..answer(request_id.clone()) })
+            }
+            .await
+            .unwrap_or_else(|e| ProvidersResult {
+                ok: false,
+                error: Some(format!("{e:#}")),
+                ..answer(cmd.request_id)
+            });
+        }
+        let this = self.clone();
+        let req_id = cmd.request_id.clone();
+        tokio::task::spawn_blocking(move || this.run_providers_sync(cmd))
+            .await
+            .unwrap_or_else(|e| ProvidersResult { ok: false, error: Some(e.to_string()), ..answer(req_id) })
+    }
+
     pub fn providers(&self, cmd: ProvidersCmd, out: &Outbox) {
         let (this, out) = (self.clone(), out.clone());
         if cmd.action == ProvidersAction::Models {
@@ -266,18 +334,9 @@ impl Manage {
                 cmd.action,
                 ProvidersAction::Save | ProvidersAction::Remove | ProvidersAction::Use | ProvidersAction::ImportLink
             );
-            let (request_id, action) = (cmd.request_id.clone(), cmd.action);
-            let agents = this.0.agents.get().map(|tx| tx.borrow().clone()).unwrap_or_default();
-            let result = providers_op(&this.0.home, &this.0.user_home, cmd, &agents)
-                .unwrap_or_else(|e| ProvidersResult { ok: false, error: Some(format!("{e:#}")), ..answer(request_id) });
+            let result = this.run_providers_sync(cmd);
             let ok = result.ok;
             out.send(DaemonToServer::ProvidersResult(result));
-            if ok
-                && (changes
-                    || matches!(action, ProvidersAction::List | ProvidersAction::Catalog | ProvidersAction::BotCatalog))
-            {
-                this.0.profiles.notify_one();
-            }
             if ok && changes {
                 this.report_now(&out);
             }
@@ -287,11 +346,7 @@ impl Manage {
     pub fn ccswitch_read(&self, request_id: String, out: &Outbox) {
         let (this, out) = (self.clone(), out.clone());
         tokio::task::spawn_blocking(move || {
-            let read = || -> Result<_> {
-                let candidates = ccswitch::read(&this.0.cc_switch())?;
-                Ok(ccswitch::preview(&candidates, &Store::load(&this.0.home)?))
-            };
-            out.send(match read() {
+            out.send(match this.ccswitch_preview_sync() {
                 Ok(candidates) => ccswitch_result(request_id, None, candidates, vec![], None),
                 Err(e) => ccswitch_result(request_id, Some(format!("{e:#}")), vec![], vec![], None),
             });
@@ -301,14 +356,7 @@ impl Manage {
     pub fn ccswitch_apply(&self, request_id: String, keys: Vec<String>, set_default: bool, out: &Outbox) {
         let (this, out) = (self.clone(), out.clone());
         tokio::task::spawn_blocking(move || {
-            let apply = || -> Result<_> {
-                let candidates = ccswitch::read(&this.0.cc_switch())?;
-                let (home, user_home) = (&this.0.home, &this.0.user_home);
-                Store::update(home, |s| {
-                    Ok((ccswitch::apply(&candidates, &keys, set_default, s)?, s.view_with_cli(home, user_home)))
-                })
-            };
-            match apply() {
+            match this.ccswitch_apply_sync(keys, set_default) {
                 Ok((imported, view)) => {
                     out.send(ccswitch_result(request_id, None, vec![], imported, Some(view)));
                     this.report_now(&out);

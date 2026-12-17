@@ -278,3 +278,101 @@ test('--assemble writes checksums and manifests with empty build target arrays (
   assert.equal(latest.platforms['darwin-x86_64'].signature, 'sig-x86_64')
   assert.equal(latest.platforms['windows-x86_64'].signature, 'sig-win')
 })
+
+test('desktop-only macOS build without peer always rebuilds both gg sidecars instead of reusing stale binaries', () => {
+  const root = releaseFixture()
+  const bin = join(root, 'bin')
+  const rustupDir = join(root, 'rustup-proxy')
+  const innerBin = join(root, 'toolchains/1.98.0/bin')
+  const log = join(root, 'calls.log')
+  mkdirSync(bin, { recursive: true })
+  mkdirSync(rustupDir, { recursive: true })
+  mkdirSync(innerBin, { recursive: true })
+  mkdirSync(join(root, 'apps/desktop/src-tauri'), { recursive: true })
+  writeFileSync(
+    join(root, 'apps/desktop/src-tauri/tauri.conf.json'),
+    '{"version": "0.4.3", "plugins": {"updater": {"pubkey": "test-key"}}}\n',
+  )
+  // Pre-seed a stale x86_64 sidecar binary: release.sh must still rebuild x86_64 gg from HEAD.
+  mkdirSync(join(root, 'target/x86_64-apple-darwin/release'), { recursive: true })
+  writeFileSync(join(root, 'target/x86_64-apple-darwin/release/gg'), 'stale-binary')
+
+  writeExecutable(join(bin, 'uname'), '#!/usr/bin/env bash\necho Darwin\n')
+  writeExecutable(join(bin, 'security'), '#!/usr/bin/env bash\nexit 0\n')
+  writeExecutable(
+    join(rustupDir, 'rustup'),
+    `#!/usr/bin/env bash
+if [ "$1" = which ]; then
+  echo "${innerBin}/$2"
+  exit 0
+fi
+exit 99
+`,
+  )
+  writeExecutable(
+    join(rustupDir, 'cargo'),
+    `#!/usr/bin/env bash
+printf 'cargo %s\\n' "$*" >> "${log}"
+for arg in "$@"; do
+  case "$arg" in
+    aarch64-apple-darwin | x86_64-apple-darwin)
+      mkdir -p "${root}/target/\${arg}/release"
+      : > "${root}/target/\${arg}/release/gg"
+      ;;
+  esac
+done
+`,
+  )
+  writeExecutable(
+    join(bin, 'pnpm'),
+    `#!/usr/bin/env bash
+if [[ "$*" == *"tauri build"* ]]; then
+  for arg in "$@"; do
+    case "$arg" in
+      aarch64-apple-darwin | x86_64-apple-darwin) arch="\${arg%%-*}" ;;
+    esac
+  done
+  b="${root}/target/\${arch}-apple-darwin/release/bundle"
+  mkdir -p "$b/dmg" "$b/macos"
+  : > "$b/dmg/Gonggong.dmg"
+  : > "$b/macos/Gonggong.app.tar.gz"
+  : > "$b/macos/Gonggong.app.tar.gz.sig"
+fi
+`,
+  )
+  writeExecutable(join(root, 'scripts/peer.sh'), '#!/usr/bin/env bash\nexit 75\n')
+
+  const res = run('bash', ['scripts/release.sh', '--only', 'desktop', '--build-only', '--allow-dirty'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PATH: `${rustupDir}:${bin}:${process.env.PATH}`,
+      TAURI_SIGNING_PRIVATE_KEY: 'dummy-key',
+    },
+  })
+  assert.equal(res.status, 0, res.stderr + res.stdout)
+  const cargoCalls = readFileSync(log, 'utf8')
+  assert.match(cargoCalls, /--target aarch64-apple-darwin/)
+  assert.match(cargoCalls, /--target x86_64-apple-darwin/)
+})
+
+test('NSIS preuninstall hook handles silent failures and atomic non-force idle cleanup', () => {
+  const nsh = readFileSync(join(process.cwd(), 'apps/desktop/src-tauri/nsis/installer-hooks.nsh'), 'utf8')
+  const silentIdx = nsh.search(/\$\{If\} \$\{Silent\}/)
+  assert.ok(silentIdx >= 0, 'NSIS hook must branch explicitly on Silent mode')
+  assert.match(
+    nsh,
+    /SetErrorLevel \$0/,
+    'NSIS silent failure must propagate non-zero exit code via SetErrorLevel',
+  )
+  assert.match(
+    nsh.slice(silentIdx),
+    /SetErrorLevel \$0[\s\S]*?Abort/,
+    'NSIS silent uninstall must abort when cleanup fails',
+  )
+  assert.match(
+    nsh,
+    /nsExec::Exec '"\$INSTDIR\\gg\.exe" desktop-uninstall-cleanup'/,
+    'interactive uninstall must run atomic non-force cleanup before falling back to busy prompt',
+  )
+})

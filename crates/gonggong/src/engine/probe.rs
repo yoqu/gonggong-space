@@ -36,7 +36,7 @@ impl Engine {
             Box::pin(async move {
                 this.0.manage.refresh_agents().await;
                 let reprobe_engine = this.clone();
-                tokio::spawn(async move {
+                this.0.spawn_tracked(async move {
                     if let Err(e) = reprobe_engine.reprobe(kind).await {
                         tracing::warn!("post-login reprobe of {kind:?} failed: {e:#}");
                     }

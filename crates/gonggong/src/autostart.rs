@@ -131,12 +131,12 @@ impl Spec {
     }
 
     fn env(&self) -> Vec<(&'static str, &str)> {
-        let mut env = vec![("PATH", self.path.as_str())];
+        let mut env = vec![("PATH", self.path.as_str()), ("GONGGONG_SERVICE", "1")];
         env.extend(self.gonggong_home.as_deref().map(|h| ("GONGGONG_HOME", h)));
         env
     }
 
-    fn target(&self) -> String {
+    pub(crate) fn target(&self) -> String {
         format!("gui/{}", self.uid)
     }
 }
@@ -270,17 +270,75 @@ fn held(spec: &Spec, service_running: bool) -> Option<String> {
     }
 }
 
+pub(crate) fn is_launchd_not_loaded(out: &Output) -> bool {
+    let text = format!("{}\n{}", out.stdout, out.stderr).to_ascii_lowercase();
+    text.contains("no such process")
+        || text.contains("could not find service")
+        || text.contains("could not find specified service")
+}
+
+pub(crate) fn is_systemd_not_loaded(out: &Output) -> bool {
+    let text = format!("{}\n{}", out.stdout, out.stderr).to_ascii_lowercase();
+    text.contains("not exist") || text.contains("not loaded") || text.contains("no such file")
+}
+
 pub fn uninstall(spec: &Spec, run: &dyn Runner) -> Result<Vec<String>> {
     match spec.os {
         Os::Other => bail!(t!("当前系统不支持 gg service，请使用桌面客户端")),
         Os::Macos => {
-            let _ = run.run("launchctl", &["bootout", &format!("{}/{LABEL}", spec.target())]);
+            let out = run
+                .run("launchctl", &["bootout", &format!("{}/{LABEL}", spec.target())])
+                .with_context(|| t!("无法执行 {cmd}", cmd = "launchctl bootout"))?;
+            if !out.ok && !(is_launchd_not_loaded(&out) && state(spec, run) != State::Running) {
+                bail!(t!("{cmd} 失败：{err}", cmd = "launchctl bootout", err = out.stderr.trim()));
+            }
             remove(&spec.plist_path())?;
         }
         Os::Linux => {
-            let _ = run.run("systemctl", &["--user", "disable", "--now", UNIT]);
-            remove(&spec.unit_path())?;
-            let _ = run.run("systemctl", &["--user", "daemon-reload"]);
+            let unit_path = spec.unit_path();
+            let prev_unit = std::fs::read(&unit_path).ok();
+            let was_running = prev_unit.is_some() && state(spec, run) == State::Running;
+            let out = run
+                .run("systemctl", &["--user", "disable", "--now", UNIT])
+                .with_context(|| t!("无法执行 {cmd}", cmd = "systemctl --user disable --now"))?;
+            if !out.ok && !(!unit_path.exists() && is_systemd_not_loaded(&out)) {
+                bail!(t!("{cmd} 失败：{err}", cmd = "systemctl --user disable --now", err = out.stderr.trim()));
+            }
+            let post_disable = (|| -> Result<()> {
+                remove(&unit_path)?;
+                let reload = run
+                    .run("systemctl", &["--user", "daemon-reload"])
+                    .with_context(|| t!("无法执行 {cmd}", cmd = "systemctl --user daemon-reload"))?;
+                if !reload.ok {
+                    bail!(t!("{cmd} 失败：{err}", cmd = "systemctl --user daemon-reload", err = reload.stderr.trim()));
+                }
+                Ok(())
+            })();
+            if let Err(err) = post_disable {
+                if let Some(bytes) = prev_unit {
+                    let rollback = (|| -> Result<()> {
+                        std::fs::write(&unit_path, bytes)?;
+                        let reload = run.run("systemctl", &["--user", "daemon-reload"])?;
+                        if !reload.ok {
+                            bail!("systemctl daemon-reload failed: {}", reload.stderr.trim());
+                        }
+                        let args: &[&str] = if was_running {
+                            &["--user", "enable", "--now", UNIT]
+                        } else {
+                            &["--user", "enable", UNIT]
+                        };
+                        let en = run.run("systemctl", args)?;
+                        if !en.ok {
+                            bail!("systemctl enable failed: {}", en.stderr.trim());
+                        }
+                        Ok(())
+                    })();
+                    if let Err(re) = rollback {
+                        return Err(err.context(format!("external service rollback also failed: {re:#}")));
+                    }
+                }
+                return Err(err);
+            }
         }
     }
     Ok(vec![t!("已卸载后台服务").into()])
@@ -320,12 +378,17 @@ mod tests {
         calls: RefCell<Vec<String>>,
         /// (call prefix, ok, stdout)
         answers: Vec<(&'static str, bool, &'static str)>,
+        fail_once: RefCell<Option<(&'static str, &'static str)>>,
     }
 
     impl Runner for Fake {
         fn run(&self, program: &str, args: &[&str]) -> std::io::Result<Output> {
             let call = format!("{program} {}", args.join(" "));
             self.calls.borrow_mut().push(call.clone());
+            if self.fail_once.borrow().as_ref().is_some_and(|(p, _)| call.starts_with(p)) {
+                let (_, err) = self.fail_once.borrow_mut().take().unwrap();
+                return Ok(Output { ok: false, stdout: String::new(), stderr: err.into() });
+            }
             let (ok, stdout) =
                 self.answers.iter().find(|(p, ..)| call.starts_with(p)).map_or((true, ""), |(_, ok, out)| (*ok, *out));
             Ok(Output { ok, stdout: stdout.into(), stderr: if ok { String::new() } else { "boom".into() } })
@@ -457,5 +520,22 @@ mod tests {
         let _running = Lock::acquire(&s.home).unwrap();
         let notes = install(&s, &Fake::default()).unwrap();
         assert!(notes[0].contains("服务会在它退出后接管"), "{notes:?}");
+    }
+
+    #[test]
+    fn linux_uninstall_restores_running_service_when_daemon_reload_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = spec(Os::Linux, dir.path());
+        std::fs::create_dir_all(s.unit_path().parent().unwrap()).unwrap();
+        std::fs::write(s.unit_path(), "[Service]\n").unwrap();
+        let fake = Fake {
+            answers: vec![("systemctl --user is-active", true, "active\n")],
+            fail_once: RefCell::new(Some(("systemctl --user daemon-reload", "bus glitch"))),
+            ..Default::default()
+        };
+        assert!(uninstall(&s, &fake).is_err());
+        assert_eq!(std::fs::read_to_string(s.unit_path()).unwrap(), "[Service]\n");
+        let calls = fake.calls.borrow();
+        assert!(calls.iter().any(|c| c == "systemctl --user enable --now gonggong.service"), "{calls:?}");
     }
 }

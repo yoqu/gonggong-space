@@ -5,7 +5,8 @@
  * daemon is stopped right before the relaunch.
  */
 import { create } from 'zustand'
-import { ipc, type Update } from './ipc'
+import { ipc, type QuitWorkload, type Update } from './ipc'
+import { workloadTotal } from './lib/workload'
 import { useDaemon } from './store'
 
 const EVERY_MS = 6 * 3600 * 1000
@@ -130,23 +131,30 @@ export async function autoRestart(now = Date.now()) {
     idleSince = null
     return
   }
+  const s = await ipc.settings().catch(() => null)
+  if (!s) {
+    idleSince = null
+    return
+  }
+  const auto = s.autoUpgrade
+  useUpdate.setState({ auto })
+  if (!auto) {
+    idleSince = null
+    return
+  }
   const { snapshot } = useDaemon.getState()
-  const idle = snapshot.phase === 'running' && snapshot.status.conn.state === 'online' && activeRuns() === 0
-  if (!idle || uiOccupied()) {
+  const companion = s.keepAliveOnQuit === false
+  const daemonReady = companion
+    ? snapshot.phase === 'running' && snapshot.status.conn.state === 'online' && activeWorkloadCount() === 0
+    : snapshot.phase !== 'running' || snapshot.status.conn.state === 'online' || activeRuns() > 0
+  if (!daemonReady || uiOccupied()) {
     idleSince = null
     return
   }
   idleSince ??= now
   if (now - idleSince < IDLE_MS) return
-  const auto = await ipc.settings().then(
-    (s) => s.autoUpgrade,
-    () => false,
-  )
-  useUpdate.setState({ auto })
-  if (auto) {
-    idleSince = null
-    await restartToUpdate()
-  }
+  idleSince = null
+  await restartToUpdate({ force: false, deferOnBusy: true })
 }
 
 /** Runs on this machine that a restart would interrupt. */
@@ -155,20 +163,58 @@ export function activeRuns() {
   return snapshot.phase === 'running' ? snapshot.status.runs.length : 0
 }
 
-/** Installs the downloaded update, stops the daemon and relaunches into the new version. */
-export async function restartToUpdate() {
+/** Full workload (runs, terminals, hosted services, previews) on this machine. */
+export function activeWorkload(): QuitWorkload {
+  const { snapshot } = useDaemon.getState()
+  if (snapshot.phase !== 'running') {
+    return { runs: 0, terminals: 0, services: 0, previews: 0 }
+  }
+  return snapshot.workload ?? { runs: snapshot.status.runs.length, terminals: 0, services: 0, previews: 0 }
+}
+
+export function activeWorkloadCount() {
+  return workloadTotal(activeWorkload())
+}
+
+/** Installs the downloaded update (with companion 60s lease when needed) and relaunches the GUI. */
+export async function restartToUpdate(opts?: { force?: boolean; deferOnBusy?: boolean }) {
   const update = downloaded
   const { state } = useUpdate.getState()
   if (!update || state.phase !== 'ready') return
   set({ phase: 'installing', version: state.version })
+  let active = update
+  let leaseHeld = false
   try {
+    const initialSettings = await ipc.settings().catch(() => null)
+    if (opts?.deferOnBusy && !initialSettings) {
+      set({ phase: 'ready', version: state.version, notes: state.notes })
+      return
+    }
     // A release published since the download would otherwise take one more restart; offline, install what we have.
     const latest = await fetchNewer(update).catch(() => null)
-    if (latest) set({ phase: 'installing', version: latest.version })
-    await (latest ?? update).install()
-    await ipc.stopDaemon()
+    if (latest) {
+      active = latest
+      set({ phase: 'installing', version: latest.version })
+    }
+    const s = (await ipc.settings().catch(() => null)) ?? initialSettings
+    if (opts?.deferOnBusy && !s) {
+      ready(active)
+      return
+    }
+    if (!s || s.keepAliveOnQuit === false) {
+      await ipc.acquireUpgradeLease(60_000, !opts?.force)
+      leaseHeld = true
+    }
+    await active.install()
     await ipc.relaunch()
   } catch (e) {
+    if (leaseHeld) {
+      await ipc.cancelUpgradeLease().catch(() => {})
+    } else if (opts?.deferOnBusy) {
+      // Companion busy check rejected before upgrade began: return cleanly to ready so idle polling can retry.
+      ready(active)
+      return
+    }
     set({ phase: 'error', message: String(e) })
   }
 }

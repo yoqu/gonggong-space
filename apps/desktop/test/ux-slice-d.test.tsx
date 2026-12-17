@@ -317,7 +317,9 @@ describe('U-44 & U-46 Settings error/retry, EnvRows retry & cancel, HTTP copy, u
 
     fireEvent.click(screen.getByRole('button', { name: '解除绑定…' }))
     const dlg = screen.getByRole('alertdialog')
-    fireEvent.click(within(dlg).getByRole('button', { name: '解除绑定' }))
+    const confirm = within(dlg).getByRole('button', { name: '解除绑定' }) as HTMLButtonElement
+    await waitFor(() => expect(confirm.disabled).toBe(false))
+    fireEvent.click(confirm)
     const err = await within(dlg).findByRole('alert')
     expect(err.textContent).toContain('解绑失败：无权限')
   })

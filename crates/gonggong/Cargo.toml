@@ -46,9 +46,22 @@ zip = { version = "8.6.0", default-features = false, features = ["chrono", "defl
 libc = "0.2.189"
 portable-pty = "0.9.0"
 
-# The console check of a double-clicked gg.exe; the version already in the lockfile (Tauri).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.4"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSProcessInfo", "NSString", "std"] }
+
+# The console check of a double-clicked gg.exe, Job Objects for hosted services, ACLs and Run-key autostart.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_System_Console", "Win32_Storage_FileSystem"] }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }

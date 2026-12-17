@@ -50,6 +50,13 @@ impl AgentLoginManager {
         self.active.lock().unwrap().contains_key(op_id)
     }
 
+    pub fn cancel_all(&self) {
+        let pending: Vec<_> = self.active.lock().unwrap().drain().map(|(_, n)| n).collect();
+        for notify in pending {
+            notify.notify_one();
+        }
+    }
+
     /// Spawns an ACP `initialize` + `authenticate` login flow, streaming `agent.login.*` messages through `emit`.
     #[allow(clippy::too_many_arguments)]
     pub fn start<F>(

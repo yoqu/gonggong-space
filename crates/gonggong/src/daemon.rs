@@ -2,21 +2,25 @@
 //! the revocation wipe (spec §9) and live status.
 use crate::bind::machine_info;
 use crate::config::Config;
+use crate::desktop_bin::HandoffTarget;
 use crate::engine::{Engine, EngineConfig};
 use crate::hosted::Services;
 use crate::local::{CachedCatalog, LocalSettings, save_catalog};
 use crate::lock::Lock;
 use crate::protocol::{AgentCatalog, AgentKind, AgentState, RejectReason};
-use crate::service::{Fatal, Service};
-use crate::status::{Monitor, ProcessPatch, Status};
+use crate::service::drain::{DesktopSwitch, ServiceExit};
+use crate::service::{Fatal, IntakeGate, Service};
+use crate::status::{Monitor, ProcessPatch, Status, WorkloadSummary};
 use crate::tools::ToolKind;
 use crate::upgrade::{GithubSource, Upgrader};
 use futures_util::StreamExt;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
+use tokio::sync::{Notify, watch};
+use tokio::task::{AbortHandle, JoinHandle};
 
 const IDLE_REAP: Duration = Duration::from_secs(10 * 60);
 const CONVERSATION_REAP: Duration = Duration::from_secs(30 * 60);
@@ -35,6 +39,10 @@ pub struct Options {
     /// Replace and re-exec the running executable when the server (or, without a server build, GitHub) offers a newer
     /// build. Only the `gonggong` CLI does this; the desktop app is upgraded as an app bundle.
     pub self_upgrade: bool,
+    /// Optional startup barrier released once `ControlServer::attach_daemon` has applied pre-attach shutdown state.
+    pub attach_gate: Option<watch::Receiver<bool>>,
+    /// Require supervisor candidate approval via IPC before opening business run intake / dialing server WS.
+    pub candidate_verify: bool,
 }
 
 pub struct Stopped {
@@ -43,28 +51,67 @@ pub struct Stopped {
     pub wiped: Vec<PathBuf>,
 }
 
+#[derive(Clone)]
+pub struct ShutdownHandle(watch::Sender<bool>);
+
+impl ShutdownHandle {
+    pub fn request(&self) {
+        let _ = self.0.send(true);
+    }
+}
+
 pub struct Daemon {
+    home: PathBuf,
     monitor: Monitor,
     agents: watch::Sender<Vec<AgentState>>,
     engine: Engine,
-    /// Re-detection, catalog probing, the preview tunnel and the GitHub update check.
-    background: Vec<JoinHandle<()>>,
-    task: JoinHandle<Stopped>,
+    bg_aborts: Vec<AbortHandle>,
+    task: Mutex<Option<JoinHandle<Option<Stopped>>>>,
     services: Services,
-    _lock: Lock,
+    intake: IntakeGate,
+    report_notify: Arc<Notify>,
+    shutdown: watch::Sender<bool>,
+    exited: watch::Receiver<bool>,
+    nap: Arc<Mutex<Option<crate::app_nap::Guard>>>,
+    lock: Arc<Mutex<Option<Lock>>>,
+    switch: DesktopSwitch,
+    version_switch: Arc<Mutex<Option<HandoffTarget>>>,
+    candidate_approved: watch::Sender<bool>,
+    candidate_failed: Arc<AtomicBool>,
 }
 
 impl Daemon {
     /// Takes the machine lock and starts connecting in the background. Must be called inside a tokio runtime.
     pub fn start(opts: Options) -> anyhow::Result<Daemon> {
         let lock = Lock::acquire(&opts.home)?;
+        Self::start_with_lock(lock, opts)
+    }
+
+    /// Starts the daemon using an already-acquired `daemon.lock` (used by control IPC after `Starting` bind).
+    pub fn start_with_lock(lock: Lock, opts: Options) -> anyhow::Result<Daemon> {
+        Self::start_impl(lock, opts, false)
+    }
+
+    /// Starts a desktop-managed daemon with `DesktopBin` upgrader and lossless version-switch support.
+    pub fn start_desktop_with_lock(lock: Lock, opts: Options) -> anyhow::Result<Daemon> {
+        Self::start_impl(lock, opts, true)
+    }
+
+    fn start_impl(lock: Lock, opts: Options, desktop: bool) -> anyhow::Result<Daemon> {
+        let nap = Arc::new(Mutex::new(Some(crate::app_nap::prevent())));
+        let lock = Arc::new(Mutex::new(Some(lock)));
         if let Err(e) = crate::providers::Store::migrate_file(&opts.home) {
             tracing::warn!("providers.json migration failed: {e:#}");
         }
-        let upgrader = match opts.self_upgrade {
-            true => Upgrader::from_env(opts.home.clone(), &opts.config)?,
-            false => None,
+        let upgrader = if desktop {
+            Upgrader::for_desktop_bin(opts.home.clone(), &opts.config)?
+        } else if opts.self_upgrade {
+            Upgrader::from_env(opts.home.clone(), &opts.config)?
+        } else {
+            None
         };
+        let switch = if desktop { DesktopSwitch::enabled(opts.home.clone()) } else { DesktopSwitch::disabled() };
+        let version_switch = Arc::new(Mutex::new(None));
         let monitor = Monitor::default();
         let (agents, rx) = watch::channel(detect(&opts.home)?);
         let engine = Engine::new(EngineConfig {
@@ -79,6 +126,30 @@ impl Daemon {
         });
         engine.watch_agents(agents.clone());
         let services = engine.services();
+        let unclean_instance_id = uuid::Uuid::new_v4().to_string();
+        // Hold `daemon.lock` before cleaning up any crashed predecessor's hosted services and pre-persist this worker's
+        // running marker before accepting any runs, services, or PTY descendants.
+        {
+            let lock_guard = lock.lock().unwrap();
+            if let Some(lock_ref) = lock_guard.as_ref() {
+                services.sweep_orphans(lock_ref);
+                crate::revoke::UncleanShutdown::register_running_instance(
+                    &opts.home,
+                    &unclean_instance_id,
+                    lock_ref,
+                )?;
+            }
+        }
+        let intake = IntakeGate::default();
+        if opts.candidate_verify {
+            intake.set_candidate_paused(true);
+        }
+        intake.set_previews_allow(engine.previews());
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            engine.terminals().set_intake_gate(intake.clone());
+            engine.terminals().set_unclean_instance_id(unclean_instance_id.clone());
+        }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let tunnel = crate::tunnel::run(
             opts.config.clone(),
@@ -102,6 +173,8 @@ impl Daemon {
         {
             background.push(tokio::spawn(up.clone().watch_github(source)));
         }
+        let bound_token_hash = crate::config::token_hash(&opts.config.token);
+        let attach_gate = opts.attach_gate;
         let service = Service {
             config: opts.config,
             machine: machine_info(),
@@ -111,18 +184,251 @@ impl Daemon {
             upgrader,
             monitor: monitor.clone(),
         };
-        let (home, m) = (opts.home, monitor.clone());
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (exited_tx, exited_rx) = watch::channel(false);
+        let (candidate_approved, mut candidate_approved_rx) = watch::channel(!opts.candidate_verify);
+        let candidate_failed = Arc::new(AtomicBool::new(false));
+        let candidate_approve_timeout = std::env::var("GONGGONG_CANDIDATE_APPROVE_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_secs(15));
+        let report_notify = Arc::new(Notify::new());
+        let bg_aborts: Vec<AbortHandle> = background.iter().map(JoinHandle::abort_handle).collect();
+        let (home, m, bg_engine) = (opts.home.clone(), monitor.clone(), engine.clone());
+        let (task_intake, task_report) = (intake.clone(), report_notify.clone());
+        let (task_lock, task_nap) = (lock.clone(), nap.clone());
+        let (task_switch, task_version_switch) = (switch.clone(), Arc::clone(&version_switch));
+        let task_candidate_failed = Arc::clone(&candidate_failed);
+        let candidate_verify = opts.candidate_verify;
+        let task_unclean_id = unclean_instance_id;
         let task = tokio::spawn(async move {
-            // Complete startup turn-pin sweep and git version probe BEFORE connecting so live turns cannot race.
-            crate::janitor::sweep_all_turn_pins(&home).await;
-            let _ = crate::git::supports_worktree().await;
-            let fatal = service.run().await;
-            let Fatal::Rejected { reason, message, .. } = &fatal;
-            let wiped = if *reason == RejectReason::Revoked { crate::revoke::wipe(&home) } else { vec![] };
-            m.rejected(*reason, message.clone(), &wiped);
-            Stopped { fatal, wiped }
+            // Complete startup turn-pin sweep, git version probe, and control attach gate BEFORE connecting so live turns
+            // and pre-attach unbind/uninstall shutdown requests cannot race.
+            let mut boot_shutdown = shutdown_rx.clone();
+            let cancelled_at_boot = tokio::select! {
+                biased;
+                _ = async {
+                    while !*boot_shutdown.borrow_and_update() {
+                        if boot_shutdown.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                } => true,
+                _ = async {
+                    crate::janitor::sweep_all_turn_pins(&home).await;
+                    let _ = crate::git::supports_worktree().await;
+                    if let Some(mut gate) = attach_gate {
+                        let _ = gate.wait_for(|ready| *ready).await;
+                    }
+                } => false,
+            };
+            let cancelled_at_boot = cancelled_at_boot || *boot_shutdown.borrow();
+            let exit = if cancelled_at_boot {
+                ServiceExit::Shutdown
+            } else if candidate_verify && !*candidate_approved_rx.borrow_and_update() {
+                let approved = tokio::select! {
+                    biased;
+                    _ = async {
+                        while !*boot_shutdown.borrow_and_update() {
+                            if boot_shutdown.changed().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                        }
+                    } => None,
+                    res = tokio::time::timeout(candidate_approve_timeout, candidate_approved_rx.wait_for(|ok| *ok)) => {
+                        Some(res.is_ok())
+                    }
+                };
+                match approved {
+                    None => ServiceExit::Shutdown,
+                    Some(false) => ServiceExit::CandidateVerifyFailed,
+                    Some(true) => {
+                        service.run_with_desktop_controls(shutdown_rx, task_intake, task_report, task_switch).await
+                    }
+                }
+            } else {
+                service.run_with_desktop_controls(shutdown_rx, task_intake, task_report, task_switch).await
+            };
+            background.iter().for_each(JoinHandle::abort);
+            // Stop active runs, PTYs, previews, tracked tasks and hosted services before releasing daemon.lock.
+            let clean_shutdown = bg_engine.shutdown().await;
+            if !clean_shutdown {
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                let lingering = bg_engine.terminals().lingering_sids();
+                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+                let lingering = Vec::new();
+                if let Err(e) = crate::revoke::UncleanShutdown::record_unclean_instance(&home, &task_unclean_id, lingering)
+                {
+                    tracing::error!("cannot persist unclean-shutdown.json: {e:#}");
+                    crate::revoke::UncleanShutdown::poison(&home);
+                    // Fail closed only when no persisted protection (pre-registered marker or poison) remains on disk.
+                    if crate::revoke::UncleanShutdown::is_settled_readonly(&home) {
+                        std::mem::forget(task_lock.lock().unwrap().take());
+                    }
+                }
+            } else if let Some(ref lock_ref) = *task_lock.lock().unwrap() {
+                crate::revoke::UncleanShutdown::complete_clean_instance(&home, &task_unclean_id, lock_ref);
+            }
+            // Release daemon.lock and App Nap guard BEFORE acquiring bind.lock inside revocation/fatal persistence,
+            // preserving the global `bind.lock -> daemon.lock` acquisition order.
+            *task_lock.lock().unwrap() = None;
+            *task_nap.lock().unwrap() = None;
+            let result = match exit {
+                ServiceExit::Shutdown => None,
+                ServiceExit::CandidateVerifyFailed => {
+                    task_candidate_failed.store(true, Ordering::Release);
+                    None
+                }
+                ServiceExit::VersionSwitch(handoff) => {
+                    *task_version_switch.lock().unwrap() = Some(handoff);
+                    None
+                }
+                ServiceExit::Fatal(fatal) => {
+                    let Fatal::Rejected { reason, message, server } = &fatal;
+                    let wiped = if *reason == RejectReason::Revoked {
+                        crate::revoke::finalize_revocation(
+                            &home,
+                            &bound_token_hash,
+                            clean_shutdown,
+                            message,
+                            server,
+                            crate::upgrade::CURRENT,
+                            now_ms(),
+                        )
+                    } else {
+                        let record = crate::config::LastFatal {
+                            reason: *reason,
+                            message: message.clone(),
+                            server: server.clone(),
+                            version: crate::upgrade::CURRENT.into(),
+                            at_ms: now_ms(),
+                            wiped: vec![],
+                        };
+                        crate::revoke::record_fatal_if_current(&home, &bound_token_hash, &record);
+                        vec![]
+                    };
+                    m.rejected(*reason, message.clone(), &wiped);
+                    Some(Stopped { fatal, wiped })
+                }
+            };
+            let _ = exited_tx.send(true);
+            result
         });
-        Ok(Daemon { monitor, agents, engine, background, task, services, _lock: lock })
+        Ok(Daemon {
+            home: opts.home,
+            monitor,
+            agents,
+            engine,
+            bg_aborts,
+            task: Mutex::new(Some(task)),
+            services,
+            intake,
+            report_notify,
+            shutdown: shutdown_tx,
+            exited: exited_rx,
+            nap,
+            lock,
+            switch,
+            version_switch,
+            candidate_approved,
+            candidate_failed,
+        })
+    }
+
+    pub fn approve_candidate(&self) {
+        let _ = self.candidate_approved.send(true);
+    }
+
+    pub fn candidate_verification_failed(&self) -> bool {
+        self.candidate_failed.load(Ordering::Acquire)
+    }
+
+    pub fn request_version_switch(&self, target_version: String) -> Result<(), String> {
+        self.switch.request(target_version)
+    }
+
+    pub fn version_switch(&self) -> Option<HandoffTarget> {
+        self.version_switch.lock().unwrap().clone()
+    }
+
+    pub fn subscribe_exit(&self) -> watch::Receiver<bool> {
+        self.exited.clone()
+    }
+
+    pub fn intake_gate(&self) -> IntakeGate {
+        self.intake.clone()
+    }
+
+    pub fn engine_workload_summary(&self) -> WorkloadSummary {
+        self.engine.workload_summary()
+    }
+
+    pub fn workload_summary(&self) -> WorkloadSummary {
+        let mut w = self.engine.workload_summary();
+        self.intake.add_pending_counts(&mut w);
+        w
+    }
+
+    pub async fn reload_providers(&self) {
+        crate::providers::load_overlay(&self.home);
+        republish(&self.home, &self.agents).await;
+        self.engine.profile_probes().notify_one();
+        self.report_notify.notify_one();
+    }
+
+    pub fn ccswitch_preview(&self) -> Result<Vec<crate::ccswitch::CandidateView>, String> {
+        self.engine.manage().ccswitch_preview_sync().map_err(|e| format!("{e:#}"))
+    }
+
+    pub async fn run_providers_cmd(&self, cmd: crate::protocol::ProvidersCmd) -> crate::protocol::ProvidersResult {
+        let m = self.engine.manage();
+        let changes = matches!(
+            cmd.action,
+            crate::protocol::ProvidersAction::Save
+                | crate::protocol::ProvidersAction::Remove
+                | crate::protocol::ProvidersAction::Use
+                | crate::protocol::ProvidersAction::ImportLink
+        );
+        let res = m.run_providers_async(cmd).await;
+        if res.ok && changes {
+            self.reload_providers().await;
+        }
+        res
+    }
+
+    pub fn ccswitch_apply_local(&self, keys: Vec<String>) -> Result<(Vec<String>, crate::providers::StoreView), String> {
+        self.engine.manage().ccswitch_apply_sync(keys, false).map_err(|e| format!("{e:#}"))
+    }
+
+    pub async fn set_agent_path(&self, kind: AgentKind, path: Option<PathBuf>) -> Result<(), String> {
+        let home = self.home.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            if let Some(p) = &path
+                && !p.is_file()
+            {
+                return Err(crate::t!("找不到 {path}", path = p.display()).to_string());
+            }
+            crate::local::LocalStore::open(home)
+                .and_then(|store| {
+                    store.update(|s| {
+                        s.agents.entry(kind).or_default().path = path.map(|p| p.to_string_lossy().into_owned())
+                    })
+                })
+                .map(drop)
+                .map_err(|e| format!("{e:#}"))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if res.is_ok() {
+            self.reload_providers().await;
+            self.reprobe(kind);
+        }
+        res
+    }
+
+    pub fn shutdown_handle(&self) -> ShutdownHandle {
+        ShutdownHandle(self.shutdown.clone())
     }
 
     pub fn status(&self) -> Status {
@@ -161,10 +467,24 @@ impl Daemon {
     }
 
     /// Runs until the server rejects this machine for good.
-    pub async fn wait(mut self) -> Stopped {
-        let stopped = (&mut self.task).await;
-        self.background.iter().for_each(JoinHandle::abort);
-        match stopped {
+    pub async fn wait(self) -> Stopped {
+        self.wait_for_exit().await.expect("daemon exited cleanly via shutdown without wait_for_exit")
+    }
+
+    /// Runs until either a fatal rejection (`Some`) or a clean shutdown (`None`), releasing `daemon.lock` on return.
+    pub async fn wait_for_exit(self) -> Option<Stopped> {
+        self.wait_shared().await
+    }
+
+    /// Waits on the daemon task when held behind an `Arc` (releasing `daemon.lock` as soon as the task exits).
+    pub async fn wait_shared(&self) -> Option<Stopped> {
+        let handle = self.task.lock().unwrap().take();
+        let res = match handle {
+            Some(mut h) => (&mut h).await,
+            None => return None,
+        };
+        self.bg_aborts.iter().for_each(AbortHandle::abort);
+        match res {
             Ok(stopped) => stopped,
             Err(e) => std::panic::resume_unwind(e.into_panic()),
         }
@@ -178,9 +498,17 @@ impl Daemon {
     /// Disconnects, ends hosted services and releases the machine lock.
     pub fn stop(self) {
         self.services.kill_now();
-        self.background.iter().for_each(JoinHandle::abort);
-        self.task.abort();
+        self.bg_aborts.iter().for_each(AbortHandle::abort);
+        if let Some(h) = self.task.lock().unwrap().take() {
+            h.abort();
+        }
+        *self.lock.lock().unwrap() = None;
+        *self.nap.lock().unwrap() = None;
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
 /// Publishes `agents` when they differ from the last detection; true if they did.

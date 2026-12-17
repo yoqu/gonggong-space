@@ -4,14 +4,14 @@ use crate::protocol::{
     AgentState, ContextUsage, DaemonToServer, RejectReason, RunEvent, RunOutcome, RunStatus, ServerToDaemon,
 };
 use crate::service::MAX_MERGED_DELTA;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Conn {
     Connecting,
@@ -31,7 +31,7 @@ pub enum Conn {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunInfo {
     pub run_id: String,
@@ -50,7 +50,7 @@ pub struct RunInfo {
     pub context: Option<ContextUsage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub conn: Conn,
@@ -78,7 +78,7 @@ impl Default for Status {
 const KEEP_ENDED: usize = 20;
 const MAX_EVENTS: usize = 5000;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TimedEvent {
     pub id: u64,
@@ -98,8 +98,28 @@ struct Process {
     rev: u64,
 }
 
+/// One process's active workload counts used for companion quit checks, upgrade deferrals, and version handoffs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkloadSummary {
+    pub runs: usize,
+    pub terminals: usize,
+    pub services: usize,
+    pub previews: usize,
+}
+
+impl WorkloadSummary {
+    pub fn total(&self) -> usize {
+        self.runs + self.terminals + self.services + self.previews
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.total() == 0
+    }
+}
+
 /// A run's process as a reader that already has part of it needs it (`Monitor::process_since`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessPatch {
     pub run: RunInfo,

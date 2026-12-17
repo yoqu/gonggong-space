@@ -5,6 +5,7 @@ import { t } from './i18n'
 import { onOpenLinks } from './ipc'
 import { host } from './lib/labels'
 import { Onboarding } from './onboarding/Onboarding'
+import { QuitConfirmDialog } from './shell/QuitConfirmDialog'
 import { Shell } from './shell/Shell'
 import { TitleBar } from './shell/TitleBar'
 import { UpdateBanner } from './shell/UpdateBanner'
@@ -99,6 +100,7 @@ export function App() {
         <Shell />
       )}
       <UpdateBanner />
+      <QuitConfirmDialog />
       <Toaster />
     </div>
   )

@@ -73,7 +73,7 @@ impl LogLine {
 }
 
 /// A ring line numbered in arrival order, so a reader can ask for just the lines after its last one.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct RingLine {
     pub seq: u64,
     #[serde(flatten)]
@@ -167,14 +167,19 @@ impl<S: Subscriber> Layer<S> for Sink {
     }
 }
 
-/// Installs the global subscriber: stderr (filtered by `GONGGONG_LOG`) plus the file and ring. Keep the guard alive for
-/// the life of the process; dropping it flushes the file.
+/// Installs the global subscriber with daily logs prefixed by `daemon.`: stderr (filtered by `GONGGONG_LOG`)
+/// plus the file and ring. Keep the guard alive for the life of the process; dropping it flushes the file.
 pub fn init(home: &Path) -> anyhow::Result<(Logs, WorkerGuard)> {
+    init_with_prefix(home, "daemon")
+}
+
+/// Installs the global subscriber writing daily `<prefix>.<date>.log` files under `<home>/logs`.
+pub fn init_with_prefix(home: &Path, prefix: &str) -> anyhow::Result<(Logs, WorkerGuard)> {
     // The appender prunes old files before it creates the directory, which prints an error on the first run.
     std::fs::create_dir_all(dir(home))?;
     let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
-        .filename_prefix("daemon")
+        .filename_prefix(prefix)
         .filename_suffix("log")
         .max_log_files(KEEP_FILES)
         .build(dir(home))?;
@@ -191,19 +196,49 @@ pub fn dir(home: &Path) -> PathBuf {
     home.join("logs")
 }
 
-/// Log files, oldest first.
+/// Daemon log files, oldest first.
 pub fn files(home: &Path) -> Vec<PathBuf> {
+    files_matching(home, |n| n.starts_with("daemon.") && n.ends_with(".log"))
+}
+
+/// All process log files (`daemon`, `desktop`, `supervisor`) included in diagnostic bundles, oldest first.
+pub fn bundle_files(home: &Path) -> Vec<PathBuf> {
+    files_matching(home, |n| {
+        (n.starts_with("daemon.") || n.starts_with("desktop.") || n.starts_with("supervisor."))
+            && n.ends_with(".log")
+    })
+}
+
+fn files_matching(home: &Path, pred: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir(home))
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("daemon.") && n.ends_with(".log"))
-        })
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(&pred))
         .collect();
     files.sort();
     files
+}
+
+/// Reads recent daemon log lines from disk with synthetic monotonic sequence numbers for offline fallback.
+pub fn read_recent_ring_fallback(home: &Path, max: LogLevel, limit: usize, after: Option<u64>) -> Vec<RingLine> {
+    let mut seq = 0u64;
+    let mut matched = Vec::new();
+    for file in files(home) {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        for line in text.lines().filter_map(LogLine::parse).filter(|l| l.level <= max) {
+            seq += 1;
+            if after.is_none_or(|a| seq > a) {
+                matched.push(RingLine { seq, line });
+            }
+        }
+    }
+    if matched.len() > limit {
+        let drop_n = matched.len() - limit;
+        matched.drain(..drop_n);
+    }
+    matched
 }
 
 /// The newest `limit` lines at or below `max` from the log files (for the CLI, which does not share the daemon's ring).

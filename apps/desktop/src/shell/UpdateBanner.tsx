@@ -3,31 +3,45 @@ import { useRef, useState } from 'react'
 import logo from '../assets/logo.svg'
 import logoSmall from '../assets/logo-small.svg'
 import { t } from '../i18n'
-import { activeRuns, checkForUpdate, restartToUpdate, useUpdate } from '../updater'
+import { ipc, type QuitWorkload } from '../ipc'
+import { workloadSummaryText, workloadTotal } from '../lib/workload'
+import { activeWorkload, checkForUpdate, restartToUpdate, useUpdate } from '../updater'
 
-/** 立即重启, confirmed first when runs on this machine would be interrupted. */
+/** 立即重启, confirmed first when companion-mode runs, terminals, services, or previews would be interrupted. */
 export function useRestartToUpdate() {
-  const [runs, setRuns] = useState(0)
-  const request = () => {
-    const n = activeRuns()
-    if (n > 0) setRuns(n)
-    else void restartToUpdate()
+  const [busy, setBusy] = useState<QuitWorkload | null>(null)
+  const request = async () => {
+    const w = activeWorkload()
+    if (workloadTotal(w) > 0) {
+      const s = await ipc.settings().catch(() => null)
+      if (!s || s.keepAliveOnQuit === false) {
+        setBusy(w)
+        return
+      }
+    }
+    void restartToUpdate({ force: false })
   }
   const dialog = (
     <AlertDialog
-      open={runs > 0}
-      onClose={() => setRuns(0)}
+      open={busy !== null}
+      onClose={() => setBusy(null)}
       icon={<img src={logo} alt="" width={48} height={48} />}
       title={t('要重启并中断运行中的任务吗？')}
-      message={t('本机有 {n} 个任务正在运行，重启后它们会被中断。', { n: runs })}
+      message={
+        busy
+          ? t('本机仍有 {summary} 正在运行，重启后它们会被中断。', {
+              summary: workloadSummaryText(busy),
+            })
+          : ''
+      }
       actions={[
-        { label: t('取消'), onClick: () => setRuns(0) },
+        { label: t('取消'), onClick: () => setBusy(null) },
         {
           label: t('仍然重启'),
           variant: 'destructive',
           onClick: () => {
-            setRuns(0)
-            void restartToUpdate()
+            setBusy(null)
+            void restartToUpdate({ force: true })
           },
         },
       ]}
@@ -44,7 +58,7 @@ export function UpdateAction({ size }: { size?: 'small' }) {
   return (
     <>
       {state.phase === 'ready' ? (
-        <Button variant="primary" size={size} onClick={restart.request}>
+        <Button variant="primary" size={size} onClick={() => void restart.request()}>
           {t('立即重启')}
         </Button>
       ) : (

@@ -127,10 +127,14 @@ export function daemonGateway(ctx: Ctx) {
           if (msg.data.t !== 'hello' && msg.data.t !== 'heartbeat')
             ctx.hub.emit('message', machineId, msg.data)
         })
-        await reconcileRuns(ctx, machineId, hello.activeRuns)
+        const hadReplaced = ctx.hub.evictReplaced(machineId)
+        await reconcileRuns(ctx, machineId, hello.activeRuns, hello.requeueRuns)
         await reconcileServices(ctx, machineId, hello.services)
         ctx.hub.emit('terminals', machineId, hello.terminals)
-        if (ws.readyState !== ws.OPEN) return
+        if (ws.readyState !== ws.OPEN) {
+          if (hadReplaced) ctx.hub.emit('offline', machineId)
+          return
+        }
         armTimeout()
         send(ws, {
           t: 'welcome',

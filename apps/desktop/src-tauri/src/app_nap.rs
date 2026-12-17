@@ -1,46 +1,7 @@
-//! Prevents macOS App Nap from throttling the in-process background daemon when the desktop window is hidden.
-//! `NSActivityUserInitiatedAllowingIdleSystemSleep` exempts the process from App Nap CPU, timer and disk I/O
-//! throttling while still allowing normal macOS idle system sleep.
+//! Keeps the desktop App Nap test tied to `Info.plist` while runtime App Nap exemption lives in `gonggong::app_nap`.
 
-#[cfg(target_os = "macos")]
-mod imp {
-    use objc2::rc::Retained;
-    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
-
-    pub struct Guard(Retained<ProtocolObject<dyn NSObjectProtocol>>);
-
-    impl Guard {
-        #[cfg(test)]
-        pub fn is_active(&self) -> bool {
-            !Retained::as_ptr(&self.0).is_null()
-        }
-    }
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
-        }
-    }
-
-    pub fn prevent() -> Guard {
-        let reason = NSString::from_str("Gonggong background daemon");
-        let token = NSProcessInfo::processInfo()
-            .beginActivityWithOptions_reason(NSActivityOptions::UserInitiatedAllowingIdleSystemSleep, &reason);
-        Guard(token)
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-mod imp {
-    pub struct Guard;
-
-    pub fn prevent() -> Guard {
-        Guard
-    }
-}
-
-pub use imp::prevent;
+#[allow(unused_imports)]
+pub use gonggong::app_nap::{Guard, prevent};
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {

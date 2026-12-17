@@ -286,3 +286,50 @@ fn run_done_model_and_cache_usage_fixture_round_trips() {
     assert!(reserialized["usage"].get("cachedReadTokens").is_none());
     assert!(reserialized["usage"].get("cachedWriteTokens").is_none());
 }
+
+#[test]
+fn hello_requeue_runs_is_backwards_compatible() {
+    let base = DaemonToServer::Hello {
+        protocol: 1,
+        token: "mt_tok".into(),
+        daemon_version: "0.1.0".into(),
+        machine: MachineInfo {
+            name: "host".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            ..Default::default()
+        },
+        agents: vec![],
+        active_runs: vec![],
+        requeue_runs: vec![],
+        services: vec![],
+        features: vec![],
+        terminals: vec![],
+    };
+    let val = serde_json::to_value(&base).unwrap();
+    assert!(val.get("requeueRuns").is_none(), "empty requeueRuns must be omitted for legacy compat");
+    let decoded_empty: DaemonToServer = serde_json::from_value(val).unwrap();
+    assert_eq!(decoded_empty, base);
+
+    let with_requeue = DaemonToServer::Hello {
+        protocol: 1,
+        token: "mt_tok".into(),
+        daemon_version: "0.1.0".into(),
+        machine: MachineInfo {
+            name: "host".into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            ..Default::default()
+        },
+        agents: vec![],
+        active_runs: vec!["r-active".into()],
+        requeue_runs: vec!["r-deferred".into()],
+        services: vec![],
+        features: vec![],
+        terminals: vec![],
+    };
+    let val_requeue = serde_json::to_value(&with_requeue).unwrap();
+    assert_eq!(val_requeue["requeueRuns"], serde_json::json!(["r-deferred"]));
+    let decoded_requeue: DaemonToServer = serde_json::from_value(val_requeue).unwrap();
+    assert_eq!(decoded_requeue, with_requeue);
+}

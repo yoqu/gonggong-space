@@ -22,12 +22,12 @@ pub async fn overview(host: State<'_, Host>) -> super::Result<Overview> {
 
 /// One run's process for the detail view, from event `since` on (the view polls it); None once it aged out (or the
 /// daemon is not running). Async so it runs off the main thread.
-#[tauri::command(async)]
-pub fn run_process(
+#[tauri::command]
+pub async fn run_process(
     host: State<'_, Host>,
     run_id: String,
     since: Option<u64>,
     rev: Option<u64>,
-) -> Option<gonggong::status::ProcessPatch> {
-    host.process_since(&run_id, since, rev)
+) -> std::result::Result<Option<gonggong::status::ProcessPatch>, ()> {
+    Ok(host.process_since(&run_id, since, rev).await)
 }

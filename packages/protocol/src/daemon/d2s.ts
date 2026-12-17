@@ -85,6 +85,8 @@ export const Hello = z.object({
   /** Runs this daemon is still executing (spec §14: server outage → turns go on locally). Others marked running
    * on this machine were lost (daemon restart) and are reconciled as interrupted. */
   activeRuns: z.array(z.string()).default([]),
+  /** Unstarted deferred runs handed off across a protocol upgrade: returned to `queued` instead of `interrupted`. */
+  requeueRuns: z.array(z.string()).default([]),
   /** Services this daemon still hosts; the server marks the machine's other live ones exited. */
   services: z.array(ServiceInfo).default([]),
   /** Optional capabilities (DaemonFeature); unknown ones are kept, older daemons send none. */

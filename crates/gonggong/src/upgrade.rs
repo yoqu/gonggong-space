@@ -105,6 +105,17 @@ pub async fn stage(
     Ok(path)
 }
 
+/// Downloads `info` into `<home>/desktop-bin/<version>/gg[.exe]` with sha256 verification.
+pub async fn stage_desktop_bin(
+    home: &Path,
+    server: &str,
+    http: &reqwest::Client,
+    info: &UpgradeInfo,
+) -> Result<PathBuf, StageError> {
+    let bytes = download(server, http, &info.url, &info.sha256).await?;
+    crate::desktop_bin::stage_verified_bytes(home, &info.version, &bytes, None).map_err(StageError::Other)
+}
+
 /// Atomically replaces `exe` with `staged` (same-directory rename; on Windows the running file is moved aside first).
 pub fn install(staged: &Path, exe: &Path) -> anyhow::Result<()> {
     let name = exe.file_name().context("executable has no file name")?.to_string_lossy();
@@ -148,6 +159,13 @@ fn exec(mut cmd: Command) -> anyhow::Error {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpgradeTarget {
+    #[default]
+    InPlace,
+    DesktopBin,
+}
+
 #[derive(Default)]
 struct State {
     /// Version currently being downloaded.
@@ -164,6 +182,7 @@ pub struct Upgrader {
     http: reqwest::Client,
     exe: PathBuf,
     args: Vec<OsString>,
+    target: UpgradeTarget,
     state: Arc<Mutex<State>>,
     /// Whether the server publishes a build for this platform, from its last welcome; `None` before the first.
     server_release: Arc<watch::Sender<Option<bool>>>,
@@ -178,12 +197,21 @@ pub fn auto_upgrade(home: &Path) -> bool {
 impl Upgrader {
     pub fn new(home: PathBuf, server: String, http: reqwest::Client, exe: PathBuf, args: Vec<OsString>) -> Self {
         let server_release = Arc::new(watch::Sender::new(None));
-        Upgrader { home, server, http, exe, args, state: Arc::default(), server_release }
+        Upgrader {
+            home,
+            server,
+            http,
+            exe,
+            args,
+            target: UpgradeTarget::InPlace,
+            state: Arc::default(),
+            server_release,
+        }
     }
 
     /// For the running daemon of `config`; `None` when `GONGGONG_NO_AUTO_UPGRADE=1` or auto upgrade is off in settings.
     pub fn from_env(home: PathBuf, config: &Config) -> anyhow::Result<Option<Self>> {
-        if std::env::var("GONGGONG_NO_AUTO_UPGRADE").is_ok_and(|v| v == "1") || !Settings::load(&home)?.auto_upgrade {
+        if !auto_upgrade(&home) {
             return Ok(None);
         }
         let exe = std::env::current_exe()?;
@@ -191,9 +219,56 @@ impl Upgrader {
         Ok(Some(Upgrader::new(home, config.server.clone(), http, exe, std::env::args_os().skip(1).collect())))
     }
 
+    /// Desktop-managed daemon upgrader: downloads verified builds into `<home>/desktop-bin/<ver>/gg[.exe]`.
+    pub fn for_desktop_bin(home: PathBuf, config: &Config) -> anyhow::Result<Option<Self>> {
+        if !auto_upgrade(&home) {
+            return Ok(None);
+        }
+        let exe = std::env::current_exe()?;
+        let http = crate::tls::http(config)?;
+        let mut up = Upgrader::new(home.clone(), config.server.clone(), http, exe, vec![]);
+        up.target = UpgradeTarget::DesktopBin;
+        if let Ok(st) = crate::desktop_bin::load_state(&home) {
+            up.state.lock().unwrap().refused.extend(st.refused_versions);
+        }
+        Ok(Some(up))
+    }
+
+    pub fn is_desktop_bin(&self) -> bool {
+        self.target == UpgradeTarget::DesktopBin
+    }
+
+    pub fn peek_desktop_staged(&self) -> Option<String> {
+        self.is_desktop_bin().then(|| self.state.lock().unwrap().staged.as_ref().map(|(v, _)| v.clone())).flatten()
+    }
+
+    pub fn take_desktop_staged(&self) -> Option<String> {
+        self.is_desktop_bin().then(|| self.state.lock().unwrap().staged.take().map(|(v, _)| v)).flatten()
+    }
+
+    pub fn refuse_version(&self, version: &str) {
+        self.state.lock().unwrap().refused.insert(version.to_string());
+    }
+
+    pub async fn stage_desktop_protocol_upgrade(&self, info: &UpgradeInfo) -> Result<String, StageError> {
+        crate::desktop_bin::validate_version(&info.version).map_err(StageError::Other)?;
+        if !is_newer(&info.version, CURRENT) {
+            return Err(StageError::Other(anyhow::anyhow!("version {} is not newer than {CURRENT}", info.version)));
+        }
+        if self.state.lock().unwrap().refused.contains(&info.version) {
+            return Err(StageError::Other(anyhow::anyhow!("version {} was refused", info.version)));
+        }
+        stage_desktop_bin(&self.home, &self.server, &self.http, info).await?;
+        Ok(info.version.clone())
+    }
+
     /// Starts downloading `info` in the background unless it is not newer than this build, already staged, in
     /// flight or refused. Returns whether a download started.
     pub fn offer(&self, info: UpgradeInfo) -> bool {
+        if self.target == UpgradeTarget::DesktopBin && crate::desktop_bin::validate_version(&info.version).is_err() {
+            tracing::warn!(version = info.version, "ignoring desktop-bin update with invalid version");
+            return false;
+        }
         if !is_newer(&info.version, CURRENT) {
             return false;
         }
@@ -209,10 +284,13 @@ impl Upgrader {
             }
             s.busy = Some(info.version.clone());
         }
-        let (home, server, http, state) =
-            (self.home.clone(), self.server.clone(), self.http.clone(), self.state.clone());
+        let (home, server, http, state, target) =
+            (self.home.clone(), self.server.clone(), self.http.clone(), self.state.clone(), self.target);
         tokio::spawn(async move {
-            let res = stage(&home, &server, &http, &info).await;
+            let res = match target {
+                UpgradeTarget::InPlace => stage(&home, &server, &http, &info).await,
+                UpgradeTarget::DesktopBin => stage_desktop_bin(&home, &server, &http, &info).await,
+            };
             let mut s = state.lock().unwrap();
             s.busy = None;
             match res {
@@ -232,6 +310,9 @@ impl Upgrader {
 
     /// An upgrade asked for from the web: like `offer`, but says where it stands.
     pub fn start(&self, info: UpgradeInfo) -> UpgradeState {
+        if self.target == UpgradeTarget::DesktopBin && crate::desktop_bin::validate_version(&info.version).is_err() {
+            return UpgradeState::Refused;
+        }
         if !is_newer(&info.version, CURRENT) {
             return UpgradeState::Current;
         }

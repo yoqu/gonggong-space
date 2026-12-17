@@ -262,8 +262,6 @@ export const en = {
   '已连接 {host}': 'Connected to {host}',
   在浏览器中打开共工: 'Open Gonggong in the browser',
   '要重启并中断运行中的任务吗？': 'Restart and interrupt the running tasks?',
-  '本机有 {n} 个任务正在运行，重启后它们会被中断。':
-    '{n} {n:task is|tasks are} running on this computer and will be interrupted by the restart.',
   仍然重启: 'Restart anyway',
   共工空间: 'Gonggong Space',
   发现新版本: 'New version available',
@@ -327,4 +325,54 @@ export const en = {
   工作树: 'Worktree',
   独立克隆: 'Standalone clone',
   独立工作区: 'Isolated workspace',
+  磁盘历史: 'Disk history',
+  退出客户端后保持连接: 'Keep connected after quitting',
+  '关闭或退出客户端窗口后，后台服务继续保持在线':
+    'Background service stays online after closing or quitting the app',
+  登录系统后自动连接: 'Auto-connect at login',
+  当前环境不支持用户级后台自启: 'User-level background autostart is unavailable in this environment',
+  '系统登录后静默启动后台服务，不弹出客户端窗口':
+    'Starts background service silently at login without opening the window',
+  '需先开启「退出客户端后保持连接」': 'Enable "Keep connected after quitting" first',
+  '无法确认旧版自启设置，请手动开启或点击重试注册':
+    'Could not verify the previous login-item setting; enable manually or retry registration',
+  重试注册: 'Retry registration',
+  '当前由外部终端服务（gg service）管理运行与自启，退出客户端不会中断它':
+    'Currently managed by external terminal service (gg service); quitting the client will not stop it',
+  '当前由外部终端（gg run）运行，退出客户端不会中断它':
+    'Currently running from external terminal (gg run); quitting the client will not stop it',
+  切换为客户端管理: 'Switch to client management',
+  '卸载前清理后台服务…': 'Clean up background service before uninstall…',
+  '要清理桌面端后台服务吗？': 'Clean up desktop background service?',
+  '将停止桌面端托管的后台服务并取消登录自动连接，保留登录凭据、托管工作区与本地备份。':
+    'Stops the desktop-managed background service and removes login auto-connect while keeping credentials, managed workspaces, and local backups.',
+  清理后台服务: 'Clean up background service',
+  '{n} 个任务': '{n} {n:task|tasks}',
+  '{n} 个网页终端': '{n} web {n:terminal|terminals}',
+  '{n} 个托管服务': '{n} hosted {n:service|services}',
+  '{n} 个预览': '{n} {n:preview|previews}',
+  '当前无法连接后台服务，停机状态未确认。退出界面后，后台若仍在运行将在超时后尝试停止。':
+    'Cannot reach background service; shutdown status is unconfirmed. If still running, it will try to stop after timeout.',
+  '当前仍有工作在运行（{summary}），退出并断开连接将中断这些任务或服务。':
+    'Active work is running ({summary}). Quitting and disconnecting will interrupt them.',
+  '要退出客户端吗？': 'Quit client?',
+  '要退出并断开后台连接吗？': 'Quit and disconnect background service?',
+  '刚才又有新的工作开始运行，请再次确认是否全部中断。':
+    'New work started just now. Confirm again to interrupt all of it.',
+  仍然退出界面: 'Quit UI anyway',
+  退出并断开: 'Quit and disconnect',
+  '本机仍有 {summary} 正在运行，重启后它们会被中断。':
+    '{summary} currently running on this computer will be interrupted after restart.',
+  '检测到由命令行或系统服务启动的外部 gg 实例仍在运行，确认解除绑定将一并停止该后台进程。':
+    'An external gg instance started from the CLI or system service is running. Confirming unbind will also stop that background process.',
+  '要改为由客户端管理后台服务吗？': 'Switch background service to client management?',
+  '将卸载外部终端服务，改由共工桌面端统一管理后台连接与开机自启。':
+    'The external CLI service will be uninstalled, and Gonggong Desktop will manage background connection and login autostart.',
+  确认接管: 'Take over management',
+  '将一并清理 {n} 个托管工作区。': '{n} managed {n:workspace|workspaces} will be cleared.',
+  '当前仍有 {summary} 正在运行，确认解除绑定将一并停止后台服务。':
+    'Active work is running ({summary}). Confirming unbind will stop the background service.',
+  '无法读取当前后台连接与工作区状态，请重试':
+    'Could not load current background connection and workspace status. Try again.',
+  重试: 'Retry',
 } satisfies Record<string, string>

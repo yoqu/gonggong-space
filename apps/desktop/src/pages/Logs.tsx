@@ -57,11 +57,13 @@ export function LogsPage(_: PageProps) {
   const [exporting, setExporting] = useState(false)
   const [level, setLevel] = useState<LogLevel>('info')
   const [lines, setLines] = useState<LogLine[]>([])
+  const [logSource, setLogSource] = useState<'live' | 'disk'>('live')
   const [logsLoaded, setLogsLoaded] = useState(false)
   const [logsLoading, setLogsLoading] = useState(true)
   const [logsError, setLogsError] = useState('')
   const [logsTick, setLogsTick] = useState(0)
   const levelRef = useRef(level)
+  const sourceRef = useRef<'live' | 'disk'>('live')
   const measuringRef = useRef(false)
   const exportingRef = useRef(false)
 
@@ -109,10 +111,15 @@ export function LogsPage(_: PageProps) {
       void ipc
         .recentLogs(level, LOG_LIMIT, after)
         .then(
-          (next) => {
+          (res) => {
             if (!alive) return
-            const first = after === null
-            after = next.at(-1)?.seq ?? after ?? 0
+            const nextSource = Array.isArray(res) ? 'live' : res.source
+            const next = Array.isArray(res) ? res : res.lines
+            const sourceChanged = nextSource !== sourceRef.current
+            const first = after === null || sourceChanged
+            sourceRef.current = nextSource
+            setLogSource(nextSource)
+            after = next.at(-1)?.seq ?? (sourceChanged ? 0 : (after ?? 0))
             setLines((prev) => (first ? next : appendLines(prev, next)))
             setLogsLoaded(true)
             setLogsError('')
@@ -236,13 +243,16 @@ export function LogsPage(_: PageProps) {
       <Section
         title={t('最近日志')}
         aside={
-          <SegmentedControl
-            aria-label={t('日志级别')}
-            size="small"
-            items={LEVELS}
-            value={level}
-            onChange={setLevel}
-          />
+          <div className="dk-inline">
+            {logSource === 'disk' ? <Tag tone="gray">{t('磁盘历史')}</Tag> : null}
+            <SegmentedControl
+              aria-label={t('日志级别')}
+              size="small"
+              items={LEVELS}
+              value={level}
+              onChange={setLevel}
+            />
+          </div>
         }
       >
         {logsError ? (

@@ -47,6 +47,8 @@ pub enum TerminalError {
     Spawn(String),
     #[error("terminal_io: {0}")]
     Io(String),
+    #[error("terminal_unavailable")]
+    ShuttingDown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,11 +87,52 @@ struct Subscription {
 
 type Sessions = Arc<Mutex<HashMap<String, Arc<Session>>>>;
 
+type PostSpawnHook = Box<dyn FnOnce(u32) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
+
+#[derive(Default)]
+struct Lifecycle {
+    closed: bool,
+    creating: usize,
+}
+
+struct CreateFlightGuard {
+    lifecycle: Arc<Mutex<Lifecycle>>,
+    notify: Arc<tokio::sync::Notify>,
+    armed: bool,
+}
+
+impl CreateFlightGuard {
+    fn disarm_locked(&mut self, lc: &mut Lifecycle) {
+        if self.armed {
+            self.armed = false;
+            lc.creating -= 1;
+        }
+    }
+}
+
+impl Drop for CreateFlightGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            {
+                let mut lc = self.lifecycle.lock().unwrap();
+                lc.creating -= 1;
+            }
+            self.notify.notify_waiters();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct TerminalManager {
     home: PathBuf,
     sessions: Sessions,
     open_lock: Arc<AsyncMutex<()>>,
+    lifecycle: Arc<Mutex<Lifecycle>>,
+    creating_done: Arc<tokio::sync::Notify>,
+    intake: Arc<Mutex<Option<crate::service::IntakeGate>>>,
+    unclean_instance_id: Arc<Mutex<Option<String>>>,
+    lingering_sids: Arc<Mutex<Vec<u32>>>,
+    post_spawn_hook: Arc<Mutex<Option<PostSpawnHook>>>,
     _reaper: Arc<Reaper>,
 }
 
@@ -101,16 +144,83 @@ impl TerminalManager {
     pub fn with_idle_timeout(home: PathBuf, idle: Duration) -> Self {
         let sessions = Sessions::default();
         let reaper = Reaper(tokio::spawn(reap_idle(Arc::downgrade(&sessions), idle)));
-        Self { home, sessions, open_lock: Arc::default(), _reaper: Arc::new(reaper) }
+        Self {
+            home,
+            sessions,
+            open_lock: Arc::default(),
+            lifecycle: Arc::default(),
+            creating_done: Arc::new(tokio::sync::Notify::new()),
+            intake: Arc::default(),
+            unclean_instance_id: Arc::default(),
+            lingering_sids: Arc::default(),
+            post_spawn_hook: Arc::default(),
+            _reaper: Arc::new(reaper),
+        }
+    }
+
+    pub fn set_intake_gate(&self, gate: crate::service::IntakeGate) {
+        *self.intake.lock().unwrap() = Some(gate);
+    }
+
+    pub fn set_unclean_instance_id(&self, instance_id: String) {
+        *self.unclean_instance_id.lock().unwrap() = Some(instance_id);
+    }
+
+    pub fn close(&self) {
+        self.lifecycle.lock().unwrap().closed = true;
+    }
+
+    /// Counts in-flight PTY creations plus running sessions under `lifecycle -> sessions`.
+    pub fn active_count(&self) -> usize {
+        let lc = self.lifecycle.lock().unwrap();
+        let running = self.sessions.lock().unwrap().values().filter(|s| s.running()).count();
+        lc.creating + running
+    }
+
+    pub fn lingering_sids(&self) -> Vec<u32> {
+        self.lingering_sids.lock().unwrap().clone()
+    }
+
+    #[doc(hidden)]
+    pub fn set_post_spawn_hook<F, Fut>(&self, f: F)
+    where
+        F: FnOnce(u32) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        *self.post_spawn_hook.lock().unwrap() = Some(Box::new(move |pid| Box::pin(f(pid))));
+    }
+
+    fn begin_create(&self) -> Result<CreateFlightGuard, TerminalError> {
+        let gate = self.intake.lock().unwrap().clone();
+        let enter = || {
+            let mut lc = self.lifecycle.lock().unwrap();
+            if lc.closed {
+                return Err(TerminalError::ShuttingDown);
+            }
+            lc.creating += 1;
+            Ok(CreateFlightGuard {
+                lifecycle: Arc::clone(&self.lifecycle),
+                notify: Arc::clone(&self.creating_done),
+                armed: true,
+            })
+        };
+        match gate {
+            Some(g) => g.try_begin_live_work(|| TerminalError::ShuttingDown, enter),
+            None => enter(),
+        }
     }
 
     /// Dropping the returned attachment only disconnects its web stream. An `after` older than the retained output
     /// resumes from the oldest retained chunk: the viewer sees the gap and redraws.
     pub async fn open(&self, open: TerminalOpen) -> Result<TerminalAttachment, TerminalError> {
         validate_size(open.cols, open.rows)?;
-        let _guard = self.open_lock.lock().await;
         match open.action {
             TerminalOpenAction::Create => {
+                let mut flight = self.begin_create()?;
+                let _guard = self.open_lock.lock().await;
+                if self.lifecycle.lock().unwrap().closed {
+                    return Err(TerminalError::ShuttingDown);
+                }
                 if open.after != 0 {
                     return Err(TerminalError::InvalidCursor);
                 }
@@ -132,11 +242,51 @@ impl TerminalManager {
                     return Err(TerminalError::WorkspaceUnavailable);
                 }
                 let session = Session::spawn(open.clone(), cwd).await?;
+                let unclean_inst = self.unclean_instance_id.lock().unwrap().clone();
+                if let Err(err) = crate::revoke::UncleanShutdown::register_active_sid(
+                    &self.home,
+                    unclean_inst.as_deref(),
+                    std::process::id(),
+                    session.root_pid,
+                ) {
+                    if session.terminate(TerminalEndReason::Error).await.is_err() {
+                        let mut lingering = self.lingering_sids.lock().unwrap();
+                        if !lingering.contains(&session.root_pid) {
+                            lingering.push(session.root_pid);
+                        }
+                        crate::revoke::UncleanShutdown::poison(&self.home);
+                    }
+                    return Err(TerminalError::Io(format!("cannot persist terminal session marker: {err:#}")));
+                }
+                let hook = self.post_spawn_hook.lock().unwrap().take();
+                if let Some(hook) = hook {
+                    hook(session.root_pid).await;
+                }
                 let attachment = session.attach(0)?;
-                self.sessions.lock().unwrap().insert(open.session_id, session);
-                Ok(attachment)
+                {
+                    let mut lc = self.lifecycle.lock().unwrap();
+                    if !lc.closed {
+                        self.sessions.lock().unwrap().insert(open.session_id, session);
+                        flight.disarm_locked(&mut lc);
+                        drop(lc);
+                        self.creating_done.notify_waiters();
+                        return Ok(attachment);
+                    }
+                }
+                drop(attachment);
+                // Keep CreateFlightGuard armed until terminate finishes so shutdown waits for the spawned PTY tree.
+                if session.terminate(TerminalEndReason::Shutdown).await.is_err() {
+                    let mut lingering = self.lingering_sids.lock().unwrap();
+                    if !lingering.contains(&session.root_pid) {
+                        lingering.push(session.root_pid);
+                    }
+                }
+                Err(TerminalError::ShuttingDown)
             }
-            TerminalOpenAction::Attach => self.session_in(&open)?.attach(open.after),
+            TerminalOpenAction::Attach => {
+                let _guard = self.open_lock.lock().await;
+                self.session_in(&open)?.attach(open.after)
+            }
             TerminalOpenAction::Terminate => unreachable!("terminate opens are answered by terminate_open"),
         }
     }
@@ -180,13 +330,60 @@ impl TerminalManager {
         Ok(session.head())
     }
 
+    async fn terminate_session(&self, session: Arc<Session>, reason: TerminalEndReason) -> Result<TerminalHead, TerminalError> {
+        let root_pid = session.root_pid;
+        let head = session.terminate(reason).await?;
+        let unclean_inst = self.unclean_instance_id.lock().unwrap().clone();
+        crate::revoke::UncleanShutdown::unregister_exited_sid(
+            &self.home,
+            unclean_inst.as_deref(),
+            std::process::id(),
+            root_pid,
+        );
+        Ok(head)
+    }
+
     pub async fn terminate(&self, session_id: &str) -> Result<TerminalHead, TerminalError> {
-        self.session(session_id)?.terminate(TerminalEndReason::User).await
+        self.terminate_session(self.session(session_id)?, TerminalEndReason::User).await
+    }
+
+    /// Closes creation intake, waits for in-flight spawns, and terminates every running PTY session cleanly.
+    pub async fn terminate_all(&self) -> bool {
+        self.close();
+        loop {
+            let notified = self.creating_done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.lifecycle.lock().unwrap().creating == 0 {
+                break;
+            }
+            notified.await;
+        }
+        let running = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|s| s.running())
+            .cloned()
+            .collect::<Vec<_>>();
+        let results = futures_util::future::join_all(running.into_iter().map(|s| async move {
+            let sid = s.root_pid;
+            (sid, s.terminate(TerminalEndReason::Shutdown).await)
+        }))
+        .await;
+        let mut lingering = self.lingering_sids.lock().unwrap();
+        for (sid, res) in results {
+            if res.is_err() && !lingering.contains(&sid) {
+                lingering.push(sid);
+            }
+        }
+        lingering.is_empty()
     }
 
     /// The `terminate` open action: the session must belong to the opener's group and bot, like an attach.
     pub async fn terminate_open(&self, open: &TerminalOpen) -> Result<TerminalHead, TerminalError> {
-        self.session_in(open)?.terminate(TerminalEndReason::User).await
+        self.terminate_session(self.session_in(open)?, TerminalEndReason::User).await
     }
 
     pub async fn control(&self, control: TerminalClientControl) -> Result<TerminalHead, TerminalError> {

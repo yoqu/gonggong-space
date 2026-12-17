@@ -21,6 +21,13 @@ Write-Host "Building Gonggong desktop $version"
 pnpm install --frozen-lockfile --filter '@gonggong/desktop...' --filter '@gonggong/web...'
 Assert-Ok 'pnpm install'
 
+cargo build --release --locked -p gonggong
+Assert-Ok 'cargo build gg'
+$hostTriple = (rustc -vV | Select-String '^host: ').ToString().Replace('host: ', '').Trim()
+New-Item -ItemType Directory -Force apps\desktop\src-tauri\binaries | Out-Null
+Copy-Item target\release\gg.exe "apps\desktop\src-tauri\binaries\gg-$hostTriple.exe" -Force
+$env:GONGGONG_REQUIRE_SIDECAR = '1'
+
 $build = @('--filter', '@gonggong/desktop', 'tauri', 'build', '--bundles', 'nsis')
 $signed = [bool]$env:TAURI_SIGNING_PRIVATE_KEY
 if (-not $signed) {

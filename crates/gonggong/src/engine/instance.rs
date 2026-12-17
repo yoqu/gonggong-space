@@ -6,18 +6,18 @@ use std::sync::Arc;
 pub(super) fn handle(inner: &Arc<Inner>, msg: ServerToDaemon, out: &Outbox) -> Result<(), ServerToDaemon> {
     match msg {
         ServerToDaemon::WorkspaceInstanceCreate(req) => {
-            let (inner, out) = (inner.clone(), out.clone());
-            tokio::spawn(async move { inner.workspaces.instance_create(req, &out).await });
+            let (task_inner, out) = (inner.clone(), out.clone());
+            inner.spawn_tracked(async move { task_inner.workspaces.instance_create(req, &out).await });
             Ok(())
         }
         ServerToDaemon::WorkspaceInstanceRetry(req) => {
-            let (inner, out) = (inner.clone(), out.clone());
-            tokio::spawn(async move { inner.workspaces.instance_retry(req, &out).await });
+            let (task_inner, out) = (inner.clone(), out.clone());
+            inner.spawn_tracked(async move { task_inner.workspaces.instance_retry(req, &out).await });
             Ok(())
         }
         ServerToDaemon::WorkspaceInstanceCancel(req) => {
-            let (inner, out) = (inner.clone(), out.clone());
-            tokio::spawn(async move { inner.workspaces.instance_cancel(req, &out).await });
+            let (task_inner, out) = (inner.clone(), out.clone());
+            inner.spawn_tracked(async move { task_inner.workspaces.instance_cancel(req, &out).await });
             Ok(())
         }
         ServerToDaemon::WorkspaceInstanceList(req) => {
@@ -25,8 +25,8 @@ pub(super) fn handle(inner: &Arc<Inner>, msg: ServerToDaemon, out: &Outbox) -> R
             Ok(())
         }
         ServerToDaemon::WorkspaceInstanceBindCheck(req) => {
-            let (inner, out) = (inner.clone(), out.clone());
-            tokio::spawn(async move { inner.workspaces.instance_bind_check(req, &out).await });
+            let (task_inner, out) = (inner.clone(), out.clone());
+            inner.spawn_tracked(async move { task_inner.workspaces.instance_bind_check(req, &out).await });
             Ok(())
         }
         ServerToDaemon::WorkspaceInstanceBindRelease { lease_id } => {
@@ -34,8 +34,8 @@ pub(super) fn handle(inner: &Arc<Inner>, msg: ServerToDaemon, out: &Outbox) -> R
             Ok(())
         }
         ServerToDaemon::WorkspaceInstanceRemove(req) => {
-            let (inner, out) = (inner.clone(), out.clone());
-            tokio::spawn(async move { inner.workspaces.instance_remove(req, &out).await });
+            let (task_inner, out) = (inner.clone(), out.clone());
+            inner.spawn_tracked(async move { task_inner.workspaces.instance_remove(req, &out).await });
             Ok(())
         }
         other => Err(other),
